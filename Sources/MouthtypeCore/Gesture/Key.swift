@@ -11,7 +11,6 @@ public struct Key: Hashable, Sendable {
     public static let a = Key(code: 0)
     public static let c = Key(code: 8)
     public static let b = Key(code: 11)
-    public static let g = Key(code: 5)
     public static let t = Key(code: 17)
     public static let u = Key(code: 32)
     public static let quote = Key(code: 39)

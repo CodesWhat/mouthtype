@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import Foundation
-import MouthtypeCore
 
 /// `--paste-selftest`: opens a window with an editable text view, a read-only one and a button, and runs the real
 /// inserter against each with real Cmd+V events. Proves a paste lands, is read, is verified and the clipboard comes

@@ -39,10 +39,10 @@ import NaturalLanguage
 /// - Not touched: URL, path, email or hyphenated tokens that happen to contain a listed word.
 ///
 /// English only. Edits are logged under the `filler` stage name, the store's vocabulary has no separate one.
-public struct ReferenceProfanityRemover: Sendable {
-    public static let stageName = FillerRemover.stageName
+struct ReferenceProfanityRemover: Sendable {
+    static let stageName = FillerRemover.stageName
 
-    public static let words: Set<String> = [
+    static let words: Set<String> = [
         "fuck", "fucks", "fucked", "fucking", "fucker", "fuckers", "motherfucker", "motherfuckers", "motherfucking",
         "shit", "shits", "shitting", "shitty", "bullshit",
         "damn", "damned", "goddamn", "goddamned", "goddamnit", "dammit",
@@ -73,29 +73,17 @@ public struct ReferenceProfanityRemover: Sendable {
         "should", "might", "must", "did", "does", "do", "'s", "'re", "'m",
     ]
 
-    /// Loads the tagger's language model off the dictation path, so the first intensifier doesn't spend the cleanup
-    /// time budget on it.
-    public static func prewarm() {
-        Task.detached(priority: .utility) {
-            let probe = "Warm up."
-            let tagger = NLTagger(tagSchemes: [.lexicalClass])
-            tagger.string = probe
-            tagger.setLanguage(.english, range: probe.startIndex..<probe.endIndex)
-            _ = tagger.tag(at: probe.startIndex, unit: .word, scheme: .lexicalClass)
-        }
-    }
-
     private let protectedWords: Set<String>
     private let writtenForms: Set<String>
     private let protectedPhrases: [String]
 
-    public init(protectedWords: Set<String> = [], protectedPhrases: [String] = []) {
+    init(protectedWords: Set<String> = [], protectedPhrases: [String] = []) {
         self.protectedWords = Set(protectedWords.map { $0.lowercased() })
         self.writtenForms = protectedWords
         self.protectedPhrases = protectedPhrases
     }
 
-    public func apply(_ text: String) -> StageResult {
+    func apply(_ text: String) -> StageResult {
         let chars = Array(text)
         guard !chars.isEmpty else { return StageResult(text: text) }
         var scan = Scan(chars: chars, protectedWords: protectedWords, writtenForms: writtenForms, protectedPhrases: protectedPhrases)

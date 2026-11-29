@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import MouthtypeCore
 
 /// The Mouthtype window content: a frosted 212 pt sidebar (Home, Stats, Dictionary, Transforms, Style, Appearance, and a Settings row
 /// that opens the modal) beside the page. `solid` swaps the glass sidebar for an opaque fill (Reduce Transparency, and offscreen

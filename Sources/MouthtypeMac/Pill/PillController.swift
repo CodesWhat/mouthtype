@@ -19,7 +19,6 @@ final class PillController {
         case hidden, recording, handsFree, processing, message(PillMessage)
     }
 
-    static let horizontalPadding = PillGeometry.horizontalMargin
     static let pillPadding = PillGeometry.verticalMargin
     /// The standard-size panel; a large pill sits in a larger one, see `panelSize`.
     static let panelSize = PillGeometry.panelSize

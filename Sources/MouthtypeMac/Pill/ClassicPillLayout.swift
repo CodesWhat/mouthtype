@@ -8,8 +8,6 @@ enum ClassicPillLayout {
     static let height: CGFloat = 28
     /// Side padding of 9 pt either way around the bar group, about the 7 pt above and below a full-height bar.
     static let barSidePadding: CGFloat = 9
-    /// The dot-like capsule the pill grows from and shrinks to.
-    static let dotWidth: CGFloat = height
     static let barWidth: CGFloat = 2.25
     static let barPitch: CGFloat = 4.25
     static let maxBarHeight: CGFloat = 14.25
