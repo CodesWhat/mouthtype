@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mouthtype-bench stream-bench` feeds corpus clips to FluidAudio's streaming Nemotron Unified manager in 160 ms chunks and reports time to first partial, end of audio to final, and final WER. Developer tool only, the app doesn't stream.
+
 ### Security
 
 - The `.git` pointer check now validates the target as a path prefix of the real git directory it sits in, so static analysis can follow it. Linked worktrees and submodules still work, including ones whose `.git` file holds a relative path.
