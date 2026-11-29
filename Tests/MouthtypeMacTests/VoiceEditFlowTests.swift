@@ -464,10 +464,7 @@ private final class Counter: @unchecked Sendable {
         model.voiceEditOutput = output
         let host = CleanerHost(model: model, level: { .medium })
         host.start()
-        for _ in 0..<200 {
-            if case .ready = host.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await pollUntil { if case .ready = host.state { true } else { false } }
         return host
     }
 

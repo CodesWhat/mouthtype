@@ -29,11 +29,7 @@ private actor RoutedStubEngine: Transcriber {
 @MainActor
 @Suite struct EngineHostTests {
     private func settle(_ host: EngineHost) async {
-        for _ in 0..<500 {
-            if host.state != .loading { return }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        Issue.record("speech preparation did not finish")
+        await pollUntil { host.state != .loading }
     }
 
     @Test func languageChangesPrepareTheRightEngineAndRetainEarlierTakes() async throws {
@@ -127,10 +123,7 @@ private actor RoutedStubEngine: Transcriber {
         await pollUntil { host.statusText.contains("25%") }
         #expect(host.statusText == "Downloading speech model: 25%")
         await gate.release()
-        for _ in 0..<200 {
-            if case .ready = host.state { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        await pollUntil { if case .ready = host.state { true } else { false } }
         #expect(host.statusText == "Parakeet TDT 0.6B v3 ready")
     }
 
@@ -150,16 +143,10 @@ private actor RoutedStubEngine: Transcriber {
         let engine = RetryEngine()
         let host = EngineHost(makeEngine: { _ in engine })
         host.start()
-        for _ in 0..<200 {
-            if case .failed = host.state { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        await pollUntil { if case .failed = host.state { true } else { false } }
         #expect({ if case .failed = host.state { true } else { false } }())
         host.start()
-        for _ in 0..<200 {
-            if case .ready = host.state { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        await pollUntil { if case .ready = host.state { true } else { false } }
         #expect({ if case .ready = host.state { true } else { false } }())
         #expect(await engine.attempts == 2)
     }

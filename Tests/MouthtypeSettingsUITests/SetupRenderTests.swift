@@ -276,7 +276,7 @@ import Testing
                     defer { clock += 3 }; return clock
                 })
             host.start()
-            for _ in 0..<300 where host.downloadProgress?.fraction != fraction { try? await Task.sleep(for: .milliseconds(10)) }
+            await awaitCondition(timeout: .seconds(30)) { host.downloadProgress?.fraction == fraction }
             return SetupModel(diagnostics: diagnostics, engine: host, microphone: micModel.microphone, defaults: defaults)
         }
         let early = await speechModel(fraction: 0.2)
