@@ -19,6 +19,15 @@ struct StreamBenchCommand: AsyncParsableCommand {
     @Option(help: "Only clips whose name starts with this prefix, e.g. real- or synthetic-.") var prefix: String?
     @Flag(inversion: .prefixedNo, help: "Hold each chunk until its audio would have been spoken, as a live microphone delivers it.")
     var paced = true
+    @Option(
+        help: "Streaming latency tier in ms: 2080 (default), 1120 or 560. Each tier is a separate encoder, downloaded on first use.",
+        transform: { argument in
+            guard let tier = StreamingTier(argument: argument) else {
+                throw ValidationError("--tier must be one of 2080, 1120, 560")
+            }
+            return tier
+        })
+    var tier: StreamingTier = .latency2080
     @Option(help: "Write the per-clip results as JSON to this path.") var json: String?
 
     func run() async throws {
@@ -28,8 +37,8 @@ struct StreamBenchCommand: AsyncParsableCommand {
         if limit > 0 { clips = Array(clips.prefix(limit)) }
         guard !clips.isEmpty else { throw ValidationError("No clips selected in \(corpus)") }
 
-        let manager = StreamingUnifiedAsrManager(config: UnifiedConfig(family: .nemotronMultilingual(.en)))
-        print("Loading streaming Nemotron Unified (\(await manager.displayName))")
+        let manager = StreamingUnifiedAsrManager(config: tier.config)
+        print("Loading streaming Nemotron Unified (\(await manager.displayName)), \(tier.rawValue) ms tier")
         try await manager.loadModels()
         // Warm CoreML on a throwaway second of silence so the first clip is not charged for compilation.
         _ = try await Self.stream(
@@ -61,7 +70,7 @@ struct StreamBenchCommand: AsyncParsableCommand {
         print("")
         print("Clips: \(summary.clips) (\(summary.clipsWithPartial) produced a partial), chunk \(chunkMs) ms, \(paced ? "paced in real time" : "unpaced")")
         if let partial = summary.medianFirstPartialSeconds {
-            print(String(format: "Median time to first partial: %.0f ms", partial * 1000))
+            print(String(format: "Median time to first partial: %.0f ms (p95 %.0f ms)", partial * 1000, (summary.p95FirstPartialSeconds ?? partial) * 1000))
         }
         print(String(format: "Median end of audio to final: %.0f ms (p95 %.0f ms)", summary.medianFinalAfterEndSeconds * 1000, summary.p95FinalAfterEndSeconds * 1000))
         print(String(format: "Final WER: %.2f%%", summary.wer * 100))

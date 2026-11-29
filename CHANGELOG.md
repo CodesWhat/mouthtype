@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `mouthtype-bench stream-bench` feeds corpus clips to FluidAudio's streaming Nemotron Unified manager in 160 ms chunks and reports time to first partial, end of audio to final, and final WER. Developer tool only, the app doesn't stream.
+- `stream-bench --tier 2080|1120|560` picks the Nemotron Unified streaming latency tier, and the summary now includes the p95 time to first partial.
 
 ### Changed
 
