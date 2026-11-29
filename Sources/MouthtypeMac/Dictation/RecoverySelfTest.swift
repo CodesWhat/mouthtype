@@ -13,9 +13,8 @@ import MouthtypeCore
 @MainActor
 enum RecoverySelfTest {
     static let flag = "--recovery-selftest"
-    struct Options {}
 
-    static func options(in arguments: [String]) -> Options? { arguments.contains(flag) ? Options() : nil }
+    static func isRequested(in arguments: [String]) -> Bool { arguments.contains(flag) }
 
     private static var failures: [String] = []
 
@@ -164,7 +163,7 @@ enum RecoverySelfTest {
 
     // MARK: Run
 
-    static func run(options: Options, engineHost: EngineHost) async {
+    static func run(engineHost: EngineHost) async {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("mouthtype-recovery-selftest-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

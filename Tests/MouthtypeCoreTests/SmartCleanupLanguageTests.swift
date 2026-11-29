@@ -120,32 +120,32 @@ import Testing
         // "no" is the Spanish negation, and a repeated one is just emphasis. The English negation count must not apply.
         let input = "No, no puedo ir hoy a la oficina con ustedes."
         let output = "No puedo ir hoy a la oficina con ustedes."
-        #expect(SmartCleanupGuard.rejection(input: input, output: output, level: .medium) != nil)
-        #expect(SmartCleanupGuard.rejection(input: input, output: output, level: .medium, language: .spanish) == nil)
+        #expect(SmartCleanupGuard.rejection(input: input, output: output) != nil)
+        #expect(SmartCleanupGuard.rejection(input: input, output: output, language: .spanish) == nil)
     }
 
     @Test func germanNounsAreNotTreatedAsNames() {
         let input = "Wir haben gestern einen Hund und eine Katze gekauft."
         let output = "Wir haben gestern einen hund und eine Katze gekauft."
         #expect(SmartCleanupGuard.missingName(input: input, output: output) == "Hund")
-        #expect(SmartCleanupGuard.rejection(input: input, output: output, level: .medium, language: .german) == nil)
-        #expect(SmartCleanupGuard.rejection(input: input, output: output, level: .medium, language: .french) != nil)
+        #expect(SmartCleanupGuard.rejection(input: input, output: output, language: .german) == nil)
+        #expect(SmartCleanupGuard.rejection(input: input, output: output, language: .french) != nil)
     }
 
     @Test func digitsMustSurviveOutsideEnglish() {
         let input = "Das Treffen ist um 15 Uhr in Raum 204 im Haus."
         #expect(
-            SmartCleanupGuard.rejection(input: input, output: "Das Treffen ist um 15 Uhr in Raum 205 im Haus.", level: .medium, language: .german)
+            SmartCleanupGuard.rejection(input: input, output: "Das Treffen ist um 15 Uhr in Raum 205 im Haus.", language: .german)
                 != nil)
         #expect(
-            SmartCleanupGuard.rejection(input: input, output: input, level: .medium, language: .german) == nil)
+            SmartCleanupGuard.rejection(input: input, output: input, language: .german) == nil)
     }
 
     @Test func numberWordsThatAreNotEnglishAreNotMistakenForNumbers() {
         // Polish "ten" is "this", not 10. Dropping it is fine for the neutral checks only when other words carry the text.
         let input = "Ten dom jest bardzo duży i stary."
         let output = "Dom jest bardzo duży i stary."
-        #expect(SmartCleanupGuard.rejection(input: input, output: output, level: .medium, language: .polish) == nil)
+        #expect(SmartCleanupGuard.rejection(input: input, output: output, language: .polish) == nil)
     }
 
     // MARK: Prompt

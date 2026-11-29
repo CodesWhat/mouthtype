@@ -204,7 +204,7 @@ import Testing
             // Targets may carry a reading note after the wording, "(or a four-item list)".
             let target = testCase.target.components(separatedBy: " (").first ?? testCase.target
             let r = ratios(testCase.input, target)
-            #expect(r.kept >= SmartCleanupGuard.minimumKept(for: .medium), "\(testCase.id) kept \(r.kept)")
+            #expect(r.kept >= SmartCleanupGuard.minimumKept, "\(testCase.id) kept \(r.kept)")
             #expect(r.novel <= SmartCleanupGuard.longOutputNovel, "\(testCase.id) novel \(r.novel)")
         }
     }

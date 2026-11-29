@@ -914,8 +914,8 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
         #expect(reason(input, output) == nil)
     }
 
-    private func reason(_ input: String, _ output: String, level: CleanupLevel = .light, rules: [DictionaryRule] = []) -> String? {
-        SmartCleanupGuard.rejection(input: input, output: output, level: level, dictionary: rules)
+    private func reason(_ input: String, _ output: String, rules: [DictionaryRule] = []) -> String? {
+        SmartCleanupGuard.rejection(input: input, output: output, dictionary: rules)
     }
 
     @Test func slashCommandsSurviveTheGuard() {
@@ -968,26 +968,18 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
         #expect(reason(input, long)?.contains("limit") == true)
     }
 
-    @Test func droppingMoreThanHalfTheContentWordsIsRejectedAtLight() {
+    @Test func droppingMoreThanHalfTheContentWordsIsRejected() {
         let input = "the quarterly budget review needs finance approval before friday"
         let output = "The budget review is done."
-        #expect(reason(input, output, level: .light) != nil)
-        #expect(reason(input, "The budget review needs approval.", level: .light) == nil)
+        #expect(reason(input, output) != nil)
+        #expect(reason(input, "The budget review needs approval.") == nil)
     }
 
-    @Test func mediumRejectsTheSameLossOfContentAsLight() {
-        let input = "so basically the quarterly budget review needs finance approval before friday for sure"
-        let output = "The budget review needs."
-        #expect(reason(input, output, level: .light) != nil)
-        #expect(reason(input, output, level: .medium) != nil)
-    }
-
-    @Test(arguments: [CleanupLevel.light, .medium])
-    func certaintySurvivesCleanup(level: CleanupLevel) {
-        #expect(reason("we should probably move the meeting", "We will move the meeting.", level: level) != nil)
-        #expect(reason("we could meet tomorrow", "We should meet tomorrow.", level: level) != nil)
-        #expect(reason("we should probably we should probably move the meeting", "We should probably move the meeting.", level: level) == nil)
-        #expect(reason("we might meet Tuesday actually we must meet Wednesday", "We must meet Wednesday.", level: level) == nil)
+    @Test func certaintySurvivesCleanup() {
+        #expect(reason("we should probably move the meeting", "We will move the meeting.") != nil)
+        #expect(reason("we could meet tomorrow", "We should meet tomorrow.") != nil)
+        #expect(reason("we should probably we should probably move the meeting", "We should probably move the meeting.") == nil)
+        #expect(reason("we might meet Tuesday actually we must meet Wednesday", "We must meet Wednesday.") == nil)
     }
 
     @Test func fillersGoneIsNotLoss() {
@@ -1201,10 +1193,10 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
         let snippet = Snippet(trigger: "my sig", expansion: "Best regards, Scott")
         let kept = SmartCleanupGuard.rejection(
             input: "thanks for the update Best regards, Scott", output: "Thanks for the update. Best regards, Scott",
-            level: .light, snippets: [snippet])
+            snippets: [snippet])
         let lost = SmartCleanupGuard.rejection(
             input: "thanks for the update Best regards, Scott", output: "Thanks for the update. Best, Scott",
-            level: .light, snippets: [snippet])
+            snippets: [snippet])
         #expect(kept == nil && lost != nil)
     }
 
@@ -1221,7 +1213,7 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
     ])
     func aReplyInsteadOfTheTranscriptIsRejected(input: String, answer: String) {
         #expect(reason(input, answer) != nil)
-        #expect(reason(input, answer, level: .medium) != nil)
+        #expect(reason(input, answer) != nil)
     }
 
     @Test(arguments: [

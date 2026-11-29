@@ -353,7 +353,7 @@ public actor SmartCleanup {
                 return finish(.guardRejected, rejection: "ordinary words changed into a name", sha: sha)
             }
             if let reason = SmartCleanupGuard.rejection(
-                input: draft.guardInput, output: post.text, level: request.level, dictionary: request.dictionary,
+                input: draft.guardInput, output: post.text, dictionary: request.dictionary,
                 snippets: request.snippets, nearbySpellings: CleanupPrompt.nearbySpellings(context), resolvedInput: draft.resolvedInput,
                 language: language, strictNames: context.instructions != nil
             ) {

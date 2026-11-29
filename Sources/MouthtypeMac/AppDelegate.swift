@@ -311,9 +311,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await PasteSelfTest.run() }
             return
         }
-        if let options = RecoverySelfTest.options(in: arguments) {
+        if RecoverySelfTest.isRequested(in: arguments) {
             engineHost.start()
-            Task { await RecoverySelfTest.run(options: options, engineHost: engineHost) }
+            Task { await RecoverySelfTest.run(engineHost: engineHost) }
             return
         }
         if let path = PipelineSelfTest.path(in: arguments) {
