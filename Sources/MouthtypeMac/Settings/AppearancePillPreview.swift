@@ -458,7 +458,7 @@ final class PillPreviewStage: NSView {
         frozen = false
     }
 
-    fileprivate func tick(_ link: CADisplayLink) { drive(to: link.targetTimestamp) }
+    func tick(_ link: CADisplayLink) { drive(to: link.targetTimestamp) }
 
     /// One frame of the preview at `timestamp`. The display link calls it; tests call it directly, because a link only
     /// fires while the display is refreshing and an idle or asleep display never delivers one.
@@ -471,7 +471,7 @@ final class PillPreviewStage: NSView {
     }
 }
 
-private final class PreviewLinkTarget: NSObject {
+final class PreviewLinkTarget: NSObject {
     weak var owner: PillPreviewStage?
     init(owner: PillPreviewStage) { self.owner = owner }
     @MainActor @objc func tick(_ link: CADisplayLink) { owner?.tick(link) }

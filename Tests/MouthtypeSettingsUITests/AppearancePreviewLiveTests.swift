@@ -54,7 +54,7 @@ import Testing
     private func dotWidth(_ kind: PillSkinKind, _ scale: PillScale) -> CGFloat { kind.pillHeight * scale.factor }
 
     @Test(arguments: PillSkinKind.allCases)
-    func everySkinReachesRecordingWidthAndKeepsDrivingInARealWindow(kind: PillSkinKind) async throws {
+    func everySkinReachesRecordingWidthAndDrivesFramesInARealWindow(kind: PillSkinKind) async throws {
         try await onscreen {
             let (stage, window) = try await shownStage(kind)
             defer { stage.shutDown(); window.orderOut(nil); window.close() }
@@ -73,6 +73,22 @@ import Testing
             stage.drive(to: CACurrentMediaTime() + 0.2)
             #expect(stage.framesDriven >= before + 2, "\(kind) frames driven")
             #expect(skin.layer?.speed == 1, "\(kind) layers running")
+        }
+    }
+
+    /// The wiring the live link depends on, without waiting for a display to refresh: a link's callback reaches the
+    /// stage through the target the stage installs, and drives a frame at the link's timestamp.
+    @Test(arguments: PillSkinKind.allCases)
+    func theLinkTargetDrivesTheStageItBelongsTo(kind: PillSkinKind) async throws {
+        try await onscreen {
+            let (stage, window) = try await shownStage(kind)
+            defer { stage.shutDown(); window.orderOut(nil); window.close() }
+            let target = PreviewLinkTarget(owner: stage)
+            let link = stage.displayLink(target: target, selector: #selector(PreviewLinkTarget.tick(_:)))
+            defer { link.invalidate() }
+            let before = stage.framesDriven
+            target.tick(link)
+            #expect(stage.framesDriven == before + 1, "\(kind) link callback drives a frame")
         }
     }
 
