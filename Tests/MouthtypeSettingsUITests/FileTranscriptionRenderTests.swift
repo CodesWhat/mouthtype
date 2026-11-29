@@ -1,5 +1,6 @@
 import AppKit
 import MouthtypeCore
+import os
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
@@ -38,14 +39,14 @@ import Testing
     }
 
     @Test func aFailedImportOverAResultRendersWithTheKeptTranscript() async throws {
-        var fail = false
+        let fail = OSAllocatedUnfairLock(initialState: false)
         let transcription = FileTranscriptionModel(
             makeJob: {
-                AudioFileTranscription(decoder: RenderFileDecoder(failing: fail), engine: RenderFileEngine(gate: nil))
+                AudioFileTranscription(decoder: RenderFileDecoder(failing: fail.withLock { $0 }), engine: RenderFileEngine(gate: nil))
             }, copy: { _ in })
         transcription.start(URL(fileURLWithPath: "/not-opened/standup.m4a"))
         for _ in 0..<500 where transcription.isBusy { await Task.yield() }
-        fail = true
+        fail.withLock { $0 = true }
         transcription.start(URL(fileURLWithPath: "/not-opened/broken.wav"))
         for _ in 0..<500 where transcription.isBusy { await Task.yield() }
         #expect(transcription.state == .failed && transcription.hasResult)

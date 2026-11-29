@@ -1,5 +1,4 @@
 import Foundation
-import MouthtypeCore
 
 /// Display strings for the Stats and Records pages. Nothing here shortens text.
 enum StatsFormat {

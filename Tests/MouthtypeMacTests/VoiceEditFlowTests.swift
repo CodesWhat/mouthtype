@@ -393,7 +393,7 @@ private final class Counter: @unchecked Sendable {
         rig.engine.blocks = true
         flow = rig.coordinator()
         await flow.begin()
-        let run = Task { await flow.stopRecording() }
+        let run = Task { [flow] in await flow.stopRecording() }
         await wait(for: flow, .generating)
         await flow.cancel()
         await run.value
@@ -464,10 +464,7 @@ private final class Counter: @unchecked Sendable {
         model.voiceEditOutput = output
         let host = CleanerHost(model: model, level: { .medium })
         host.start()
-        for _ in 0..<200 {
-            if case .ready = host.state { break }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await pollUntil { if case .ready = host.state { true } else { false } }
         return host
     }
 

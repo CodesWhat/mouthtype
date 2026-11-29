@@ -100,13 +100,13 @@ import Testing
     }
 
     @Test func refusedPressStartsNothingAndTheNextCleanPressWorks() async {
-        var keysHeld = true
+        let keysHeld = TestCell(true)
         let service = HotkeyService(
-            options: .init(configuration: .init(recordingMode: .toggle), mouseTrigger: .middle), otherKeysHeld: { _ in keysHeld })
+            options: .init(configuration: .init(recordingMode: .toggle), mouseTrigger: .middle), otherKeysHeld: { _ in keysHeld.value })
         defer { service.stop() }
         service.process(mouse: down(0))
         service.process(mouse: up(10 * ms))
-        keysHeld = false
+        keysHeld.value = false
         service.process(mouse: down(20 * ms))
         #expect(await events(service, count: 2) == [.pressed(at: 20 * ms), .locked(at: 20 * ms, trigger: .toggle)])
     }

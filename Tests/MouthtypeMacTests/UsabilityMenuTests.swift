@@ -7,12 +7,12 @@ import MouthtypeCore
 @MainActor
 @Suite struct UsabilityMenuTests {
     @Test func aPermissionChangeIsReportedWithoutRelaunching() {
-        var status = AVAuthorizationStatus.denied
-        let section = MicrophoneMenuSection(status: { status })
+        let status = TestCell(AVAuthorizationStatus.denied)
+        let section = MicrophoneMenuSection(status: { status.value })
         var changes: [AVAuthorizationStatus] = []
         section.onStatusChanged = { changes.append($0) }
         section.refresh()
-        status = .authorized
+        status.value = .authorized
         section.refresh()
         section.refresh()
         #expect(changes == [.authorized])

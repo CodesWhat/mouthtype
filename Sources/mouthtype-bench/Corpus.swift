@@ -1,5 +1,4 @@
 import Foundation
-import MouthtypeCore
 
 struct CorpusClip {
     let name: String

@@ -54,8 +54,6 @@ public actor MLXCleaner: MeasuredCleaner {
     /// The commit of the cached snapshot.
     public nonisolated var revision: String? { HubDownloader.cachedRevision(id: spec.repo, revision: spec.revision) }
 
-    public var isLoaded: Bool { container != nil }
-
     /// The registry configuration for the repo, with its revision set to the pinned commit.
     private var pinnedConfiguration: ModelConfiguration {
         var configuration = LLMModelFactory.shared.configuration(id: spec.repo)

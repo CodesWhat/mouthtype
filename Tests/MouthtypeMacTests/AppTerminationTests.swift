@@ -33,17 +33,18 @@ import Testing
 
     @Test func failedPreservationCancelsQuitWithoutSettlingClipboardAndCanBeRetried() async {
         let termination = AppTermination()
-        var canSave = false, saves = 0, settles = 0
+        let canSave = TestCell(false)
+        var saves = 0, settles = 0
         var replies: [Bool] = []
         let preserve: @MainActor () async -> Bool = {
-            saves += 1; return canSave
+            saves += 1; return canSave.value
         }
         let settle: @MainActor () async -> Void = { settles += 1 }
         let reply: @MainActor (Bool) -> Void = { replies.append($0) }
         termination.begin(preserve: preserve, settleClipboard: settle, reply: reply)
         for _ in 0..<1_000 where replies.isEmpty { await Task.yield() }
         #expect(replies == [false] && saves == 1 && settles == 0)
-        canSave = true
+        canSave.value = true
         termination.begin(preserve: preserve, settleClipboard: settle, reply: reply)
         for _ in 0..<1_000 where replies.count < 2 { await Task.yield() }
         #expect(replies == [false, true] && saves == 2 && settles == 1)

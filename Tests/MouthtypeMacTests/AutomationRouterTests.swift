@@ -135,9 +135,9 @@ import MouthtypeCore
             phrases: PhraseEditor(store: FilePhrases(url: dir.appendingPathComponent("phrases.json"))),
             openTranscribeWindow: { transcribeOpens += 1 })
         var asked = 0
-        var answer = false
+        let answer = TestCell(false)
         model.confirmDiscard = { _, _ in
-            asked += 1; return answer
+            asked += 1; return answer.value
         }
         let router = AutomationRouter(
             actions: AutomationActions(
@@ -151,7 +151,7 @@ import MouthtypeCore
         #expect(router.handle(url("mouthtype://open?page=appearance")) == .performed(.open(.appearance)))
         #expect(model.page == .dictionary && spellings.isDirty && asked == 1)
 
-        answer = true
+        answer.value = true
         router.handle(url("mouthtype://open?page=writing"))
         #expect(model.page == .style && !spellings.isDirty && asked == 2)
 
