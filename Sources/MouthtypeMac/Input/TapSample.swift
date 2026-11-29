@@ -1,8 +1,8 @@
 import CoreGraphics
 
 /// The fields the tap callback copies out of an event. Everything downstream works on these.
-public struct TapSample: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
+struct TapSample: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
         case flagsChanged, keyDown, keyUp
 
         init?(_ type: CGEventType) {
@@ -15,15 +15,15 @@ public struct TapSample: Equatable, Sendable {
         }
     }
 
-    public var kind: Kind
-    public var keyCode: UInt16
-    public var flags: UInt64
+    var kind: Kind
+    var keyCode: UInt16
+    var flags: UInt64
     /// Nanoseconds since boot, as `CGEvent.timestamp` reports it. Not `mach_absolute_time` ticks.
-    public var timestamp: UInt64
-    public var userData: Int64
-    public var isAutorepeat: Bool
+    var timestamp: UInt64
+    var userData: Int64
+    var isAutorepeat: Bool
 
-    public init(kind: Kind, keyCode: UInt16, flags: UInt64, timestamp: UInt64, userData: Int64 = 0, isAutorepeat: Bool = false) {
+    init(kind: Kind, keyCode: UInt16, flags: UInt64, timestamp: UInt64, userData: Int64 = 0, isAutorepeat: Bool = false) {
         self.kind = kind
         self.keyCode = keyCode
         self.flags = flags

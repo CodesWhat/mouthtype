@@ -7,19 +7,19 @@ import MouthtypeCore
 
 /// What had keyboard focus at one moment: the frontmost app, its focused element, and whether that element is a
 /// secure (password) field. Taken at dictation start and again right before delivery, over Accessibility.
-public struct FocusSnapshot: Sendable {
-    public var pid: pid_t?
-    public var bundleID: String?
-    public var appName: String?
-    public var windowTitle: String?
-    public var role: String?
-    public var subrole: String?
+struct FocusSnapshot: Sendable {
+    var pid: pid_t?
+    var bundleID: String?
+    var appName: String?
+    var windowTitle: String?
+    var role: String?
+    var subrole: String?
     var focusedOwnerPID: pid_t?
     /// The pid of the application that owns the focused element's window, read through Accessibility ancestry. Only read
     /// when `focusedOwnerPID` differs from `pid`. Browsers host web content in renderer processes, so the owner pid
     /// alone says nothing about which app the field is in.
     var focusedApplicationPID: pid_t?
-    public var isSecure: Bool
+    var isSecure: Bool
     /// A role, subrole or protected-content read timed out or failed, as opposed to returning no value. Under Secure
     /// Input an unreadable field can't be ruled out as a password field.
     var readsFailed: Bool
@@ -57,7 +57,7 @@ public struct FocusSnapshot: Sendable {
         return subrole != kAXSecureTextFieldSubrole as String
     }
 
-    public var target: DictationTarget {
+    var target: DictationTarget {
         DictationTarget(bundleID: bundleID, appName: appName, windowTitle: windowTitle, fieldRole: role, isSecure: isSecure)
     }
 

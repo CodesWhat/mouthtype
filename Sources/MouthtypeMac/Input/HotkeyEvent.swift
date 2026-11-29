@@ -1,7 +1,7 @@
 import MouthtypeCore
 
 /// What the controller slice reacts to. Times are host nanoseconds (what `CGEvent.timestamp` reports), the same clock `AudioCapture.start(keyDownAtNanos:)` takes.
-public enum HotkeyEvent: Equatable, Sendable {
+enum HotkeyEvent: Equatable, Sendable {
     /// Fn went down. Start capturing now; the minimum hold is judged at release.
     case pressed(at: UInt64)
     /// Held long enough: stop capturing and transcribe.

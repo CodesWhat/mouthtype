@@ -1,7 +1,7 @@
 import MouthtypeCore
 
 /// Where the hotkey comes from: the Fn flag, or (Fn remap mode) a remapped key's down and up.
-public enum HotkeySource: Equatable, Sendable {
+enum HotkeySource: Equatable, Sendable {
     case fnFlag
     case remapped(keyCode: UInt16)
     case shortcut(DictationShortcut)

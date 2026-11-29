@@ -20,12 +20,12 @@ import Foundation
 /// on its own line, the comma the engine put before the command is dropped, the item's first word is capitalised.
 /// Known misses: a list item that really contains "next" in prose, and "bullet" used as a noun with no
 /// determiner ("silver bullet works") when something follows it.
-public struct SpokenCommands: Sendable {
-    public static let stageName = "spoken command"
+struct SpokenCommands: Sendable {
+    static let stageName = "spoken command"
 
     private let entries: [SpokenCommand]
 
-    public init(entries: [SpokenCommand] = SpokenCommandTable.entries) {
+    init(entries: [SpokenCommand] = SpokenCommandTable.entries) {
         self.entries = entries.sorted { $0.words.count > $1.words.count }
     }
 
@@ -38,7 +38,7 @@ public struct SpokenCommands: Sendable {
     private static let absorbAfter: Set<Character> = [",", ".", ";", ":", "!", "?", "\u{2026}"]
     private static let layoutAbsorbAfter: Set<Character> = [",", ".", ";", ":"]
 
-    public func apply(_ text: String) -> StageResult {
+    func apply(_ text: String) -> StageResult {
         let chars = Array(text)
         let n = chars.count
         guard n > 0 else { return StageResult(text: text) }
