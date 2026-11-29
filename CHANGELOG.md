@@ -9,18 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+## [0.12.5] - 2026-11-30
 
-- `mouthtype-bench stream-bench` feeds corpus clips to FluidAudio's streaming Nemotron Unified manager in 160 ms chunks and reports time to first partial, end of audio to final, and final WER. Developer tool only, the app doesn't stream.
-- `stream-bench --tier 2080|1120|560` picks the Nemotron Unified streaming latency tier, and the summary now includes the p95 time to first partial.
+### Fixed
 
-### Changed
-
-- `scripts/bakeoff-corpus.py --librispeech` builds the 409-clip ASR bake-off corpus from a pinned manifest of 300 LibriSpeech test-clean clips. Each download is checked against its SHA-256 and the dataset revision, and a mismatch aborts the build.
+- Editor hints work in a linked worktree whose `.git` file holds a relative `gitdir:` path. It was resolved against the wrong folder before.
 
 ### Security
 
-- The `.git` pointer check now validates the target as a path prefix of the real git directory it sits in, so static analysis can follow it. Linked worktrees and submodules still work, including ones whose `.git` file holds a relative path.
+- The `.git` pointer check now validates the target as a path under the real git directory's `worktrees/` or `modules/` folder, so static analysis can follow it. Linked worktrees and submodules still work.
+
+### Developer tools
+
+- `mouthtype-bench stream-bench` feeds corpus clips to FluidAudio's streaming Nemotron Unified manager in 160 ms chunks and reports time to first partial, end of audio to final, and final WER. The app doesn't stream.
+- `stream-bench --tier 2080|1120|560` picks the Nemotron Unified streaming latency tier, and the summary now includes the p95 time to first partial.
+- `scripts/bakeoff-corpus.py --librispeech` builds the 409-clip ASR bake-off corpus from a pinned manifest of 300 LibriSpeech test-clean clips. Each download is checked against its SHA-256 and the dataset revision, and a mismatch aborts the build.
 
 ## [0.12.4] - 2026-11-27
 
@@ -327,7 +330,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.12.4...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.12.5...HEAD
+[0.12.5]: https://github.com/CodesWhat/mouthtype/compare/v0.12.4...v0.12.5
 [0.12.4]: https://github.com/CodesWhat/mouthtype/compare/v0.12.3...v0.12.4
 [0.12.3]: https://github.com/CodesWhat/mouthtype/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/CodesWhat/mouthtype/compare/v0.12.1...v0.12.2
