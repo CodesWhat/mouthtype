@@ -9,7 +9,7 @@ struct MouthtypeBench: AsyncParsableCommand {
         abstract: "Benchmark Mouthtype speech engines and text-cleanup models.",
         subcommands: [
             List.self, Run.self, CleanupCommand.self, CleanTextCommand.self, CorpusCommand.self, EngineWorker.self, CleanupWorker.self,
-            BoostEvalCommand.self, DetectLanguageCommand.self, LanguageCleanupCommand.self,
+            BoostEvalCommand.self, DetectLanguageCommand.self, LanguageCleanupCommand.self, StreamBenchCommand.self,
         ]
     )
 }
