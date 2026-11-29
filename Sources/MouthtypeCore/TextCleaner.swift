@@ -57,7 +57,6 @@ public protocol TextCleaner: Sendable {
     var id: String { get }  // stable slug, e.g. "gemma-4-e2b-it-4bit"
     var displayName: String { get }
     var usesNativeControls: Bool { get }
-    func prepare() async throws  // download if needed + load; idempotent
     func clean(_ transcript: String, context: CleanupContext) async throws -> String
 }
 
@@ -100,10 +99,6 @@ extension MeasuredCleaner {
     public var timingsAreRepresentative: Bool { true }
     public var usesSharedPrompt: Bool { true }
     public var license: String? { nil }
-
-    public func prepare() async throws {
-        _ = try await prepareMeasured()
-    }
 
     public func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         try await cleanMeasured(transcript, context: context).text

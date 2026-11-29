@@ -33,7 +33,7 @@ public enum DictationRecovery {
     public static let interruptedMessage = "interrupted"
 
     public static func saved(
-        store: TranscriptStore, archive: AudioArchive, now: Date, launchedAt: Date
+        store: TranscriptStore, archive: AudioArchive, launchedAt: Date
     ) throws -> [RecoverableDictation] {
         let rows = try store.savedRecordingCandidates(from: .distantPast, before: launchedAt)
             .compactMap { row -> RecoverableDictation? in
@@ -78,7 +78,7 @@ public enum DictationRecovery {
     /// checked here. `audio_path` is stored absolute, so after an account rename or a migration it can point nowhere;
     /// with an `archive`, the take's file in the current archive directory is used instead. Rows without usable audio
     /// are skipped.
-    public static func completed(rows: [TakeRecord], now: Date, archive: AudioArchive? = nil) -> [RecoverableDictation] {
+    public static func completed(rows: [TakeRecord], archive: AudioArchive? = nil) -> [RecoverableDictation] {
         rows.compactMap { row in
             guard let path = row.audioPath else { return nil }
             var candidates = [URL(fileURLWithPath: path)]

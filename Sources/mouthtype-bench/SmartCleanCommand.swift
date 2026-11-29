@@ -98,7 +98,6 @@ actor ObservedCleaner: TextCleaner {
         usesNativeControls = base.usesNativeControls
     }
 
-    func prepare() async throws { try await base.prepare() }
     func reset() { attempt += 1; proposed = nil }
     func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         let generation = attempt

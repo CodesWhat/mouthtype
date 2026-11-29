@@ -16,8 +16,6 @@ final class ScriptedCleaner: TextCleaner, @unchecked Sendable {
 
     var calls: Int { lock.withLock { _calls } }
 
-    func prepare() async throws {}
-
     func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         lock.withLock { _calls += 1 }
         return try await respond(transcript, context)

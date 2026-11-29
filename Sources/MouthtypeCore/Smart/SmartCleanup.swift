@@ -120,9 +120,7 @@ public actor SmartCleanup {
     }
 
     /// Native cleanup preserves the spoken register; casing and punctuation are applied afterward.
-    public static func passes(
-        level: CleanupLevel, style: StyleOptions, destination: S1MiniControls.Destination = .general
-    ) -> [S1MiniControls] {
+    public static func passes(destination: S1MiniControls.Destination = .general) -> [S1MiniControls] {
         [S1MiniControls(styling: .semiFormal, structure: .lists, destination: destination)]
     }
 
@@ -286,7 +284,7 @@ public actor SmartCleanup {
         guard !modelPaused else { return finish(.skipped) }
         let passes =
             cleaner.usesNativeControls
-            ? Self.passes(level: request.level, style: request.style, destination: request.destination)
+            ? Self.passes(destination: request.destination)
             : [S1MiniControls.benchmark]
         let cleaner = cleaner
         let approved = joining.filter { NameJoining.isProjectReference($0, in: request.text) }

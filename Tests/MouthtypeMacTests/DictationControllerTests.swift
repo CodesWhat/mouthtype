@@ -2756,7 +2756,6 @@ private final class StartGate {
 private final class SlowCapture: DictationCapturing {
     let log: CallLog
     let audio: CapturedAudio
-    var isPrepared = true
     private(set) var running = false
     private(set) var busy = false
     private(set) var failures = 0
@@ -3034,7 +3033,7 @@ private final class SlowCapture: DictationCapturing {
         #expect(try archive.read(id: id).count == capturedTone().samples.count)
         let row = try #require(try store.dictation(id: id))
         #expect(row.status == .recorded && row.audioPath == archive.url(for: id).path)
-        #expect(try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall, launchedAt: FakeClock.wall.addingTimeInterval(60)).map(\.id) == [id])
+        #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: FakeClock.wall.addingTimeInterval(60)).map(\.id) == [id])
         #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
         #expect(!rig.log.contains("engine.transcribe") && rig.inserter.delivered.isEmpty)
         #expect(rig.log.contains("audio.restore"))
@@ -3171,7 +3170,7 @@ private final class SlowCapture: DictationCapturing {
         #expect(beforeRestart.count == 3 && beforeRestart.allSatisfy { $0.audioPath != nil })
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
-        let saved = try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall, launchedAt: FakeClock.wall.addingTimeInterval(60))
+        let saved = try DictationRecovery.saved(store: store, archive: archive, launchedAt: FakeClock.wall.addingTimeInterval(60))
         #expect(saved.count == 3)
         for item in saved { #expect(try archive.read(id: item.id).count == capturedTone().samples.count) }
         #expect(rig.engine.samplesSeen.count == 1 && rig.inserter.delivered.isEmpty)
@@ -3219,20 +3218,20 @@ private final class SlowCapture: DictationCapturing {
         let launch = FakeClock.wall.addingTimeInterval(-60)
         await rig.controller.handle(.pressed(at: keyDown))
         let active = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
-        #expect(try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall, launchedAt: launch).isEmpty)
+        #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: launch).isEmpty)
         rig.capture.interrupt()
         await rig.until { rig.controller.phase == .idle }
-        #expect(try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall, launchedAt: launch).map(\.id) == [active])
+        #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: launch).map(\.id) == [active])
         await rig.controller.handle(.pressed(at: keyDown + 1))
-        #expect(try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall, launchedAt: launch).map(\.id) == [active])
+        #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: launch).map(\.id) == [active])
         await rig.controller.handle(.cancelled(reason: .escape))
         #expect(rig.cards.presented.last?.kind == .cancelled)
-        let saved = try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall, launchedAt: launch)
+        let saved = try DictationRecovery.saved(store: store, archive: archive, launchedAt: launch)
         #expect(saved.map(\.id) == [active])
         #expect(try archive.read(id: active).count == capturedTone().samples.count)
         #expect(rig.inserter.delivered.isEmpty && !rig.log.contains("engine.transcribe"))
         _ = try DictationRecovery.scan(store: store, archive: archive, now: FakeClock.wall.addingTimeInterval(60), launchedAt: FakeClock.wall.addingTimeInterval(60))
-        #expect(try DictationRecovery.saved(store: store, archive: archive, now: FakeClock.wall.addingTimeInterval(60), launchedAt: FakeClock.wall.addingTimeInterval(60)).map(\.id) == [active])
+        #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: FakeClock.wall.addingTimeInterval(60)).map(\.id) == [active])
     }
 
     @Test func aLostMicrophoneKeepsTheAudioAndOffersInsertOrDiscard() async {

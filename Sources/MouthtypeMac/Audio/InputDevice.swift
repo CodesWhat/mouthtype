@@ -11,15 +11,6 @@ struct InputDevice: Equatable, Sendable {
     /// The Core Audio device, or `kAudioObjectUnknown` when not read from one.
     var id: AudioDeviceID = kAudioObjectUnknown
 
-    /// The current default input. Throws `CaptureError.noInputDevice` if there
-    /// is none, or `.invalidInputFormat` if it cannot be recorded.
-    static func current() throws -> InputDevice {
-        guard let id = defaultInputID() else { throw CaptureError.noInputDevice }
-        let device = InputDevice(sampleRate: nominalSampleRate(id), channels: inputChannels(id), id: id)
-        try validate(sampleRate: device.sampleRate, channels: device.channels)
-        return device
-    }
-
     static func availableMicrophones() throws -> [MicrophoneDevice] {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = AudioObjectPropertyAddress(

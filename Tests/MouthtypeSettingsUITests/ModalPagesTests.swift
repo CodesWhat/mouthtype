@@ -150,8 +150,6 @@ import MouthtypeCore
     let state = CleanerState.absent
     let modelName = "Fast cleanup"
     let downloadSizeMB = 600
-    func start() {}
-    func levelChanged() {}
     func startDownload() {}
     func cancelDownload() {}
     nonisolated func recordingStarted() {}
