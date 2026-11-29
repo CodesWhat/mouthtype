@@ -67,8 +67,11 @@ import Testing
                 #expect(width > dotWidth(kind, .standard) + 1, "\(kind) at recording width, not the dot (\(width))")
             }
             let before = stage.framesDriven
-            await spin(0.5)
-            #expect(stage.framesDriven > before, "\(kind) frames driven")
+            // The link is installed (asserted above), but it only fires while the display refreshes, which an idle display
+            // never does. Drive frames through the same entry point the link uses so the result doesn't depend on it.
+            stage.drive(to: CACurrentMediaTime() + 0.1)
+            stage.drive(to: CACurrentMediaTime() + 0.2)
+            #expect(stage.framesDriven >= before + 2, "\(kind) frames driven")
             #expect(skin.layer?.speed == 1, "\(kind) layers running")
         }
     }

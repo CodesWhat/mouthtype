@@ -458,10 +458,14 @@ final class PillPreviewStage: NSView {
         frozen = false
     }
 
-    fileprivate func tick(_ link: CADisplayLink) {
+    fileprivate func tick(_ link: CADisplayLink) { drive(to: link.targetTimestamp) }
+
+    /// One frame of the preview at `timestamp`. The display link calls it; tests call it directly, because a link only
+    /// fires while the display is refreshing and an idle or asleep display never delivers one.
+    func drive(to timestamp: CFTimeInterval) {
         guard let skin else { return }
         framesDriven += 1
-        let elapsed = max(0, link.targetTimestamp - started)
+        let elapsed = max(0, timestamp - started)
         skin.showFractions(PreviewLevel.fractions(at: elapsed))
         skin.setElapsed(elapsed.truncatingRemainder(dividingBy: 600))
     }
