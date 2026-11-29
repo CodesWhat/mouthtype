@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The `.git` pointer check now validates the target as a path prefix of the real git directory it sits in, so static analysis can follow it. Linked worktrees and submodules still work, including ones whose `.git` file holds a relative path.
+
 ## [0.12.4] - 2026-11-27
 
 ### Security
