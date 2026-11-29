@@ -54,7 +54,7 @@ import Testing
     }
 
     @Test func reduceTransparencyGoesSolidWithItsReason() async throws {
-        try await withHooks {
+        await withHooks {
             PillPreviewStage.systemEnvironment = fakeSystem(reduceTransparency: true)
             let stage = stage(.light)
             #expect(stage.status?.decision == .solid(.reduceTransparency))
@@ -63,7 +63,7 @@ import Testing
     }
 
     @Test func aMidToneOrBusyBackdropIsSmokedNeverSolid() async throws {
-        try await withHooks {
+        await withHooks {
             for backdrop in [Policy.Backdrop(luminance: 0.5, spread: 0.02), .init(luminance: 0.9, spread: 0.6)] {
                 let status = PreviewStatus(source: .dark, decision: Policy.decide(materialAvailable: true, reduceTransparency: false, backdrop: backdrop), backdrop: backdrop)
                 #expect(status.decision?.usesMaterial == true)

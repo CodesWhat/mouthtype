@@ -153,8 +153,8 @@ import Testing
     @Test func copyAndRecoverRouteToTheirActions() {
         var copied: [String] = []
         var recovered: [String] = []
-        var allowed = true
-        let model = HomeLogModel(canRecover: { allowed }, recover: { recovered.append($0.id) }, copy: { copied.append($0) })
+        let allowed = TestCell(true)
+        let model = HomeLogModel(canRecover: { allowed.value }, recover: { recovered.append($0.id) }, copy: { copied.append($0) })
         let withAudio = HomeTake(id: "a", startedAt: base, text: "hello there", appName: nil, recoverable: recording("a", minutes: 0))
         let textOnly = HomeTake(id: "b", startedAt: base, text: "text only", appName: nil, recoverable: nil)
         let audioOnly = HomeTake(id: "c", startedAt: base, text: nil, appName: nil, recoverable: recording("c", minutes: 0))
@@ -165,7 +165,7 @@ import Testing
         model.recover(textOnly)
         model.recover(audioOnly)
         #expect(recovered == ["a", "c"])
-        allowed = false
+        allowed.value = false
         model.recover(withAudio)
         #expect(recovered == ["a", "c"])
     }
@@ -191,11 +191,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let id = try dictate(store, minutes: 1, text: "kept")
         let audio = recording(id, minutes: 1)
-        var audioSaved = false
-        let model = HomeLogModel(store: store, saved: { audioSaved ? [audio] : [] })
+        let audioSaved = TestCell(false)
+        let model = HomeLogModel(store: store, saved: { audioSaved.value ? [audio] : [] })
         await waitUntil { model.takes.count == 1 }
         #expect(model.takes.first?.recoverable == nil)
-        audioSaved = true
+        audioSaved.value = true
         try dictate(store, minutes: 2, text: "newer")
         await waitUntil { model.takes.first(where: { $0.id == id })?.recoverable != nil }
         #expect(model.takes.first(where: { $0.id == id })?.recoverable == audio)
@@ -214,10 +214,10 @@ import Testing
     }
 
     @Test func recoverEnabledRefreshesOnDemandForPlainState() {
-        var allowed = false
-        let model = HomeLogModel(canRecover: { allowed })
+        let allowed = TestCell(false)
+        let model = HomeLogModel(canRecover: { allowed.value })
         #expect(!model.recoverEnabled)
-        allowed = true
+        allowed.value = true
         model.refreshRecoverability()
         #expect(model.recoverEnabled)
     }

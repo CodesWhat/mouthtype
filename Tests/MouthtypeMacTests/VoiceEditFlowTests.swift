@@ -393,7 +393,7 @@ private final class Counter: @unchecked Sendable {
         rig.engine.blocks = true
         flow = rig.coordinator()
         await flow.begin()
-        let run = Task { await flow.stopRecording() }
+        let run = Task { [flow] in await flow.stopRecording() }
         await wait(for: flow, .generating)
         await flow.cancel()
         await run.value

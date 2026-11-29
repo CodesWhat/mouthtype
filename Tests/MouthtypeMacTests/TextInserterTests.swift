@@ -1202,7 +1202,7 @@ private struct Rig {
         #expect(result.method == .paste)
         #expect(result.finalText == "hello")
         #expect(rig.poster.posts == 1)
-        let write = try? #require(rig.pasteboard.writes.first)
+        let write = rig.pasteboard.writes.first
         #expect(write?.text == "hello")
         #expect(
             Set(write?.markers ?? []) == [

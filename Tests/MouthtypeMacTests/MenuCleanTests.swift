@@ -196,10 +196,10 @@ import MouthtypeCore
 
     @Test func transformSelectionSubmenuListsTheFiveTransforms() async throws {
         var opened: [TextTransform?] = [], edited = 0
-        var state = MenuCapture.ready
+        let state = TestCell(MenuCapture.ready)
         var reason: String?
         let section = TransformSelectionMenuSection(
-            open: { opened.append($0) }, editTransforms: { edited += 1 }, aiUnavailableReason: { reason }, capture: { state })
+            open: { opened.append($0) }, editTransforms: { edited += 1 }, aiUnavailableReason: { reason }, capture: { state.value })
         let menu = try #require(section.items.first?.submenu)
         #expect(section.items.first?.title == "Transform Selection")
         #expect(
@@ -209,11 +209,11 @@ import MouthtypeCore
         #expect(menu.items.allSatisfy { $0.image == nil })
         for item in menu.items where !item.isSeparatorItem { _ = item.target?.perform(item.action, with: item) }
         #expect(edited == 1 && opened == [nil, .fixGrammar, .shorter, .moreFormal, .moreCasual])
-        state = .unavailable
+        state.value = .unavailable
         section.prepareForMenuOpen()
         await section.pendingCapture?.value
         #expect(menu.items.filter { !$0.isSeparatorItem && $0.isEnabled }.map(\.title) == ["Edit Transforms…"])
-        state = .ready
+        state.value = .ready
         reason = "AI transforms need the model."
         section.prepareForMenuOpen()
         await section.pendingCapture?.value
