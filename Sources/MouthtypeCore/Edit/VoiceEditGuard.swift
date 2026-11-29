@@ -18,7 +18,7 @@ public enum VoiceEditRefusal: Sendable, Equatable {
     case notShorter
 }
 
-public enum VoiceEditVerdict: Sendable, Equatable {
+enum VoiceEditVerdict: Sendable, Equatable {
     case accepted(String)
     case refused(VoiceEditRefusal)
 }

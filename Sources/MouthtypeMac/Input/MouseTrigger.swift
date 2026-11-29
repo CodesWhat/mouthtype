@@ -3,7 +3,7 @@ import Foundation
 import MouthtypeCore
 
 /// An extra mouse button that can start dictation like the keyboard shortcut. Off by default.
-public enum MouseTrigger: String, CaseIterable, Sendable {
+enum MouseTrigger: String, CaseIterable, Sendable {
     case none, middle, back, forward
 
     /// The `CGEvent` `mouseEventButtonNumber`: 0 and 1 are the left and right buttons, which are never offered.

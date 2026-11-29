@@ -20,34 +20,34 @@ enum DeliveryDecision: Equatable {
     }
 }
 
-public struct DeliveryResult: Sendable {
-    public enum Method: Sendable, Equatable { case paste, clipboardOnly, none }
-    public enum Outcome: Sendable, Equatable { case unknown, secureDiscard, failed(String), partialPaste }
+struct DeliveryResult: Sendable {
+    enum Method: Sendable, Equatable { case paste, clipboardOnly, none }
+    enum Outcome: Sendable, Equatable { case unknown, secureDiscard, failed(String), partialPaste }
 
-    public var method: Method
-    public var outcome: Outcome
-    public var focusMoved: Bool
+    var method: Method
+    var outcome: Outcome
+    var focusMoved: Bool
     /// The take started with a known focused element. `focusMoved` can't say the focus stayed put without one, so
     /// automatic Return needs this too.
-    public var startTargetKnown: Bool = false
+    var startTargetKnown: Bool = false
     /// Focus at delivery.
-    public var target: FocusSnapshot?
+    var target: FocusSnapshot?
     /// What was pasted or copied, with any spacing applied. Empty when nothing was delivered.
-    public var finalText: String
+    var finalText: String
     /// Milliseconds from the paste chord to the target app reading the clipboard. Nil when it hadn't by the time
     /// delivery returned, which is nearly always: the receipt arrives with the verification.
-    public var pasteReceiptMs: Int? = nil
+    var pasteReceiptMs: Int? = nil
     /// Names the read-back verification started for this paste, when one was.
     var verificationID: Int? = nil
     /// A secure discard caused by system Secure Input being on while the field wasn't confirmed as ordinary text, not
     /// by the field itself being secure.
-    public var secureInputBlocked: Bool = false
+    var secureInputBlocked: Bool = false
     /// The clipboard held only a file promise (a copied Photos picture, a Mail attachment), which can't be put back
     /// once borrowed, so the transcript stays on the clipboard after the paste.
-    public var transcriptStaysOnClipboard: Bool = false
+    var transcriptStaysOnClipboard: Bool = false
 
     /// The store's `insert_method` vocabulary.
-    public var storeMethod: String {
+    var storeMethod: String {
         switch method {
         case .paste: "paste"
         case .clipboardOnly: "clipboard only"
@@ -56,7 +56,7 @@ public struct DeliveryResult: Sendable {
     }
 
     /// The store's `insert_outcome` vocabulary.
-    public var storeOutcome: String {
+    var storeOutcome: String {
         switch outcome {
         case .unknown, .partialPaste: "unknown"
         // Secure Input alone blocks the paste: the take is kept, as one that never landed.
