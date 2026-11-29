@@ -61,6 +61,59 @@ import Testing
         #expect(try point("not a pointer\n") == nil)
     }
 
+    @Test(.enabled(if: ProjectFiles.gitExecutable() != nil)) func aRealLinkedWorktreeAndSubmoduleResolve() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("gitdir-real-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let main = base.appendingPathComponent("main")
+        try FileManager.default.createDirectory(at: main, withIntermediateDirectories: true)
+        try git(main, ["init", "-q"])
+        try git(main, ["commit", "-q", "--allow-empty", "-m", "init"])
+        let worktree = base.appendingPathComponent("wt")
+        try git(main, ["worktree", "add", "-q", "-b", "side", worktree.path])
+        let resolved = ProjectFiles.gitDirectory(of: worktree)
+        #expect(resolved?.path.hasSuffix("/main/.git/worktrees/wt") == true)
+        #expect(resolved.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("HEAD").path) } == true)
+        // Submodule layout: the checkout's .git file points into the superproject's .git/modules.
+        let module = main.appendingPathComponent(".git/modules/sub")
+        try FileManager.default.createDirectory(at: module, withIntermediateDirectories: true)
+        try "ref: refs/heads/x\n".write(to: module.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+        let sub = main.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try "gitdir: ../.git/modules/sub\n".write(to: sub.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+        #expect(ProjectFiles.gitDirectory(of: sub)?.path.hasSuffix("/main/.git/modules/sub") == true)
+    }
+
+    @Test func aPointerToAnArbitraryDirectoryWithAHeadOutsideAnyGitDirIsRejected() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("gitdir-outside-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        let stray = base.appendingPathComponent("stray/worktrees/w")
+        let lookalike = base.appendingPathComponent("fake.git/worktrees/w")
+        for dir in [stray, lookalike] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try "ref: refs/heads/x\n".write(to: dir.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+        }
+        let root = base.appendingPathComponent("checkout")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        for pointer in [stray.path, lookalike.path, "../stray/worktrees/w"] {
+            try "gitdir: \(pointer)\n".write(to: root.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+            #expect(ProjectFiles.gitDirectory(of: root) == nil)
+        }
+    }
+
+    @Test func aRelativePointerIsResolvedAgainstTheCheckout() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("gitdir-relative-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        let worktreeGit = base.appendingPathComponent("main/.git/worktrees/w")
+        try fm.createDirectory(at: worktreeGit, withIntermediateDirectories: true)
+        try "ref: refs/heads/x\n".write(to: worktreeGit.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+        let root = base.appendingPathComponent("wt")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try "gitdir: ../main/.git/worktrees/w\n".write(to: root.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+        #expect(ProjectFiles.gitDirectory(of: root)?.path == worktreeGit.resolvingSymlinksInPath().path)
+    }
+
     @Test func aRealGitDirectoryIsUsedAsIs() throws {
         let root = try makeRepo()
         defer { try? FileManager.default.removeItem(at: root) }
