@@ -102,6 +102,7 @@ final class PillController {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.contentView = host
         host.wantsLayer = true
         host.controlAt = { [weak self] point in self?.control(at: point) }

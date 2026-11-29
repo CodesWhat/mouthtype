@@ -1,7 +1,6 @@
 import Foundation
 
-/// Lets a test hold a fake fetch open, know it is really in flight, and know it has returned, so a "stale result is dropped"
-/// check waits for the stale result instead of guessing how long it takes.
+/// Lets a test hold a fake fetch open, know it is really in flight, and know it has returned. Tests wait on `started`/`finished` with `pollUntil`.
 final class FetchProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var _started = false
@@ -23,22 +22,4 @@ final class FetchProbe: @unchecked Sendable {
     }
 
     func release() { gate.signal() }
-
-    func waitUntilStarted(timeout: Duration = .seconds(10)) async -> Bool {
-        await Self.wait(timeout: timeout) { self.started }
-    }
-
-    func waitUntilFinished(timeout: Duration = .seconds(10)) async -> Bool {
-        await Self.wait(timeout: timeout) { self.finished }
-    }
-
-    /// Polls until `condition` holds or the deadline passes. Returns whether it held.
-    static func wait(timeout: Duration, until condition: @Sendable () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
-        while !condition() {
-            if ContinuousClock.now >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-        return true
-    }
 }
