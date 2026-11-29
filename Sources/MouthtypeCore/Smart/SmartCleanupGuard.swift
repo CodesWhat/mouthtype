@@ -4,10 +4,10 @@ import Foundation
 /// failure seen with small models: output that is empty, runs away, drops the speaker's words, changes a number,
 /// loses a name or a dictionary spelling, or answers the dictation instead of transcribing it.
 enum SmartCleanupGuard {
-    /// Share of the input's content words the output must keep at either model cleanup level.
-    static func minimumKept(for level: CleanupLevel) -> Double { 0.5 }
+    /// Share of the input's content words the output must keep.
+    static let minimumKept = 0.5
     /// Share of the output's content words that may be new, past which it is answering rather than transcribing.
-    static func maximumNovel(for level: CleanupLevel) -> Double { 0.5 }
+    static let maximumNovel = 0.5
     /// The novel share allowed once the output has `longOutputWords` content words. A short output can legitimately be
     /// half new when one corrected name is one of two content words, so the tighter limit only applies to longer text.
     static let longOutputNovel = 0.4
@@ -214,7 +214,7 @@ enum SmartCleanupGuard {
     /// negation, certainty, time-of-day, question and number-word checks read English words, so they are left out, the
     /// stop-word filter is off, and German nouns (always capitalized) are not treated as names.
     static func rejection(
-        input: String, output: String, level: CleanupLevel, dictionary: [DictionaryRule] = [], snippets: [Snippet] = [],
+        input: String, output: String, dictionary: [DictionaryRule] = [], snippets: [Snippet] = [],
         nearbySpellings: [String] = [], resolvedInput: String? = nil, language: DictationLanguage? = nil,
         strictNames: Bool = false
     ) -> String? {
@@ -278,13 +278,13 @@ enum SmartCleanupGuard {
         let outputContent = contentWords(comparableOutput, filteringStopWords: english)
         if !inputWords.isEmpty {
             let kept = Double(inputWords.filter { present($0, in: outputContent) }.count) / Double(inputWords.count)
-            if kept < minimumKept(for: level) {
-                return "kept \(Int(kept * 100))% of the content words, under \(Int(minimumKept(for: level) * 100))%"
+            if kept < minimumKept {
+                return "kept \(Int(kept * 100))% of the content words, under \(Int(minimumKept * 100))%"
             }
         }
         if !outputContent.isEmpty {
             let novel = Double(outputContent.filter { !present($0, in: inputWords) }.count) / Double(outputContent.count)
-            let limit = outputContent.count >= longOutputWords ? longOutputNovel : maximumNovel(for: level)
+            let limit = outputContent.count >= longOutputWords ? longOutputNovel : maximumNovel
             if novel > limit {
                 return "\(Int(novel * 100))% of the output's content words are new"
             }
