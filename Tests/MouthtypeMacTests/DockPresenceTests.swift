@@ -58,23 +58,23 @@ import Testing
     }
 
     @Test func refreshAppliesOnlyOnChange() {
-        var mode = DockIconMode.whileWindowOpen
-        var shown: [DockWindowFacts] = []
+        let mode = TestCell(DockIconMode.whileWindowOpen)
+        let shown = TestCell<[DockWindowFacts]>([])
         var applied: [NSApplication.ActivationPolicy] = []
-        let presence = DockPresence(mode: { mode }, windows: { _ in shown }, apply: { policy, _ in applied.append(policy) }, notifications: NotificationCenter())
+        let presence = DockPresence(mode: { mode.value }, windows: { _ in shown.value }, apply: { policy, _ in applied.append(policy) }, notifications: NotificationCenter())
         presence.refresh()
         #expect(applied.isEmpty)
-        shown = [window]
+        shown.value = [window]
         presence.refresh()
         presence.refresh()
         #expect(applied == [.regular])
-        shown = []
+        shown.value = []
         presence.refresh()
         #expect(applied == [.regular, .accessory])
-        mode = .always
+        mode.value = .always
         presence.refresh()
         #expect(applied == [.regular, .accessory, .regular])
-        mode = .never
+        mode.value = .never
         presence.refresh()
         #expect(presence.policy == .accessory)
     }

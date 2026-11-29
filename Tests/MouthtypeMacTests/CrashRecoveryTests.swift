@@ -218,17 +218,17 @@ private struct Rig {
         func shown() -> [String] { submenu.items.compactMap { ($0.representedObject as? RecoverableDictation)?.id } }
         #expect(shown() == Array(ids.prefix(20)))
         let next = try #require(submenu.items.first { $0.title == "Older recordings" })
-        _ = section.perform(try #require(next.action), with: next)
+        _ = section.perform(next.action, with: next)
         #expect(shown() == Array(ids[20..<40]))
         section.menuNeedsUpdate(submenu)
         await pollUntil { submenu.items.contains { $0.representedObject != nil } }
         #expect(shown() == Array(ids[20..<40]))
         let oldest = try #require(submenu.items.first { $0.title == "Older recordings" })
-        _ = section.perform(try #require(oldest.action), with: oldest)
+        _ = section.perform(oldest.action, with: oldest)
         #expect(shown() == Array(ids[40..<45]))
         #expect(!submenu.items.contains { $0.title == "Older recordings" })
         let newer = try #require(submenu.items.first { $0.title == "Newer recordings" })
-        _ = section.perform(try #require(newer.action), with: newer)
+        _ = section.perform(newer.action, with: newer)
         #expect(shown() == Array(ids[20..<40]))
         for id in ids.prefix(40) { try rig.store.finish(id, status: .cancelled) }
         section.menuNeedsUpdate(submenu)

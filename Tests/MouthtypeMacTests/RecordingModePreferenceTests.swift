@@ -85,11 +85,11 @@ import MouthtypeCore
     @Test func changingModeDuringARecordingSaysItWasCancelled() {
         let (defaults, name) = preferences()
         defer { defaults.removePersistentDomain(forName: name) }
-        var recording = true
-        let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in nil }, isRecording: { recording })
+        let recording = TestCell(true)
+        let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in nil }, isRecording: { recording.value })
         model.setRecordingMode(.toggle)
         #expect(model.recordingModeNotice == "The active recording was cancelled.")
-        recording = false
+        recording.value = false
         model.setRecordingMode(.hold)
         #expect(model.recordingModeNotice == nil)
     }
