@@ -8,6 +8,18 @@ Machine load: 1-minute load average sat at 5 to 7 during the run (8 to 11 right 
 
 409 clips, 3.4x the 119 of the 11-26 run: 300 real LibriSpeech test-clean utterances (the first 300 rows of the Hugging Face `openslr/librispeech_asr` clean/test split, 6,428 reference words), 9 synthetic daily-use clips, 50 plain and 50 tricky-name sentences spoken by `say` in two voices (Samantha, Daniel). 2,974 s of audio, 8,363 reference words. The synthetic and custom parts come from `scripts/bakeoff-corpus.py` unchanged; the extra real clips were fetched with the same rows endpoint `mouthtype-bench corpus` uses, just with a longer page, and merged into the corpus directory.
 
+### Reproduce
+
+`scripts/bakeoff-corpus.py --librispeech` rebuilds this corpus. The 300 real clips come from `scripts/bakeoff-librispeech-manifest.json`, which pins the dataset revision (`71cacbfb7e2354c4226d01e70d77d5fca3d04ba1`), the row order, each clip's reference text and its SHA-256. A download that doesn't match aborts the build and removes the output directory. The run above used an unpinned throwaway fetch, so a rebuilt corpus is the same selection but not guaranteed byte-identical to it.
+
+```sh
+mouthtype-bench corpus bench-cache/corpus
+python3 -I scripts/bakeoff-corpus.py --librispeech /tmp/bakeoff-409 bench-cache/corpus
+mouthtype-bench run --engines parakeet-tdt-v3,parakeet-ultra,nemotron-unified --corpus /tmp/bakeoff-409 --english-hint
+```
+
+Without `--librispeech` the script builds the original 119-clip set. `python3 -I scripts/bakeoff-corpus.py --write-librispeech-manifest` re-pins the manifest from the live dataset, for deliberately changing the corpus.
+
 ## Results
 
 | Engine | WER all (edits / 8363 words) | WER real (300 clips) | WER plain | WER names | Median ms | RTFx | Peak RSS MB | Peak footprint MB | Model MB |
