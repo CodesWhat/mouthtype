@@ -105,7 +105,8 @@ import Testing
             return old
         }
         let slow = Task { await model.load() }
-        try #require(await slowFetch.waitUntilStarted(), "the slow fetch never started")
+        await pollUntil { slowFetch.started }
+        try #require(slowFetch.started, "the slow fetch never started")
         model.activate()
         await waitUntil { model.snapshot?.report.wordsAllTime == 2 }
         #expect(model.snapshot?.report.wordsAllTime == 2)

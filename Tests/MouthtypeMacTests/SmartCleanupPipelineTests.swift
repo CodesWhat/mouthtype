@@ -543,6 +543,7 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         let take = Array(repeating: "um so we should probably ship the new build today, and then check the logs.", count: 30)
             .joined(separator: " ")
         let cleaned = await clean(pipeline, text: take)
+        print("REL8_LONG_TAKE words: \(TextMetrics.wordCount(take)) ms: \(cleaned.cleanup.ms)")
         #expect(cleaned.cleanup.outcome == "ok")
     }
 

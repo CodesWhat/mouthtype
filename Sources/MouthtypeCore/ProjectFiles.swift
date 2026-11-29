@@ -47,15 +47,22 @@ public enum ProjectFiles {
         guard text.hasPrefix("gitdir:") else { return nil }
         let path = text.dropFirst(7).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty, !path.contains("\0") else { return nil }
-        let target = URL(fileURLWithPath: path, relativeTo: root).standardizedFileURL.resolvingSymlinksInPath()
+        // A relative pointer is relative to the checkout folder itself, not to its parent.
+        let pointed = path.hasPrefix("/") ? path : root.path + "/" + path
+        let target = URL(fileURLWithPath: pointed).standardizedFileURL.resolvingSymlinksInPath()
         let parts = target.pathComponents
-        guard let dot = parts.lastIndex(of: ".git"), dot + 2 < parts.count,
-            ["worktrees", "modules"].contains(parts[dot + 1])
+        guard let dot = parts.lastIndex(of: ".git"), dot + 2 < parts.count else { return nil }
+        // The common git directory is a real folder found by walking up the resolved target. The target must sit
+        // strictly inside its `worktrees` or `modules` folder, checked as a prefix on the normalized path.
+        let commonDirectory = NSString.path(withComponents: Array(parts[0...dot]))
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: commonDirectory, isDirectory: &isFolder), isFolder.boolValue
         else { return nil }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: target.appendingPathComponent("HEAD").path, isDirectory: &isDirectory),
-            !isDirectory.boolValue
+        let allowedPrefixes = [commonDirectory + "/worktrees/", commonDirectory + "/modules/"]
+        guard allowedPrefixes.contains(where: { target.path.hasPrefix($0) && target.path.count > $0.count })
         else { return nil }
+        let head = target.path + "/HEAD"
+        guard FileManager.default.fileExists(atPath: head, isDirectory: &isFolder), !isFolder.boolValue else { return nil }
         return target
     }
 

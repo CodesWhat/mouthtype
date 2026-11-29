@@ -299,7 +299,8 @@ import Testing
             }, observing: false)
         await model.loadText()
         async let slow: Void = model.reload()
-        try #require(await stale.waitUntilStarted(), "the older scan never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the older scan never started")
         await model.reload()
         #expect(model.takes.first?.recoverable == audio)
         await hold.release()
@@ -330,11 +331,13 @@ import Testing
         model.startReload()
         let reload = model.reloadTask
         // Deactivate only once the reload's read is really in flight.
-        try #require(await stale.waitUntilStarted(), "the reload's read never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the reload's read never started")
         model.deactivate()
         let scansAfterDeactivate = scans
         stale.release()
-        try #require(await stale.waitUntilFinished(), "the reload's read never finished")
+        await pollUntil { stale.finished }
+        try #require(stale.finished, "the reload's read never finished")
         // The reload has applied or dropped its empty result once its own task completes.
         await reload?.value
         #expect(model.takes.map(\.text) == ["first"])
@@ -356,13 +359,15 @@ import Testing
         model.activate()
         model.startReload()
         let reload = model.reloadTask
-        try #require(await stale.waitUntilStarted(), "the reload's read never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the reload's read never started")
         model.deactivate()
         try dictate(store, minutes: 2, text: "new")
         model.activate()
         await waitUntil { model.takes.map(\.text) == ["new", "old"] }
         stale.release()
-        try #require(await stale.waitUntilFinished(), "the reload's read never finished")
+        await pollUntil { stale.finished }
+        try #require(stale.finished, "the reload's read never finished")
         // The reload has applied or dropped its stale rows once its own task completes.
         await reload?.value
         #expect(model.takes.map(\.text) == ["new", "old"])

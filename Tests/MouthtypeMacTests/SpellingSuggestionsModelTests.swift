@@ -288,11 +288,13 @@ import Testing
         model.activate()
         let olderReload = model.reloadTask
         // The newer reload starts only once the older one is really in flight.
-        try #require(await stale.waitUntilStarted(), "the older fetch never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the older fetch never started")
         await model.reload()
         #expect(!model.suggestions.isEmpty)
         stale.release()
-        try #require(await stale.waitUntilFinished(), "the older fetch never finished")
+        await pollUntil { stale.finished }
+        try #require(stale.finished, "the older fetch never finished")
         // The older reload has applied or dropped its empty result once its own task completes.
         await olderReload?.value
         #expect(!model.suggestions.isEmpty)
