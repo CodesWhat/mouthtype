@@ -31,7 +31,7 @@ import Testing
     func preservesSpellingCorrectionsAndDictatedNames(item: (String, String, [String])) {
         #expect(
             SmartCleanupGuard.rejection(
-                input: item.0, output: item.1, level: .light,
+                input: item.0, output: item.1,
                 nearbySpellings: item.2) == nil)
     }
 
@@ -39,22 +39,22 @@ import Testing
         #expect(
             SmartCleanupGuard.rejection(
                 input: "I met smith", output: "I met Smith Smith.",
-                level: .medium, nearbySpellings: ["Smith"]) == "nearby spelling \"smith\" added")
+                nearbySpellings: ["Smith"]) == "nearby spelling \"smith\" added")
         #expect(
             SmartCleanupGuard.rejection(
                 input: "I met smith and smith", output: "I met Smith and Smith.",
-                level: .medium, nearbySpellings: ["Smith"]) == nil)
+                nearbySpellings: ["Smith"]) == nil)
         #expect(
             SmartCleanupGuard.rejection(
                 input: "I met smith", output: "I met Smyth.",
-                level: .medium, nearbySpellings: ["Smyth"]) == nil)
+                nearbySpellings: ["Smyth"]) == nil)
     }
 
     @Test func appliesAtTheTakeWordLimit() {
         let input = (Array(repeating: "word", count: SmartCleanup.maxWords - 1) + ["geoff"]).joined(separator: " ")
         #expect(
             SmartCleanupGuard.rejection(
-                input: input, output: input + " Smith", level: .light,
+                input: input, output: input + " Smith",
                 nearbySpellings: ["Jeff", "Smith"]) == "nearby spelling \"smith\" added")
     }
 
@@ -63,11 +63,11 @@ import Testing
         #expect(
             SmartCleanupGuard.rejection(
                 input: "I met Geoff \(filler)", output: "I met Geoff Smith.",
-                level: .light, nearbySpellings: ["Jeff", "Smith"]) == "nearby spelling \"smith\" added")
+                nearbySpellings: ["Jeff", "Smith"]) == "nearby spelling \"smith\" added")
         #expect(
             SmartCleanupGuard.rejection(
                 input: "I met Geoff ER", output: "I met Geoff ER.",
-                level: .light, nearbySpellings: ["Jeff", "ER"]) == nil)
+                nearbySpellings: ["Jeff", "ER"]) == nil)
     }
 
 }

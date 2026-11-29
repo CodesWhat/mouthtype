@@ -384,7 +384,7 @@ private let paragraph =
         // Almost no content words survive, which is the case SmartCleanupGuard exists to reject for dictation.
         let selectionWords = Set(TextMetrics.normalizedWords(paragraph))
         let kept = TextMetrics.normalizedWords(rewrite).filter(selectionWords.contains).count
-        #expect(Double(kept) / Double(max(selectionWords.count, 1)) < SmartCleanupGuard.minimumKept(for: .light))
+        #expect(Double(kept) / Double(max(selectionWords.count, 1)) < SmartCleanupGuard.minimumKept)
         #expect(judge(rewrite, instruction: "rephrase this") == .accepted(rewrite))
     }
 

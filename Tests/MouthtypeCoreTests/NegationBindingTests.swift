@@ -3,8 +3,8 @@ import Testing
 @testable import MouthtypeCore
 
 @Suite struct NegationBindingTests {
-    private func reason(_ input: String, _ output: String, level: CleanupLevel = .light) -> String? {
-        SmartCleanupGuard.rejection(input: input, output: output, level: level)
+    private func reason(_ input: String, _ output: String) -> String? {
+        SmartCleanupGuard.rejection(input: input, output: output)
     }
 
     @Test func aNegationMovedToAnotherWordIsRejected() {
@@ -36,8 +36,7 @@ import Testing
     @Test func anOutputThatIsHalfNewWordsIsRejected() {
         let reason = SmartCleanupGuard.rejection(
             input: "the quarterly budget review moves to Thursday afternoon",
-            output: "the quarterly budget review moves to Thursday afternoon with catering, several extra guests and parking",
-            level: .medium)
+            output: "the quarterly budget review moves to Thursday afternoon with catering, several extra guests and parking")
         #expect(reason?.contains("new") == true)
     }
 }
