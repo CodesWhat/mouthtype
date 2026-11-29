@@ -44,7 +44,6 @@ enum RecoverySelfTest {
     /// A microphone that plays back scripted speech: each recording gets the next clip.
     @MainActor
     private final class SyntheticCapture: DictationCapturing {
-        var isPrepared = true
         var script: [[Float]] = []
         var onInterrupted: (@MainActor () -> Void)?
         private(set) var starts = 0

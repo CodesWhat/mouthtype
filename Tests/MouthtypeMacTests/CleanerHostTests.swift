@@ -73,8 +73,6 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
     var isLoaded: Bool { lock.withLock { _loaded } }
     var revision: String? { "abc123" }
 
-    func prepare() async throws {}
-
     func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         lock.withLock { cleanCalls += 1 }
         await cleanGate?.wait()

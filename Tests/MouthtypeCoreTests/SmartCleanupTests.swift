@@ -23,8 +23,6 @@ final class FakeCleaner: TextCleaner, @unchecked Sendable {
         self.init { _, _ in output }
     }
 
-    func prepare() async throws {}
-
     func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         lock.withLock {
             calls += 1
@@ -835,16 +833,13 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
 
     // MARK: Passes
 
-    @Test func lightRunsOneSemiFormalPass() {
-        let passes = SmartCleanup.passes(level: .light, style: .formal)
+    @Test func cleanupRunsOneSemiFormalPass() {
+        let passes = SmartCleanup.passes()
         #expect(passes.map(\.line) == ["[Styling: semi-formal] [Structure: lists] [Context: general]"])
     }
 
-    @Test func mediumDoesNotAddARewritingPass() {
-        #expect(SmartCleanup.passes(level: .medium, style: .formal).map(\.styling) == [.semiFormal])
-        #expect(SmartCleanup.passes(level: .medium, style: StylePreset.casual.options).map(\.styling) == [.semiFormal])
-        #expect(SmartCleanup.passes(level: .medium, style: StylePreset.veryCasual.options).map(\.styling) == [.semiFormal])
-        #expect(SmartCleanup.passes(level: .light, style: .formal, destination: .email).first?.destination == .email)
+    @Test func destinationCarriesIntoThePass() {
+        #expect(SmartCleanup.passes(destination: .email).first?.destination == .email)
     }
 
     @Test func mediumPreservesContractionsWithoutASecondFormalPass() async {

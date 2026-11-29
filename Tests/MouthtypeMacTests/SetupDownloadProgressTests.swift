@@ -25,7 +25,6 @@ private final class ScriptedModel: SmartModel, @unchecked Sendable {
 
     var isDownloaded: Bool { lock.withLock { downloaded } }
     var revision: String? { "abc123" }
-    func prepare() async throws {}
     func clean(_ transcript: String, context: CleanupContext) async throws -> String { transcript }
     func download(progress: @escaping @Sendable (Double) -> Void) async throws {}
 

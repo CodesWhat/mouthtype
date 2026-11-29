@@ -122,16 +122,16 @@ final class CrashRecovery {
     }
 
     func loadSavedRecordings() async throws -> [RecoverableDictation] {
-        let store = store, archive = archive, now = clock.now(), launchedAt = launchedAt
+        let store = store, archive = archive, launchedAt = launchedAt
         return try await Task.detached {
-            try DictationRecovery.saved(store: store, archive: archive, now: now, launchedAt: launchedAt)
+            try DictationRecovery.saved(store: store, archive: archive, launchedAt: launchedAt)
         }.value
     }
 
     /// The kept audio behind finished takes, for the Home log.
     func loadCompletedRecordings(for rows: [TakeRecord]) async -> [RecoverableDictation] {
-        let now = clock.now(), archive = archive
-        return await Task.detached { DictationRecovery.completed(rows: rows, now: now, archive: archive) }.value
+        let archive = archive
+        return await Task.detached { DictationRecovery.completed(rows: rows, archive: archive) }.value
     }
 
     func offerSaved(_ item: RecoverableDictation) {

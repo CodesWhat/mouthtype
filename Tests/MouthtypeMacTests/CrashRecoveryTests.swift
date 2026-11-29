@@ -295,7 +295,7 @@ private struct Rig {
         defer { rig.cleanUp() }
         let id = try rig.seed(ago: 600)
         try rig.store.recordInsertion(id, InsertionRecord(finalText: "Original text."))
-        let item = try #require(DictationRecovery.completed(rows: try rig.store.recentTakes(limit: 5), now: rig.now).first)
+        let item = try #require(DictationRecovery.completed(rows: try rig.store.recentTakes(limit: 5)).first)
         #expect(item.isCompleted)
         let before = try #require(try rig.store.recentTakes(limit: 5).first)
 

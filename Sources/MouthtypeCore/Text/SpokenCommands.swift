@@ -102,7 +102,7 @@ public struct SpokenCommands: Sendable {
                     continue
                 }
             }
-            if let action = m.entry.list, !listCommandApplies(action, m, chars, words, listState) { continue }
+            if let action = m.entry.list, !listCommandApplies(action, m, words, listState) { continue }
             var coreStart = first.start
             var coreEnd = last.end
             switch m.entry.attach {
@@ -230,7 +230,7 @@ public struct SpokenCommands: Sendable {
     }
 
     private func listCommandApplies(
-        _ action: SpokenCommand.ListAction, _ m: Match, _ chars: [Character], _ words: [ScanWord], _ state: ListState
+        _ action: SpokenCommand.ListAction, _ m: Match, _ words: [ScanWord], _ state: ListState
     ) -> Bool {
         let next = m.lastWord + 1
         let hasText = next < words.count

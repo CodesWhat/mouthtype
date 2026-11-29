@@ -5,8 +5,6 @@ import MouthtypeCore
 
 @MainActor
 protocol DictationCapturing: AnyObject {
-    /// False until the audio unit is built, which needs microphone access.
-    var isPrepared: Bool { get }
     func start(keyDownAtNanos: UInt64) async throws
     func stop() async throws -> CapturedAudio
     /// Like `stop`, but a capture cut short by the input going away is returned instead of thrown.
@@ -74,14 +72,11 @@ protocol DictationStoring: Sendable {
     func reopen(_ id: String) async throws
     func finish(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     func appendEdits(_ id: String, _ edits: [EditOp]) async throws
-    /// A take from a secure field: its transcript, timings and search entry are dropped, leaving a stub row.
-    func scrubSecureTake(_ id: String) async throws
     /// Records a secure-field take's outcome and scrubs it in one transaction.
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws
 }
 
 extension DictationStoring {
-    func scrubSecureTake(_ id: String) async throws {}
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {}
 }
 
@@ -354,7 +349,6 @@ struct TranscriptStoreWriter: DictationStoring {
         try store.finish(id, status: status, errorMessage: errorMessage)
     }
     func appendEdits(_ id: String, _ edits: [EditOp]) async throws { try store.appendEdits(id, edits) }
-    func scrubSecureTake(_ id: String) async throws { try store.scrubSecureTake(id) }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws { try store.finishSecureTake(id, record) }
 }
 
