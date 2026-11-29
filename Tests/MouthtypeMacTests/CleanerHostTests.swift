@@ -122,7 +122,7 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         level.value = .basic
         host.levelChanged()
         // The unload is really under way, held at its gate.
-        _ = await FetchProbe.wait(timeout: .seconds(10)) { model.unloadsStarted >= 1 }
+        await pollUntil { model.unloadsStarted >= 1 }
         #expect(model.unloadsStarted == 1)
         let request = SmartCleanupRequest(text: "keep this take", level: .light)
         let during = await host.run(request)
