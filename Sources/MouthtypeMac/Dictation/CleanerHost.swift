@@ -67,8 +67,6 @@ protocol CleanupModelManaging: SmartCleaning {
     var modelName: String { get }
     var downloadSizeMB: Int { get }
     var downloadTarget: any CleanupModelManaging { get }
-    func start()
-    func levelChanged()
     func startDownload()
     func cancelDownload()
 }

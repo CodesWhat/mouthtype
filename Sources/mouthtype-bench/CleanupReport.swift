@@ -72,7 +72,7 @@ enum CleanupReportBuilder {
         return nil
     }
 
-    static func markdown(_ report: CleanupBenchReport, cases: [CleanupCase]) -> String {
+    static func markdown(_ report: CleanupBenchReport) -> String {
         var out = "# Mouthtype text-cleanup benchmark\n\n"
         let m = report.machine
         let v = m.packageVersions

@@ -88,6 +88,7 @@ final class DeliveryCardController: CardSurface {
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.contentView = view
         // The observer holds self weakly and lives as long as the app does.
         _ = NotificationCenter.default.addObserver(

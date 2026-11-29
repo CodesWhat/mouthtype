@@ -175,9 +175,7 @@ private final class SamplerProbe: @unchecked Sendable {
         probe.gate.signal()
         let task = cache.prewarm(screen: 1, file: file, screenFrame: frame, region: region)
         #expect(task == nil)
-        for _ in 0..<200 where cache.lookup(screen: 1, file: file, screenFrame: frame, region: region) == .pending {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await pollUntil { cache.lookup(screen: 1, file: file, screenFrame: frame, region: region) != .pending }
         #expect(cache.lookup(screen: 1, file: file, screenFrame: frame, region: region) == .ready(.init(luminance: 0.1, spread: 0.02)))
         #expect(probe.calls == 1 && probe.mainThreadCalls == 0)
     }

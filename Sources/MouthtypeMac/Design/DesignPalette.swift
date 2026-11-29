@@ -34,7 +34,6 @@ enum DesignPalette {
         static let silver = pair(light: 0x8F939D, dark: 0xC4C6CC)
         static let bronze = pair(light: 0xB8733A, dark: 0xD98C4F)
         static let personalBest = pair(light: 0xFBE9D3, dark: 0x3A2B1B)
-        static let personalBestInk = pair(light: 0x6B3A0A, dark: 0xF5C28F)
         static let sel = pair(light: (0, 0, 0, 0.08), dark: (1, 1, 1, 0.10))
         static let c0 = pair(light: 0xEFF4E4, dark: 0x373E2A)
         static let c1 = pair(light: 0xD3E58B, dark: 0x556535)
@@ -43,7 +42,6 @@ enum DesignPalette {
         static let c4 = pair(light: 0x3B4F0E, dark: 0xDBEBBA)
         static let track = pair(light: 0xD9D9DE, dark: 0x3C3C40)
         static let key = pair(light: 0xFFFFFF, dark: 0x38383B)
-        static let scrim = pair(light: (0, 0, 0, 0.3), dark: (0, 0, 0, 0.5))
         /// The opaque ground under the sidebar tint (the last layer of `--side`).
         static let sideBase = pair(light: 0xE8E8EC, dark: 0x19191B)
         /// The two translucent stops of the `--side` 165deg gradient.
@@ -70,11 +68,6 @@ enum DesignPalette {
     static let orange = Color(nsColor: NS.orange)
     static let success = Color(nsColor: NS.success)
     static let danger = Color(nsColor: NS.danger)
-    static let gold = Color(nsColor: NS.gold)
-    static let silver = Color(nsColor: NS.silver)
-    static let bronze = Color(nsColor: NS.bronze)
-    static let personalBest = Color(nsColor: NS.personalBest)
-    static let personalBestInk = Color(nsColor: NS.personalBestInk)
     static let sel = Color(nsColor: NS.sel)
     static let c0 = Color(nsColor: NS.c0)
     static let c1 = Color(nsColor: NS.c1)
@@ -83,7 +76,6 @@ enum DesignPalette {
     static let c4 = Color(nsColor: NS.c4)
     static let track = Color(nsColor: NS.track)
     static let key = Color(nsColor: NS.key)
-    static let scrim = Color(nsColor: NS.scrim)
     /// The chart ramp, one lime hue from light (c0) to dark. Charts draw non-highlighted marks in `track`, not from this ramp.
     static let chart: [Color] = [c0, c1, c2, c3, c4]
 

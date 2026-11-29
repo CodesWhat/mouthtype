@@ -45,7 +45,8 @@ import Testing
             #expect(!original.isAccessibilityEnabled())
             #expect(!original.accessibilityPerformPress())
             view.render(CardViewState(card: .secure("Another take")), typography: Typography.current())
-            #expect(try #require(buttons(view).first) !== original)
+            let replaced = try #require(buttons(view).first)
+            #expect(replaced !== original)
             #expect(original.superview == nil)
         }
     }

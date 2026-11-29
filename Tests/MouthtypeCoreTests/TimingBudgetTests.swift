@@ -1,7 +1,5 @@
 import Testing
 
-@testable import MouthtypeCore
-
 struct TimingBudgetTests {
     @Test func localRunsKeepTheTightBudget() {
         #expect(TextTestSupport.scale(environment: [:]) == 1)

@@ -1,9 +1,9 @@
 import Foundation
 
 /// One spoken command. The whole table lives in `SpokenCommandTable.entries` so it can grow in one place.
-public struct SpokenCommand: Sendable, Equatable {
+struct SpokenCommand: Sendable, Equatable {
     /// When the phrase counts as a command rather than ordinary speech.
-    public enum Style: Sendable, Equatable {
+    enum Style: Sendable, Equatable {
         /// Always a command ("new line").
         case layout
         /// Only at the end of a clause: followed by end of text, a newline, punctuation Parakeet already
@@ -20,7 +20,7 @@ public struct SpokenCommand: Sendable, Equatable {
     }
 
     /// The spoken list commands. All but `.end` and the item separators work anywhere; those only inside a list.
-    public enum ListAction: Sendable, Equatable {
+    enum ListAction: Sendable, Equatable {
         case bullet  // "bullet", "bullet point": needs item text after it
         case newBullet  // "new bullet"
         case numbered  // "numbered list": needs item text after it
@@ -30,7 +30,7 @@ public struct SpokenCommand: Sendable, Equatable {
     }
 
     /// How the symbol sits against its neighbours.
-    public enum Attach: Sendable, Equatable {
+    enum Attach: Sendable, Equatable {
         case previous  // glued to the word before, space after: , . ? ! : ; …
         case next  // space before, glued to the word after: ( open-quote
         case both  // glued on both sides: - @
@@ -38,15 +38,15 @@ public struct SpokenCommand: Sendable, Equatable {
         case newline  // replaces the surrounding spaces
     }
 
-    public var words: [String]
-    public var output: String
-    public var style: Style
-    public var attach: Attach
+    var words: [String]
+    var output: String
+    var style: Style
+    var attach: Attach
     /// The next word starts a new sentence and gets a capital.
-    public var endsSentence: Bool
-    public var list: ListAction?
+    var endsSentence: Bool
+    var list: ListAction?
 
-    public init(
+    init(
         _ words: [String], _ output: String, _ style: Style, _ attach: Attach, endsSentence: Bool = false,
         list: ListAction? = nil
     ) {
@@ -59,8 +59,8 @@ public struct SpokenCommand: Sendable, Equatable {
     }
 }
 
-public enum SpokenCommandTable {
-    public static let entries: [SpokenCommand] = [
+enum SpokenCommandTable {
+    static let entries: [SpokenCommand] = [
         // Layout: always commands.
         SpokenCommand(["new", "paragraph"], "\n\n", .layout, .newline, endsSentence: true),
         SpokenCommand(["new", "line"], "\n", .layout, .newline, endsSentence: true),
@@ -106,45 +106,45 @@ public enum SpokenCommandTable {
     ]
 
     /// Words right before "new line" or "new paragraph" that make it a noun phrase ("a new line of products").
-    public static let layoutNounSignals: Set<String> = [
+    static let layoutNounSignals: Set<String> = [
         "the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our", "their",
         "another", "each", "every", "any", "some", "no",
     ]
 
     /// Words right before a bare "next" that make it prose ("what's next", "until next week").
-    public static let nextPrepositions: Set<String> = [
+    static let nextPrepositions: Set<String> = [
         "on", "in", "at", "for", "until", "till", "by", "of", "to", "from", "with", "about", "is", "was", "be",
         "are", "what's", "whats", "here's", "comes", "came", "see", "up",
     ]
 
     /// Words right after a bare "next" that make it prose ("next week", "next steps").
-    public static let nextFollowers: Set<String> = [
+    static let nextFollowers: Set<String> = [
         "week", "weekend", "month", "year", "time", "to", "step", "steps", "door", "one", "day", "morning",
         "evening", "few", "up", "quarter", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
         "sunday", "summer", "winter", "spring", "fall", "on", "in", "round", "release", "version",
     ]
 
     /// Words right after a bare "bullet" that make it a noun ("bullet points are", "bullet train").
-    public static let bulletFollowers: Set<String> = [
+    static let bulletFollowers: Set<String> = [
         "points", "lists", "list", "journal", "train", "proof", "wound", "wounds", "hole", "holes", "casing",
         "casings", "time", "point",
     ]
 
     /// Words right after "comma", "colon" or "semicolon" that make it a noun phrase ("comma splice", "colon cancer").
-    public static let punctuationFollowers: Set<String> = [
+    static let punctuationFollowers: Set<String> = [
         "splice", "splices", "separated", "delimited", "cancer", "cleanse", "cleansing", "polyp", "polyps",
         "surgery", "operator", "placement", "key",
     ]
 
     /// Verbs right before "comma", "colon" or "semicolon" that take it as an object ("add comma", "remove semicolon").
-    public static let punctuationVerbs: Set<String> = [
+    static let punctuationVerbs: Set<String> = [
         "add", "adds", "adding", "put", "puts", "putting", "insert", "inserts", "inserting", "remove", "removes",
         "removing", "use", "uses", "using", "need", "needs", "delete", "deletes", "deleting", "missing", "drop",
         "dropping", "replace", "replacing",
     ]
 
     /// A determiner, quantifier or adjective directly before a command word means it is being used as a noun.
-    public static let nounSignals: Set<String> = [
+    static let nounSignals: Set<String> = [
         "the", "a", "an", "this", "that", "these", "those", "my", "your", "his", "her", "its", "our", "their",
         "another", "each", "every", "any", "some", "no", "such", "which", "what", "per",
         "trial", "grace", "probation", "probationary", "first", "second", "third", "last", "next", "previous",

@@ -1202,7 +1202,7 @@ private struct Rig {
         #expect(result.method == .paste)
         #expect(result.finalText == "hello")
         #expect(rig.poster.posts == 1)
-        let write = try? #require(rig.pasteboard.writes.first)
+        let write = rig.pasteboard.writes.first
         #expect(write?.text == "hello")
         #expect(
             Set(write?.markers ?? []) == [
@@ -1842,12 +1842,9 @@ private struct Rig {
         for _ in 0..<20 { await Task.yield() }
     }
 
-    /// Waits, up to two seconds, for the hop to land `condition`.
-    private func hop(until condition: () -> Bool) async {
-        for _ in 0..<400 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-            await hop()
-        }
+    /// Waits for the hop to land `condition`.
+    private func hop(until condition: @MainActor () -> Bool) async {
+        await pollUntil(condition)
     }
 
     @Test func aReceiptRestoresTheClipboard200msLater() async {
@@ -2558,11 +2555,8 @@ private struct Rig {
         #expect(rig.poster.returns.isEmpty)
     }
 
-    private func hop(until condition: () -> Bool) async {
-        for _ in 0..<400 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-            for _ in 0..<20 { await Task.yield() }
-        }
+    private func hop(until condition: @MainActor () -> Bool) async {
+        await pollUntil(condition)
     }
 
     private func release(_ rig: Rig, _ task: Task<Void, Never>?) async {

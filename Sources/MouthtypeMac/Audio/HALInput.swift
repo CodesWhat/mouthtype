@@ -79,15 +79,6 @@ final class HALInput: @unchecked Sendable {
         teardown()
     }
 
-    /// Builds and initializes the unit for the current default input without
-    /// starting it. Does nothing if it is already built for that device.
-    /// With `keepsPrepared`, call it ahead of the first press so a press only
-    /// has to start the unit. Never starts the device.
-    func prepare() throws {
-        let device = try InputDevice.current()
-        try prepare(device: device, followsDefault: true)
-    }
-
     func prepare(device: InputDevice, followsDefault: Bool) throws {
         try control.sync {
             guard context?.isRecording != true else { return }

@@ -13,9 +13,8 @@ import MouthtypeCore
 @MainActor
 enum RecoverySelfTest {
     static let flag = "--recovery-selftest"
-    struct Options {}
 
-    static func options(in arguments: [String]) -> Options? { arguments.contains(flag) ? Options() : nil }
+    static func isRequested(in arguments: [String]) -> Bool { arguments.contains(flag) }
 
     private static var failures: [String] = []
 
@@ -44,7 +43,6 @@ enum RecoverySelfTest {
     /// A microphone that plays back scripted speech: each recording gets the next clip.
     @MainActor
     private final class SyntheticCapture: DictationCapturing {
-        var isPrepared = true
         var script: [[Float]] = []
         var onInterrupted: (@MainActor () -> Void)?
         private(set) var starts = 0
@@ -165,7 +163,7 @@ enum RecoverySelfTest {
 
     // MARK: Run
 
-    static func run(options: Options, engineHost: EngineHost) async {
+    static func run(engineHost: EngineHost) async {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("mouthtype-recovery-selftest-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

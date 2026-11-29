@@ -218,17 +218,17 @@ private struct Rig {
         func shown() -> [String] { submenu.items.compactMap { ($0.representedObject as? RecoverableDictation)?.id } }
         #expect(shown() == Array(ids.prefix(20)))
         let next = try #require(submenu.items.first { $0.title == "Older recordings" })
-        _ = section.perform(try #require(next.action), with: next)
+        _ = section.perform(next.action, with: next)
         #expect(shown() == Array(ids[20..<40]))
         section.menuNeedsUpdate(submenu)
         await pollUntil { submenu.items.contains { $0.representedObject != nil } }
         #expect(shown() == Array(ids[20..<40]))
         let oldest = try #require(submenu.items.first { $0.title == "Older recordings" })
-        _ = section.perform(try #require(oldest.action), with: oldest)
+        _ = section.perform(oldest.action, with: oldest)
         #expect(shown() == Array(ids[40..<45]))
         #expect(!submenu.items.contains { $0.title == "Older recordings" })
         let newer = try #require(submenu.items.first { $0.title == "Newer recordings" })
-        _ = section.perform(try #require(newer.action), with: newer)
+        _ = section.perform(newer.action, with: newer)
         #expect(shown() == Array(ids[20..<40]))
         for id in ids.prefix(40) { try rig.store.finish(id, status: .cancelled) }
         section.menuNeedsUpdate(submenu)
@@ -295,7 +295,7 @@ private struct Rig {
         defer { rig.cleanUp() }
         let id = try rig.seed(ago: 600)
         try rig.store.recordInsertion(id, InsertionRecord(finalText: "Original text."))
-        let item = try #require(DictationRecovery.completed(rows: try rig.store.recentTakes(limit: 5), now: rig.now).first)
+        let item = try #require(DictationRecovery.completed(rows: try rig.store.recentTakes(limit: 5)).first)
         #expect(item.isCompleted)
         let before = try #require(try rig.store.recentTakes(limit: 5).first)
 
@@ -335,7 +335,7 @@ private struct Rig {
         await rig.recovery.offerIfNeeded()
         let recover = try #require(rig.cards.actions[.recover])
         recover()
-        for _ in 0..<400 where rig.cards.presented.last?.kind != .recovered { try await Task.sleep(for: .milliseconds(10)) }
+        await pollUntil { !(rig.cards.presented.last?.kind != .recovered) }
 
         let result = try #require(rig.cards.presented.last)
         #expect(result.kind == .recovered && result.transcript == "Hello from the crash." && result.actions == [.copy])

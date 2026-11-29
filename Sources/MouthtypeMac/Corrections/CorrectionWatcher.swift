@@ -162,7 +162,7 @@ final class CorrectionWatcher: CorrectionObserving {
         self.isEnabled = isEnabled
         self.canOffer = canOffer
         cards.onOfferAccepted = { [weak self] card in self?.accept(card) ?? false }
-        cards.onOfferResolved = { [weak self] card, resolution in self?.resolve(card, resolution) }
+        cards.onOfferResolved = { [weak self] _, resolution in self?.resolve(resolution) }
     }
 
     var isWatching: Bool { watch != nil }
@@ -357,7 +357,7 @@ final class CorrectionWatcher: CorrectionObserving {
         return false
     }
 
-    private func resolve(_ card: DeliveryCard, _ resolution: OfferResolution) {
+    private func resolve(_ resolution: OfferResolution) {
         guard let current = active else { return }
         active = nil
         let accepted: Bool? =

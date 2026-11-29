@@ -13,9 +13,9 @@ import Testing
             ("send this to jon@example.com", "Send this to xjon@example.com."),
             ("send this to jon@example.com after lunch actually tomorrow", "Send this after lunch actually tomorrow."),
             ("send this to jon@example.com actually ship it tomorrow", "Send this actually ship it tomorrow."),
-        ], [CleanupLevel.light, .medium])
-    func literalChangesAreRejected(item: (String, String), level: CleanupLevel) {
-        #expect(SmartCleanupGuard.rejection(input: item.0, output: item.1, level: level) != nil)
+        ])
+    func literalChangesAreRejected(item: (String, String)) {
+        #expect(SmartCleanupGuard.rejection(input: item.0, output: item.1) != nil)
     }
 
     @Test(
@@ -62,7 +62,7 @@ import Testing
         ("send to old@example.com actually new@example.com", "Send to new@example.com."),
     ])
     func unchangedLiteralsAndExplicitCorrectionsAreAccepted(item: (String, String)) {
-        #expect(SmartCleanupGuard.rejection(input: item.0, output: item.1, level: .light) == nil)
+        #expect(SmartCleanupGuard.rejection(input: item.0, output: item.1) == nil)
     }
 
     @Test(

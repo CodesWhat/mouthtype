@@ -1,4 +1,4 @@
-# Mouthtype 0.12.4
+# Mouthtype 0.12.5
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,11 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.12.5
+
+- Fixed: editor hints now work in a linked git worktree whose .git file holds a relative gitdir path. It was resolved against the wrong folder before.
+- Security: the .git pointer is checked as a path under the real git directory's worktrees or modules folder.
 
 ## What changed in 0.12.4
 
