@@ -10,7 +10,7 @@ Run on an Apple M4 Pro, macOS 27.2.1, release build, one pass per clip after a o
 
 | Clips | Median first partial | Median end of audio to final | p95 end to final | Final WER |
 |---|---|---|---|---|
-| 15 | 2,107 ms | 26 ms | 34 ms | 0.83% (4 edits / 480 words) |
+| 15 | 2,107 ms | 26 ms | 34 ms | 0.83% (4 edits / 484 words) |
 
 First partial sits at 2.10 to 2.11 s on 14 of 15 clips (3.2 s on the 3.5 s clip), which is the model's 2,080 ms latency tier plus a few ms. Chunk size doesn't change it, because the manager only decodes a full window. A live preview built on this would show nothing for the first two seconds of speech, then keep up in real time, and the final lands about 26 ms after the user stops.
 
