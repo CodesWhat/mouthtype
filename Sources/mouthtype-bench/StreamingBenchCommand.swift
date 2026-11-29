@@ -80,18 +80,21 @@ struct StreamBenchCommand: AsyncParsableCommand {
         let clock = ContinuousClock()
         let start = clock.now
         var firstPartial: Double?
-        for range in StreamingBenchSupport.chunkRanges(sampleCount: samples.count, chunkMs: chunkMs) {
+        let ranges = StreamingBenchSupport.chunkRanges(sampleCount: samples.count, chunkMs: chunkMs)
+        var endOfAudio = start
+        for (index, range) in ranges.enumerated() {
             if paced {
                 let due = start + .seconds(StreamingBenchSupport.deliverySeconds(of: range))
                 if clock.now < due { try await clock.sleep(until: due) }
             }
+            // The end-of-audio boundary is the moment the last chunk is handed over, so its processing counts toward final latency.
+            if index == ranges.count - 1 { endOfAudio = clock.now }
             try await manager.appendAudio(makeBuffer(Array(samples[range])))
             try await manager.processBufferedAudio()
             if firstPartial == nil, !(await manager.getPartialTranscript()).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 firstPartial = (clock.now - start).seconds
             }
         }
-        let endOfAudio = clock.now
         let text = try await manager.finish()
         let finalSeconds = (clock.now - endOfAudio).seconds
         try await manager.reset()
