@@ -53,6 +53,7 @@ Takeaway: partials from the 1120 or 560 tier land about a second into speech, wh
 Reproduce:
 
 ```
-python3 -I scripts/bakeoff-corpus.py /tmp/stream-119 bench-cache/corpus
+.build/release/mouthtype-bench corpus --out /tmp/stream-corpus
+python3 -I scripts/bakeoff-corpus.py /tmp/stream-119 /tmp/stream-corpus
 for t in 2080 1120 560; do .build/release/mouthtype-bench stream-bench --corpus /tmp/stream-119 --tier $t; done
 ```
