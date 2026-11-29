@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `scripts/bakeoff-corpus.py --librispeech` builds the 409-clip ASR bake-off corpus from a pinned manifest of 300 LibriSpeech test-clean clips. Each download is checked against its SHA-256 and the dataset revision, and a mismatch aborts the build.
+
 ### Security
 
 - The `.git` pointer check now validates the target as a path prefix of the real git directory it sits in, so static analysis can follow it. Linked worktrees and submodules still work, including ones whose `.git` file holds a relative path.
