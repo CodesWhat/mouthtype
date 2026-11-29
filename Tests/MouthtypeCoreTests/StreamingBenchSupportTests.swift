@@ -33,6 +33,7 @@ import Testing
         #expect(summary.clips == 3)
         #expect(summary.clipsWithPartial == 2)
         #expect(summary.medianFirstPartialSeconds == 0.7)
+        #expect(summary.p95FirstPartialSeconds == 0.9)
         #expect(summary.medianFinalAfterEndSeconds == 0.2)
         #expect(summary.wer == 3.0 / 40.0)
     }
@@ -41,5 +42,14 @@ import Testing
         let summary = StreamingSummary.summarize([])
         #expect(summary.medianFirstPartialSeconds == nil)
         #expect(summary.wer == 0)
+    }
+
+    @Test func tiersMapToEncoderContexts() {
+        #expect(StreamingTier.latency2080.config.contextSuffix == "70_13_13")
+        #expect(StreamingTier.latency1120.config.contextSuffix == "70_7_7")
+        #expect(StreamingTier.latency560.config.contextSuffix == "70_2_5")
+        #expect(StreamingTier.latency560.config.latencyMs == 560)
+        #expect(StreamingTier(argument: "1120") == .latency1120)
+        #expect(StreamingTier(argument: "700") == nil)
     }
 }
