@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import GRDB
-@testable import MouthtypeCore
 
 /// Reads a saved database without going through `TranscriptStore`, so a test can compare what the file held before and
 /// after the store opened it.

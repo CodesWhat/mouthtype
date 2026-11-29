@@ -1,4 +1,3 @@
-import FnRemapKit
 import Foundation
 
 /// `--fn-guard-selftest`: applies the remap, turns it off and on again through the coordinator with the real guard

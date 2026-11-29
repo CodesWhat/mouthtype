@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import MouthtypeCore
 
 /// The Settings modal: a 760x540 sheet on the Mouthtype window with a mini-nav (General, Mac, Health, and Advanced while its footer
 /// switch is on). Esc and the close button dismiss it. Nested editors (the shortcut recorder, Add application) open as another

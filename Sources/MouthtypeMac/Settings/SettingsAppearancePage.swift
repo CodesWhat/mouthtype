@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import MouthtypeCore
 
 extension PillSize {
     /// The size the preview draws: Automatic previews as Standard, because the preview cannot know which screen the pill lands on.

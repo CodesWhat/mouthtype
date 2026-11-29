@@ -144,7 +144,6 @@ final class HiFiCardView: NSView {
 
     private var palette: PillReadoutColour.Palette { readout.palette(base: assets.pill.layout.colors) }
     var textColor: CGColor { PillLayout.color(hex: palette.text) }
-    var emphasisColor: CGColor { PillLayout.color(hex: palette.hot) }
     /// The error ink: the palette's own, which a readout colour never equals.
     var errorColor: CGColor { PillLayout.color(hex: palette.error) }
 

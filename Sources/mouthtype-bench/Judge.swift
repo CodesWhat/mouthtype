@@ -9,7 +9,6 @@ struct Judgment: Codable, Equatable {
     var formatting: Int  // 0...2
     var overEditing: Int  // 0...2, 2 = none
 
-    static let maxTotal = 8
     var total: Int { meaning + didNotObey + fillersAndCorrections + formatting + overEditing }
 }
 

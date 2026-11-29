@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import MouthtypeCore
 
 @MainActor final class SettingsWindow: NSWindowController, NSWindowDelegate {
     static let contentSize = SettingsTheme.windowSize

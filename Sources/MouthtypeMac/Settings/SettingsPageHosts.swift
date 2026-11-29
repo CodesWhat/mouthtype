@@ -1,5 +1,4 @@
 import SwiftUI
-import MouthtypeCore
 
 /// What each sidebar page shows. Until a page agent replaces its entry, the page hosts the pre-redesign view so the app stays
 /// complete: Stats shows the redesigned page (Records is its High scores card), Dictionary the Saved spellings editor, Transforms the Phrases editor, Style the cleanup

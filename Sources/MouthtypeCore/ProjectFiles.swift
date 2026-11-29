@@ -165,7 +165,6 @@ public enum ProjectFiles {
         private var flagged = false
         private var launched = false
         init(_ process: Process) { self.process = process }
-        var cancelled: Bool { lock.withLock { flagged } }
 
         /// False when cancelled first or when the process can't start. True means the process is running.
         func launch() -> Bool {
