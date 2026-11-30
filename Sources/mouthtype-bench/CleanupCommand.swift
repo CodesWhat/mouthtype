@@ -95,7 +95,7 @@ struct CleanupCommand: AsyncParsableCommand {
         let outDir = URL(fileURLWithPath: out, isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let base = outDir.appendingPathComponent("\(report.date)-\(Machine.slug(machine.chip))-cleanup")
-        try CleanupReportBuilder.markdown(report, cases: cases).write(to: base.appendingPathExtension("md"), atomically: true, encoding: .utf8)
+        try CleanupReportBuilder.markdown(report).write(to: base.appendingPathExtension("md"), atomically: true, encoding: .utf8)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: base.appendingPathExtension("json"))

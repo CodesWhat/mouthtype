@@ -101,8 +101,6 @@ final class TranscribeActivity: @unchecked Sendable {
         }
         for waiter in released { waiter.resume() }
     }
-
-    var isIdle: Bool { lock.withLock { active == 0 } }
 }
 
 /// Everything after the audio is in hand, off the main actor: features, the WAV, the trim, the engine call, the

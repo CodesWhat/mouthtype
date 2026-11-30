@@ -23,7 +23,7 @@ private final class WordsEngine: DictationEngine {
         let session: DictationSession
     }
 
-    private func rig(secureTarget: Bool) throws -> Rig {
+    private func rig() throws -> Rig {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-secure-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let store = try TranscriptStore(url: directory.appendingPathComponent("mouthtype.sqlite"))
@@ -57,7 +57,7 @@ private final class WordsEngine: DictationEngine {
     }
 
     @Test func aSecureFieldTakeLeavesNoTextTimingsSearchHitOrAudio() async throws {
-        let rig = try rig(secureTarget: true)
+        let rig = try rig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         let result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "")
         _ = try await run(rig, secureTarget: true, result: result)
@@ -97,7 +97,7 @@ private final class WordsEngine: DictationEngine {
     }
 
     @Test func aTakeBlockedOnlyBySecureInputIsKeptAndShowsInHome() async throws {
-        let rig = try rig(secureTarget: false)
+        let rig = try rig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         var result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "")
         result.secureInputBlocked = true
@@ -115,7 +115,7 @@ private final class WordsEngine: DictationEngine {
     }
 
     @Test func recoveryDoesNotOfferAnUnfinishedSecureTakeAndScrubsIt() throws {
-        let rig = try rig(secureTarget: true)
+        let rig = try rig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         try rig.store.begin(
             DictationStart(
@@ -135,6 +135,6 @@ private final class WordsEngine: DictationEngine {
         #expect(row.status == .failed)
         #expect(row.rawText == nil && row.detText == nil && row.finalText == nil)
         #expect(try rig.store.recentTakes(limit: 10, query: "password").isEmpty)
-        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: Date(), launchedAt: Date()).isEmpty)
+        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: Date()).isEmpty)
     }
 }

@@ -125,7 +125,7 @@ private struct Rig {
     }
 
     func settle(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        await pollUntil { condition() }
     }
 
     /// The edit is made and the watch runs until the offer shows.
@@ -566,13 +566,9 @@ private struct Rig {
         for _ in 0..<20 { await Task.yield() }
     }
 
-    /// Waits, up to two seconds, for work on other tasks to reach `condition`.
-    private func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-        for _ in 0..<400 where !condition() {
-            try? await Task.sleep(for: .milliseconds(5))
-            await settle()
-        }
-        if !condition() { Issue.record("until: condition never held after 400 polls", sourceLocation: sourceLocation) }
+    /// Waits for work on other tasks to reach `condition`.
+    private func until(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+        await pollUntil(sourceLocation: sourceLocation, condition)
     }
 
     @Test func theRememberCardHasItsHeaderBodyAndButtons() {

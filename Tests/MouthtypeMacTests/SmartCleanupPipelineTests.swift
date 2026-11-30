@@ -16,8 +16,6 @@ final class ScriptedCleaner: TextCleaner, @unchecked Sendable {
 
     var calls: Int { lock.withLock { _calls } }
 
-    func prepare() async throws {}
-
     func clean(_ transcript: String, context: CleanupContext) async throws -> String {
         lock.withLock { _calls += 1 }
         return try await respond(transcript, context)
@@ -543,6 +541,7 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         let take = Array(repeating: "um so we should probably ship the new build today, and then check the logs.", count: 30)
             .joined(separator: " ")
         let cleaned = await clean(pipeline, text: take)
+        print("REL8_LONG_TAKE words: \(TextMetrics.wordCount(take)) ms: \(cleaned.cleanup.ms ?? -1)")
         #expect(cleaned.cleanup.outcome == "ok")
     }
 

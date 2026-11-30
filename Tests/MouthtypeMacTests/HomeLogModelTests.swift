@@ -153,8 +153,8 @@ import Testing
     @Test func copyAndRecoverRouteToTheirActions() {
         var copied: [String] = []
         var recovered: [String] = []
-        var allowed = true
-        let model = HomeLogModel(canRecover: { allowed }, recover: { recovered.append($0.id) }, copy: { copied.append($0) })
+        let allowed = TestCell(true)
+        let model = HomeLogModel(canRecover: { allowed.value }, recover: { recovered.append($0.id) }, copy: { copied.append($0) })
         let withAudio = HomeTake(id: "a", startedAt: base, text: "hello there", appName: nil, recoverable: recording("a", minutes: 0))
         let textOnly = HomeTake(id: "b", startedAt: base, text: "text only", appName: nil, recoverable: nil)
         let audioOnly = HomeTake(id: "c", startedAt: base, text: nil, appName: nil, recoverable: recording("c", minutes: 0))
@@ -165,14 +165,13 @@ import Testing
         model.recover(textOnly)
         model.recover(audioOnly)
         #expect(recovered == ["a", "c"])
-        allowed = false
+        allowed.value = false
         model.recover(withAudio)
         #expect(recovered == ["a", "c"])
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(25)) }
-        if !condition() { Issue.record("waitUntil: condition never held within 5s", sourceLocation: sourceLocation) }
+        await pollUntil(sourceLocation: sourceLocation, condition)
     }
 
     @Test func finishedTakesAppearWithoutReloading() async throws {
@@ -192,11 +191,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let id = try dictate(store, minutes: 1, text: "kept")
         let audio = recording(id, minutes: 1)
-        var audioSaved = false
-        let model = HomeLogModel(store: store, saved: { audioSaved ? [audio] : [] })
+        let audioSaved = TestCell(false)
+        let model = HomeLogModel(store: store, saved: { audioSaved.value ? [audio] : [] })
         await waitUntil { model.takes.count == 1 }
         #expect(model.takes.first?.recoverable == nil)
-        audioSaved = true
+        audioSaved.value = true
         try dictate(store, minutes: 2, text: "newer")
         await waitUntil { model.takes.first(where: { $0.id == id })?.recoverable != nil }
         #expect(model.takes.first(where: { $0.id == id })?.recoverable == audio)
@@ -215,10 +214,10 @@ import Testing
     }
 
     @Test func recoverEnabledRefreshesOnDemandForPlainState() {
-        var allowed = false
-        let model = HomeLogModel(canRecover: { allowed })
+        let allowed = TestCell(false)
+        let model = HomeLogModel(canRecover: { allowed.value })
         #expect(!model.recoverEnabled)
-        allowed = true
+        allowed.value = true
         model.refreshRecoverability()
         #expect(model.recoverEnabled)
     }
@@ -300,7 +299,8 @@ import Testing
             }, observing: false)
         await model.loadText()
         async let slow: Void = model.reload()
-        try #require(await stale.waitUntilStarted(), "the older scan never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the older scan never started")
         await model.reload()
         #expect(model.takes.first?.recoverable == audio)
         await hold.release()
@@ -331,11 +331,13 @@ import Testing
         model.startReload()
         let reload = model.reloadTask
         // Deactivate only once the reload's read is really in flight.
-        try #require(await stale.waitUntilStarted(), "the reload's read never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the reload's read never started")
         model.deactivate()
         let scansAfterDeactivate = scans
         stale.release()
-        try #require(await stale.waitUntilFinished(), "the reload's read never finished")
+        await pollUntil { stale.finished }
+        try #require(stale.finished, "the reload's read never finished")
         // The reload has applied or dropped its empty result once its own task completes.
         await reload?.value
         #expect(model.takes.map(\.text) == ["first"])
@@ -357,13 +359,15 @@ import Testing
         model.activate()
         model.startReload()
         let reload = model.reloadTask
-        try #require(await stale.waitUntilStarted(), "the reload's read never started")
+        await pollUntil { stale.started }
+        try #require(stale.started, "the reload's read never started")
         model.deactivate()
         try dictate(store, minutes: 2, text: "new")
         model.activate()
         await waitUntil { model.takes.map(\.text) == ["new", "old"] }
         stale.release()
-        try #require(await stale.waitUntilFinished(), "the reload's read never finished")
+        await pollUntil { stale.finished }
+        try #require(stale.finished, "the reload's read never finished")
         // The reload has applied or dropped its stale rows once its own task completes.
         await reload?.value
         #expect(model.takes.map(\.text) == ["new", "old"])
@@ -394,7 +398,7 @@ import Testing
             try store.recordCapture(id, CaptureRecord(audioMs: 1000, audioPath: entry.url.path, audioExpiresAt: expires))
         }
         try store.recordCapture(missing, CaptureRecord(audioMs: 1000, audioPath: dir.appendingPathComponent("gone.wav").path))
-        let found = DictationRecovery.completed(rows: try store.recentTakes(limit: 10), now: base)
+        let found = DictationRecovery.completed(rows: try store.recentTakes(limit: 10))
         // The stamped expiry is stale once the policy changes; maintenance deletes expired files, so a file still
         // on disk is recoverable.
         #expect(Set(found.map(\.id)) == [kept, expired] && found.allSatisfy(\.isCompleted))
@@ -403,7 +407,7 @@ import Testing
         let moved = try dictate(store, minutes: 5, text: "moved")
         _ = try archive.write(samples: tone, id: moved)
         try store.recordCapture(moved, CaptureRecord(audioMs: 1000, audioPath: "/Users/old-name/audio/\(moved).wav"))
-        let relocated = DictationRecovery.completed(rows: try store.recentTakes(limit: 10), now: base, archive: archive)
+        let relocated = DictationRecovery.completed(rows: try store.recentTakes(limit: 10), archive: archive)
         #expect(Set(relocated.map(\.id)) == [kept, expired, moved])
         #expect(relocated.first { $0.id == moved }?.audioURL == archive.url(for: moved))
     }

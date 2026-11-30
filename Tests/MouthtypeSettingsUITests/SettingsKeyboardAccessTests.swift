@@ -46,10 +46,9 @@ import Testing
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.makeKey()
-        for _ in 0..<5 {
-            try? await Task.sleep(for: .milliseconds(100))
-            if window.isKeyWindow { break }
-            window.makeKeyAndOrderFront(nil)
+        await awaitCondition {
+            if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+            return window.isKeyWindow
         }
         window.contentView?.layoutSubtreeIfNeeded()
         return (controller, window)

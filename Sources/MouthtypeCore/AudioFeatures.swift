@@ -11,7 +11,6 @@ public struct AudioFeatures: Equatable, Sendable {
     public var voicedMs: Double
 
     public static let silenceDb = -120.0
-    static let frameLength = 160
     static let marginDb = 12.0
     static let peakMarginDb = 20.0
     static let absoluteThresholdDb = -45.0

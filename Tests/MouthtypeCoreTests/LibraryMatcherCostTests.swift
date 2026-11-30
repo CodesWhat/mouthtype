@@ -15,7 +15,7 @@ struct LibraryMatcherCostTests {
     }
     static let text = "so I was thinking we should ship the new build today and then circle back on the plan tomorrow morning"
 
-    private func takeMillis(_ input: TextPipelineInput, takes: Int) -> Double {
+    private func takeMillis(_ input: TextPipelineInput, takes: Int) -> (median: Double, p95: Double) {
         let pipeline = TextPipeline()
         _ = pipeline.run(input)
         let clock = ContinuousClock()
@@ -24,7 +24,8 @@ struct LibraryMatcherCostTests {
             let d = clock.measure { _ = pipeline.run(input) }
             samples.append(Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000)
         }
-        return samples.sorted()[samples.count / 2]
+        let sorted = samples.sorted()
+        return (sorted[sorted.count / 2], sorted[min(sorted.count - 1, Int((Double(sorted.count) * 0.95).rounded(.up)) - 1)])
     }
 
     @Test func largeLibraryStaysInsideTheDeterministicBudget() {
@@ -35,8 +36,8 @@ struct LibraryMatcherCostTests {
         _ = TextPipeline().run(input)
         let r = TextPipeline().run(input)
         print("LIBRARY_MATCHER_COST stages:", r.stageMillis.sorted { $0.value > $1.value }.prefix(8))
-        let median = takeMillis(input, takes: 15)
-        print("LIBRARY_MATCHER_COST median pipeline ms: \(median)")
+        let (median, p95) = takeMillis(input, takes: 40)
+        print("LIBRARY_MATCHER_COST median pipeline ms: \(median) p95 ms: \(p95)")
         // Debug build, shared machine: a loose regression bound. Rebuilding per take measured ~1050 ms here; cached ~130 ms.
         #expect(median < 500)
     }

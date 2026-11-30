@@ -727,7 +727,7 @@ final class DictationController {
             releasePrewarm(session)
             if !shuttingDown { unsavedQueuedAudio[session.id] = nil }
         }
-        guard await continueProcessing(session) else { return }
+        guard await continueProcessing() else { return }
         try Task.checkCancellation()
         guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
@@ -738,7 +738,7 @@ final class DictationController {
             return
         }
 
-        guard await continueProcessing(session) else { return }
+        guard await continueProcessing() else { return }
         try Task.checkCancellation()
         let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
@@ -756,10 +756,10 @@ final class DictationController {
             return
         }
 
-        guard await continueProcessing(session) else { return }
+        guard await continueProcessing() else { return }
         await session.sendReadiness?.waitUntilReady()
         // Quit may have begun while the wait was suspended.
-        guard await continueProcessing(session) else { return }
+        guard await continueProcessing() else { return }
         try Task.checkCancellation()
         let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
         // Before anything suspends: the read-back can end while the row is still being written.
@@ -802,7 +802,7 @@ final class DictationController {
         pipeline.smart?.releasePrewarm(for: session.id)
     }
 
-    private func continueProcessing(_ session: DictationSession) async -> Bool {
+    private func continueProcessing() async -> Bool {
         guard shuttingDown else { return true }
         // Left unfinished so the next launch's scan offers the take; its audio was archived at capture time.
         return false

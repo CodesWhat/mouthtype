@@ -5,7 +5,6 @@ import Testing
 
 @MainActor
 private final class TakeCapture: DictationCapturing {
-    var isPrepared = true
     var audio: CapturedAudio
     var started = 0
     init(audio: CapturedAudio) { self.audio = audio }

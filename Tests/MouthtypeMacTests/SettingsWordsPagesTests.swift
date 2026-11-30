@@ -89,9 +89,9 @@ import MouthtypeCore
         let window = SettingsWindow(model: f.model, reduceTransparency: { true })
         defer { window.close() }
         var exits: [SettingsModel.DraftExit] = []
-        var answer = false
+        let answer = TestCell(false)
         f.model.confirmDiscard = { exit, _ in
-            exits.append(exit); return answer
+            exits.append(exit); return answer.value
         }
         f.model.page = .dictionary
         #expect(window.resolveDraftForQuit())
@@ -100,7 +100,7 @@ import MouthtypeCore
         f.spellings.heardInput = "mouth type"
         #expect(!window.resolveDraftForQuit())
         #expect(exits == [.quitting] && f.spellings.isDirty && f.model.page == .dictionary)
-        answer = true
+        answer.value = true
         #expect(window.resolveDraftForQuit())
         #expect(f.spellings.isDirty, "the draft survives until the quit is certain")
         window.discardDraftForQuit()

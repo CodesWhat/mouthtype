@@ -94,7 +94,7 @@ struct CardPalette {
             : hovered ? primaryFill.blended(withFraction: 0.5, of: .white) ?? primaryFill : primaryFill
     }
 
-    static func lime(dark: Bool) -> NSColor { NSColor(hex: 0xD3E58B) }
+    static var lime: NSColor { NSColor(hex: 0xD3E58B) }
     static func onLime(dark: Bool) -> NSColor { NSColor(hex: dark ? 0x1F1F21 : 0x1D1D1F) }
 
     func accent(for kind: DeliveryCard.Kind) -> NSColor {
@@ -153,7 +153,7 @@ struct CardPalette {
                 ink: s.text, body: dark ? classicBody : NSColor(hex: 0x2C2C2E), emphasis: s.text,
                 warn: s.error, quiet: s.ink, question: s.ink,
                 // Matrix keeps its amber. Minimal's one primary action is the app lime; everything else on it is ink or neutral.
-                primaryFill: flavor == .matrix ? amber : lime(dark: dark), primaryText: flavor == .matrix ? onInk : onLime(dark: dark),
+                primaryFill: flavor == .matrix ? amber : lime, primaryText: flavor == .matrix ? onInk : onLime(dark: dark),
                 secondary: tint, secondaryText: dark ? classicBody : onInk,
                 dismiss: tint, dismissGlyph: dark ? .white : onInk,
                 squircleControls: true, chips: false, showsDot: false,

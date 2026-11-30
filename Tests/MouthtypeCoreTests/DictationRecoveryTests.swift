@@ -7,7 +7,7 @@ import Testing
         let rig = try Rig()
         defer { rig.cleanUp() }
         let old = try rig.row(.failed, ago: 120 * 86_400, now: now, audioSeconds: 1)
-        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: now).map(\.id) == [old])
+        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now).map(\.id) == [old])
     }
 
     @Test func audioWithNoRowIsListedAsSavedAndKeepsItsOwnTime() throws {
@@ -20,7 +20,7 @@ import Testing
         try rig.archive.appendPartial(samples: [Float](repeating: 0.1, count: 16_000), id: "crashed")
         try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: rig.archive.partialURL(for: "crashed").path)
         try rig.archive.appendPartial(samples: [Float](repeating: 0.1, count: 16_000), id: "live")
-        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: now.addingTimeInterval(-1_000))
+        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now.addingTimeInterval(-1_000))
         #expect(Set(saved.map(\.id)) == [kept, "orphan", "crashed"])
         let found = try #require(saved.first { $0.id == "orphan" })
         #expect(found.isOrphan && !found.isPartial && found.seconds == 2 && found.startedAt.timeIntervalSince(stamp).magnitude < 1)
@@ -36,7 +36,7 @@ import Testing
             id,
             TranscriptionRecord(
                 transcription: Transcription(text: "hola", words: [], processingSeconds: 0.1, engineID: "t"), rawText: "hola", language: "es"))
-        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
+        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now)
         #expect(saved.first { $0.id == id }?.language == "es")
     }
 
@@ -50,10 +50,10 @@ import Testing
         try rig.row(.inserted, ago: 10, now: now, audioSeconds: 1)
         try rig.row(.started, ago: -10, now: now, partialSeconds: 1)
         _ = try DictationRecovery.scan(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
-        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
+        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now)
         #expect(saved.map(\.id) == [newest, older, failed])
         try rig.store.finish(newest, status: .cancelled)
-        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: now).map(\.id) == [older, failed])
+        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now).map(\.id) == [older, failed])
     }
 
     @Test(arguments: [DictationStatus.inserted, .cancelled, .tooShort, .empty, .failed])
@@ -67,7 +67,7 @@ import Testing
         let scan = try DictationRecovery.scan(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
 
         #expect(scan.newest == nil && scan.olderCount == 1 && scan.lostCount == 1)
-        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: now).map(\.id) == [stale])
+        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now).map(\.id) == [stale])
         for id in [stale, lost] {
             let row = try #require(try rig.store.dictation(id: id))
             #expect(row.status == .failed && row.errorMessage == DictationRecovery.interruptedMessage)
@@ -104,7 +104,7 @@ import Testing
         #expect(try rig.store.dictation(id: live)?.status == .started)
         #expect(try rig.store.dictation(id: live)?.errorMessage == nil)
         #expect(try Data(contentsOf: rig.archive.partialURL(for: live)) == liveAudio)
-        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, now: now, launchedAt: launch).map(\.id) == [stale])
+        #expect(try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: launch).map(\.id) == [stale])
     }
 
     private let now = Date(timeIntervalSince1970: 1_791_806_400)

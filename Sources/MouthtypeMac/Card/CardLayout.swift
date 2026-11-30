@@ -27,10 +27,6 @@ enum CardLayout {
     static let pillGap: CGFloat = 8
     static let cornerRadius: CGFloat = 16
 
-    static var contentWidth: CGFloat { contentWidth(scale: 1) }
-    /// What the reason text gets: the row less the dot, the dismiss control and the gaps on each side of the text.
-    static var headerTextWidth: CGFloat { headerTextWidth(scale: 1) }
-
     static func contentWidth(scale k: CGFloat) -> CGFloat { (width - 2 * insets.side) * k }
 
     /// The header's room at `scale`. A card without a status dot (the squircle cards keep it in the readout row) gives

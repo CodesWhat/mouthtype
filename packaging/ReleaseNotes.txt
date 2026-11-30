@@ -1,4 +1,8 @@
-Mouthtype 0.12.4
+Mouthtype 0.12.5
+
+Editor hints now work in a linked git worktree whose .git file holds a relative path. Mouthtype was resolving that path against the wrong folder, so those projects got no hints. It also checks that the .git pointer lands under the real git directory's worktrees or modules folder before following it.
+
+Earlier in 0.12.4:
 
 You can now click the pill while a take is processing to cancel it. Esc still cancels too, and now works on a take that's still processing, without touching older ones. The next take no longer drops the previous paste's read-back, and dismissing the microphone card releases the microphone.
 

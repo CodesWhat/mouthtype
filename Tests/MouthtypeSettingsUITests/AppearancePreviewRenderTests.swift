@@ -115,7 +115,7 @@ import Testing
             let stage = try #require(stage(in: view))
             stage.refresh()
             #expect(stage.isAnimating)
-            weak var weakStage = stage
+            weak let weakStage = stage
             model.page = .home
             view.layoutSubtreeIfNeeded()
             await awaitCondition { weakStage?.isAnimating != true }
