@@ -42,6 +42,8 @@ import Observation
     private let sleep: @Sendable (Duration) async throws -> Void
     private var task: Task<Void, Never>?
     private var stopRequested = false
+    /// Runs when a take lets go of the microphone, so anything that was held off during the take can run.
+    var onCaptureReleased: (@MainActor () -> Void)?
 
     init(
         capture: any DictationCapturing, engine: any DictationEngine, readLevel: @escaping @MainActor () -> Float,
@@ -110,6 +112,7 @@ import Observation
             return
         } catch {
             state = .failed(error.localizedDescription)
+            onCaptureReleased?()
             return
         }
         var peakDb = AudioFeatures.silenceDb
@@ -125,6 +128,7 @@ import Observation
         if Task.isCancelled {
             await capture.cancel()
             state = .idle
+            onCaptureReleased?()
             return
         }
         state = .transcribing
@@ -134,8 +138,10 @@ import Observation
             audio = try await capture.stop()
         } catch {
             state = .failed(error.localizedDescription)
+            onCaptureReleased?()
             return
         }
+        onCaptureReleased?()
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         let kind = SilentTakeKind.classify(features)
         var transcript = ""

@@ -153,6 +153,32 @@ import Testing
         #expect(capture.started == 0)
     }
 
+    @Test func aTestTakeReportsReleasingTheMicrophoneSoSkippedPreparationCanRun() async throws {
+        let (_, take, _, cleanup) = try testModel()
+        defer { cleanup() }
+        var released = 0
+        take.onCaptureReleased = { released += 1 }
+        take.start(owner: .settings)
+        #expect(released == 0)
+        await settle(take)
+        #expect(released == 1)
+
+        let (_, failing, _, cleanupFailing) = try testModel(startError: CaptureError.noInputDevice)
+        defer { cleanupFailing() }
+        var failedReleased = 0
+        failing.onCaptureReleased = { failedReleased += 1 }
+        failing.start(owner: .settings)
+        await settle(failing)
+        #expect(failedReleased == 1)
+    }
+
+    @Test func preparationRerunsAfterARelease() {
+        #expect(AppDelegate.needsPreparationAfterRelease(isPrepared: false, dictationPhase: .idle))
+        #expect(AppDelegate.needsPreparationAfterRelease(isPrepared: false, dictationPhase: nil))
+        #expect(!AppDelegate.needsPreparationAfterRelease(isPrepared: true, dictationPhase: .idle))
+        #expect(!AppDelegate.needsPreparationAfterRelease(isPrepared: false, dictationPhase: .recording))
+    }
+
     @Test func closingOneScreenCancelsOnlyItsOwnTestTake() async throws {
         let (model, take, _, cleanup) = try testModel()
         defer { cleanup() }

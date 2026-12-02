@@ -15,12 +15,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var setupModel = SetupModel(
         diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake,
         onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() })
-    private lazy var setupTestTake = SetupTestTake(
-        capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
-        canStart: { [weak self] in
-            guard let self else { return true }
-            return Self.testTakeAdmitted(dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest))
-        })
+    private lazy var setupTestTake: SetupTestTake = {
+        let take = SetupTestTake(
+            capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
+            canStart: { [weak self] in
+                guard let self else { return true }
+                return Self.testTakeAdmitted(dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest))
+            })
+        take.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
+        return take
+    }()
     private lazy var setupWindow = SetupWindow(
         model: setupModel,
         actions: SetupActions(
@@ -1206,8 +1210,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func microphoneSelectionChanged() {
         micCapture.invalidatePreparation()
-        guard dictation?.phase == .idle, !isTerminating else { return }
+        guard dictation?.phase == .idle, micCapture.holder == nil, !isTerminating else { return }
         Task { _ = await prepareCapture() }
+    }
+
+    /// A test take lets go of the microphone. A selection change during the take skipped its preparation, so redo it now.
+    private func testTakeReleasedMicrophone() {
+        guard Self.needsPreparationAfterRelease(isPrepared: micCapture.isPrepared, dictationPhase: dictation?.phase) else { return }
+        Task { _ = await prepareCapture() }
+    }
+
+    static func needsPreparationAfterRelease(isPrepared: Bool, dictationPhase: DictationController.Phase?) -> Bool {
+        !isPrepared && (dictationPhase ?? .idle) == .idle
     }
 
     private func prepareCapture() async -> Bool {
@@ -1216,7 +1230,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         guard !micCapture.preparation.isPreparing, !isTerminating else { return false }
-        guard dictation?.phase != .recording else { return false }
+        guard dictation?.phase != .recording, micCapture.holder == nil else { return false }
         do {
             let ready = try await micCapture.prepare()
             Log.capture.info("microphone prepared: \(ready, privacy: .public)")
