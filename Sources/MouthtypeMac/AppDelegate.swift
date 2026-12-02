@@ -534,7 +534,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(section: EngineRetryMenuSection(host: engineHost), startsGroup: false)
         menuBar.add(section: UpdateAvailableMenuSection(updater: appUpdater), startsGroup: false)
         menuBar.add(section: settingsSection)
-        NSApp.mainMenu = settingsSection.applicationMenu()
+        settingsSection.install(on: NSApp)
         menuBar.add(
             section: ActionsMenuSection(
                 onPasteLast: { [weak self] in self?.pasteLast() }, onCopyLast: { [weak self] in self?.copyLast() }
