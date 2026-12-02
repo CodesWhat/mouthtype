@@ -21,7 +21,7 @@ Two buttons in the sheet add placeholders to the text.
 | Button | Adds | Becomes |
 | --- | --- | --- |
 | + Date | `{date}` | The date when you dictate. |
-| + Clipboard | `{clipboard}` | Whatever you last copied. |
+| + Clipboard | `{clipboard}` | Whatever you copied before you started talking. |
 
 So "Meeting notes for {date}" or "Re: {clipboard}" both work.
 

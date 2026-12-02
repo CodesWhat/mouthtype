@@ -365,6 +365,12 @@ final class DictationController {
                 startFocus = detailedFocus
                 current.startFocus = detailedFocus
             }
+            // What {clipboard} means is what was copied when the take started, not when it was delivered.
+            let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
+            if startInputs.needsClipboard {
+                current.startClipboard = inserter.clipboardText()
+                current.clipboardCaptured = true
+            }
             sounds.playStart()
             beginQuietAfterStartCue()
             pill.showRecording()
@@ -742,7 +748,7 @@ final class DictationController {
         try Task.checkCancellation()
         let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
-        let clipboard = inputs.needsClipboard ? inserter.clipboardText() : nil
+        let clipboard = inputs.needsClipboard ? (session.clipboardCaptured ? session.startClipboard : inserter.clipboardText()) : nil
         let hintNames = await session.editorHints?.value.map(\.text) ?? []
         let destination = S1MiniControls.destination(forBundleID: session.startFocus?.bundleID)
         let cleaned = await pipeline.clean(

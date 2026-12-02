@@ -992,6 +992,28 @@ private struct Rig {
         #expect(rig.inserter.delivered == ["Link: https://example.com"])
     }
 
+    @Test func theClipboardPhraseGetsWhatWasCopiedWhenTheTakeStarted() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.inserter.clipboardReads == 1)
+        rig.inserter.clipboard = "https://later.example.com"
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+        #expect(rig.inserter.clipboardReads == 1)
+    }
+
+    @Test func aTakeWithoutAClipboardPhraseNeverReadsTheClipboardAtStart() async {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.inserter.clipboardReads == 0)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.clipboardReads == 0)
+    }
+
     @Test func theDictionaryComesFromTheVocabularySeam() async {
         let rig = Rig(vocabulary: FakeVocabulary(rules: [DictionaryRule(heard: "mouth type", written: "Mouthtype")]))
         rig.engine.result.text = "send it to mouth type"

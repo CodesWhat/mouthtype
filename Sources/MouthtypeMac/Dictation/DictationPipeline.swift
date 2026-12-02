@@ -18,6 +18,10 @@ struct DictationSession: Sendable {
     var codingTarget = false
     /// False when the store is missing or `begin` failed; later writes are then skipped.
     var rowOpen = false
+    /// What was on the clipboard once recording started, read only when a saved phrase uses `{clipboard}`.
+    /// Held in memory only. `clipboardCaptured` tells an empty clipboard from no snapshot at all.
+    var startClipboard: String?
+    var clipboardCaptured = false
     /// Code names read from the editor for this dictation (see `EditorHintsGatherer`). Held in memory only: never
     /// stored, logged or written to history. Nil when the setting is off or the app isn't one it covers.
     var editorHints: Task<[VocabularyBias.Term], Never>?
