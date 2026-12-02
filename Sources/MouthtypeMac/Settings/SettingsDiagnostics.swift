@@ -20,6 +20,8 @@ import MouthtypeCore
     var historyOpenFailure: String?
     /// Set when a damaged history file was set aside at launch and a new one started.
     var historyNotice: String?
+    /// Median stage times over recent takes. Nil until there are enough takes to say anything.
+    var latency: LatencySummary?
 
     func refreshModels(speech: String, failed: Bool, cleaner: any CleanupModelManaging, level: CleanupLevel) {
         engineStatus = speech
@@ -50,6 +52,15 @@ import MouthtypeCore
         if historyError != nil { return "Recent takes unavailable…" }
         if historyNotice != nil { return "History was reset after damage…" }
         return nil
+    }
+
+    /// The Health row: "Speed (last 50 takes): speech 0.21 s · cleanup 0.48 s · insert 0.03 s". Stages without a number are left out.
+    var latencyReadout: String? {
+        guard let latency else { return nil }
+        let stages = [("speech", latency.speechMs), ("cleanup", latency.cleanupMs), ("insert", latency.insertMs)]
+            .compactMap { name, ms in ms.map { "\(name) \(String(format: "%.2f", $0 / 1000)) s" } }
+        guard !stages.isEmpty else { return nil }
+        return "Speed (last \(latency.takes) takes): " + stages.joined(separator: " · ")
     }
 
     var inputDescription: String {

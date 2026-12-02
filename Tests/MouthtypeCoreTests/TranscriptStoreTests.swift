@@ -605,4 +605,90 @@ import Testing
         #expect(try store.stats(now: Self.noon, timeZone: Self.utc).wordsToday == 3)
         #expect(try store.dictation(id: stale)?.status == .started)
     }
+
+    /// One inserted take with the given stage times (ms from key-down), written straight to the row.
+    @discardableResult
+    private func timedTake(
+        _ store: TranscriptStore, offset: Double, asr: Int?, cleanup: Int?, asrDone: Int?, cleanupDone: Int?, keyUp: Int?, insertDone: Int?,
+        secure: Bool = false, status: DictationStatus = .inserted
+    ) throws -> String {
+        let id = try store.begin(DictationStart(startedAt: Self.noon.addingTimeInterval(offset)))
+        try store.recordInsertion(id, InsertionRecord(finalText: "hello world", target: secure ? DictationTarget(isSecure: true) : nil))
+        try store.pool.write { db in
+            try db.execute(
+                sql: """
+                    UPDATE dictation SET status = ?, asr_ms = ?, cleanup_ms = ?, asr_done_ms = ?, cleanup_done_ms = ?,
+                        key_up_ms = ?, insert_done_ms = ? WHERE id = ?
+                    """, arguments: [status, asr, cleanup, asrDone, cleanupDone, keyUp, insertDone, id])
+        }
+        return id
+    }
+
+    @Test func latencySummaryReportsMediansPerStage() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let speech = [100, 200, 300, 400, 500]
+        for (n, ms) in speech.enumerated() {
+            // keyUp 1000, asr done 1000 + ms, cleanup 50 * (n + 1), cleanup done after it, insert done 20 * (n + 1) later.
+            let cleanup = 50 * (n + 1)
+            try timedTake(
+                store, offset: Double(n), asr: ms, cleanup: cleanup, asrDone: 1000 + ms, cleanupDone: 1000 + ms + cleanup,
+                keyUp: 1000, insertDone: 1000 + ms + cleanup + 20 * (n + 1))
+        }
+        let summary = try #require(try store.latencySummary())
+        #expect(summary.takes == 5)
+        #expect(summary.speechMs == 300)
+        #expect(summary.cleanupMs == 150)
+        #expect(summary.insertMs == 60)
+        #expect(summary.keyUpToInsertedMs == 510)
+    }
+
+    @Test func latencySummaryNeedsFiveCompletedTakes() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for n in 0..<4 {
+            try timedTake(store, offset: Double(n), asr: 100, cleanup: 50, asrDone: 1100, cleanupDone: 1150, keyUp: 1000, insertDone: 1200)
+        }
+        #expect(try store.latencySummary() == nil)
+        try timedTake(store, offset: 10, asr: 100, cleanup: 50, asrDone: 1100, cleanupDone: 1150, keyUp: 1000, insertDone: 1200)
+        #expect(try store.latencySummary()?.takes == 5)
+    }
+
+    @Test func latencySummaryLeavesOutFailedAndSecureTakes() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for n in 0..<5 {
+            try timedTake(store, offset: Double(n), asr: 100, cleanup: 50, asrDone: 1100, cleanupDone: 1150, keyUp: 1000, insertDone: 1200)
+        }
+        try timedTake(
+            store, offset: 20, asr: 9_000, cleanup: 9_000, asrDone: 19_000, cleanupDone: 29_000, keyUp: 1000, insertDone: 39_000, status: .failed)
+        try timedTake(
+            store, offset: 21, asr: 9_000, cleanup: 9_000, asrDone: 19_000, cleanupDone: 29_000, keyUp: 1000, insertDone: 39_000, secure: true)
+        let summary = try #require(try store.latencySummary())
+        #expect(summary.takes == 5)
+        #expect(summary.speechMs == 100 && summary.cleanupMs == 50 && summary.insertMs == 50 && summary.keyUpToInsertedMs == 200)
+    }
+
+    @Test func latencySummaryUsesSpeechEndWhenCleanupWasSkipped() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for n in 0..<5 {
+            try timedTake(store, offset: Double(n), asr: 100, cleanup: nil, asrDone: 1100, cleanupDone: nil, keyUp: 1000, insertDone: 1130)
+        }
+        let summary = try #require(try store.latencySummary())
+        #expect(summary.cleanupMs == nil)
+        #expect(summary.insertMs == 30)
+    }
+
+    @Test func latencySummaryOnlyLooksAtTheNewestTakes() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for n in 0..<5 {
+            try timedTake(store, offset: Double(n), asr: 5_000, cleanup: nil, asrDone: 6_000, cleanupDone: nil, keyUp: 1000, insertDone: 6_100)
+        }
+        for n in 0..<5 {
+            try timedTake(store, offset: Double(100 + n), asr: 100, cleanup: nil, asrDone: 1_100, cleanupDone: nil, keyUp: 1000, insertDone: 1_150)
+        }
+        #expect(try store.latencySummary(lastN: 5)?.speechMs == 100)
+    }
 }

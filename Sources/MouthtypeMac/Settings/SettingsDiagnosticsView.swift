@@ -84,6 +84,11 @@ struct SettingsDiagnosticsView: View {
                     if let error = state.historyError, state.historyOpenFailure == nil { ModalCardNote(text: "Recent takes: " + error) }
                 }
             }
+            if let readout = state.latencyReadout {
+                DesignSection(eyebrow: "SPEED") {
+                    row("Speed", readout) { EmptyView() }
+                }
+            }
             DesignSection(eyebrow: "STATUS") {
                 DesignRow(title: "Refresh status") {
                     Button("Refresh status", action: actions.refreshDiagnostics).buttonStyle(.designSecondary).fixedSize()

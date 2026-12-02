@@ -362,6 +362,7 @@ Role sizes, weights and tabular figures are retained. These choices affect the C
 - Cleanup download/cancel and fallback state.
 - Microphone and Accessibility status with System Settings links.
 - Shortcut-listener health.
+- Speed: median speech, cleanup and insert times over your last 50 completed takes, once there are at least five. Takes from secure fields are left out, and only timings are read.
 - The Globe conflict (Remap Fn is under Advanced). Custom shortcuts leave Fn behavior alone.
 
 Secure Input is explained without bypassing it. File errors retain access to their raw files. Status refreshes when the menu opens, Settings activates or Refresh status is clicked; model progress and listener health update through the existing observable services.
