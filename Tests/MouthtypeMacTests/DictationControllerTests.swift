@@ -285,6 +285,8 @@ private final class FakeInserter: DictationInserting {
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
     var deliverGate: StartGate?
+    private(set) var remembered: [String] = []
+    func remember(_ text: String) { remembered.append(text) }
     private(set) var pendingReturnCancels = 0
     func cancelPendingReturn() { pendingReturnCancels += 1 }
 
@@ -1769,6 +1771,8 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.cards.presented.map(\.kind) == [.pasteFailed])
         #expect(rig.store.insertion?.focusMoved == true)
+        // Paste Last must offer this take, not the one before it.
+        #expect(rig.inserter.remembered == ["Hello world."])
     }
 
     @Test func aTakeHeldForTheModelStillTypesWhereItWasMeantToGo() async {

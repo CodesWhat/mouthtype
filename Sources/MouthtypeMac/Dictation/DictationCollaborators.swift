@@ -127,6 +127,8 @@ protocol DictationInserting: AnyObject {
     func pressReturnAfterInsert(for result: DeliveryResult) async
     /// Drops any Return still waiting on a verdict.
     func cancelPendingReturn()
+    /// Records a transcript as the last one for Paste Last when it is held back without going through `deliver`.
+    func remember(_ text: String)
 }
 
 extension DictationInserting {
@@ -136,6 +138,7 @@ extension DictationInserting {
     func cancelVerification() {}
     func pressReturnAfterInsert(for result: DeliveryResult) async {}
     func cancelPendingReturn() {}
+    func remember(_ text: String) {}
     func insertionContext() -> InsertionContext? { nil }
     func clipboardText() -> String? { nil }
 }

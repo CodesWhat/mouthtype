@@ -1173,6 +1173,15 @@ private struct Rig {
         #expect(result.method == .paste && rig.poster.posts == 1)
     }
 
+    @Test func aRememberedTranscriptIsWhatPasteLastOffersWithoutBeingDelivered() async {
+        let rig = Rig()
+        _ = await rig.inserter.deliver("older take", startFocus: nil)
+        rig.inserter.remember("held back take")
+        #expect(rig.inserter.lastDelivered == "held back take")
+        #expect(rig.inserter.copyLast())
+        #expect(rig.pasteboard.writes.last?.text == "held back take")
+    }
+
     @Test func restoredHistoryCanBeCopiedAndPastedWithoutAClipboardWriteAtLaunch() async throws {
         let rig = Rig()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-last-\(UUID().uuidString)")

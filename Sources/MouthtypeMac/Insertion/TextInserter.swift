@@ -146,6 +146,12 @@ final class TextInserter {
     /// The last transcript handed to `deliver`, whether or not it landed.
     var lastDelivered: String? { lastText }
 
+    /// A take that was never handed to `deliver` (typed late into a different field, so it waits on a Copy card) is still the
+    /// last transcript: Paste Last and Copy Last must offer it rather than an earlier take.
+    func remember(_ text: String) {
+        lastText = text
+    }
+
     func restoreLast(from store: TranscriptStore) throws {
         lastText = try store.lastTranscript()
     }

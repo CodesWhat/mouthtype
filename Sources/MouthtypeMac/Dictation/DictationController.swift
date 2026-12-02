@@ -801,6 +801,7 @@ final class DictationController {
         let result: DeliveryResult
         if deferred, let releaseFocus, releaseFocus.hasChanged(to: inserter.snapshotFocus()) {
             // The take was typed late, after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
+            inserter.remember(cleaned.text)
             result = DeliveryResult(
                 method: .none, outcome: .failed("Focus changed while the model loaded"), focusMoved: true, target: nil,
                 finalText: cleaned.text)
