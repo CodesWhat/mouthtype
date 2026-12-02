@@ -49,8 +49,11 @@ struct CleanupInputs: Sendable {
     var snippets: [Snippet]
     var now: Date
 
-    var needsClipboard: Bool {
-        settings.enabled && settings.pipelineOptions.snippets && snippets.contains { $0.expansion.localizedCaseInsensitiveContains("{clipboard}") }
+    var needsClipboard: Bool { settings.enabled && settings.pipelineOptions.snippets && usesClipboardPhrase }
+
+    /// Some saved phrase expands `{clipboard}`, whatever the cleanup level.
+    var usesClipboardPhrase: Bool {
+        snippets.contains { $0.expansion.localizedCaseInsensitiveContains("{clipboard}") }
     }
 }
 
@@ -107,15 +110,15 @@ final class TranscribeActivity: @unchecked Sendable {
     }
 }
 
-/// Whether the last `begin` failed, so the pipeline reports only the change.
+/// Whether the last `begin` failed, so a success is reported only when it ends a failure.
 private final class HistoryWriteHealth: @unchecked Sendable {
     private let lock = NSLock()
     private var failing = false
 
-    /// True when this changes what was last reported.
+    /// True for every failure, and for the first success after one.
     func set(failed: Bool) -> Bool {
         lock.withLock {
-            guard failing != failed else { return false }
+            guard failed || failing else { return false }
             failing = failed
             return true
         }
@@ -461,7 +464,8 @@ struct DictationPipeline: Sendable {
             record.ms = Int(totalMs.rounded()) + modelMs
             if totalMs > budget {
                 Log.app.error("Basic fallback took \(totalMs, format: .fixed(precision: 1)) ms; delivering the guarded text")
-                record.outcome = "timeout"
+                // A model that wasn't ready is the diagnosis; the retry's overrun doesn't replace it.
+                if record.outcome != "model-not-ready" { record.outcome = "timeout" }
                 return timedOut()
             }
             return CleanedDictation(

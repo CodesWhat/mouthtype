@@ -176,13 +176,13 @@ final class DictationController {
         cards.onDismissed = { [weak self] card in
             if card.kind == .cancelled { self?.discardPendingUndo() }
             // The row is already failed with its audio archived, so closing the card leaves the take in Saved Recordings.
-            if card.kind == .micDisconnected { self?.interrupted = nil }
+            if card.kind == .micDisconnected { self?.dropInterruption() }
         }
         cards.onCardChange = { [weak self] card in
             guard let self else { return }
             self.shownCard = card
             // Another card took the place of the microphone card: its Insert and Discard are gone, so stop holding the take.
-            if let card, card.kind != .micDisconnected { self.interrupted = nil }
+            if let card, card.kind != .micDisconnected { self.dropInterruption() }
             // A card raised during a recording (the limit warning) must not take the recording's pill.
             if let message = card?.pillMessage, self.phase != .recording {
                 self.pill.showCardMessage(message)
@@ -362,16 +362,19 @@ final class DictationController {
             startError = error
         }
         if startError == nil {
+            // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read before
+            // the focus reads below, which can stall on the foreground app. A page's own cleanup level isn't known yet, so
+            // a browser with website rules snapshots for any {clipboard} phrase and drops the copy once the level is.
+            let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
+            let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
+            if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
+                current.startClipboard = inserter.clipboardText()
+                current.clipboardCaptured = true
+            }
             let detailedFocus = inserter.snapshotFocus()
             if detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
                 current.startFocus = detailedFocus
-            }
-            // What {clipboard} means is what was copied when the take started, not when it was delivered.
-            let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
-            if startInputs.needsClipboard {
-                current.startClipboard = inserter.clipboardText()
-                current.clipboardCaptured = true
             }
             sounds.playStart()
             beginQuietAfterStartCue()
@@ -411,6 +414,14 @@ final class DictationController {
                 current.cleanupStyle = appStyles.resolve(bundleID: startFocus.bundleID, websiteHost: websiteHost, fallback: cleanupStyle)
                 current.cleanupLevel = appStyles.resolveLevel(bundleID: startFocus.bundleID, websiteHost: websiteHost)
                 current.cleanupInstructions = appStyles.resolveInstructions(bundleID: startFocus.bundleID, websiteHost: websiteHost)
+                if current.clipboardCaptured,
+                    !pipeline.cleanupInputs(
+                        style: current.cleanupStyle, level: current.cleanupLevel, instructions: current.cleanupInstructions
+                    ).needsClipboard
+                {
+                    current.startClipboard = nil
+                    current.clipboardCaptured = false
+                }
                 if current.cleanupLevel != cleanupLevel, let level = current.cleanupLevel {
                     pipeline.smart?.recordingStarted(level: level, take: current.id)
                 }
@@ -999,6 +1010,12 @@ final class DictationController {
         finished()
     }
 
+    /// The pending interruption goes without a retry job to end its archive mark.
+    private func dropInterruption() {
+        if let pending = interrupted { archivedTakes.remove(pending.session.id) }
+        interrupted = nil
+    }
+
     /// The card's Insert: runs the saved recording like any other and delivers wherever focus is now.
     func insertInterrupted() async {
         guard !shuttingDown, canStartRecording(), let pending = interrupted else { return }
@@ -1061,7 +1078,7 @@ final class DictationController {
         await pipeline.finish(session, .failed, errorMessage: String(describing: error))
         sounds.playError()
         if phase != .recording {
-            pill.showMessage(Self.pillMessage(for: error, audioSaved: archivedTakes.contains(session.id)), duration: 3)
+            pill.showMessage(Self.pillMessage(for: error, audio: savedAudio(for: session)), duration: 3)
         }
     }
 
@@ -1071,11 +1088,25 @@ final class DictationController {
 
     static let busyMessage = PillMessage("Mouthtype is busy", detail: "Try again in a moment")
 
-    /// A failed take whose audio was archived points at Saved Recordings instead of asking for a retry.
-    static func pillMessage(for error: Error, audioSaved: Bool = false) -> PillMessage {
+    /// Where a failed take's audio ended up.
+    enum SavedAudio { case none, listed, unlisted }
+
+    /// Saved Recordings lists a failed row that isn't secure. A take whose row never opened has its WAV in the archive only.
+    private func savedAudio(for session: DictationSession) -> SavedAudio {
+        guard archivedTakes.contains(session.id) else { return .none }
+        return session.rowOpen && session.startFocus?.isSecure != true ? .listed : .unlisted
+    }
+
+    /// A failed take whose audio was archived says where it is instead of asking for a retry.
+    static func pillMessage(for error: Error, audio: SavedAudio = .none) -> PillMessage {
         guard let error = error as? CaptureError else {
-            return PillMessage(
-                "Transcription failed", detail: audioSaved ? "Audio saved. Recover it from Saved Recordings" : "Try again", isError: true)
+            let detail =
+                switch audio {
+                case .none: "Try again"
+                case .listed: "Audio saved. Recover it from Saved Recordings"
+                case .unlisted: "Audio saved on this Mac"
+                }
+            return PillMessage("Transcription failed", detail: detail, isError: true)
         }
         switch error {
         case .microphoneDenied, .microphonePending: return microphoneAccessMessage

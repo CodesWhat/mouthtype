@@ -73,6 +73,19 @@ private final class Reports {
         #expect(diagnostics.attentionText == nil)
     }
 
+    @Test func everyFailedBeginIsReportedAndTheFirstSuccessEndsThem() async {
+        let reports = Reports()
+        let store = SwitchableStore()
+        var pipeline = DictationPipeline(store: store, archive: nil, engine: StubEngine(), clock: SystemDictationClock())
+        pipeline.historyWriteFailureChanged = { reports.values.append($0) }
+        _ = await begin(pipeline)
+        _ = await begin(pipeline)
+        store.setFailing(false)
+        _ = await begin(pipeline)
+        _ = await begin(pipeline)
+        #expect(reports.values == [true, true, false])
+    }
+
     @Test func theOpenFailureLineComesFirst() {
         let diagnostics = healthy()
         diagnostics.historyWriteFailure = true

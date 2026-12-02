@@ -268,8 +268,11 @@ private final class FakeInserter: DictationInserting {
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
+    /// Runs inside the detailed focus read, to stand in for something that changes while it stalls.
+    var duringSnapshotFocus: (@MainActor () -> Void)?
     func snapshotFocus() -> FocusSnapshot {
         log.add("inserter.snapshot")
+        duringSnapshotFocus?()
         return focus
     }
 
@@ -1003,6 +1006,52 @@ private struct Rig {
         await rig.controller.waitForProcessing()
         #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
         #expect(rig.inserter.clipboardReads == 1)
+    }
+
+    @Test func theClipboardIsSnapshotBeforeTheDetailedFocusRead() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.inserter.duringSnapshotFocus = { [inserter = rig.inserter] in inserter.clipboard = "https://stalled.example.com" }
+        rig.engine.result.text = "paste it"
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+    }
+
+    @Test func aWebsiteRuleThatTurnsCleanupOnStillGetsTheStartClipboard() async throws {
+        var styles = AppCleanupStyles()
+        try styles.setWebsite(domain: "slack.com", style: nil, level: .light)
+        let configured = styles
+        var settings = CleanupSettings()
+        settings.level = .off
+        let rig = Rig(
+            settings: settings, vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]),
+            appStyles: { configured })
+        rig.inserter.focus.bundleID = "com.google.Chrome"
+        rig.inserter.website = "work.slack.com"
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.clipboard = "https://later.example.com"
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+        #expect(rig.inserter.clipboardReads == 1)
+    }
+
+    @Test func aWebsiteRuleThatTurnsCleanupOffNeverReadsTheClipboardAfterStart() async throws {
+        var styles = AppCleanupStyles()
+        try styles.setWebsite(domain: "slack.com", style: nil, level: .off)
+        let configured = styles
+        let rig = Rig(
+            vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]),
+            appStyles: { configured })
+        rig.inserter.focus.bundleID = "com.google.Chrome"
+        rig.inserter.website = "work.slack.com"
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.dictate()
+        #expect(rig.inserter.clipboardReads == 1)
+        #expect(!rig.inserter.delivered.contains { $0.contains("example.com") })
     }
 
     @Test func aTakeWithoutAClipboardPhraseNeverReadsTheClipboardAtStart() async {
@@ -1876,6 +1925,24 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
     }
 
+    private static let audioKeptMessage = PillMessage("Transcription failed", detail: "Audio saved on this Mac", isError: true)
+
+    @Test func aFailureWhoseRowNeverOpenedDoesNotPointAtTheMenu() async {
+        let rig = Rig()
+        rig.store.failing = ["begin"]
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.pill.messages == [Self.audioKeptMessage])
+    }
+
+    @Test func aFailureInASecureFieldDoesNotPointAtTheMenu() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.pill.messages == [Self.audioKeptMessage])
+    }
+
     @Test func aQueuedFailureWithArchivedAudioPointsAtSavedRecordings() async {
         let rig = Rig()
         rig.engine.holds = 1
@@ -1888,7 +1955,7 @@ private final class FakeCorrections: CorrectionObserving {
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
         #expect(rig.store.finishes.map(\.0) == [.failed, .failed])
-        #expect(rig.pill.messages.last == Self.audioSavedMessage)
+        #expect(rig.pill.messages == [Self.audioSavedMessage, Self.audioSavedMessage])
         #expect(!rig.pill.messages.contains(PillMessage("Transcription failed", detail: "Try again", isError: true)))
     }
 
