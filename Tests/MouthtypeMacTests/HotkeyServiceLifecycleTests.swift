@@ -155,6 +155,32 @@ private final class FakeSystem: HotkeySystem {
         service.stop()
     }
 
+    @Test func aRestartWhileProcessingKeepsTheKeyTapForEsc() throws {
+        let (service, system) = make()
+        try service.start()
+        service.setProcessing(true)
+        service.stop()
+        try service.start()
+        #expect(system.tap(.keys) != nil)
+        #expect(service.keyTapInstalled)
+        service.setProcessing(false)
+        #expect(service.keyTapInstalled == false)
+        #expect(system.tap(.keys) == nil)
+        service.stop()
+    }
+
+    @Test func aRefusedKeyTapWhileProcessingDoesNotFailStart() throws {
+        let (service, system) = make()
+        try service.start()
+        service.setProcessing(true)
+        service.stop()
+        system.refused = [.keys]
+        try service.start()
+        #expect(service.keyTapInstalled == false)
+        #expect(service.health != .off)
+        service.stop()
+    }
+
     @Test func switchingSourceRestartsTheTapsForTheNewSource() throws {
         let (service, system) = make()
         try service.start()
