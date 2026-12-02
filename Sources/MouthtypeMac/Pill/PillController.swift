@@ -61,6 +61,8 @@ final class PillController {
         NSScreen.screens.map { PillPlacement.Screen($0) }
     }
     var pointerSource: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+    /// The display the pill on screen was placed on, so a pointer that wanders off doesn't take the card elsewhere.
+    private var placedScreenID: UInt32?
     /// The system menu bar's height, for a notchless screen whose visible frame doesn't show it.
     var statusBarThickness: @MainActor () -> CGFloat = { NSStatusBar.system.thickness }
 
@@ -152,7 +154,7 @@ final class PillController {
     /// Places a pill that is up again for the screens as they are now. A pill that is down is placed when it next shows.
     func screensChanged() {
         guard isShown, !isGrown else { return }
-        place()
+        place(keepingScreen: true)
     }
 
     /// The live preview readout sits centred over the pill, one pill height higher at the large size. A pill at the top of
@@ -393,14 +395,19 @@ final class PillController {
         skin.appear(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
-    private func place() {
+    /// `keepingScreen` places the pill on the display it began on, if that display is still there; a fresh show follows the
+    /// pointer.
+    private func place(keepingScreen: Bool = false) {
         let screens = screensSource()
+        let preferred = keepingScreen ? placedScreenID : nil
+        placedScreenID = PillPlacement.screen(pointer: pointerSource(), screens: screens, preferring: preferred)?.id
         panel.allowsTopFlush = skinKind == .notch
         if skinKind == .notch {
             // The notch pill hangs from the very top of the screen, and grows out of the notch of the screen it lands on.
             guard
                 let placed = PillPlacement.notchOrigin(
-                    pointer: pointerSource(), screens: screens, panelSize: panelSize, statusBarThickness: statusBarThickness())
+                    pointer: pointerSource(), screens: screens, panelSize: panelSize, statusBarThickness: statusBarThickness(),
+                    preferring: preferred)
             else { return }
             (skin as? NotchPillView)?.notch = placed.notch
             panel.setFrame(
@@ -410,7 +417,8 @@ final class PillController {
         }
         guard
             let origin = PillPlacement.origin(
-                pointer: pointerSource(), screens: screens, panelSize: panelSize, pillPadding: Self.pillPadding, position: position
+                pointer: pointerSource(), screens: screens, panelSize: panelSize, pillPadding: Self.pillPadding, position: position,
+                preferring: preferred
             )
         else { return }
         panel.setFrame(
@@ -424,7 +432,9 @@ final class PillController {
         if !isShown { applyPendingSkin() }
         let pointer = pointerSource()
         let placements = screensSource()
-        guard let screen = PillPlacement.screen(pointer: pointer, screens: placements) else { return nil }
+        // A pill that is up stays on the display it began on, whatever the pointer does.
+        let preferred = isShown ? placedScreenID : nil
+        guard let screen = PillPlacement.screen(pointer: pointer, screens: placements, preferring: preferred) else { return nil }
         // A pill that is down shows at the size this screen resolves to, which is what the card has to clear. One that
         // is up, or holds a card, keeps the scale its skin was built at.
         let scale =
@@ -440,7 +450,8 @@ final class PillController {
             // The tab is flush with the top of its panel and as tall as the notch it hangs from.
             guard
                 let placed = PillPlacement.notchOrigin(
-                    pointer: pointer, screens: placements, panelSize: size, statusBarThickness: statusBarThickness())
+                    pointer: pointer, screens: placements, panelSize: size, statusBarThickness: statusBarThickness(),
+                    preferring: preferred)
             else { return nil }
             origin = placed.origin
             topPadding = 0
@@ -448,7 +459,8 @@ final class PillController {
         } else {
             guard
                 let placed = PillPlacement.origin(
-                    pointer: pointer, screens: placements, panelSize: size, pillPadding: Self.pillPadding, position: position
+                    pointer: pointer, screens: placements, panelSize: size, pillPadding: Self.pillPadding, position: position,
+                    preferring: preferred
                 )
             else { return nil }
             origin = placed
@@ -466,9 +478,11 @@ final class PillController {
         let midX: CGFloat = origin.x.rounded(.down) + size.width / 2
         let top: CGFloat = originY + Self.pillPadding + pillHeight
         let bottom: CGFloat = originY + size.height - topPadding - pillHeight
+        // Under a top pill the card has the room between the pill's bottom and the screen's, and shrinks into it.
+        let maxFaceBelow = bottom - (CardLayout.pillGap + CardLayout.shadowMargin) * scale.factor - screen.visibleFrame.minY
         return .init(
             midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale,
-            maxFaceHeight: atBottom ? maxFace : nil, position: effectivePosition, bottom: bottom, readout: readout,
+            maxFaceHeight: atBottom ? maxFace : maxFaceBelow, position: effectivePosition, bottom: bottom, readout: readout,
             merger: atBottom ? self : nil
         )
     }
@@ -746,6 +760,7 @@ extension PillPlacement.Screen {
     init(_ screen: NSScreen) {
         self.init(
             frame: screen.frame, visibleFrame: screen.visibleFrame, safeAreaTop: screen.safeAreaInsets.top,
-            auxLeftWidth: screen.auxiliaryTopLeftArea?.width, auxRightWidth: screen.auxiliaryTopRightArea?.width)
+            auxLeftWidth: screen.auxiliaryTopLeftArea?.width, auxRightWidth: screen.auxiliaryTopRightArea?.width,
+            id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value)
     }
 }

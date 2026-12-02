@@ -294,7 +294,7 @@ import Testing
     @Test func aTopPillHasNoMergerAndTheCardHangsFromItsBottomEdge() throws {
         let (controller, _) = make(skin: .matrix, position: .top)
         let anchor = try #require(controller.cardAnchor())
-        #expect(anchor.position == .top && anchor.merger == nil && anchor.maxFaceHeight == nil)
+        #expect(anchor.position == .top && anchor.merger == nil && anchor.maxFaceHeight != nil)
         let height = PillSkinKind.matrix.pillHeight
         #expect(anchor.bottom == screen.visibleFrame.maxY - PillPlacement.topInset - height)
         #expect(anchor.midX == 750)

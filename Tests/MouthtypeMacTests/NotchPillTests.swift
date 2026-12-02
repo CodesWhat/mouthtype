@@ -254,6 +254,26 @@ private enum GeometryHelper {
         #expect(placed.origin.x + panel.width / 2 == externalScreen.visibleFrame.midX)
     }
 
+    @Test func aDockOnTheSideDoesNotShiftTheTabOffTheDisplaysCentre() throws {
+        var screen = externalScreen
+        screen.visibleFrame = CGRect(x: screen.frame.minX + 80, y: screen.frame.minY, width: screen.frame.width - 80, height: 1415)
+        let placed = try #require(PillPlacement.notchOrigin(pointer: CGPoint(x: 2000, y: 400), screens: [screen], panelSize: panel))
+        #expect(placed.origin.x + panel.width / 2 == screen.frame.midX)
+        #expect(placed.origin.y + panel.height == screen.visibleFrame.maxY)
+    }
+
+    @Test func aPreferredDisplayWinsOverThePointerWhileItExists() throws {
+        var built = notchScreen
+        built.id = 1
+        var external = externalScreen
+        external.id = 2
+        let pointer = CGPoint(x: 2000, y: 400)
+        let kept = try #require(PillPlacement.notchOrigin(pointer: pointer, screens: [built, external], panelSize: panel, preferring: 1))
+        #expect(kept.notch.hasNotch)
+        let gone = try #require(PillPlacement.notchOrigin(pointer: pointer, screens: [external], panelSize: panel, preferring: 1))
+        #expect(!gone.notch.hasNotch)
+    }
+
     @Test func aHiddenMenuBarPutsItAtTheScreenEdge() throws {
         var screen = externalScreen
         screen.visibleFrame = screen.frame
@@ -361,7 +381,7 @@ private enum GeometryHelper {
         #expect(controller.skin.messageSize == message.size)
         #expect(!controller.skin.growsIntoCard)
         let anchor = try #require(controller.cardAnchor())
-        #expect(anchor.position == .top && anchor.merger == nil && anchor.maxFaceHeight == nil && anchor.style == .classic)
+        #expect(anchor.position == .top && anchor.merger == nil && anchor.maxFaceHeight != nil && anchor.style == .classic)
         // The card hangs from the tab's lower edge, which is where the message ends.
         #expect(anchor.bottom == controller.panel.frame.minY + message.minY)
         controller.hide()
@@ -376,6 +396,31 @@ private enum GeometryHelper {
             face: CGSize(width: 300, height: 120), pillMidX: anchor.midX, pillTop: anchor.top, visible: anchor.visible,
             scale: 1, edge: .below, pillBottom: anchor.bottom)
         #expect(panel.maxY - CardLayout.shadowMargin <= anchor.bottom - CardLayout.pillGap + 0.5)
+    }
+
+    @Test func theTabAndItsCardStayOnTheirDisplayWhenThePointerMoves() throws {
+        var built = notchScreen
+        built.id = 1
+        var external = externalScreen
+        external.id = 2
+        let controller = make(screens: [built, external])
+        controller.showRecording()
+        controller.pointerSource = { CGPoint(x: 2000, y: 400) }
+        let anchor = try #require(controller.cardAnchor())
+        #expect(anchor.visible == built.visibleFrame)
+        #expect(anchor.midX == built.frame.midX)
+        // A rearranged display set refreshes that display's geometry instead of following the pointer.
+        var moved = built
+        moved.frame.origin.x += 300
+        moved.visibleFrame.origin.x += 300
+        controller.screensSource = { [moved, external] }
+        controller.screensChanged()
+        #expect(controller.panel.frame.midX == moved.frame.midX)
+        // Once it is gone the tab falls back to the pointer's display.
+        controller.screensSource = { [external] }
+        controller.screensChanged()
+        #expect(controller.panel.frame.maxY == external.visibleFrame.maxY)
+        controller.hide()
     }
 
     @Test func lockedControlsSitInTheWingsAndNotOverTheNotch() {
@@ -610,6 +655,20 @@ private enum GeometryHelper {
         #expect(animations(in: view, key: "path").first?.duration == NotchPillView.leaveDuration)
     }
 
+    @Test func theFirstExpansionIsASpringFromTheCollapsedNotch() throws {
+        _ = NSApplication.shared
+        let view = NotchPillView(frame: NSRect(origin: .zero, size: size))
+        view.appear(reduceMotion: false)
+        view.showRecording(locked: false)
+        let grow = try #require(animations(in: view, key: "path").first)
+        #expect(grow is CASpringAnimation)
+        #expect(grow.duration == NotchPillView.growDuration)
+        let collapsed = NotchPillLayout.collapsedRect(notch: view.notch, bounds: size, scale: 2)
+        let from = try #require(grow.fromValue)
+        #expect(CFGetTypeID(from as CFTypeRef) == CGPath.typeID)
+        #expect((from as! CGPath) == NotchPillLayout.bodyPath(rect: collapsed))
+    }
+
     @Test func reduceMotionOnlyFadesAndNeverResizes() throws {
         _ = NSApplication.shared
         let view = NotchPillView(frame: NSRect(origin: .zero, size: size))
@@ -676,5 +735,63 @@ private enum GeometryHelper {
         #expect(model.skin == .notch && told == [.notch])
         #expect(defaults.string(forKey: "pillSkin") == "notch")
         #expect(PillSkinPreference.current(defaults) == .notch)
+    }
+}
+
+@MainActor
+private final class NotchClipboard: ClipboardWriting {
+    func write(_ text: String) {}
+}
+
+@MainActor
+@Suite struct NotchCardOverMessageTests {
+    private func rig(screen: PillPlacement.Screen) -> (PillController, DeliveryCardController, DeliveryCardPresenter) {
+        _ = NSApplication.shared
+        FontRegistry.registerBundledFonts()
+        let defaults = UserDefaults(suiteName: "notch-card-\(UUID().uuidString)")!
+        PillSkinPreference.set(.notch, in: defaults)
+        let pill = PillController(level: { .silence }, defaults: defaults)
+        pill.screensSource = { [screen] }
+        pill.pointerSource = { CGPoint(x: 100, y: 100) }
+        pill.statusBarThickness = { 24 }
+        pill.cardSettle = 0
+        pill.primaryButtonDown = { false }
+        let cards = DeliveryCardController()
+        let presenter = DeliveryCardPresenter(surface: cards, clipboard: NotchClipboard(), clock: FakeClock(start: 0))
+        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        presenter.onCardChange = { [weak pill] card in
+            if let message = card?.pillMessage { pill?.showCardMessage(message) } else { pill?.hideCardMessage() }
+        }
+        return (pill, cards, presenter)
+    }
+
+    private let longText = String(repeating: "A long dictated sentence that wraps over several lines of the card. ", count: 8)
+
+    @Test func aPasteFailureCardClearsTheMessageTheTabGrewAfterItWasPlaced() throws {
+        let (pill, cards, presenter) = rig(screen: notchScreen)
+        pill.showProcessing(cancellable: true)
+        presenter.present(.pasteFailed("Short text"))
+        let pillBottom = pill.panel.frame.minY + pill.skin.bodyFrame.minY
+        let faceTop = cards.panel.frame.maxY - CardLayout.shadowMargin
+        #expect(pill.skin.bodyFrame.height > NotchPillLayout.restingHeight(NotchGeometry.measure(notchScreen)))
+        #expect(faceTop <= pillBottom - CardLayout.pillGap + 0.5)
+        presenter.dismiss()
+        pill.hide()
+    }
+
+    @Test func aTallCardOnAShortDisplayShrinksIntoTheRoomBelowTheTab() throws {
+        let short = PillPlacement.Screen(
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 320), visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 288),
+            safeAreaTop: 32, auxLeftWidth: 656, auxRightWidth: 656)
+        let (pill, cards, presenter) = rig(screen: short)
+        pill.showProcessing(cancellable: true)
+        presenter.present(.pasteFailed(longText))
+        let pillBottom = pill.panel.frame.minY + pill.skin.bodyFrame.minY
+        let face = cards.panel.frame.insetBy(dx: CardLayout.shadowMargin, dy: CardLayout.shadowMargin)
+        #expect(cards.view.frames?.transcriptScrolls == true)
+        #expect(face.minY >= short.visibleFrame.minY - 0.5)
+        #expect(face.maxY <= pillBottom - CardLayout.pillGap + 0.5)
+        presenter.dismiss()
+        pill.hide()
     }
 }

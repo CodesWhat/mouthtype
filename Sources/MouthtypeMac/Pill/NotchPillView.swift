@@ -312,7 +312,7 @@ final class NotchPillView: NSView, PillSkinView {
         let growingNow = growing
         growing = false
         // The first change after the tab appears grows it out of the notch; later ones spring from where it is.
-        let bodyTiming: PillMotion.Timing = !presented || reduce ? .none : (growingNow ? .ease(Self.growDuration) : .spring)
+        let bodyTiming: PillMotion.Timing = !presented || reduce ? .none : (growingNow ? .springSettling(Self.growDuration) : .spring)
         let delay = reduce ? 0 : (growingNow ? Self.wingDelay : 0.07)
         let fadeIn: PillMotion.Timing = presented ? .ease(reduce ? 0.15 : 0.12, delay: delay) : .none
         let fadeOut: PillMotion.Timing = presented ? .ease(reduce ? 0.15 : 0.05) : .none

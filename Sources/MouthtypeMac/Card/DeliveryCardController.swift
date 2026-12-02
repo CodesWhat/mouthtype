@@ -193,6 +193,7 @@ final class DeliveryCardController: CardSurface {
         }
         let isNew = current?.card != state.card || !shown
         current = state
+        view.maxFaceHeight = anchor?.position == .top ? anchor?.maxFaceHeight : nil
         view.configure(style: style, scale: scale, embedded: false, readout: readoutOverride ?? anchor?.readout ?? .default)
         let size = view.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state.card))
         if let anchor {
@@ -214,6 +215,13 @@ final class DeliveryCardController: CardSurface {
         }
         animateIn(from: anchor?.position ?? .bottom)
         startTicker(for: state.card)
+    }
+
+    /// The pill has changed under a card hung from it (its message grew the capsule downward), so the card is laid out
+    /// again against where the pill ends now.
+    func reposition() {
+        guard shown, !isMerged, let state = current, anchor()?.position == .top else { return }
+        render(state)
     }
 
     private func hide() {
