@@ -1855,13 +1855,41 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.dictate()
 
         #expect(rig.store.finishes.map(\.0) == [.failed])
-        #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
+        #expect(rig.pill.messages == [Self.audioSavedMessage])
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.controller.phase == .idle)
 
         rig.engine.error = nil
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    private static let audioSavedMessage = PillMessage(
+        "Transcription failed", detail: "Audio saved. Recover it from Saved Recordings", isError: true)
+
+    @Test func aFailureWithNoArchivedAudioStillSaysTryAgain() async {
+        let archive = RetryArchive()
+        archive.setFailing(true)
+        let rig = Rig(archive: archive)
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
+    }
+
+    @Test func aQueuedFailureWithArchivedAudioPointsAtSavedRecordings() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        rig.engine.error = Boom()
+        for index in 0..<2 {
+            await rig.controller.handle(.pressed(at: keyDown + UInt64(index) * 10))
+            await rig.controller.handle(.released(at: keyUp + UInt64(index) * 10))
+            if index == 0 { await rig.engine.waitForHeld() }
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.finishes.map(\.0) == [.failed, .failed])
+        #expect(rig.pill.messages.last == Self.audioSavedMessage)
+        #expect(!rig.pill.messages.contains(PillMessage("Transcription failed", detail: "Try again", isError: true)))
     }
 
     @Test func storeFailureNeverStopsDelivery() async {

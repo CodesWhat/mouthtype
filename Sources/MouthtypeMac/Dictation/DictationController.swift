@@ -91,6 +91,8 @@ final class DictationController {
     @ObservationIgnored private var termination: Task<Bool, Never>?
     @ObservationIgnored private var captureFinalizations = 0
     @ObservationIgnored private var terminationCapture: (session: DictationSession, audio: CapturedAudio, keyUpMs: Int)?
+    /// Takes whose audio is safely archived, so a failure can say where to find it. Cleared when the take's job ends.
+    @ObservationIgnored private var archivedTakes: Set<String> = []
     @ObservationIgnored private var unsavedQueuedAudio: [String: (session: DictationSession, audio: CapturedAudio, keyUpMs: Int)] = [:]
     @ObservationIgnored private var interruptedDuringStart = false
     /// Bumped by every recording start. A take may press Return only if no recording started since it was released.
@@ -682,7 +684,10 @@ final class DictationController {
         saving: Task<Void, Never>?, after previous: Task<Void, Never>?, returnEpoch: Int
     ) async {
         var savingCapture = true
-        defer { if savingCapture { captureFinalizations -= 1 } }
+        defer {
+            if savingCapture { captureFinalizations -= 1 }
+            archivedTakes.remove(session.id)
+        }
         do {
             // A capture cut short by the input going away still holds what was said; it goes through like any other.
             let audio = try await stopped.value
@@ -718,7 +723,7 @@ final class DictationController {
 
     private func captureForProcessing(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> AudioFeatures {
         let captured = await pipeline.recordCaptureAndArchive(audio, session: session, keyUpMs: keyUpMs)
-        if !captured.durable { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
+        if captured.durable { archivedTakes.insert(session.id) } else { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
         return captured.features
     }
 
@@ -923,6 +928,7 @@ final class DictationController {
         enqueue { [self] previous in
             // Like process(): the audio is reopened and archived before waiting on the earlier take, so Quit behind a
             // long one finds it already saved.
+            defer { archivedTakes.remove(pending.session.id) }
             await pipeline.reopen(pending.session)
             showProcessing()
             let keyUpMs = clock.milliseconds(from: pending.session.keyDownAt, to: pending.cancelledAt)
@@ -998,6 +1004,7 @@ final class DictationController {
         guard !shuttingDown, canStartRecording(), let pending = interrupted else { return }
         interrupted = nil
         enqueue { [self] previous in
+            defer { archivedTakes.remove(pending.session.id) }
             await previous?.value
             showProcessing()
             do {
@@ -1014,6 +1021,7 @@ final class DictationController {
         guard let pending = interrupted else { return }
         interrupted = nil
         unsavedQueuedAudio[pending.session.id] = nil
+        archivedTakes.remove(pending.session.id)
         await pipeline.finish(pending.session, .cancelled)
     }
 
@@ -1052,7 +1060,9 @@ final class DictationController {
         releasePrewarm(session)
         await pipeline.finish(session, .failed, errorMessage: String(describing: error))
         sounds.playError()
-        if phase != .recording { pill.showMessage(Self.pillMessage(for: error), duration: 3) }
+        if phase != .recording {
+            pill.showMessage(Self.pillMessage(for: error, audioSaved: archivedTakes.contains(session.id)), duration: 3)
+        }
     }
 
     static let microphoneAccessMessage = PillMessage(
@@ -1061,9 +1071,11 @@ final class DictationController {
 
     static let busyMessage = PillMessage("Mouthtype is busy", detail: "Try again in a moment")
 
-    static func pillMessage(for error: Error) -> PillMessage {
+    /// A failed take whose audio was archived points at Saved Recordings instead of asking for a retry.
+    static func pillMessage(for error: Error, audioSaved: Bool = false) -> PillMessage {
         guard let error = error as? CaptureError else {
-            return PillMessage("Transcription failed", detail: "Try again", isError: true)
+            return PillMessage(
+                "Transcription failed", detail: audioSaved ? "Audio saved. Recover it from Saved Recordings" : "Try again", isError: true)
         }
         switch error {
         case .microphoneDenied, .microphonePending: return microphoneAccessMessage
