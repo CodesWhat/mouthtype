@@ -61,6 +61,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return await SelectionCleanupStyle.resolve(
                 selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
                 styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
+        },
+        languageResolver: LanguageResolver(detector: NLLanguageDetector()),
+        primaryLanguage: {
+            switch DictationLanguageSetting.load() {
+            case let .explicit(language): language
+            case .auto: DictationLanguageSetting.candidates().first ?? .english
+            }
         })
     private lazy var selectionCleanupWindow = SelectionCleanupWindow(model: selectionCleanupModel)
     private lazy var voiceEditModel = remember(
