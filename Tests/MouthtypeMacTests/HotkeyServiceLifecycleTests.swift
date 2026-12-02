@@ -241,6 +241,18 @@ private final class FakeSystem: HotkeySystem {
         #expect(service.health == .listening)
     }
 
+    @Test func aKeyTapTimeoutIsPassedThroughAndReenabled() async throws {
+        let (service, system) = make(.remapped(keyCode: 80))
+        try service.start()
+        defer { service.stop() }
+        let tap = try #require(system.tap(.keys))
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        let result = handleTapEvent(type: .tapDisabledByTimeout, event: event, context: tap.context)
+        #expect(result?.takeUnretainedValue() === event)
+        await pollUntil { tap.enableCalls >= 1 }
+        #expect(tap.enableCalls == 1)
+    }
+
     @Test func aTapThatWontComeBackShowsRecovering() async throws {
         let (service, system) = make()
         var healths: [HotkeyHealth] = []
