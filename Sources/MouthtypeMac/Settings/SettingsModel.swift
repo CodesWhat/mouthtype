@@ -188,6 +188,12 @@ import UniformTypeIdentifiers
         settingsOpen = true
     }
 
+    /// Turns the Advanced switch on and opens the Settings modal on it, for hints that point there.
+    func revealAdvanced() {
+        setAdvancedOptions(true)
+        openSettings(.advanced)
+    }
+
     func closeSettings() { settingsOpen = false }
 
     func selectModal(_ target: SettingsModalPage) {

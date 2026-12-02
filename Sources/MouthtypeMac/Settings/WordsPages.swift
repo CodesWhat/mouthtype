@@ -10,7 +10,7 @@ struct SavedSpellingsPage: View {
                 title: "Your names, spelled right.",
                 summary: "Teach Mouthtype the words it keeps mishearing. Save a spelling once and it sticks."
             ) {
-                SpellingEditorView(editor: editor, suggestions: suggestions)
+                SpellingEditorView(editor: editor, suggestions: suggestions, revealAdvanced: { model.revealAdvanced() })
             }
         } else {
             DesignPage(title: "Your names, spelled right.") {

@@ -61,6 +61,8 @@ struct SettingsDiagnosticsView: View {
                 }
                 if state.canRemapFn, !state.remapChecked, let globe = state.globe, globe.hasConflict {
                     row("Globe key", (globe.menuText ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced options, hides the emoji picker instead.") {
+                        Button("Open Advanced", action: model.revealAdvanced).buttonStyle(.designSecondary).fixedSize()
+                            .accessibilityIdentifier("health-open-advanced")
                         Button("Keyboard Settings…", action: actions.openKeyboardSettings).buttonStyle(.designSecondary).fixedSize()
                     }
                 }

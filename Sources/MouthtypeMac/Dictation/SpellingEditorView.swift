@@ -9,6 +9,7 @@ struct SpellingEditorView: View {
     @Bindable var editor: SpellingEditor
     var suggestions: SpellingSuggestionsModel
     var expandFirstSuggestion = false
+    var revealAdvanced: (() -> Void)?
     @State private var query = ""
 
     var body: some View {
@@ -20,7 +21,13 @@ struct SpellingEditorView: View {
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
         }
         .sheet(isPresented: Binding(get: { editor.isEditing }, set: { if !$0 { editor.cancel() } })) {
-            SpellingWordSheet(editor: editor)
+            SpellingWordSheet(
+                editor: editor,
+                revealAdvanced: revealAdvanced.map { reveal in
+                    {
+                        editor.cancel(); reveal()
+                    }
+                })
         }
         .sheet(isPresented: $editor.showingImport, onDismiss: editor.cancelImport) {
             SpellingImportView(editor: editor)
@@ -244,6 +251,8 @@ struct HeardFlow: Layout {
 /// The New word / Edit word sheet.
 struct SpellingWordSheet: View {
     @Bindable var editor: SpellingEditor
+    /// Opens Settings on Advanced, for the Boost saved words hint. Nil hides the button. Disabled while the draft has unsaved edits.
+    var revealAdvanced: (() -> Void)?
     @State private var confirmDelete = false
     @FocusState private var focus: Field?
     private enum Field { case written, heard }
@@ -302,6 +311,11 @@ struct SpellingWordSheet: View {
                     Text("Favour while recognising").font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
                     Text("Puts this word first in the speech model, so it's right before cleanup. Needs Boost saved words, under Advanced.")
                         .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
+                    if let revealAdvanced {
+                        Button("Open Advanced", action: revealAdvanced)
+                            .buttonStyle(.designSecondary).fixedSize().disabled(editor.isDirty)
+                            .accessibilityIdentifier("spelling-open-advanced")
+                    }
                 }
                 Spacer(minLength: 0)
                 Toggle("Favour while recognising", isOn: $editor.starred).labelsHidden().toggleStyle(.designSwitch)
