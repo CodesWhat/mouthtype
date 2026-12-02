@@ -53,6 +53,57 @@ private actor RoutedStubEngine: Transcriber {
         #expect(await whisper.prepares == 1)
     }
 
+    @Test func preparingTheOtherEngineLeavesTheSelectionAloneAndIsReused() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper })
+        await host.load()
+        let state = host.state
+        #expect(host.preparedEngine(for: .explicit(.japanese)) == nil)
+
+        let first = try await host.prepareEngine(for: .explicit(.japanese))
+        #expect(first.id == WhisperEngine.turboID)
+        #expect(host.engine?.id == EngineHost.defaultEngineID && host.state == state && host.engineID == EngineHost.defaultEngineID)
+        #expect(host.preparedEngine(for: .explicit(.hindi))?.id == WhisperEngine.turboID)
+
+        let second = try await host.prepareEngine(for: .explicit(.tamil))
+        #expect(second.id == WhisperEngine.turboID)
+        #expect(await whisper.prepares == 1)
+        #expect(await english.prepares == 1)
+        // Selecting it later takes the cached engine without another load.
+        host.select(language: .explicit(.japanese))
+        await settle(host)
+        #expect(host.engine?.id == WhisperEngine.turboID)
+        #expect(await whisper.prepares == 1)
+    }
+
+    @Test func concurrentPreparationsOfOneEngineShareASingleLoad() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper })
+        await host.load()
+        async let a = host.prepareEngine(for: .explicit(.japanese))
+        async let b = host.prepareEngine(for: .explicit(.hindi))
+        _ = try await (a, b)
+        #expect(await whisper.prepares == 1)
+    }
+
+    @Test func aFailedPreparationThrowsAndLeavesTheSelectionAlone() async throws {
+        struct Failing: Transcriber {
+            let id = WhisperEngine.turboID
+            let displayName = "Failing"
+            func prepare() async throws { throw EngineError.notPrepared(id: id) }
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                Transcription(text: "", processingSeconds: 0, engineID: id)
+            }
+        }
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let host = EngineHost(makeEngine: { id -> any Transcriber in id == english.id ? english : Failing() })
+        await host.load()
+        await #expect(throws: EngineError.self) { _ = try await host.prepareEngine(for: .explicit(.japanese)) }
+        #expect(host.engine?.id == EngineHost.defaultEngineID && host.preparedEngine(for: .explicit(.japanese)) == nil)
+    }
+
     @Test func lateModelProgressCannotReplaceTheNewSelection() async {
         actor DelayedEngine: PreparationReporting {
             nonisolated let id = "whisper-large-v3-turbo"

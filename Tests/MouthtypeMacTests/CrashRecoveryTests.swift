@@ -54,6 +54,16 @@ private final class StubPill: DictationPill {
     func hide() {}
 }
 
+private actor LanguageStubTranscriber: Transcriber {
+    nonisolated let id: String
+    nonisolated let displayName = "Language stub"
+    init(id: String) { self.id = id }
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        Transcription(text: "Spoken in \(id).", processingSeconds: 0.1, engineID: id)
+    }
+}
+
 @MainActor
 private struct Rig {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-crash-\(UUID().uuidString)")
@@ -65,11 +75,11 @@ private struct Rig {
     let recovery: CrashRecovery
     let now = FakeClock.wall
 
-    init(appStyles: @escaping @Sendable () -> AppCleanupStyles = { AppCleanupStyles() }) throws {
+    init(appStyles: @escaping @Sendable () -> AppCleanupStyles = { AppCleanupStyles() }, host: EngineHost? = nil) throws {
         store = try TranscriptStore(url: dir.appendingPathComponent("mouthtype.sqlite"))
         archive = AudioArchive(supportDirectory: dir)
         let clock = FakeClock(start: 1)
-        var pipeline = DictationPipeline(store: TranscriptStoreWriter(store: store), archive: archive, engine: engine, clock: clock)
+        var pipeline = DictationPipeline(store: TranscriptStoreWriter(store: store), archive: archive, engine: host.map { HostEngine(host: $0) } ?? engine, clock: clock)
         pipeline.settings = { CleanupSettings() }
         pipeline.appStyles = appStyles
         recovery = CrashRecovery(
@@ -205,6 +215,26 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
         await rig.recovery.discard()
         #expect(try rig.store.dictation(id: id)?.status == .cancelled)
         #expect(try await rig.recovery.loadSavedRecordings().filter { $0.id == id }.isEmpty)
+    }
+
+    @Test func aTakeRecordedOnTheOtherEngineRecoversWithOnlyTheSelectedEnginePrepared() async throws {
+        let host = EngineHost(makeEngine: { LanguageStubTranscriber(id: $0) })
+        await host.load()
+        let rig = try Rig(host: host)
+        defer { rig.cleanUp() }
+        #expect(host.preparedEngine(for: .explicit(.japanese)) == nil)
+        let id = try rig.seed(ago: 60)
+        let transcribed = Transcription(text: "こんにちは", words: [], processingSeconds: 0.1, engineID: "t")
+        try rig.store.recordTranscription(id, TranscriptionRecord(transcription: transcribed, rawText: "こんにちは", language: "ja"))
+        let item = try #require(try await rig.recovery.loadSavedRecordings().first { $0.id == id })
+
+        rig.recovery.offerSaved(item)
+        await rig.recovery.recover()
+
+        #expect(rig.cards.presented.last?.kind == .recovered)
+        #expect(rig.cards.presented.last?.transcript == "Spoken in \(WhisperEngine.turboID).")
+        #expect(host.engine?.id == EngineHost.defaultEngineID)
+        #expect(host.preparedEngine(for: .explicit(.japanese))?.id == WhisperEngine.turboID)
     }
 
     @Test func recoveryDoesNotRunOverAnActiveDictation() async throws {

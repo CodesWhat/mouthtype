@@ -90,6 +90,8 @@ final class CrashRecovery {
             } else {
                 voicedMs = AudioFeatures.compute(samples: samples, sampleRate: Int(AudioCapture.targetSampleRate)).voicedMs
             }
+            // The take's engine may not be the one loaded this session; load it here, not in live dictation.
+            try await pipeline.engine.ensurePrepared(for: session.languageRequest ?? pipeline.languageRequest())
             guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: voicedMs) else {
                 pill.showMessage(PillMessage("Nothing to recover", detail: "No speech in the audio"), duration: 3)
                 return
