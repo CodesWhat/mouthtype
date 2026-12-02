@@ -92,6 +92,7 @@ actor VocabularyBooster {
 
     private let prepare: Prepare
     private let release: @Sendable () async -> Void
+    private let prefetchModel: (@Sendable (@escaping @Sendable (VocabularyBoostStatus) -> Void) async throws -> Void)?
     private let timeout: Duration
     private let retryAfter: Duration
     private let report: @Sendable (VocabularyBoostStatus) -> Void
@@ -112,12 +113,14 @@ actor VocabularyBooster {
         retryAfter: Duration = VocabularyBooster.defaultRetryAfter,
         prepare: @escaping Prepare,
         release: @escaping @Sendable () async -> Void = {},
+        prefetch: (@Sendable (@escaping @Sendable (VocabularyBoostStatus) -> Void) async throws -> Void)? = nil,
         report: @escaping @Sendable (VocabularyBoostStatus) -> Void = { VocabularyBoostStatusCenter.set($0) }
     ) {
         self.timeout = timeout
         self.retryAfter = retryAfter
         self.prepare = prepare
         self.release = release
+        self.prefetchModel = prefetch
         self.report = report
         DependencyLogging.keepTermsOutOfLogs()
     }
@@ -153,6 +156,37 @@ actor VocabularyBooster {
         if let settleWithin, let building {
             _ = await Self.withTimeout(settleWithin) { await building.value }
         }
+    }
+
+    /// Downloads and loads the model with no vocabulary, so turning Names on before any word is saved still fetches it.
+    /// Reports preparing, then ready or failed, and releases the model again: a session loads it when words arrive.
+    /// Does nothing while a vocabulary is set or a build is running, since those already fetch it.
+    func prefetch() {
+        guard let prefetchModel, bias == nil, building == nil else { return }
+        generation += 1
+        let generation = generation
+        failedAt = nil
+        report(.preparing)
+        let report = report
+        let release = release
+        building = Task { [weak self] in
+            do {
+                try await prefetchModel(report)
+                try Task.checkCancellation()
+                await release()
+                await self?.prefetchFinished(generation: generation)
+            } catch is CancellationError {
+                return
+            } catch {
+                await self?.fail(error, generation: generation)
+            }
+        }
+    }
+
+    private func prefetchFinished(generation: Int) {
+        guard generation == self.generation else { return }
+        building = nil
+        report(.ready)
     }
 
     /// Resolves once the session for the current vocabulary is built or has failed. For tests and the bench.

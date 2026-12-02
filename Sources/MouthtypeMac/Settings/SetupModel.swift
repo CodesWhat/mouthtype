@@ -115,7 +115,8 @@ import Observation
             switch boostStatus {
             case .ready: state = .ready
             case let .downloading(fraction): state = .downloading(fraction: fraction ?? 0, caption: boostStatus.text)
-            case .off, .preparing: state = .preparing
+            case .off: state = .available
+            case .preparing: state = .preparing
             case let .failed(message): state = .failed(message)
             }
         }

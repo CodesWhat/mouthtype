@@ -82,9 +82,13 @@ public protocol VocabularyBiasing: Transcriber {
     /// As above, but a changed vocabulary may also wait up to `settleWithin` for the engine to be ready for it.
     /// Nil never waits. Engines with nothing to wait on ignore the budget.
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async
+    /// Fetches the boost model with no vocabulary set. Engines with nothing to fetch ignore it.
+    func prefetchVocabularyModel() async
 }
 
 public extension VocabularyBiasing {
+    func prefetchVocabularyModel() async {}
+
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async {
         await setVocabularyBias(bias)
     }

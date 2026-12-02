@@ -1,7 +1,10 @@
+import FluidAudio
 import Foundation
 import MouthtypeCore
+import Synchronization
 import Testing
 
+@testable import MouthtypeCore
 @testable import MouthtypeMac
 
 @MainActor @Suite struct SetupNamesTests {
@@ -26,7 +29,8 @@ import Testing
             #expect(ContextNamesSetting.isEnabled(defaults))
             #expect(defaults.object(forKey: ContextNamesSetting.key) as? Bool == true)
             #expect(changes() == [true])
-            #expect(model.modelEntries.last?.state == .preparing)
+            // Nothing is downloading in this test, so the row isn't claiming it is.
+            #expect(model.modelEntries.last?.state != .preparing)
         }
     }
 
@@ -39,9 +43,12 @@ import Testing
     }
 
     @Test func aBoostThatIsAlreadyOnShowsItsStatusInsteadOfADownloadButton() {
-        make { model, defaults, _ in
+        make { _, defaults, _ in
             VocabularyBoostSetting.set(true, in: defaults)
-            #expect(model.modelEntries.last?.state != .available)
+            VocabularyBoostStatusCenter.set(.ready)
+            defer { VocabularyBoostStatusCenter.set(.off) }
+            let shown = SetupModel(diagnostics: SettingsDiagnostics(), engine: EngineHost(), defaults: defaults)
+            #expect(shown.modelEntries.last?.state == .ready)
         }
     }
 
@@ -75,6 +82,51 @@ import Testing
             model.finishModels()
             #expect(model.modelsReviewed)
         }
+    }
+}
+
+/// Statuses a booster reported, in order.
+private final class StatusLog: Sendable {
+    private let seen = Mutex<[VocabularyBoostStatus]>([])
+    func add(_ status: VocabularyBoostStatus) { seen.withLock { $0.append(status) } }
+    var all: [VocabularyBoostStatus] { seen.withLock { $0 } }
+}
+
+private struct NoNetwork: Error, LocalizedError { var errorDescription: String? { "no network" } }
+
+private struct NeverBuilt: VocabularyRescoring {
+    func rescore(text: String, tokenTimings: [TokenTiming], samples: [Float]) async -> VocabularyRescore? { nil }
+}
+
+@MainActor @Suite struct NamesWithNoSavedWordsTests {
+    /// The production refresh path with an empty dictionary and a booster whose model fetch is faked.
+    private func turnOn(fetch: @escaping @Sendable () async throws -> Void) async -> StatusLog {
+        let log = StatusLog()
+        let booster = VocabularyBooster(
+            prepare: { _, _ in NeverBuilt() }, prefetch: { _ in try await fetch() }, report: { log.add($0) })
+        await VocabularyBoostSetting.refresh(
+            enabled: true, rules: [], setBias: { await booster.setBias($0) }, prefetch: { await booster.prefetch() })
+        await booster.waitUntilSettled()
+        return log
+    }
+
+    @Test func anEmptyDictionaryStillFetchesTheModelAndEndsReady() async {
+        let log = await turnOn {}
+        #expect(log.all == [.preparing, .ready])
+    }
+
+    @Test func aFailedFetchEndsFailedNotPreparing() async {
+        let log = await turnOn { throw NoNetwork() }
+        #expect(log.all == [.preparing, .failed("no network")])
+    }
+
+    @Test func nothingIsFetchedWhenTheSettingIsOff() async {
+        let log = StatusLog()
+        let booster = VocabularyBooster(
+            prepare: { _, _ in NeverBuilt() }, prefetch: { _ in Issue.record("fetched") }, report: { log.add($0) })
+        await VocabularyBoostSetting.refresh(
+            enabled: false, rules: [], setBias: { await booster.setBias($0) }, prefetch: { await booster.prefetch() })
+        #expect(log.all.isEmpty)
     }
 }
 
