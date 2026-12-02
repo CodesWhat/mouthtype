@@ -96,6 +96,22 @@ private struct Rig {
     }
 }
 
+/// Audio on disk with no history row, old enough to count as left over from an earlier launch.
+@MainActor
+private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
+    let tone = (0..<16_000).map { 0.3 * sin(Float($0) * 0.2) }
+    let name: String
+    if partial {
+        try rig.archive.appendPartial(samples: tone, id: id)
+        name = "\(id).partial.wav"
+    } else {
+        _ = try rig.archive.write(samples: tone, id: id)
+        name = "\(id).wav"
+    }
+    try FileManager.default.setAttributes(
+        [.modificationDate: rig.now.addingTimeInterval(-600)], ofItemAtPath: rig.archive.directory.appendingPathComponent(name).path)
+}
+
 @MainActor
 @Suite struct CrashRecoveryTests {
     @Test func recoveryWithoutCapturedAppUsesGlobalTone() async throws {
@@ -151,6 +167,44 @@ private struct Rig {
         #expect(try rig.store.dictation(id: "lost-b")?.status == .cancelled)
         #expect(try await rig.recovery.loadSavedRecordings().isEmpty)
         #expect(FileManager.default.fileExists(atPath: rig.archive.partialURL(for: "lost-b").path))
+    }
+
+    @Test(arguments: [false, true]) func failedRecoverOfAudioWithNoRowCanBeRetriedAndRecordsTheText(partial: Bool) async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let id = "lost-retry"
+        try writeOrphan(rig, id: id, partial: partial)
+        let orphan = try #require(try await rig.recovery.loadSavedRecordings().first { $0.id == id })
+        #expect(orphan.isOrphan)
+
+        rig.engine.error = CocoaError(.fileReadUnknown)
+        rig.recovery.offerSaved(orphan)
+        await rig.recovery.recover()
+        #expect(try rig.store.dictation(id: id)?.status == .failed)
+        #expect(rig.cards.actions[.recover] != nil)
+
+        rig.engine.error = nil
+        await rig.recovery.recover()
+        #expect(rig.engine.calls == 2 && rig.cards.presented.last?.kind == .recovered)
+        #expect(try rig.store.dictation(id: id)?.status == .inserted)
+        #expect(try await rig.recovery.loadSavedRecordings().filter { $0.id == id }.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func failedRecoverThenDiscardOfAudioWithNoRowEndsItCancelled(partial: Bool) async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let id = "lost-discard"
+        try writeOrphan(rig, id: id, partial: partial)
+        let orphan = try #require(try await rig.recovery.loadSavedRecordings().first { $0.id == id })
+
+        rig.engine.error = CocoaError(.fileReadUnknown)
+        rig.recovery.offerSaved(orphan)
+        await rig.recovery.recover()
+        #expect(try rig.store.dictation(id: id)?.status == .failed)
+
+        await rig.recovery.discard()
+        #expect(try rig.store.dictation(id: id)?.status == .cancelled)
+        #expect(try await rig.recovery.loadSavedRecordings().filter { $0.id == id }.isEmpty)
     }
 
     @Test func recoveryDoesNotRunOverAnActiveDictation() async throws {

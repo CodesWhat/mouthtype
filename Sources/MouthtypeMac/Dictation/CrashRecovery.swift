@@ -152,12 +152,14 @@ final class CrashRecovery {
     }
 
     /// Whether the take's row takes writes. A finished take keeps its row as it was. Audio with no row gets one here
-    /// (pointing at its WAV when there is one), so Recover and Discard end it and it leaves Saved Recordings; when the
+    /// (pointing at its WAV when there is one), once: a retry reuses it. Recover and Discard end it and it leaves Saved Recordings; when the
     /// store can't write it, the session stays closed and nothing is written.
     private func rowOpen(for item: RecoverableDictation) -> Bool {
         if item.isCompleted { return false }
         guard item.isOrphan else { return true }
         do {
+            // A failed Recover leaves the orphan's row behind and offers the item again: reuse the row it made.
+            if try store.dictation(id: item.id) != nil { return true }
             try store.begin(DictationStart(id: item.id, startedAt: item.startedAt))
             if !item.isPartial {
                 try store.recordCapture(item.id, CaptureRecord(audioPath: item.audioURL.path))
