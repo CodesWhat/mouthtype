@@ -11,6 +11,8 @@ public struct TextPipelineOptions: Sendable, Equatable {
     public var selfCorrection: Bool
     /// Lists the speaker counts ("first, second", "one, two") become numbered lists. Runs right after spoken commands.
     public var countedLists: Bool
+    /// "thumbs up emoji" becomes the character. Off unless asked for. Runs right after counted lists.
+    public var emoji: Bool
     public var notation: Bool
     public var numbers: Bool
     public var dictionary: Bool
@@ -28,6 +30,7 @@ public struct TextPipelineOptions: Sendable, Equatable {
         slashCommands: Bool = true,
         selfCorrection: Bool = true,
         countedLists: Bool = true,
+        emoji: Bool = false,
         notation: Bool = true,
         numbers: Bool = true,
         dictionary: Bool = true,
@@ -42,6 +45,7 @@ public struct TextPipelineOptions: Sendable, Equatable {
         self.slashCommands = slashCommands
         self.selfCorrection = selfCorrection
         self.countedLists = countedLists
+        self.emoji = emoji
         self.notation = notation
         self.numbers = numbers
         self.dictionary = dictionary
@@ -62,7 +66,7 @@ public struct TextPipelineOptions: Sendable, Equatable {
     var anyEnabled: Bool { self != .none }
 
     /// The options a take in `language` can use. The English-only stages (fillers, slash commands, spoken commands,
-    /// self-correction, counted lists, number formatting, profanity) are switched off for any other language, where
+    /// self-correction, counted lists, emoji, number formatting, profanity) are switched off for any other language, where
     /// their English vocabulary would rewrite real words ("er" and "um" in German, "ten" in Polish). A nil or English
     /// language returns the options unchanged.
     public func restricted(to language: DictationLanguage?) -> TextPipelineOptions {
@@ -73,6 +77,7 @@ public struct TextPipelineOptions: Sendable, Equatable {
         out.spokenCommands = false
         out.selfCorrection = false
         out.countedLists = false
+        out.emoji = false
         out.numbers = false
         out.profanity = false
         return out
@@ -146,7 +151,7 @@ public struct TextPipelineResult: Sendable, Equatable {
 
 /// The deterministic cleanup pass: no model, a few milliseconds, every change logged.
 ///
-/// Stages run in this fixed order: fillers, slash commands (coding targets only), spoken commands, self-corrections, counted lists, notation, numbers, dictionary, snippets, profanity (Formal only), blend, style, whitespace.
+/// Stages run in this fixed order: fillers, slash commands (coding targets only), spoken commands, self-corrections, counted lists, emoji (off by default), notation, numbers, dictionary, snippets, profanity (Formal only), blend, style, whitespace.
 /// Style edits are logged under the `blend` stage name, the store's vocabulary has no separate one.
 /// Each is its own small type and takes the previous stage's output; the edit `position` is a Character offset
 /// into the text as it entered that stage.
@@ -220,6 +225,9 @@ public struct TextPipeline: Sendable {
         }
         if options.countedLists {
             run(CountedLists.stageName) { CountedLists().apply($0) }
+        }
+        if options.emoji {
+            run(SpokenEmoji.stageName) { SpokenEmoji().apply($0) }
         }
         if options.notation {
             let phrases =

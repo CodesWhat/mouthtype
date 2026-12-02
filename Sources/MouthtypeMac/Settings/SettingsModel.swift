@@ -608,6 +608,7 @@ import UniformTypeIdentifiers
     func setSpokenCommands(_ value: Bool) { update { $0.spokenCommands = value } }
     func setNumbers(_ value: Bool) { update { $0.numbers = value } }
     func setSlashCommands(_ value: Bool) { update { $0.slashCommands = value } }
+    func setSpokenEmoji(_ value: Bool) { update { $0.spokenEmoji = value } }
     func setQuietOtherAudio(_ value: Bool) {
         QuietAudioPreference.set(value, in: defaults)
         quietOtherAudio = value
