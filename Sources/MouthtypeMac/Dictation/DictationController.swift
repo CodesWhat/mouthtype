@@ -639,8 +639,12 @@ final class DictationController {
         showProcessing()
         captureFinalizations += 1
         let epoch = recordingEpoch
+        // A take released while the model loads may be typed long after the key came up, so where it was meant to go is noted now.
+        let releaseFocus = engine.readiness == .loading ? inserter.snapshotFocus() : nil
         enqueue { [self] previous in
-            await process(current, releasedAt: nanos, stopped: stopped, saving: saving, after: previous, returnEpoch: epoch)
+            await process(
+                current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
+                returnEpoch: epoch)
         }
     }
 
@@ -691,7 +695,7 @@ final class DictationController {
     }
 
     private func process(
-        _ session: DictationSession, releasedAt: UInt64, stopped: Task<CapturedAudio, Error>,
+        _ session: DictationSession, releasedAt: UInt64, releaseFocus: FocusSnapshot?, stopped: Task<CapturedAudio, Error>,
         saving: Task<Void, Never>?, after previous: Task<Void, Never>?, returnEpoch: Int
     ) async {
         var savingCapture = true
@@ -714,7 +718,7 @@ final class DictationController {
             if waits { showProcessing() }
             try await transcribeAndDeliver(
                 audio, features: features, session: session, holdMs: keyUpMs,
-                returnEpoch: audio.wasInterrupted ? nil : returnEpoch)
+                returnEpoch: audio.wasInterrupted ? nil : returnEpoch, releasedAt: releasedAt, releaseFocus: releaseFocus)
         } catch {
             await failJob(session, error)
         }
@@ -741,9 +745,10 @@ final class DictationController {
     /// Everything after the audio is on disk, shared by a normal release, an Undo and a saved recording.
     /// `holdMs` is how long the key was held; only a take that has one can raise the silent-mic card.
     /// `returnEpoch` is set only for a normal, uninterrupted take, and only counts while no newer recording has started: Undo, a saved recording and any salvaged capture never press Return after inserting.
+    /// `releasedAt` and `releaseFocus` are the key-up time and, for a take released during a model load, where it was meant to go.
     private func transcribeAndDeliver(
         _ audio: CapturedAudio, features: AudioFeatures, session: DictationSession, holdMs: Int? = nil,
-        returnEpoch: Int? = nil
+        returnEpoch: Int? = nil, releasedAt: UInt64? = nil, releaseFocus: FocusSnapshot? = nil
     ) async throws {
         defer {
             releasePrewarm(session)
@@ -751,7 +756,7 @@ final class DictationController {
         }
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        try await awaitEngine(for: audio, session: session)
+        let deferred = try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
         guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
@@ -785,7 +790,15 @@ final class DictationController {
         // Quit may have begun while the wait was suspended.
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
+        let result: DeliveryResult
+        if deferred, let releaseFocus, releaseFocus.hasChanged(to: inserter.snapshotFocus()) {
+            // The take was typed late, after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
+            result = DeliveryResult(
+                method: .none, outcome: .failed("Focus changed while the model loaded"), focusMoved: true, target: nil,
+                finalText: cleaned.text)
+        } else {
+            result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
+        }
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
@@ -811,24 +824,26 @@ final class DictationController {
         }
     }
 
-    /// A take recorded while the speech model was still loading waits here for it, up to `engineLoadWait`. It throws when
-    /// the load fails or runs past the cap; the audio is already archived, so the take ends as a saved recording.
-    /// Silence skips the wait: the pipeline finishes it as empty without the engine.
-    private func awaitEngine(for audio: CapturedAudio, session: DictationSession) async throws {
-        guard engine.readiness == .loading, SilenceTrimmer.voicedRange(audio.samples) != nil else { return }
-        // A language switch also loads, but a take in the language it came from reads on the engine already prepared.
-        guard !engine.hasPreparedEngine(for: session.languageRequest ?? pipeline.languageRequest()) else { return }
+    /// A take recorded while the speech model was still loading waits here for it, until `engineLoadWait` after key-up. It
+    /// throws when the load fails or runs past that deadline; the audio is already archived, so the take ends as a saved
+    /// recording. Returns whether the take waited. Silence skips the wait: the pipeline finishes it as empty without the engine.
+    private func awaitEngine(for audio: CapturedAudio, session: DictationSession, releasedAt: UInt64?) async throws -> Bool {
+        guard engine.readiness == .loading, SilenceTrimmer.voicedRange(audio.samples) != nil else { return false }
+        // A take whose own engine is already loaded reads on it while a newer selection loads.
+        guard !engine.hasPreparedEngine(for: session.languageRequest ?? pipeline.languageRequest()) else { return false }
         if phase != .recording {
-            pill.showMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1)
+            pill.showCancellableMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1)
         }
-        var waited: TimeInterval = 0
+        // The deadline runs from key-up, so time spent queued behind an earlier take counts against it.
+        let deadline = (releasedAt ?? clock.nowNanos()) &+ UInt64(engineLoadWait * 1_000_000_000)
         while engine.readiness == .loading {
-            guard waited < engineLoadWait else { throw EngineWaitError.timedOut }
+            guard clock.nowNanos() < deadline else { throw EngineWaitError.timedOut }
             try await clock.sleep(forSeconds: Self.engineLoadPoll)
-            waited += Self.engineLoadPoll
         }
         if engine.readiness == .failed { throw EngineWaitError.failed }
+        guard clock.nowNanos() <= deadline else { throw EngineWaitError.timedOut }
         showProcessing()
+        return true
     }
 
     /// How long a take recorded during a model load waits for it before it is kept as a saved recording.

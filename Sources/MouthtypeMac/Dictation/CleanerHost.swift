@@ -98,8 +98,8 @@ enum CleanerState: Equatable, Sendable {
 final class CleanerHost: CleanupModelManaging {
     /// How long the model stays in memory with no cleanup use before its GPU memory is handed back.
     static let defaultIdleUnloadDelay: Duration = .seconds(10 * 60)
-    /// The least a take waits for the model while it reloads after an unload. The reload starts at key-down, so this is
-    /// what is left of it at key-up, and it outlasts the per-word cleanup budget a short take gets.
+    /// How long a take waits for the model while it reloads after an unload, whatever its own budget is. The reload
+    /// starts at key-down, so this is what is left of it at key-up.
     static let defaultReloadWait: Duration = .seconds(2)
 
     private(set) var state: CleanerState
@@ -354,9 +354,9 @@ final class CleanerHost: CleanupModelManaging {
     func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
         var deadline = ContinuousClock.now + limit
         if state == .unloaded { ensureLoaded() }
-        // A reload after an unload usually outlasts a short take's budget; wait for it a little longer rather than
-        // hand the first take after a break Basic cleanup. A first load at launch keeps the caller's limit.
-        if reloadingAfterUnload, state == .loading { deadline = max(deadline, ContinuousClock.now + reloadWait) }
+        // A reload after an unload gets its own wait, not the caller's budget: long enough that the first take after a
+        // break isn't handed Basic cleanup, short enough that a long take doesn't sit on it. A first load at launch keeps the caller's limit.
+        if reloadingAfterUnload, state == .loading { deadline = ContinuousClock.now + reloadWait }
         while !Task.isCancelled {
             switch state {
             case .ready:

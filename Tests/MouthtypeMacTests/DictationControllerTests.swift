@@ -350,6 +350,11 @@ private final class FakePill: DictationPill {
         log.add("pill.processing")
         onShowProcessing?()
     }
+    private(set) var cancellableMessages: [PillMessage] = []
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
+        cancellableMessages.append(message)
+        showMessage(message, duration: duration)
+    }
     func showMessage(_ message: PillMessage, duration: TimeInterval) {
         cardMessage = nil
         messages.append(message)
@@ -1645,9 +1650,11 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.controller.handle(.pressed(at: keyDown))
         await rig.controller.handle(.released(at: keyUp))
         await rig.until { rig.clock.sleeperCount == 1 }
-        rig.clock.advance(by: 0.1)
-        await rig.until { rig.clock.sleeperCount == 1 }
-        rig.clock.advance(by: 0.1)
+        // The deadline runs on the host clock, which moves 100 ms on every read.
+        for _ in 0..<10 where rig.controller.phase == .processing {
+            rig.clock.advance(by: 0.1)
+            for _ in 0..<20 { await Task.yield() }
+        }
         await rig.controller.waitForProcessing()
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.store.finishes.map(\.0) == [.failed])
@@ -1666,6 +1673,69 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.controller.waitForProcessing()
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.store.finishes.map(\.0) == [.cancelled])
+    }
+
+    @Test func aTakeHeldForTheModelIsNotTypedIntoAFieldTheUserMovedTo() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.inserter.focus = FocusSnapshot(pid: 9, bundleID: "org.example.chat", appName: "Chat", role: "AXTextArea")
+
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.map(\.kind) == [.pasteFailed])
+        #expect(rig.store.insertion?.focusMoved == true)
+    }
+
+    @Test func aTakeHeldForTheModelStillTypesWhereItWasMeantToGo() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func theLoadingLineIsACancellablePill() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        #expect(rig.pill.cancellableMessages == [DictationController.engineLoadingMessage])
+        rig.controller.cancelProcessing()
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test func aLateTakeCountsTheTimeItSpentQueuedBehindAnEarlierOne() async {
+        let rig = Rig()
+        rig.controller.engineLoadWait = 0.5
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        // The model comes up after the deadline, with the poll not yet having seen it.
+        for _ in 0..<8 { _ = rig.clock.nowNanos() }
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.map(\.0) == [.failed])
+    }
+
+    @Test func aTakeRecordedInAnExplicitLanguageKeepsItOnItsRow() async {
+        let rig = Rig(languageRequest: { .explicit(.english) })
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.capture?.language == DictationLanguage.english.code)
     }
 
     @Test func aFailedEngineStillRefusesThePress() async {

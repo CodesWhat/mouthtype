@@ -111,6 +111,14 @@ public final class EngineHost {
         return found
     }
 
+    /// Whether the engine a take in `language` reads with is loaded now. One released after sitting idle isn't, even when
+    /// the Whisper engine that could stand in for it is, because `transcriber(for:)` loads the take's own engine again.
+    func hasLoadedEngine(for language: DictationLanguageRequest) -> Bool {
+        let id = language.speechEngineID
+        if prepared[id] != nil { return true }
+        return !released.contains(id) && prepared[WhisperEngine.turboID] != nil
+    }
+
     /// The engine a take in `language` reads with. One released after sitting idle is loaded again from disk, so a take
     /// recorded on it still gets its own engine. `reloaded` says that happened, so the caller can reapply what a fresh
     /// instance doesn't have.
@@ -165,6 +173,15 @@ public final class EngineHost {
             return cached
         }
         if let running = preparing[id] { return try await running.value }
+        // The selection is already loading this engine: join it instead of starting a second instance.
+        if id == engineID, state == .loading, let selecting = task {
+            await selecting.value
+            if let cached = prepared[id] {
+                noteUse(of: id)
+                return cached
+            }
+            if let running = preparing[id] { return try await running.value }
+        }
         let make = makeEngine
         let load = Task { @MainActor () throws -> any Transcriber in
             defer { preparing[id] = nil }

@@ -45,7 +45,7 @@ protocol DictationEngine: AnyObject, Sendable {
     /// Loads the engine a saved take in `language` needs if it isn't ready. Only recovery calls this, so live dictation
     /// never starts a download. Engines that are always ready do nothing.
     func ensurePrepared(for language: DictationLanguageRequest) async throws
-    /// Whether a take in `language` can be transcribed right now, even while a newer selection loads.
+    /// Whether the engine a take in `language` reads with is loaded, so it can be transcribed even while a newer selection loads.
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool
 }
 
@@ -150,6 +150,8 @@ protocol DictationPill: AnyObject {
     func showPreview(_ text: String)
     func showProcessing(cancellable: Bool)
     func showMessage(_ message: PillMessage, duration: TimeInterval)
+    /// A message over a take still processing; a click on it cancels the take, like the processing pill.
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval)
     /// The line shown under a delivery card, held until `hideCardMessage`.
     func showCardMessage(_ message: PillMessage)
     /// Takes the pill down only if it is still showing the card's line.
@@ -161,6 +163,7 @@ protocol DictationPill: AnyObject {
 
 extension DictationPill {
     func showPreview(_ text: String) {}
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) { showMessage(message, duration: duration) }
     func showCardMessage(_ message: PillMessage) {}
     func hideCardMessage() {}
     var cardHeld: Bool { false }
@@ -342,7 +345,7 @@ final class HostEngine: DictationEngine {
     }
 
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
-        host.preparedEngine(for: language) != nil
+        host.hasLoadedEngine(for: language)
     }
 
     func prefetchVocabularyModel() async {

@@ -397,6 +397,22 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         #expect(await host.readiness(waitingUpTo: .milliseconds(10)) != nil)
     }
 
+    @Test func aLongCallerBudgetDoesNotStretchTheReloadWait() async {
+        let gate = DownloadGate()
+        let model = FakeSmartModel(downloaded: true)
+        let host = CleanerHost(model: model, level: { .light }, budget: { _ in .seconds(60) }, reloadWait: .milliseconds(50))
+        host.start()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        model.loadGate = gate
+        host.unloadForMemoryPressure()
+        host.recordingStarted()
+        await settle(host) { $0 == .loading }
+        let start = ContinuousClock.now
+        #expect(await host.readiness(waitingUpTo: .seconds(30)) == nil)
+        #expect(ContinuousClock.now - start < .seconds(5))
+        await gate.release()
+    }
+
     private func idleHost(_ delay: Duration, configure: (FakeSmartModel) -> Void = { _ in }) -> (CleanerHost, FakeSmartModel) {
         let model = FakeSmartModel(downloaded: true)
         configure(model)
