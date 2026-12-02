@@ -378,10 +378,18 @@ public final class TranscriptStore: Sendable {
         }
     }
 
-    /// Deletes the take. With an `archive`, its archived WAV and in-progress copy go too, so no audio outlives its row.
+    /// Deletes the take. With an `archive`, its archived WAV and in-progress copy go first, so no audio outlives its row:
+    /// a file that can't be removed throws and leaves the row, and the delete can be tried again. A stored audio path
+    /// outside the archive goes too when it is named for this take.
     public func delete(_ id: String, archive: AudioArchive? = nil) throws {
+        if let archive {
+            let stored = try pool.read { db in
+                try String.fetchOne(db, sql: "SELECT audio_path FROM dictation WHERE id = ?", arguments: [id])
+            }
+            let extra = [stored.map { URL(fileURLWithPath: $0) }].compactMap { $0 }.filter { $0.lastPathComponent == "\(id).wav" }
+            try archive.removeStrict(id: id, also: extra)
+        }
         try pool.write { db in try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id]) }
-        archive?.remove(id: id)
         inputsChanged(notify: true)
     }
 
