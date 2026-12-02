@@ -15,9 +15,10 @@ import Testing
 
     private let voiceEdit = VoiceEditPrompt(system: "edit system", user: "edit user")
 
+    /// Each message as "role: content", so a prompt sent under the wrong role fails the comparison.
     private func contents(_ input: UserInput) -> [String] {
         guard case let .chat(messages) = input.prompt else { return [] }
-        return messages.map(\.content)
+        return messages.map { "\($0.role): \($0.content)" }
     }
 
     @Test func s1MiniRefusesAVoiceEdit() {
@@ -36,18 +37,18 @@ import Testing
 
     @Test func sharedVoiceEditUsesItsOwnSystemAndUserText() throws {
         let input = try cleaner(.shared).promptInput("ignored", context: CleanupContext(voiceEdit: voiceEdit))
-        #expect(contents(input) == ["edit system", "edit user"])
+        #expect(contents(input) == ["system: edit system", "user: edit user"])
     }
 
     @Test func sharedTransformUsesTheTransformPrompt() throws {
         let input = try cleaner(.shared).promptInput("me and him goes", context: CleanupContext(transform: .fixGrammar))
-        #expect(contents(input) == [TextTransform.fixGrammar.systemPrompt(), TextTransform.userMessage("me and him goes")])
+        #expect(contents(input) == ["system: \(TextTransform.fixGrammar.systemPrompt())", "user: \(TextTransform.userMessage("me and him goes"))"])
     }
 
     @Test func sharedPlainUsesTheCleanupPrompt() throws {
         let context = CleanupContext()
         let input = try cleaner(.shared).promptInput("um hello", context: context)
-        #expect(contents(input) == [CleanupPrompt.system(for: context), CleanupPrompt.user("um hello", context: context)])
+        #expect(contents(input) == ["system: \(CleanupPrompt.system(for: context))", "user: \(CleanupPrompt.user("um hello", context: context))"])
     }
 
     @Test func aSpecThatDisablesThinkingSetsEnableThinkingFalse() throws {
