@@ -13,6 +13,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Appearance has a Pill position setting, Bottom or Top. Top centres the pill under the menu bar of the screen the pointer is on, grows messages downward and opens delivery cards below it. Bottom is unchanged and stays the default.
 - Appearance has a Notch pill style. It is a black tab flush with the top of the screen that grows out of the notch, with the timer on the left wing and the level meter on the right. A locked recording adds Cancel and Stop to the wings, and a message drops below the tab. It measures the notch of the screen the pointer is on, and a screen without one gets the same tab hanging from its menu bar. It ignores Pill size and Pill position, which are greyed out while it is selected.
+- You can dictate while the speech model is still loading. The take is recorded, the pill reads Loading model, and the text is typed once the model is ready. Click the pill to cancel. If you moved to another field in the meantime, the text waits on a Copy card instead of landing in the wrong place, and a take the model never got to stays in Saved Recordings.
+- Auto-detect has a language list. **Auto-detect languages**, next to Language in Settings, picks which languages it chooses among. It starts as your Mac's preferred languages plus English, copied once, and at least one stays selected.
+- The menu bar has a Language item to switch the dictation language without opening Settings. It is disabled while a take is running.
+- Say an emoji by name. With **Say an emoji by name** on under Settings, Advanced, "thumbs up emoji" types the character. It is off by default, English only, and uses a fixed list of names.
+- Custom transforms. The Transforms page has a **Your transforms** card for instructions you write, up to 20. They appear in the Transform Selection menu and panel and run on the Thorough model, with the same checks and preview as Edit Selection by Voice.
+- Home can delete a single take (click Delete, then click again), shows older takes 50 at a time, copies a take's text from before cleanup with **Original**, and exports your history to a Markdown file with **Export…**.
+- **Keep text for** under Settings, Advanced sets how long take text is kept: Forever (the default), 1 year, 90 days or 30 days. Older takes lose their text but stay in Stats, streaks and trophies.
+- **Clear History…** under Settings, Advanced removes the text and saved audio of every take and keeps Stats, streaks and trophies.
+- **Pause History** in the menu and under Settings, Advanced stops new takes from keeping their text, audio and page details. Stats still count them.
+- Transcribe Audio File accepts MP3, CAF and FLAC as well as WAV, AIFF and M4A, and takes a file dropped on its window. **Save…** writes Text, SRT or WebVTT.
+- Settings has a **Test microphone** row on the Microphone page, and Health shows the median speech, cleanup and insert times over your last 50 takes.
+- Home shows why dictation needs attention, with a Fix button that opens Health. Open Advanced buttons sit next to the hints that point at an Advanced setting.
+- The main menu bar gets Redo, Delete, Window and Help menus. VoiceOver reads the menu bar icon's state and announces pill errors and delivery cards.
+- When a take fails after its audio was saved, the message says where the audio went. History now says so on Home when it stops accepting new takes.
+
+### Changed
+
+- The speech engine you aren't using is released from memory after 10 minutes without a take, and loads again from disk the next time you need it.
+- A take that finishes while the cleanup model is reloading waits up to 2 seconds for it, so the first take after a break usually gets full cleanup instead of Basic.
+- `{clipboard}` in a phrase is the clipboard from before you started talking, not after transcription.
+- Leaving Settings or quitting with an unsaved custom transform asks first.
+
+### Fixed
+
+- A take held back while the speech or cleanup model loads no longer lands in a different field than you dictated into.
+- The microphone is ready again after a Settings test take releases it.
+- A failed recovery is announced once.
+- Clear History holds dictation off while it runs.
+- The notch tab and its card stay on one display, and a message that grew the tab shrinks back.
+- Saved spellings that contain number words are no longer touched by number formatting.
+- Cleanup counts selection words by Unicode segmentation, and Basic cleanup detects the selection's language first.
+- Setup's Names model row shows a model that's already cached, is hidden when Whisper is the speech engine, and lets you cancel a download by switching it Off. The model downloads even when no words are saved yet.
 
 ## [0.12.5] - 2026-11-30
 

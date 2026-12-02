@@ -64,6 +64,22 @@ The AI transforms run on the Thorough model on your Mac, with one fixed instruct
 > [!WARNING]
 > An accepted replacement is a request through Accessibility, not proof the text landed, so check the field.
 
+## Edit Selection by Voice
+
+Select text, say one instruction, and review the result before it replaces the selection. It isn't part of dictation: what you say is an instruction, never text that gets typed.
+
+1. Select text in an editable field that supports Accessibility, up to 8,000 characters.
+2. Choose **Edit Selection by Voice** in the menu bar, or press the shortcut if you've set one. The shortcut is off by default. Pick ⌃⌥E or ⌃⌥⌘E under **Edit by voice shortcut** on the Transforms page.
+3. A small window says it's listening. Say what you want, like "make it shorter" or "rephrase it more formally", then click **Done**. It stops by itself after 20 seconds.
+4. Mouthtype transcribes the instruction and runs it on the Thorough model. The window shows what you said and the replacement.
+5. Click **Accept** to replace the selection, or **Cancel** to leave it alone. Nothing changes until you accept.
+
+It needs the Thorough model, downloaded. Without it the window says why and nothing is recorded. The Fast model (S1-mini) can't run voice edits. The first edit can take up to a minute while the model loads, and an edit gives up after a minute.
+
+It won't start while a dictation or file transcription is running, in a password or other protected field, or with no selection. The menu item needs Accessibility access and does nothing without it. If the model's reply isn't a usable edit (empty, chatter, an echo of your instruction, an unchanged text or one far longer than the selection), the window says so and the text stays as it was. "Make it shorter" also drops a result that isn't shorter.
+
+Accept goes through Accessibility, the same as Transform Selection. If the selection or focus changed since you started, nothing is replaced. Press <kbd>Command</kbd>+<kbd>Z</kbd> in the app to undo. The selection, your instruction and the replacement stay in memory until the window closes and are never saved. See [known limits](../KNOWN-LIMITS.md) for what hasn't been checked on a device.
+
 ## Your own transforms
 
 On the Transforms page, **Your transforms** holds instructions you write yourself, like "Turn this into a bullet list" or "Translate to Spanish". Choose **New custom transform**, give it a name and an instruction, and save. It shows up in the Transform Selection menu below the built-ins, and as a chip in the panel. It needs the Thorough model like the other AI transforms, and you review the result before anything is replaced. If the model doesn't return a usable edit, the panel says so and nothing is offered to accept. You can save up to 20.

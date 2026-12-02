@@ -51,7 +51,7 @@ What isn't used:
 
 ## Microphone priority list
 
-Settings → General → Microphone now offers Priority list alongside System Default and individual devices.
+Settings → Microphone offers Priority list alongside System Default and individual devices.
 
 - Add microphones and move them up or down.
 - At the start of each take Mouthtype picks the first connected listed device by stable device identity.

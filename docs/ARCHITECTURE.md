@@ -56,7 +56,7 @@ Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://m
 
 ## Fn remap
 
-The Fn key is remapped to F19 at the HID layer (`FnRemap`) by default (the `remapFnKey` preference, on unless turned off in Settings > Health) so the system Globe action doesn't fire. The original mapping is recorded in `UserDefaults` and restored on exit. `mouthtype-fn-guard` restores it if the app dies without cleaning up.
+The Fn key is remapped to F19 at the HID layer (`FnRemap`) by default (the `remapFnKey` preference, on unless turned off in Settings > Advanced) so the system Globe action doesn't fire. The original mapping is recorded in `UserDefaults` and restored on exit. `mouthtype-fn-guard` restores it if the app dies without cleaning up.
 
 ## Linux client
 
