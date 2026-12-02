@@ -11,6 +11,10 @@ struct HistoryDataSection: View {
             eyebrow: "HISTORY",
             footer: model.home.clearError
         ) {
+            ModalToggleRow(
+                title: "Pause history",
+                detail: "New takes keep no text or audio. Stats still count them. Stays on until you turn it off.",
+                isOn: Binding(get: { model.historyPaused }, set: { model.setHistoryPaused($0) }), identifier: "settings-pause-history")
             DesignRow(
                 title: "Clear history",
                 detail: "Removes every take\u{2019}s text and saved audio. Your Stats, streaks and trophies stay."

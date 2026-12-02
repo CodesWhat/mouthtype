@@ -42,7 +42,7 @@ extension TranscriptStore {
         }
         // Best effort: give the freed pages back and fold the write-ahead log in. The rows are already gone if either fails.
         try? pool.vacuum()
-        try? pool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+        _ = try? pool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
         inputsChanged(notify: true)
     }
 }

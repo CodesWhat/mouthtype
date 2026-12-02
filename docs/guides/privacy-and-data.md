@@ -48,6 +48,10 @@ Each take on Home has a Delete button. Click it, then click again within three s
 
 **Export…** on Home writes every take that still has text to a Markdown file you choose, including the text from before cleanup. Nothing is uploaded. The file is plain text, so keep it as private as the database.
 
+## Pausing history
+
+**Pause History** in the menu, or **Settings → Advanced → History → Pause history**, stops new takes from keeping anything they said. The take is still dictated and pasted. Its row keeps the word count, time and app so Stats, streaks and trophies count it, but not the text, the saved audio, the page title or the website. There is no Home entry, no search hit and no export for it, and Mouthtype doesn't offer to learn a spelling from it. A take interrupted while paused can't be recovered, because no audio was saved. Pause stays on, across launches, until you turn it off. It applies to the next take you start and leaves existing history alone. Paste Last Take still has the last text until you quit.
+
 ## Clearing history
 
 **Settings → Advanced → History → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts count toward nothing and are removed outright. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.

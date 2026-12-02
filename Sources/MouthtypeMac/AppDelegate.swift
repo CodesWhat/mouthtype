@@ -581,6 +581,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             ))
         menuBar.add(section: history, startsGroup: false)
         menuBar.add(
+            section: PauseHistoryMenuSection(
+                isPaused: { HistoryPauseSetting.isPaused() },
+                setPaused: { [weak self] in self?.settingsWindow.model.setHistoryPaused($0) }),
+            startsGroup: false)
+        menuBar.add(
             section: TransformSelectionMenuSection(
                 open: { [weak self] in self?.selectionCleanupWindow.present(transform: $0) },
                 editTransforms: { [weak self] in self?.settingsWindow.present(page: .transforms) },

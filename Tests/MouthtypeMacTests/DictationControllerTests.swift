@@ -558,7 +558,7 @@ private struct Rig {
         quietAudio: Bool = false, appStyles: @escaping @Sendable () -> AppCleanupStyles = { AppCleanupStyles() }, previewEnabled: Bool = false,
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
-        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil
+        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -580,6 +580,7 @@ private struct Rig {
         pipeline.vocabulary = vocabulary
         pipeline.textPipeline = textPipeline
         pipeline.audioRetention = { audioRetention }
+        pipeline.historyPaused = { historyPaused }
         let opened = soundSettingsOpened
         let prepared = preparedTargets
         let log = log
@@ -1342,6 +1343,68 @@ private final class FakeCorrections: CorrectionObserving {
         rig.inserter.result = DeliveryResult(method: .paste, outcome: .failed("no"), focusMoved: false, target: nil, finalText: "x")
         await rig.dictate()
         #expect(corrections.pastes.isEmpty && corrections.starts == 2)
+    }
+
+    // MARK: Pause history
+
+    private func pausedResult() -> DeliveryResult {
+        DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false,
+            target: FocusSnapshot(pid: 42, bundleID: "com.apple.Notes", appName: "Notes", windowTitle: "Secret plans"),
+            finalText: "Hello world.")
+    }
+
+    @Test func aTakeMadeWhilePausedKeepsItsCountsAndNothingItSaid() async throws {
+        let rig = Rig(partials: true, historyPaused: true)
+        rig.inserter.focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Notes", appName: "Notes", windowTitle: "Secret plans", role: "AXTextArea")
+        rig.inserter.result = pausedResult()
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(!rig.log.contains("archive.write") && !rig.log.all.contains { $0.hasPrefix("archive.partial") })
+        #expect(rig.store.capture?.audioPath == nil && rig.store.capture?.audioExpiresAt == nil)
+        #expect(rig.store.capture?.audioMs != nil)
+        let transcription = try #require(rig.store.transcription)
+        #expect(!transcription.keepsText && transcription.rawText.isEmpty == false)
+        let insertion = try #require(rig.store.insertion)
+        #expect(!insertion.keepsText && insertion.finalText == "Hello world.")
+        #expect(rig.store.start?.target.windowTitle == nil && rig.store.start?.target.urlDomain == nil)
+        #expect(rig.store.start?.target.appName == "Notes")
+        #expect(insertion.target?.windowTitle == nil && insertion.target?.appName == "Notes")
+        #expect(rig.store.finishes.isEmpty)
+    }
+
+    @Test func aTakeMadeWhilePausedIsNotWatchedForCorrections() async {
+        let rig = Rig(historyPaused: true)
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        rig.inserter.result = pausedResult()
+        await rig.dictate()
+        #expect(corrections.pastes.isEmpty && corrections.starts == 1)
+    }
+
+    @Test func aPausedTakeNeverHoldsUpQuitForAudioItDoesNotKeep() async {
+        let log = CallLog()
+        let archive = RetryArchive()
+        archive.setFailing(true)
+        let pipeline = DictationPipeline(store: nil, archive: archive, engine: FakeEngine(log: log), clock: FakeClock(start: keyUp))
+        var session = DictationSession(id: "t", startedAt: Date(), keyDownAt: keyDown)
+        #expect(await pipeline.preserveForTermination(capturedTone(), session: session, keyUpMs: 100) == false)
+        session.historyPaused = true
+        let attempts = archive.attempts
+        #expect(await pipeline.preserveForTermination(capturedTone(), session: session, keyUpMs: 100))
+        #expect(archive.attempts == attempts)
+    }
+
+    @Test func aTakeNotPausedStillKeepsItsTextAudioAndPageDetails() async throws {
+        let rig = Rig(partials: true)
+        rig.inserter.focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Notes", appName: "Notes", windowTitle: "Secret plans", role: "AXTextArea")
+        rig.inserter.result = pausedResult()
+        await rig.dictate()
+        #expect(rig.log.contains("archive.write"))
+        #expect(rig.store.capture?.audioPath != nil)
+        #expect(rig.store.transcription?.keepsText == true && rig.store.insertion?.keepsText == true)
+        #expect(rig.store.start?.target.windowTitle == "Secret plans")
+        #expect(rig.store.insertion?.target?.windowTitle == "Secret plans")
     }
 
     @Test func happyPathRunsTheCollaboratorsInOrder() async throws {

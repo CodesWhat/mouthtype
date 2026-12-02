@@ -818,6 +818,60 @@ import Testing
         #expect(try store.recentTakes(limit: 10).count == ids.count)
     }
 
+    // MARK: Paused takes
+
+    private func recordedTake(_ store: TranscriptStore, at date: Date, keepsText: Bool) throws -> String {
+        let id = try store.begin(
+            DictationStart(
+                startedAt: date, timeZone: Self.utc,
+                target: DictationTarget(appName: "Notes", urlDomain: keepsText ? "example.com" : nil, windowTitle: keepsText ? "Secret plans" : nil)))
+        try store.recordCapture(id, CaptureRecord(audioMs: 4_000, voicedMs: 3_000))
+        try store.recordTranscription(
+            id,
+            TranscriptionRecord(
+                transcription: Transcription(
+                    text: "um hello there friend", words: [WordTiming(word: "hello", start: 0.1, end: 0.4, confidence: 0.9)],
+                    processingSeconds: 0.1, engineID: "e"),
+                rawText: "um hello there friend", boostTerms: ["Scott"], keepsText: keepsText))
+        try store.recordInsertion(
+            id, InsertionRecord(finalText: "Hello there, friend.", detText: "Hello there, friend.", keepsText: keepsText))
+        try store.appendEdits(
+            id,
+            [
+                EditOp(stage: "filler", kind: .delete, fromText: keepsText ? "um" : nil, wordDelta: -1),
+                EditOp(stage: "snippet", kind: .replace, fromText: keepsText ? "sig" : nil, toText: keepsText ? "Best, Scott" : nil, wordDelta: 1),
+            ])
+        return id
+    }
+
+    @Test func aPausedTakeLeavesATextFreeStubThatStatsStillCount() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (twinStore, twinDir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: twinDir) }
+        let id = try recordedTake(store, at: Self.noon, keepsText: false)
+        _ = try recordedTake(twinStore, at: Self.noon, keepsText: true)
+
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.rawText == nil && row.detText == nil && row.finalText == nil)
+        #expect(row.wordTimingsJson == nil && row.boostTermsAppliedJson == nil && row.windowTitle == nil && row.urlDomain == nil)
+        #expect(row.audioPath == nil && row.appName == "Notes" && row.status == .inserted)
+        #expect(row.wordsFinal == 3 && row.wordsRaw == 4 && row.charsFinal == 20 && row.isSecure != true)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        #expect(try store.recentTakes(limit: 10, query: "hello").isEmpty)
+        #expect(try store.lastTranscript() == nil)
+        #expect(try store.exportableTakes().isEmpty)
+        let edits = try store.editOps(id: id)
+        #expect(edits.map(\.stage) == ["filler", "snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
+        #expect(edits.map(\.wordDelta) == [-1, 1])
+
+        // The take counts exactly as the same take with its text kept.
+        #expect(
+            try store.stats(now: Self.noon, timeZone: Self.utc) == twinStore.stats(now: Self.noon, timeZone: Self.utc))
+        #expect(try store.stats(now: Self.noon, timeZone: Self.utc).wordsToday == 3)
+        #expect(try store.achievementExtras(calibrated: false) == twinStore.achievementExtras(calibrated: false))
+    }
+
     @Test func clearHistoryWorksOnAnEmptyStore() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

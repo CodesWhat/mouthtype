@@ -125,11 +125,14 @@ public struct TranscriptionRecord: Sendable {
     public var speechOnsetMs: Int?
     public var language: String?
     public var boostTerms: [String]?
+    /// False while history is paused: the row keeps the counts and timings but none of what was said.
+    public var keepsText: Bool
 
     public init(
         transcription: Transcription, rawText: String, asrDoneMs: Int? = nil, speechOnsetMs: Int? = nil,
-        language: String? = nil, boostTerms: [String]? = nil
+        language: String? = nil, boostTerms: [String]? = nil, keepsText: Bool = true
     ) {
+        self.keepsText = keepsText
         self.transcription = transcription
         self.rawText = rawText
         self.asrDoneMs = asrDoneMs
@@ -175,12 +178,15 @@ public struct InsertionRecord: Sendable {
     public var insertDoneMs: Int?
     /// Where the text actually landed, when that differs from the start target. Replaces the row's target columns.
     public var target: DictationTarget?
+    /// False while history is paused: the row keeps the word and character counts but not the text itself.
+    public var keepsText: Bool
 
     public init(
         finalText: String, detText: String? = nil, cleanup: CleanupRecord? = nil, method: String? = nil,
         outcome: String? = nil, focusMoved: Bool? = nil, pasteReceiptMs: Int? = nil, insertDoneMs: Int? = nil,
-        target: DictationTarget? = nil
+        target: DictationTarget? = nil, keepsText: Bool = true
     ) {
+        self.keepsText = keepsText
         self.target = target
         self.finalText = finalText
         self.detText = detText

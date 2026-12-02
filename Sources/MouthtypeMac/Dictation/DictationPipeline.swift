@@ -18,6 +18,9 @@ struct DictationSession: Sendable {
     var codingTarget = false
     /// False when the store is missing or `begin` failed; later writes are then skipped.
     var rowOpen = false
+    /// True when History was paused as the take started. The row then keeps the counts Stats reads and nothing the take
+    /// said: no text, no audio, no page details. One take sees one value, whatever the setting does mid-take.
+    var historyPaused = false
     /// What was on the clipboard once recording started, read only when a saved phrase uses `{clipboard}`.
     /// Held in memory only. `clipboardCaptured` tells an empty clipboard from no snapshot at all.
     var startClipboard: String?
@@ -54,6 +57,18 @@ struct CleanupInputs: Sendable {
     /// Some saved phrase expands `{clipboard}`, whatever the cleanup level.
     var usesClipboardPhrase: Bool {
         snippets.contains { $0.expansion.localizedCaseInsensitiveContains("{clipboard}") }
+    }
+}
+
+extension DictationSession {
+    /// The target as the row stores it. A paused take drops the page title and domain, which say what the text was about;
+    /// the app stays, because Stats group by it.
+    func storedTarget(_ target: DictationTarget) -> DictationTarget {
+        guard historyPaused else { return target }
+        var kept = target
+        kept.urlDomain = nil
+        kept.windowTitle = nil
+        return kept
     }
 }
 
@@ -139,6 +154,8 @@ struct DictationPipeline: Sendable {
     private let historyWriteHealth = HistoryWriteHealth()
 
     var audioRetention: @Sendable () -> AudioRetentionPolicy = { AudioRetentionPreference.load() }
+    /// Whether History is paused. Read once as a take starts.
+    var historyPaused: @Sendable () -> Bool = { HistoryPauseSetting.isPaused() }
     var vocabulary: any VocabularyProviding = EmptyVocabulary()
     var boostSavedWords: @Sendable () -> Bool = { VocabularyBoostSetting.isEnabled() }
     var editorHints: @Sendable () -> Bool = { EditorHintsSetting.isEnabled() }
@@ -167,7 +184,7 @@ struct DictationPipeline: Sendable {
     func begin(_ session: DictationSession, target: DictationTarget) async -> Bool {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let start = DictationStart(
-            id: session.id, startedAt: session.startedAt, mode: .hold, trigger: .fn, target: target,
+            id: session.id, startedAt: session.startedAt, mode: .hold, trigger: .fn, target: session.storedTarget(target),
             appVersion: AppInfo.version,
             osVersion: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         )
@@ -190,7 +207,7 @@ struct DictationPipeline: Sendable {
 
     /// Adds the next stretch of a recording in progress to its in-progress copy. False when it couldn't be written.
     func appendPartial(_ samples: [Float], session: DictationSession) async -> Bool {
-        guard let archive, archive.writesPartials else { return false }
+        guard let archive, archive.writesPartials, !session.historyPaused else { return false }
         return await Task.detached {
             do {
                 try archive.appendPartial(samples: samples, id: session.id)
@@ -239,7 +256,8 @@ struct DictationPipeline: Sendable {
         let capture = await recordCaptureAndArchive(audio, session: session, keyUpMs: keyUpMs)
         // The row stays `recorded` on purpose: the next launch's scan only offers unfinished rows, and it ends
         // the row as failed ("interrupted") itself once it has offered it.
-        return capture.durable
+        // A paused take keeps no audio by design, so there is nothing to wait for.
+        return capture.durable || session.historyPaused
     }
 
     /// Starts the editor-name bias building once the hints are in, so the key-up `transcribe` finds the model built
@@ -264,7 +282,8 @@ struct DictationPipeline: Sendable {
     func recordCaptureAndArchive(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> (features: AudioFeatures, durable: Bool) {
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         var audioPath: String?
-        if let archive {
+        // A paused take leaves no audio behind: nothing is archived and the row carries no path.
+        if let archive, !session.historyPaused {
             do {
                 audioPath = try archive.archive(samples: audio.samples, id: session.id).path
             } catch {
@@ -286,6 +305,12 @@ struct DictationPipeline: Sendable {
                 ))
         }
         return (features, audioPath != nil && (recorded || store == nil || !session.rowOpen))
+    }
+
+    /// Edits as stored: while History is paused the stage, kind and word delta stay for the counts and the words go.
+    private func storedEdits(_ edits: [EditOp], session: DictationSession) -> [EditOp] {
+        guard session.historyPaused else { return edits }
+        return edits.map { EditOp(stage: $0.stage, kind: $0.kind, wordDelta: $0.wordDelta, position: $0.position) }
     }
 
     /// Nil when nothing was voiced or the engine heard nothing; the row is then already finished as `.empty`.
@@ -337,12 +362,16 @@ struct DictationPipeline: Sendable {
                 session.id,
                 TranscriptionRecord(
                     transcription: shifted, rawText: transcription.text, asrDoneMs: asrDoneMs, speechOnsetMs: onset,
-                    language: shifted.language?.code, boostTerms: transcription.boostTermsApplied
+                    language: shifted.language?.code, boostTerms: transcription.boostTermsApplied,
+                    keepsText: !session.historyPaused
                 ))
         }
         let guarded = TranscriptGuard(language: resolvedLanguage).apply(shifted, voicedMs: voicedMs, clean: session.cleanupLevel.map { $0 != .off } ?? settings().enabled)
         guard !guarded.isEmpty else {
-            if !guarded.edits.isEmpty { await write(session, "appendEdits") { try await $0.appendEdits(session.id, guarded.edits) } }
+            if !guarded.edits.isEmpty {
+                let edits = storedEdits(guarded.edits, session: session)
+                await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
+            }
             await finish(session, .empty)
             return nil
         }
@@ -515,7 +544,10 @@ struct DictationPipeline: Sendable {
 
     /// The cleanup left nothing (the dictation was only fillers): the row ends as empty, its edits kept.
     func finishEmpty(_ cleaned: CleanedDictation, session: DictationSession) async {
-        if !cleaned.edits.isEmpty { await write(session, "appendEdits") { try await $0.appendEdits(session.id, cleaned.edits) } }
+        if !cleaned.edits.isEmpty {
+            let edits = storedEdits(cleaned.edits, session: session)
+            await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
+        }
         await finish(session, .empty)
     }
 
@@ -534,7 +566,7 @@ struct DictationPipeline: Sendable {
                     session.id,
                     InsertionRecord(
                         finalText: "", method: result.storeMethod, outcome: result.storeOutcome, focusMoved: result.focusMoved,
-                        insertDoneMs: insertDoneMs, target: result.target?.target))
+                        insertDoneMs: insertDoneMs, target: result.target?.target, keepsText: false))
             }
             archive?.remove(id: session.id)
             return
@@ -547,11 +579,13 @@ struct DictationPipeline: Sendable {
                     finalText: keptText, detText: cleaned?.deterministicText ?? cleaned?.text, cleanup: cleaned?.cleanup, method: result.storeMethod,
                     outcome: result.storeOutcome, focusMoved: result.focusMoved, pasteReceiptMs: result.pasteReceiptMs,
                     insertDoneMs: insertDoneMs,
-                    target: result.target?.target
+                    target: result.target.map { session.storedTarget($0.target) },
+                    keepsText: !session.historyPaused
                 ))
         }
         if let edits = cleaned?.edits, !edits.isEmpty {
-            await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
+            let stored = storedEdits(edits, session: session)
+            await write(session, "appendEdits") { try await $0.appendEdits(session.id, stored) }
         }
     }
 
