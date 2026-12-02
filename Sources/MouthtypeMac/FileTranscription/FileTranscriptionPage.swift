@@ -23,12 +23,33 @@ import UniformTypeIdentifiers
         guard !model.isBusy, model.hasResult, let window else { return }
         let panel = NSSavePanel()
         panel.title = "Save transcript"
-        panel.allowedContentTypes = [.utf8PlainText]
         panel.allowsOtherFileTypes = false
-        panel.nameFieldStringValue = (model.filename as NSString).deletingPathExtension + ".txt"
+        let baseName = (model.filename as NSString).deletingPathExtension
+        let formats = TranscriptFormat.allCases
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.autoenablesItems = false
+        for format in formats {
+            popup.addItem(withTitle: format.title)
+            popup.lastItem?.isEnabled = format == .text || model.hasWords
+        }
+        func apply(_ format: TranscriptFormat) {
+            let type = format == .text ? UTType.utf8PlainText : UTType(filenameExtension: format.fileExtension)
+            panel.allowedContentTypes = type.map { [$0] } ?? []
+            panel.nameFieldStringValue = baseName + "." + format.fileExtension
+        }
+        let picker = FormatPicker(popup: popup, formats: formats, apply: apply)
+        popup.target = picker
+        popup.action = #selector(FormatPicker.changed)
+        let label = NSTextField(labelWithString: "Format:")
+        let row = NSStackView(views: [label, popup])
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        panel.accessoryView = row
+        apply(.text)
         panel.beginSheetModal(for: window) { response in
+            withExtendedLifetime(picker) {}
             guard response == .OK, let url = panel.url else { return }
-            do { try model.save(to: url) } catch {
+            do { try model.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
                 let alert = NSAlert()
                 alert.messageText = "Couldn't save the transcript"
                 alert.informativeText = error.localizedDescription
@@ -38,7 +59,20 @@ import UniformTypeIdentifiers
     }
 }
 
-/// The Transcribe Audio File window content: header, a file row with its status chip, the raw transcript card, then Copy and Save Text.
+/// Target for the save panel's format popup.
+@MainActor private final class FormatPicker: NSObject {
+    let popup: NSPopUpButton
+    let formats: [TranscriptFormat]
+    let apply: (TranscriptFormat) -> Void
+    init(popup: NSPopUpButton, formats: [TranscriptFormat], apply: @escaping (TranscriptFormat) -> Void) {
+        self.popup = popup
+        self.formats = formats
+        self.apply = apply
+    }
+    @objc func changed() { apply(formats[max(0, popup.indexOfSelectedItem)]) }
+}
+
+/// The Transcribe Audio File window content: header, a file row with its status chip, the raw transcript card, then Copy and Save.
 struct FileTranscriptionView: View {
     static let size = NSSize(width: 720, height: 540)
     static let minimumSize = NSSize(width: 600, height: 460)
@@ -57,8 +91,8 @@ struct FileTranscriptionView: View {
             HStack(spacing: 8) {
                 Button("Copy", action: model.copy).buttonStyle(.designSecondary)
                     .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
-                Button("Save Text\u{2026}", action: save).buttonStyle(.designSecondary)
-                    .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Save transcript as text").accessibilityIdentifier("file-save")
+                Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
+                    .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
                 Spacer(minLength: 8)
                 Text("On your Mac \u{00B7} Nothing is pasted automatically").designEyebrow().fixedSize(horizontal: false, vertical: true)
             }

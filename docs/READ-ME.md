@@ -323,7 +323,7 @@ Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio F
 
 - Preparing and Transcribing show actual work stages.
 - Cancel, or close the Transcribe Audio File window, to cancel the import. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
-- The full raw result is selectable: explicitly use **Copy** or **Save Text…** to export UTF-8 text. Saving over the original audio is refused.
+- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
 Finish any dictation or recovery before importing; new recording, recovery and update installation wait while the import or its cancellation settles.

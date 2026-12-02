@@ -18,10 +18,11 @@ private struct ImportEngine: Transcriber {
     let id = "test", displayName = "Test"
     let gate: ImportGate?
     var text = "Émilie 世界 👋\nSecond line."
+    var words: [WordTiming] = []
     func prepare() async throws { Issue.record("Unexpected preparation") }
     func transcribe(samples: [Float]) async throws -> Transcription {
         await gate?.wait()
-        return Transcription(text: text, processingSeconds: 0, engineID: id)
+        return Transcription(text: text, words: words, processingSeconds: 0, engineID: id)
     }
 }
 
@@ -124,6 +125,40 @@ private struct ImportEngine: Transcriber {
         #expect(throws: (any Error).self) { try model.save(to: root.appendingPathComponent("missing/result.txt")) }
         #expect(model.state == .finished && model.hasResult)
         #expect(try Data(contentsOf: source) == Data("unchanged".utf8))
+    }
+
+    @Test func subtitleExportKeepsTimesIncreasingAcrossAChunkBoundary() async throws {
+        let words = [
+            WordTiming(word: "Before", start: 28.5, end: 29.4, confidence: 1), WordTiming(word: "the", start: 29.4, end: 29.8, confidence: 1),
+            WordTiming(word: "boundary.", start: 29.8, end: 30.4, confidence: 1),
+            WordTiming(word: "After", start: 30.5, end: 31.0, confidence: 1), WordTiming(word: "it.", start: 31.0, end: 31.5, confidence: 1),
+        ]
+        let engine = ImportEngine(gate: nil, text: "Before the boundary. After it.", words: words)
+        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: engine) }, copy: { _ in })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        model.start(root.appendingPathComponent("long.wav"))
+        await settled(model)
+        #expect(model.hasWords)
+        let srt = root.appendingPathComponent("long.srt")
+        try model.save(to: srt, as: .srt)
+        #expect(
+            try String(contentsOf: srt, encoding: .utf8)
+                == "1\n00:00:28,500 --> 00:00:30,400\nBefore the boundary.\n\n2\n00:00:30,500 --> 00:00:31,500\nAfter it.\n")
+        let vtt = root.appendingPathComponent("long.vtt")
+        try model.save(to: vtt, as: .webVTT)
+        #expect(try String(contentsOf: vtt, encoding: .utf8).hasPrefix("WEBVTT\n\n00:00:28.500 --> 00:00:30.400\n"))
+    }
+
+    @Test func subtitleExportIsRefusedWithoutWordTimings() async throws {
+        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil)) }, copy: { _ in })
+        model.start(URL(fileURLWithPath: "/a/plain.wav"))
+        await settled(model)
+        #expect(model.hasResult && !model.hasWords)
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).srt")
+        #expect(throws: AudioFileError.noWordTimings) { try model.save(to: destination, as: .srt) }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
     @Test func droppedSupportedFileStartsTranscribingTheFirstOne() async {
