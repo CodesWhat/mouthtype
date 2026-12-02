@@ -33,24 +33,49 @@ struct HomeDayGroup: Identifiable, Equatable {
     }
 }
 
-/// The Home page: recent takes grouped by day, one card per day. Full text wraps, never truncates.
+/// One lazily built element of the Home list: a day's heading, or one take with its place in that day's card.
+enum HomeListItem: Identifiable, Equatable {
+    case header(String)
+    case take(HomeTake, isFirst: Bool, isLast: Bool)
+
+    var id: String {
+        switch self {
+        case .header(let title): "day-" + title
+        case .take(let take, _, _): "take-" + take.id
+        }
+    }
+
+    static func items(_ groups: [HomeDayGroup]) -> [HomeListItem] {
+        groups.flatMap { group in
+            [HomeListItem.header(group.title)]
+                + group.takes.enumerated().map { index, take in
+                    .take(take, isFirst: index == 0, isLast: index == group.takes.count - 1)
+                }
+        }
+    }
+}
+
+/// The Home page: recent takes grouped by day, one card per day. Full text wraps, never truncates. Every take is its own
+/// element of the lazy stack, so a day with hundreds of takes only builds the rows on screen.
 struct HomePage: View {
     var model: HomeLogModel
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             @Bindable var model = model
-            TextField("Search saved takes", text: $model.searchText)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Search saved takes")
-                .accessibilityIdentifier("home-search")
-            if let error = model.playbackError {
-                Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let error = model.deleteError {
-                Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 20) {
+                TextField("Search saved takes", text: $model.searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Search saved takes")
+                    .accessibilityIdentifier("home-search")
+                if let error = model.playbackError {
+                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = model.deleteError {
+                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             content
         }
@@ -66,16 +91,21 @@ struct HomePage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
             }
+            .padding(.top, 20)
         } else {
-            ForEach(HomeDayGroup.group(model.takes)) { group in
-                DesignSection(eyebrow: group.title) {
-                    ForEach(group.takes) { take in HomeTakeRow(take: take, model: model) }
+            ForEach(HomeListItem.items(HomeDayGroup.group(model.takes))) { item in
+                switch item {
+                case .header(let title):
+                    DesignEyebrow(title).padding(.top, 20).padding(.bottom, 6)
+                case .take(let take, let isFirst, let isLast):
+                    HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast)
                 }
             }
             if model.hasMore {
                 Button("Show older takes") { model.loadOlder() }
                     .buttonStyle(.designSecondary)
                     .accessibilityIdentifier("home-show-older")
+                    .padding(.top, 20)
             }
         }
     }
@@ -86,12 +116,21 @@ struct HomeTakeRow: View {
 
     let take: HomeTake
     var model: HomeLogModel
+    /// Where the row sits in its day's card, which decides its corners, borders and the line above it.
+    var isFirst = true
+    var isLast = true
     @State private var hovering = false
     @FocusState private var focused: Action?
 
     private var showsActions: Bool {
         hovering || focused != nil || take.text == nil || model.lastCopiedID == take.id || model.playingID == take.id
             || model.confirmingDeleteID == take.id
+    }
+
+    private var cardShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? 12 : 0, bottomLeadingRadius: isLast ? 12 : 0,
+            bottomTrailingRadius: isLast ? 12 : 0, topTrailingRadius: isFirst ? 12 : 0, style: .continuous)
     }
 
     var body: some View {
@@ -115,12 +154,12 @@ struct HomeTakeRow: View {
                         .buttonStyle(.designSecondary).focused($focused, equals: .copy)
                         .accessibilityLabel(model.lastCopiedID == take.id ? "Copied" : "Copy this take")
                         .accessibilityIdentifier("home-copy-" + take.id)
-                    if take.rawText != nil {
-                        Button("Original") { model.copyRaw(take) }
-                            .buttonStyle(.designSecondary).focused($focused, equals: .copyRaw)
-                            .accessibilityLabel("Copy this take from before cleanup")
-                            .accessibilityIdentifier("home-copy-raw-" + take.id)
-                    }
+                }
+                if take.rawText != nil {
+                    Button("Original") { model.copyRaw(take) }
+                        .buttonStyle(.designSecondary).focused($focused, equals: .copyRaw)
+                        .accessibilityLabel("Copy this take from before cleanup")
+                        .accessibilityIdentifier("home-copy-raw-" + take.id)
                 }
                 if take.recoverable != nil {
                     Button(model.playingID == take.id ? "Stop" : "Play") { model.togglePlayback(take) }
@@ -145,6 +184,15 @@ struct HomeTakeRow: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(hovering ? DesignPalette.hair2 : Color.clear)
+        .background(DesignPalette.surface)
+        .overlay(alignment: .top) { if !isFirst { DesignHairline() } }
+        .clipShape(cardShape)
+        .overlay {
+            // The outline reaches past the row on the sides that join a neighbour, so only the card's outer edge shows.
+            cardShape.strokeBorder(DesignPalette.hair2, lineWidth: 1)
+                .padding(.top, isFirst ? 0 : -16).padding(.bottom, isLast ? 0 : -16)
+        }
+        .clipped()
         .contentShape(Rectangle())
         .contextMenu {
             if take.text != nil { Button("Copy") { model.copy(take) } }

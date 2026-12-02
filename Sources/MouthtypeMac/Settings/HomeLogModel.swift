@@ -30,6 +30,7 @@ struct HomeTake: Identifiable, Equatable {
             savedGeneration += 1
             reloadTask?.cancel()
             savedTask?.cancel()
+            isResolved = false
             records = []
             textTakes = []
             recordings = []
@@ -62,6 +63,12 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// How many takes the page shows. Grows by `limit` per `loadOlder()`, back to `limit` when the window closes.
     @ObservationIgnored private(set) var visibleLimit = HomeLogModel.limit
+    /// Whether the current query has had an answer, an empty one or an error included. The no-match text waits for it.
+    @ObservationIgnored private var isResolved = false
+    /// Bumped when the visible limit changes or a delete lands, so a read that started before can't apply its older rows.
+    @ObservationIgnored private var fetchEpoch = 0
+    /// Takes with a delete in flight. They refuse Play and Recover until it settles.
+    @ObservationIgnored private var deletingIDs: Set<String> = []
     /// Whether the store holds takes past `visibleLimit`. Known from fetching one extra row.
     private(set) var hasMore = false
 
@@ -84,7 +91,7 @@ struct HomeTake: Identifiable, Equatable {
     /// Whether the take with this id is mid-recovery, or has a recovery offer waiting. Delete is refused then.
     @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
-    @ObservationIgnored var afterDelete: @MainActor () -> Void = {}
+    @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
     @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private var confirmTask: Task<Void, Never>?
@@ -218,15 +225,16 @@ struct HomeTake: Identifiable, Equatable {
         let fetch = fetchRecent
         let query = query
         let generation = lifecycleGeneration
+        let epoch = fetchEpoch
         do {
             let records = try await OffPool.run {
                 try query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? fetch(store, limit) : store.recentTakes(limit: limit, query: query)
             }
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            guard generation == lifecycleGeneration, epoch == fetchEpoch, !Task.isCancelled else { return }
             apply(records, failure: nil)
         } catch {
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            guard generation == lifecycleGeneration, epoch == fetchEpoch, !Task.isCancelled else { return }
             apply(nil, failure: error.localizedDescription)
         }
     }
@@ -239,8 +247,12 @@ struct HomeTake: Identifiable, Equatable {
         guard let store else { return }
         observation = store.observeRecentTakes(
             limit: visibleLimit + 1, query: query,
-            onError: { error in
+            onError: { [weak self] error in
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
+                MainActor.assumeIsolated {
+                    guard let self, self.isActive, generation == self.observationGeneration else { return }
+                    self.apply(nil, failure: error.localizedDescription)
+                }
             },
             onChange: { [weak self] records in
                 MainActor.assumeIsolated {
@@ -255,6 +267,7 @@ struct HomeTake: Identifiable, Equatable {
     private func apply(_ records: [TakeRecord]?, failure: String?) {
         self.records = records ?? []
         textTakes = records.map(Self.takes(from:)) ?? []
+        isResolved = true
         error = failure
         rebuild()
         refreshRecoverability()
@@ -284,8 +297,13 @@ struct HomeTake: Identifiable, Equatable {
                 HomeTake(
                     id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt), text: record.finalText,
                     appName: record.appName,
-                    rawText: record.rawText.flatMap { $0.isEmpty || $0 == record.finalText ? nil : $0 })
+                    rawText: rawText(of: record))
             }
+    }
+
+    /// What the engine heard, when it differs from the final text.
+    private static func rawText(of record: TakeRecord) -> String? {
+        record.rawText.flatMap { $0.isEmpty || $0 == record.finalText ? nil : $0 }
     }
 
     /// Saved audio joins its take by id. A saved recording with no transcript becomes its own take, in date order.
@@ -303,7 +321,10 @@ struct HomeTake: Identifiable, Equatable {
             return take
         }
         for recording in byID.values where query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            merged.append(HomeTake(id: recording.id, startedAt: recording.startedAt, text: nil, appName: nil, recoverable: recording))
+            merged.append(
+                HomeTake(
+                    id: recording.id, startedAt: recording.startedAt, text: nil, appName: nil, recoverable: recording,
+                    rawText: recording.rawText))
         }
         let sorted = merged.sorted { $0.startedAt > $1.startedAt }
         let more = sorted.count > visibleLimit
@@ -317,6 +338,7 @@ struct HomeTake: Identifiable, Equatable {
     func loadOlder() {
         guard hasMore else { return }
         visibleLimit += Self.limit
+        fetchEpoch += 1
         if isActive { observe() }
     }
 
@@ -343,6 +365,7 @@ struct HomeTake: Identifiable, Equatable {
         if let error { return error }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "No takes yet. Hold your shortcut and talk, and they land here." }
+        if !isResolved { return "Searching…" }
         return "No takes match \"\(trimmed)\"."
     }
 
@@ -354,7 +377,7 @@ struct HomeTake: Identifiable, Equatable {
     }
 
     func recover(_ take: HomeTake) {
-        guard let recording = take.recoverable, canRecover() else { return }
+        guard let recording = take.recoverable, canRecover(), !deletingIDs.contains(take.id) else { return }
         stopPlayback()
         recoverTake(recording)
     }
@@ -362,7 +385,7 @@ struct HomeTake: Identifiable, Equatable {
     func togglePlayback(_ take: HomeTake) {
         if playingID == take.id { stopPlayback(); return }
         stopPlayback()
-        guard canPlay(), let recording = take.recoverable else { return }
+        guard canPlay(), !deletingIDs.contains(take.id), let recording = take.recoverable else { return }
         playbackError = nil
         if audioPlayer == nil { audioPlayer = HistoryAudioPlayer() }
         let generation = playbackGeneration
@@ -412,6 +435,8 @@ struct HomeTake: Identifiable, Equatable {
             deleteError = "This take is being recovered. Try again when it finishes."
             return false
         }
+        guard deletingIDs.insert(id).inserted else { return false }
+        defer { deletingIDs.remove(id) }
         if playingID == id { stopPlayback() }
         let archive = archive
         do {
@@ -421,12 +446,16 @@ struct HomeTake: Identifiable, Equatable {
             return false
         }
         if lastCopiedID == id { lastCopiedID = nil }
+        // Anything read or scanned before the delete still has the take in it.
+        fetchEpoch += 1
+        savedGeneration += 1
+        savedTask?.cancel()
         records.removeAll { $0.id == id }
         textTakes.removeAll { $0.id == id }
         recordings.removeAll { $0.id == id }
         rebuild()
         refreshRecoverability()
-        afterDelete()
+        afterDelete(id)
         return true
     }
 

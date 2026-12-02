@@ -168,9 +168,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
         model.home.archive = settingsArchive
-        model.home.afterDelete = { [weak self] in
-            guard let store = self?.settingsStore else { return }
-            do { try self?.inserter?.restoreLast(from: store) } catch { Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)") }
+        model.home.afterDelete = { [weak self] id in
+            self?.recovery?.forgetOffer(id: id)
+            self?.inserter?.forgetLast(from: self?.settingsStore)
         }
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
@@ -184,7 +184,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             home.saved = { [weak recovery] in try await recovery?.loadSavedRecordings() ?? [] }
             home.completedAudio = { [weak recovery] rows in await recovery?.loadCompletedRecordings(for: rows) ?? [] }
             home.canRecover = recovery.canRecover
-            home.isRecovering = { [weak recovery] id in recovery?.isRecovering == true || recovery?.offered?.id == id }
+            home.isRecovering = { [weak recovery] id in recovery?.recoveringID == id }
             home.recoverTake = { [weak recovery] item in recovery?.offerSaved(item) }
         }
     }

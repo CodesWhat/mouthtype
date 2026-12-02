@@ -18,6 +18,8 @@ final class CrashRecovery {
     private let launchedAt: Date
     private(set) var offered: RecoverableDictation?
     private(set) var isRecovering = false
+    /// The take a Recover is running on right now.
+    private(set) var recoveringID: String?
     var onFinished: (@MainActor () -> Void)?
     var canRecover: @MainActor () -> Bool = { true }
 
@@ -68,7 +70,8 @@ final class CrashRecovery {
             return
         }
         isRecovering = true
-        defer { isRecovering = false; onFinished?() }
+        recoveringID = item.id
+        defer { isRecovering = false; recoveringID = nil; onFinished?() }
         offered = nil
         // A finished take keeps its row as it was: a closed session turns every store write into a no-op.
         var session = DictationSession(id: item.id, startedAt: item.startedAt, keyDownAt: clock.nowNanos(), rowOpen: rowOpen(for: item))
@@ -132,6 +135,11 @@ final class CrashRecovery {
     func loadCompletedRecordings(for rows: [TakeRecord]) async -> [RecoverableDictation] {
         let archive = archive
         return await Task.detached { DictationRecovery.completed(rows: rows, archive: archive) }.value
+    }
+
+    /// Drops the offer for a take that was deleted, so the card's Recover has nothing left to act on.
+    func forgetOffer(id: String) {
+        if offered?.id == id { offered = nil }
     }
 
     func offerSaved(_ item: RecoverableDictation) {
