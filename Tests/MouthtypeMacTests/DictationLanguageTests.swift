@@ -25,19 +25,22 @@ private final class TextEngine: DictationEngine {
 
 @Suite struct DictationLanguageSettingTests {
     @Test func candidatesAreTheSupportedPreferredLanguagesWithEnglish() {
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["en-US"]) == [.english])
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: []) == [.english])
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["ja-JP"]) == [.japanese, .english])
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["en-US", "de-DE", "ja-JP", "pt-BR"]) == [.english, .german, .japanese, .portuguese])
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["de-DE", "de-AT"]) == [.german, .english])
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["fr", "en", "fr-CA"]) == [.french, .english])
+        #expect(DictationLanguageSetting.macCandidates(preferredLanguages: ["en-US"]) == [.english])
+        #expect(DictationLanguageSetting.macCandidates(preferredLanguages: []) == [.english])
+        #expect(DictationLanguageSetting.macCandidates(preferredLanguages: ["ja-JP"]) == [.japanese, .english])
+        #expect(DictationLanguageSetting.macCandidates(preferredLanguages: ["en-US", "de-DE", "ja-JP", "pt-BR"]) == [.english, .german, .japanese, .portuguese])
+        #expect(DictationLanguageSetting.macCandidates(preferredLanguages: ["de-DE", "de-AT"]) == [.german, .english])
+        #expect(DictationLanguageSetting.macCandidates(preferredLanguages: ["fr", "en", "fr-CA"]) == [.french, .english])
     }
 
-    @Test func autoOnAnEnglishOnlyMacIsTheEnglishRequest() {
-        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-GB"]).resolved == .english)
-        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-GB"]).parakeetHint == .english)
-        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en", "ru"]).resolved == nil)
-        #expect(DictationLanguageSetting.explicit(.polish).request(preferredLanguages: ["en"]) == .explicit(.polish))
+    @Test func autoOnAnEnglishOnlyMacIsTheEnglishRequest() throws {
+        let name = "mouthtype.language.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-GB"], defaults: defaults).resolved == .english)
+        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-GB"], defaults: defaults).parakeetHint == .english)
+        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en", "ru"], defaults: defaults).resolved == nil)
+        #expect(DictationLanguageSetting.explicit(.polish).request(preferredLanguages: ["en"], defaults: defaults) == .explicit(.polish))
     }
 
     @Test func defaultsToAutoAndRoundTrips() throws {
@@ -138,7 +141,7 @@ private final class TextEngine: DictationEngine {
     }
 }
 
-@Suite struct AutoDetectLanguageListTests {
+@MainActor @Suite struct AutoDetectLanguageListTests {
     private func makeDefaults() throws -> UserDefaults {
         try #require(UserDefaults(suiteName: "mouthtype.autodetect.tests.\(UUID().uuidString)"))
     }
@@ -156,11 +159,27 @@ private final class TextEngine: DictationEngine {
         #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-US"], defaults: defaults).possibleLanguages == [.english, .spanish])
     }
 
-    @Test func clearingTheListRestoresTheMacList() throws {
+    @Test func theLastLanguageCantBeRemovedAndSurvivesRelaunch() throws {
         let defaults = try makeDefaults()
-        DictationLanguageSetting.setAutoDetectLanguages([.german], in: defaults)
-        DictationLanguageSetting.setAutoDetectLanguages([], in: defaults)
-        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["ja-JP"], defaults: defaults) == [.japanese, .english])
+        let model = SettingsModel(defaults: defaults)
+        model.setAutoDetectLanguages([.german])
+        model.setAutoDetectLanguages([])
+        #expect(model.autoDetectLanguages == [.german])
+        DictationLanguageSetting.seedAutoDetectLanguages(defaults, preferredLanguages: ["ja-JP"])
+        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["ja-JP"], defaults: defaults) == [.german])
+    }
+
+    @Test func settingsStateFollowsTheSavedList() throws {
+        let defaults = try makeDefaults()
+        DictationLanguageSetting.set(.auto, in: defaults)
+        DictationLanguageSetting.setAutoDetectLanguages([.english], in: defaults)
+        let model = SettingsModel(defaults: defaults)
+        #expect(!model.usesWhisper)
+        #expect(model.autoDetectSummary == "English")
+        model.setAutoDetectLanguages([.english, .japanese])
+        #expect(model.usesWhisper)
+        #expect(model.autoDetectSummary == "2 languages")
+        #expect(model.dictationLanguageDetail.contains("1.6 GB"))
     }
 
     @Test func unknownAndDuplicateCodesAreDropped() throws {

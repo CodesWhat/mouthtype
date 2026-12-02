@@ -14,12 +14,13 @@ Mouthtype supports 28 languages: the 25 Parakeet v3 languages, plus Japanese, Hi
 
 | Choice | What happens |
 | --- | --- |
-| Auto-detect (the default) | Each take picks its language from what you said, among English and the languages in your Mac's preferred language list that Mouthtype supports. |
+| Auto-detect (the default) | Each take picks its language from what you said, among the languages in your Auto-detect list. |
 | English | Every take is English. Nothing is detected. |
 | Any other listed language | Every take is that language. Nothing is detected. |
 
 - The info button beside the Language row shows the same English-only breakdown as the support matrix below.
-- On a Mac whose preferred languages are English only, Auto-detect has one candidate, skips detection and behaves exactly as 0.5.0 did.
+- When Auto-detect is chosen, **Auto-detect languages** beside it picks the list. The list starts as the languages in your Mac's preferred language list that Mouthtype supports, with English added if missing, copied once on upgrade so nothing changes. Your Mac's list isn't read after that. The menu shows the language, or a count when there are several, and at least one language stays selected.
+- With only English in the list, Auto-detect skips detection and behaves exactly as 0.5.0 did on an English-only Mac.
 - With two or more candidates, Parakeet takes use Apple's language recognizer on the finished transcript, limited to those candidates. A take with fewer than 3 words, or one the recognizer isn't confident about, uses the first candidate, normally English. Whisper takes keep the engine's detected language when it is one of the candidates, including Japanese text without spaces.
 - A setting that includes Japanese, Hindi or Tamil uses Whisper Turbo for every take, including English in that Auto-detect set. The first use downloads a separate model of about 1.6 GB. Settings and Setup show its preparation state. Settings changes prepare the new model before another recording can start; a take already recording keeps its original language.
 - Live words aren't available while using Whisper Turbo. The saved Live words preference applies again when you return to a Parakeet language setting.

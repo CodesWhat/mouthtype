@@ -33,12 +33,10 @@ enum DictationLanguageSetting: Equatable, Sendable {
         return languages.isEmpty ? nil : languages
     }
 
-    /// Saves the in-app list in the order given. An empty list clears it, so the Mac's list applies again.
-    static func setAutoDetectLanguages(_ languages: [DictationLanguage]?, in defaults: UserDefaults = .standard) {
-        guard let languages, !languages.isEmpty else {
-            defaults.removeObject(forKey: autoDetectKey)
-            return
-        }
+    /// Saves the in-app list in the order given. An empty list is ignored: Auto-detect always keeps one language, so
+    /// there is no cleared state for a relaunch to re-seed over.
+    static func setAutoDetectLanguages(_ languages: [DictationLanguage], in defaults: UserDefaults = .standard) {
+        guard !languages.isEmpty else { return }
         defaults.set(languages.map(\.code), forKey: autoDetectKey)
     }
 
@@ -105,7 +103,14 @@ enum DictationLanguageSetting: Equatable, Sendable {
 
     var usesWhisper: Bool { request().speechEngineID == WhisperEngine.turboID }
 
-    var detailText: String {
+    /// `usesWhisper` for a given Auto-detect list, so Settings can derive it from observable state.
+    func usesWhisper(candidates: [DictationLanguage]) -> Bool {
+        request(candidates: candidates).speechEngineID == WhisperEngine.turboID
+    }
+
+    var detailText: String { detailText(usesWhisper: usesWhisper) }
+
+    func detailText(usesWhisper: Bool) -> String {
         let base = self == .auto ? Self.autoDetail : Self.detail
         return usesWhisper ? base + " Uses Whisper Turbo (about 1.6 GB to download). Live words aren’t available." : base
     }
@@ -126,8 +131,12 @@ enum DictationLanguageSetting: Equatable, Sendable {
     func request(
         preferredLanguages: [String] = Locale.preferredLanguages, defaults: UserDefaults = .standard
     ) -> DictationLanguageRequest {
+        request(candidates: Self.candidates(preferredLanguages: preferredLanguages, defaults: defaults))
+    }
+
+    func request(candidates: [DictationLanguage]) -> DictationLanguageRequest {
         switch self {
-        case .auto: .auto(candidates: Self.candidates(preferredLanguages: preferredLanguages, defaults: defaults))
+        case .auto: .auto(candidates: candidates)
         case let .explicit(language): .explicit(language)
         }
     }

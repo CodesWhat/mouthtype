@@ -20,7 +20,7 @@ extension SettingsView {
             }
             DesignRow(
                 title: "Language",
-                detail: model.dictationLanguage.detailText
+                detail: model.dictationLanguageDetail
             ) {
                 DesignPopup(
                     title: "Language",
@@ -35,7 +35,7 @@ extension SettingsView {
             }
             if model.dictationLanguage == .auto {
                 DesignRow(title: "Auto-detect languages", detail: "The languages Auto-detect chooses among.") {
-                    Menu(model.autoDetectLanguages.map(\.englishName).joined(separator: ", ")) {
+                    Menu(model.autoDetectSummary) {
                         ForEach(DictationLanguage.allCases.sorted { $0.englishName < $1.englishName }, id: \.self) { language in
                             Toggle(
                                 language.englishName,
@@ -45,7 +45,9 @@ extension SettingsView {
                                         var list = model.autoDetectLanguages.filter { $0 != language }
                                         if on { list.append(language) }
                                         model.setAutoDetectLanguages(list)
-                                    }))
+                                    })
+                            )
+                            .disabled(model.autoDetectLanguages == [language])
                         }
                     }
                     .fixedSize()
