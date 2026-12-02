@@ -172,4 +172,15 @@ private let spanish = CustomTransform(id: "s", name: "Spanish", instruction: "Tr
         #expect(model.customTransform == bullets && model.result == "- eggs\n- milk")
         window.close()
     }
+
+    @Test func savedTransformsShowRetryAndCopyOriginal() async throws {
+        let model = SelectionCleanupModel(editor: CustomEditor(), transformer: CustomTransformer(), customTransforms: { [bullets] })
+        await model.prepare(custom: bullets)
+        await settled(model)
+        #expect(model.transform == nil && SelectionCleanupView.showsRetry(model))
+        #expect(!SelectionCleanupView.showsCopyOriginal(model))
+        model.accept()
+        #expect(SelectionCleanupView.showsCopyOriginal(model))
+        model.cancel()
+    }
 }

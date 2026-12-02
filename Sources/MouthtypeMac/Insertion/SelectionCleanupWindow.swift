@@ -62,6 +62,10 @@ struct SelectionCleanupView: View {
     var maximumContentHeight: CGFloat
     var close: () -> Void
     var resize: () -> Void
+
+    /// Retry and Copy original apply to every AI transform, built-in or saved.
+    static func showsRetry(_ model: SelectionCleanupModel) -> Bool { model.isAITransform }
+    static func showsCopyOriginal(_ model: SelectionCleanupModel) -> Bool { model.submitted && model.isAITransform }
     private var compact: Bool { maximumContentHeight < 420 }
     private static let bodySize: CGFloat = 13
 
@@ -114,12 +118,12 @@ struct SelectionCleanupView: View {
             }
             HStack(spacing: 8) {
                 Button("Cancel", action: close).buttonStyle(.designSecondary)
-                if model.transform != nil {
+                if Self.showsRetry(model) {
                     Button("Retry", action: model.retry).buttonStyle(.designSecondary).disabled(!model.canRetry)
                         .accessibilityIdentifier("selection-cleanup-retry")
                 }
                 Spacer(minLength: 0)
-                if model.submitted && model.transform != nil {
+                if Self.showsCopyOriginal(model) {
                     Button("Copy original", action: copyOriginal).buttonStyle(.designSecondary)
                 }
                 Button("Copy result", action: copyResult).buttonStyle(model.refused ? .designPrimary : .designSecondary)
