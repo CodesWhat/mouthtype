@@ -26,6 +26,23 @@ private actor RoutedStubEngine: Transcriber {
     }
 }
 
+private final class GatedEngine: Transcriber, @unchecked Sendable {
+    let id: String
+    let displayName = "Gated"
+    private let gate: DownloadGate
+    private let lock = NSLock()
+    private var count = 0
+    init(id: String, gate: DownloadGate) { self.id = id; self.gate = gate }
+    var prepares: Int { lock.withLock { count } }
+    func prepare() async throws {
+        lock.withLock { count += 1 }
+        await gate.wait()
+    }
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        Transcription(text: "", processingSeconds: 0, engineID: id)
+    }
+}
+
 @MainActor
 @Suite struct EngineHostTests {
     private func settle(_ host: EngineHost) async {
@@ -75,6 +92,38 @@ private actor RoutedStubEngine: Transcriber {
         await settle(host)
         #expect(host.engine?.id == WhisperEngine.turboID)
         #expect(await whisper.prepares == 1)
+    }
+
+    @Test func preparingAnEngineIgnoresTheLiveFallbackAndLoadsTheRequestedOne() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
+        let host = EngineHost(engineID: WhisperEngine.turboID, makeEngine: { $0 == english.id ? english : whisper })
+        await host.load()
+        // Live routing still falls back to the loaded Whisper for English.
+        #expect(host.preparedEngine(for: .english)?.id == WhisperEngine.turboID)
+        let prepared = try await host.prepareEngine(for: .english)
+        #expect(prepared.id == EngineHost.defaultEngineID)
+        #expect(await english.prepares == 1)
+        #expect(host.engine?.id == WhisperEngine.turboID)
+    }
+
+    @Test func selectingAnEngineARecoveryIsLoadingSharesThatLoad() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let gate = DownloadGate()
+        let whisper = GatedEngine(id: WhisperEngine.turboID, gate: gate)
+        let host = EngineHost(makeEngine: { id -> any Transcriber in id == english.id ? english : whisper })
+        await host.load()
+        let recovery = Task { @MainActor in try await host.prepareEngine(for: .explicit(.japanese)) }
+        await pollUntil { whisper.prepares == 1 }
+        host.select(language: .explicit(.japanese))
+        // Let the selection reach the shared load before the gate opens.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(host.state == .loading)
+        await gate.release()
+        _ = try await recovery.value
+        await settle(host)
+        #expect(host.engine?.id == WhisperEngine.turboID)
+        #expect(whisper.prepares == 1)
     }
 
     @Test func concurrentPreparationsOfOneEngineShareASingleLoad() async throws {

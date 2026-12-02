@@ -63,6 +63,12 @@ final class CrashRecovery {
     /// The card's Recover.
     func recover() async {
         guard !isRecovering, let item = offered else { return }
+        // A stale offer for a take that already finished must not reopen its row.
+        if item.isOrphan, let row = try? store.dictation(id: item.id), [.inserted, .cancelled].contains(row.status) {
+            offered = nil
+            onFinished?()
+            return
+        }
         guard canRecover() else {
             presentOffer(item, header: "Recovery is waiting\nFinish dictating or retry the speech model first.")
             return
@@ -90,9 +96,8 @@ final class CrashRecovery {
             } else {
                 voicedMs = AudioFeatures.compute(samples: samples, sampleRate: Int(AudioCapture.targetSampleRate)).voicedMs
             }
-            // The take's engine may not be the one loaded this session; load it here, not in live dictation.
-            try await pipeline.engine.ensurePrepared(for: session.languageRequest ?? pipeline.languageRequest())
-            guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: voicedMs) else {
+            // The take's engine may not be the one loaded this session; it loads here, after the silence check.
+            guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: voicedMs, prepareEngine: true) else {
                 pill.showMessage(PillMessage("Nothing to recover", detail: "No speech in the audio"), duration: 3)
                 return
             }

@@ -99,8 +99,8 @@ public final class EngineHost {
     /// `engine`, `state`, the selection and its generation stay as they are, so a take recorded on the other engine can
     /// be read without moving live dictation. Callers that must never start a download don't call this.
     func prepareEngine(for language: DictationLanguageRequest) async throws -> any Transcriber {
-        if let cached = preparedEngine(for: language) { return cached }
         let id = language.speechEngineID
+        if let cached = prepared[id] { return cached }
         if let running = preparing[id] { return try await running.value }
         let make = makeEngine
         let load = Task { @MainActor () throws -> any Transcriber in
@@ -146,6 +146,22 @@ public final class EngineHost {
             engine = cached
             downloadSettled = true
             state = .ready(engineID: engineID, loadSeconds: 0)
+            return
+        }
+        if let running = preparing[engineID] {
+            // A recovery is already loading this engine; share it instead of starting a second load.
+            do {
+                let shared = try await running.value
+                try Task.checkCancellation()
+                guard loadGeneration == generation else { return }
+                downloadSettled = true
+                engine = shared
+                state = .ready(engineID: engineID, loadSeconds: 0)
+            } catch {
+                guard loadGeneration == generation, !Task.isCancelled else { return }
+                state = .failed(message: error.localizedDescription)
+                Log.engine.error("engine \(engineID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
             return
         }
         Log.engine.info("engine \(engineID, privacy: .public) loading")
