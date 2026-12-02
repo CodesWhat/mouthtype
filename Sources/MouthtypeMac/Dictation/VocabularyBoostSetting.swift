@@ -25,13 +25,16 @@ enum VocabularyBoostSetting {
     }
 
     /// Hands the engine the current bias. With the setting on and nothing saved there is no bias, so the engine is also
-    /// told to fetch the model itself; otherwise a clean install's Names download would never start.
+    /// told to fetch the model itself; otherwise a clean install's Names download would never start. Off disables the boost
+    /// outright, which also cancels a download that was started with no words.
     @MainActor static func refresh(
-        enabled: Bool, rules: [DictionaryRule], setBias: (VocabularyBias?) async -> Void, prefetch: () async -> Void
+        enabled: Bool, rules: [DictionaryRule], setBias: (VocabularyBias?) async -> Void, prefetch: () async -> Void,
+        disable: () async -> Void
     ) async {
+        guard enabled else { return await disable() }
         let bias = bias(enabled: enabled, rules: rules)
         await setBias(bias)
-        if enabled, bias == nil { await prefetch() }
+        if bias == nil { await prefetch() }
     }
 
     /// The applied terms to store: those that came only from the editor are dropped. Nil when none are left.

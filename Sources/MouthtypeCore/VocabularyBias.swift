@@ -84,10 +84,16 @@ public protocol VocabularyBiasing: Transcriber {
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async
     /// Fetches the boost model with no vocabulary set. Engines with nothing to fetch ignore it.
     func prefetchVocabularyModel() async
+    /// The setting was turned off: clears the bias and stops any model fetch under way, which `setVocabularyBias(nil)` can't.
+    func disableVocabularyBoost() async
 }
 
 public extension VocabularyBiasing {
     func prefetchVocabularyModel() async {}
+
+    func disableVocabularyBoost() async {
+        await setVocabularyBias(nil)
+    }
 
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async {
         await setVocabularyBias(bias)

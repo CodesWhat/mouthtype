@@ -64,6 +64,10 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
         await booster.setBias(bias, settleWithin: settleWithin)
     }
 
+    public func disableVocabularyBoost() async {
+        await booster.disable()
+    }
+
     /// Downloads the boost model when no words are saved, so Setup's Names download does real work on a fresh install.
     public func prefetchVocabularyModel() async {
         await booster.prefetch()

@@ -158,6 +158,19 @@ actor VocabularyBooster {
         }
     }
 
+    /// Turns the boost off for good: cancels a build or prefetch in flight and releases the model. Unlike `setBias(nil)`,
+    /// which is a no-op when there was no bias, this also stops a prefetch that never set one.
+    func disable() async {
+        generation += 1
+        building?.cancel()
+        building = nil
+        session = nil
+        failedAt = nil
+        bias = nil
+        report(.off)
+        await release()
+    }
+
     /// Downloads and loads the model with no vocabulary, so turning Names on before any word is saved still fetches it.
     /// Reports preparing, then ready or failed, and releases the model again: a session loads it when words arrive.
     /// Does nothing while a vocabulary is set or a build is running, since those already fetch it.

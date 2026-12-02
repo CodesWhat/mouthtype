@@ -19,12 +19,15 @@ import Observation
     private(set) var modelsReviewed = false
     private(set) var boostStatus = VocabularyBoostStatusCenter.current
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
+    private let namesModelCached: () -> Bool
 
     init(
         diagnostics: SettingsDiagnostics, engine: EngineHost, microphone: MicrophonePreparation = MicrophonePreparation(),
         cleanup: (any CleanupModelListing)? = nil, testTake: SetupTestTake? = nil, defaults: UserDefaults = .standard,
-        onBoostSavedWordsChanged: @escaping @MainActor (Bool) -> Void = { _ in }
+        onBoostSavedWordsChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+        namesModelCached: @escaping () -> Bool = { VocabularyBoostModel.isCached }
     ) {
+        self.namesModelCached = namesModelCached
         self.onBoostSavedWordsChanged = onBoostSavedWordsChanged
         self.testTake = testTake
         self.cleanup = cleanup
@@ -85,9 +88,12 @@ import Observation
     var modelEntries: [SetupModelEntry] {
         var entries = [speechEntry]
         entries += cleanupModels.map { SetupModelEntry(cleanup: $0) }
-        entries.append(namesEntry)
+        if supportsNamesModel { entries.append(namesEntry) }
         return entries
     }
+
+    /// The Names model boosts the Parakeet engines. Whisper has no use for it, so its Download would do nothing.
+    var supportsNamesModel: Bool { !engine.engineID.hasPrefix("whisper") }
 
     private var speechEntry: SetupModelEntry {
         let state: SetupModelState
@@ -115,7 +121,7 @@ import Observation
             switch boostStatus {
             case .ready: state = .ready
             case let .downloading(fraction): state = .downloading(fraction: fraction ?? 0, caption: boostStatus.text)
-            case .off: state = .available
+            case .off: state = namesModelCached() ? .ready : .available
             case .preparing: state = .preparing
             case let .failed(message): state = .failed(message)
             }

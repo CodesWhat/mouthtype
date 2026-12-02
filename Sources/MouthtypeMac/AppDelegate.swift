@@ -246,7 +246,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await VocabularyBoostSetting.refresh(
                 enabled: enabled, rules: rules, setBias: { await engine.setVocabularyBias($0) },
-                prefetch: { await engine.prefetchVocabularyModel() })
+                prefetch: { await engine.prefetchVocabularyModel() },
+                disable: { await engine.disableVocabularyBoost() })
         }
     }
 
