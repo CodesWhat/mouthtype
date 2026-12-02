@@ -644,6 +644,7 @@ private enum GeometryHelper {
     @Test func theTabGrowsOutOfTheNotchOnTheLongerCurveAndGoesBackInOnTheShorterOne() throws {
         _ = NSApplication.shared
         let view = NotchPillView(frame: NSRect(origin: .zero, size: size))
+        view.reduceMotionOverride = false
         view.appear(reduceMotion: false)
         view.showRecording(locked: false)
         let grow = animations(in: view, key: "path")
@@ -658,6 +659,7 @@ private enum GeometryHelper {
     @Test func theFirstExpansionIsASpringFromTheCollapsedNotch() throws {
         _ = NSApplication.shared
         let view = NotchPillView(frame: NSRect(origin: .zero, size: size))
+        view.reduceMotionOverride = false
         view.appear(reduceMotion: false)
         view.showRecording(locked: false)
         let grow = try #require(animations(in: view, key: "path").first)
