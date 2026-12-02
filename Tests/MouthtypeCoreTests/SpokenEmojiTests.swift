@@ -63,6 +63,29 @@ import Testing
         #expect(SmartCleanupGuard.rejection(input: input, output: "Great job 🙂") != nil)
     }
 
+    @Test func modelCannotAddDropDuplicateOrReorderEmoji() {
+        #expect(SmartCleanupGuard.rejection(input: "Great work today", output: "Great work today 👍") != nil)
+        #expect(SmartCleanupGuard.rejection(input: "Great job 👍 👍", output: "Great job 👍") != nil)
+        #expect(SmartCleanupGuard.rejection(input: "Nice 👍 🔥", output: "Nice 🔥 👍") != nil)
+        #expect(SmartCleanupGuard.rejection(input: "Great job 👍 👍", output: "Great job 👍 👍") == nil)
+    }
+
+    @Test func qualifiedUnsupportedNamesAreLeftAlone() {
+        #expect(SpokenEmoji().apply("send a blue heart emoji").text == "send a blue heart emoji")
+        #expect(SpokenEmoji().apply("send a banana emoji").text == "send a banana emoji")
+    }
+
+    @Test func mentionDetectionSkipsModifiers() {
+        #expect(SpokenEmoji().apply("this little fire emoji looks odd").text == "this little fire emoji looks odd")
+        #expect(SpokenEmoji().apply("which big thumbs up emoji").text == "which big thumbs up emoji")
+        #expect(SpokenEmoji().apply("nice little fire emoji").text == "nice little 🔥")
+    }
+
+    @Test func hyphenatedNamesMatch() {
+        #expect(SpokenEmoji().apply("nice thumbs-up emoji").text == "nice 👍")
+        #expect(SpokenEmoji().apply("nice thumbs up-emoji").text == "nice thumbs up-emoji")
+    }
+
     @Test func cleanupPromptTellsTheModelToKeepEmoji() {
         #expect(CleanupPrompt.systemPrompt.contains("emoji"))
     }
