@@ -119,6 +119,17 @@ import Testing
         #expect(try store.lastTranscript() == "take 49")
     }
 
+    @Test func latencySummaryWalksTheChronologicalIndexWithoutSorting() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plan = try store.pool.read { db in
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + TranscriptStore.latencySQL, arguments: [DictationStatus.inserted, 50])
+                .map { $0["detail"] as String }.joined(separator: " | ")
+        }
+        #expect(plan.contains("USING INDEX dictation_started_at"), "plan: \(plan)")
+        #expect(!plan.contains("USE TEMP B-TREE FOR ORDER BY"), "plan: \(plan)")
+    }
+
     @Test func lastTranscriptPassesNewerFailedBlankAndSecureRowsToReachTheLatestUsableOne() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

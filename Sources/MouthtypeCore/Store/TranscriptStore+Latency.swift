@@ -23,18 +23,20 @@ extension TranscriptStore {
     /// Fewer completed takes than this and a median says nothing, so `latencySummary` returns nil.
     static let latencyMinimumTakes = 5
 
+    /// Walks the chronological index newest first, as `lastTranscriptSQL` does. Left to itself the planner picks the
+    /// status index and sorts every inserted row.
+    static let latencySQL = """
+        SELECT asr_ms, cleanup_ms, asr_done_ms, cleanup_done_ms, key_up_ms, insert_done_ms FROM dictation INDEXED BY dictation_started_at
+        WHERE status = ? AND COALESCE(is_secure, 0) = 0 AND COALESCE(insert_outcome, '') != 'not landed'
+        ORDER BY started_at DESC LIMIT ?
+        """
+
     /// Medians over the newest `lastN` inserted takes, secure-field and not-landed takes excluded. Nil with fewer than five takes.
     /// Only timings are read, never text. Insert time runs from the end of cleanup, or of speech when cleanup was
     /// skipped, to the end of insertion.
     public func latencySummary(lastN: Int = 50) throws -> LatencySummary? {
         let rows = try pool.read { db in
-            try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT asr_ms, cleanup_ms, asr_done_ms, cleanup_done_ms, key_up_ms, insert_done_ms FROM dictation
-                    WHERE status = ? AND COALESCE(is_secure, 0) = 0 AND COALESCE(insert_outcome, '') != 'not landed'
-                    ORDER BY started_at DESC LIMIT ?
-                    """, arguments: [DictationStatus.inserted, lastN])
+            try Row.fetchAll(db, sql: Self.latencySQL, arguments: [DictationStatus.inserted, lastN])
         }
         guard rows.count >= Self.latencyMinimumTakes else { return nil }
         var speech: [Double] = []
