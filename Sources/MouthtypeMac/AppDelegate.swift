@@ -616,10 +616,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] },
                 openCustom: { [weak self] in self?.selectionCleanupWindow.present(custom: $0) }))
         menuBar.add(
-            section: VoiceEditMenuSection { [weak self] in
-                guard AXIsProcessTrusted() else { return }
-                self?.voiceEditWindow.present()
-            }, startsGroup: false)
+            section: VoiceEditMenuSection { [weak self] in self?.openVoiceEdit() }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
@@ -1125,11 +1122,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             shortcuts.register(.copyLast) { [weak self] in self?.copyLast() }
         }
         if let voiceEdit = VoiceEditShortcut.current().shortcut {
-            shortcuts.register(voiceEdit) { [weak self] in
-                guard AXIsProcessTrusted() else { return }
-                self?.voiceEditWindow.present()
-            }
+            shortcuts.register(voiceEdit) { [weak self] in self?.openVoiceEdit() }
         }
+    }
+
+    private func openVoiceEdit() {
+        VoiceEditAccess.open(
+            trusted: AXIsProcessTrusted(), present: { voiceEditWindow.present() },
+            refuse: { showNotice($0, duration: 3) })
     }
 
     private func activateShortcut(_ shortcut: DictationShortcut?) -> String? {
