@@ -151,13 +151,14 @@ import UniformTypeIdentifiers
     }
 
     enum DraftExit { case leaving, closing, quitting }
-    enum DraftKind { case spelling, phrase }
+    enum DraftKind { case spelling, phrase, customTransform }
 
     /// The draft on the current page that has unsaved edits, if any.
     var unsavedDraft: DraftKind? {
         switch page {
         case .dictionary: spellings?.isDirty == true ? .spelling : nil
-        case .transforms: phrases?.isDirty == true ? .phrase : nil
+        case .transforms:
+            if phrases?.isDirty == true { .phrase } else if customTransforms?.isDirty == true { .customTransform } else { nil }
         default: nil
         }
     }
@@ -229,12 +230,19 @@ import UniformTypeIdentifiers
         switch kind {
         case .spelling: spellings?.cancel()
         case .phrase: phrases?.cancel()
+        case .customTransform: customTransforms?.cancel()
         }
+        // A page can hold two drafts; dropping one must not leave the other to be lost silently on the next exit.
+        if let rest = unsavedDraft, rest != kind { discardDraft(rest) }
     }
 
     static func askToDiscard(_ exit: DraftExit, _ kind: DraftKind) -> Bool {
         let alert = NSAlert()
-        alert.messageText = kind == .spelling ? "Discard this unsaved spelling?" : "Discard this unsaved phrase?"
+        switch kind {
+        case .spelling: alert.messageText = "Discard this unsaved spelling?"
+        case .phrase: alert.messageText = "Discard this unsaved phrase?"
+        case .customTransform: alert.messageText = "Discard this unsaved transform?"
+        }
         switch exit {
         case .closing: alert.informativeText = "Save it before closing, or discard the draft."
         case .quitting: alert.informativeText = "Save it before quitting, or discard the draft."
