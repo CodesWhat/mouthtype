@@ -83,7 +83,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language and Mouse button, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 

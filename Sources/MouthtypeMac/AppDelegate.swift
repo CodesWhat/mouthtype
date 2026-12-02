@@ -305,6 +305,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dockPresence = DockPresence()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        DictationLanguageSetting.seedAutoDetectLanguages()
         Log.app.info("launch \(AppInfo.version, privacy: .public)")
         let arguments = CommandLine.arguments
         // The two file/visual modes need no permissions and touch neither the remap, the mic nor the real database.

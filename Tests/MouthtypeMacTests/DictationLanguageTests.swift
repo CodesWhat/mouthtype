@@ -137,3 +137,52 @@ private final class TextEngine: DictationEngine {
         #expect(!asEnglish.text.lowercased().hasPrefix("um "))
     }
 }
+
+@Suite struct AutoDetectLanguageListTests {
+    private func makeDefaults() throws -> UserDefaults {
+        try #require(UserDefaults(suiteName: "mouthtype.autodetect.tests.\(UUID().uuidString)"))
+    }
+
+    @Test func macListAppliesWhenNothingIsSaved() throws {
+        let defaults = try makeDefaults()
+        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["en-US"], defaults: defaults) == [.english])
+        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en", "de"], defaults: defaults).resolved == nil)
+    }
+
+    @Test func savedListOverridesTheMacList() throws {
+        let defaults = try makeDefaults()
+        DictationLanguageSetting.setAutoDetectLanguages([.english, .spanish], in: defaults)
+        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["en-US"], defaults: defaults) == [.english, .spanish])
+        #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-US"], defaults: defaults).possibleLanguages == [.english, .spanish])
+    }
+
+    @Test func clearingTheListRestoresTheMacList() throws {
+        let defaults = try makeDefaults()
+        DictationLanguageSetting.setAutoDetectLanguages([.german], in: defaults)
+        DictationLanguageSetting.setAutoDetectLanguages([], in: defaults)
+        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["ja-JP"], defaults: defaults) == [.japanese, .english])
+    }
+
+    @Test func unknownAndDuplicateCodesAreDropped() throws {
+        let defaults = try makeDefaults()
+        defaults.set(["xx", "fr", "fr", "en"], forKey: DictationLanguageSetting.autoDetectKey)
+        #expect(DictationLanguageSetting.savedAutoDetectLanguages(defaults) == [.french, .english])
+        defaults.set(["xx"], forKey: DictationLanguageSetting.autoDetectKey)
+        #expect(DictationLanguageSetting.savedAutoDetectLanguages(defaults) == nil)
+    }
+
+    @Test func seedingCopiesTheMacCandidatesOnceAndKeepsBehavior() throws {
+        let defaults = try makeDefaults()
+        DictationLanguageSetting.seedAutoDetectLanguages(defaults, preferredLanguages: ["de-DE", "ja-JP"])
+        #expect(DictationLanguageSetting.savedAutoDetectLanguages(defaults) == [.german, .japanese, .english])
+        DictationLanguageSetting.seedAutoDetectLanguages(defaults, preferredLanguages: ["fr"])
+        #expect(DictationLanguageSetting.candidates(preferredLanguages: ["fr"], defaults: defaults) == [.german, .japanese, .english])
+    }
+
+    @Test func seedingDoesNotOverwriteASavedList() throws {
+        let defaults = try makeDefaults()
+        DictationLanguageSetting.setAutoDetectLanguages([.spanish], in: defaults)
+        DictationLanguageSetting.seedAutoDetectLanguages(defaults, preferredLanguages: ["de"])
+        #expect(DictationLanguageSetting.savedAutoDetectLanguages(defaults) == [.spanish])
+    }
+}

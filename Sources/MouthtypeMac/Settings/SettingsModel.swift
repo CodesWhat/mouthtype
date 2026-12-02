@@ -485,6 +485,16 @@ import UniformTypeIdentifiers
         learnCorrections = enabled
     }
 
+    /// The languages Auto-detect chooses among.
+    var autoDetectLanguages: [DictationLanguage] { DictationLanguageSetting.candidates(defaults: defaults) }
+
+    /// Saves the Auto-detect list. An empty list is ignored; the list can't be empty.
+    func setAutoDetectLanguages(_ languages: [DictationLanguage]) {
+        guard !languages.isEmpty, languages != autoDetectLanguages else { return }
+        DictationLanguageSetting.setAutoDetectLanguages(languages, in: defaults)
+        onDictationLanguageChanged(dictationLanguage)
+    }
+
     func setDictationLanguage(_ value: DictationLanguageSetting) {
         guard value != dictationLanguage else { return }
         DictationLanguageSetting.set(value, in: defaults)
