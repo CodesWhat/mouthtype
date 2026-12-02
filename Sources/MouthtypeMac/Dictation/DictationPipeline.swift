@@ -483,6 +483,11 @@ struct DictationPipeline: Sendable {
         await finish(session, .empty)
     }
 
+    /// Ms from the session's key-down to now, on the clock every stage time uses.
+    func elapsedMs(since session: DictationSession) -> Int {
+        clock.milliseconds(from: session.keyDownAt, to: clock.nowNanos())
+    }
+
     func recordInsertion(_ result: DeliveryResult, session: DictationSession, cleaned: CleanedDictation? = nil) async {
         let insertDoneMs = clock.milliseconds(from: session.keyDownAt, to: clock.nowNanos())
         // A secure field keeps nothing of the take: the row is written with no text and scrubbed in one transaction, then its audio goes.

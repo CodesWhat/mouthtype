@@ -23,7 +23,7 @@ extension TranscriptStore {
     /// Fewer completed takes than this and a median says nothing, so `latencySummary` returns nil.
     static let latencyMinimumTakes = 5
 
-    /// Medians over the newest `lastN` inserted takes, secure-field takes excluded. Nil with fewer than five takes.
+    /// Medians over the newest `lastN` inserted takes, secure-field and not-landed takes excluded. Nil with fewer than five takes.
     /// Only timings are read, never text. Insert time runs from the end of cleanup, or of speech when cleanup was
     /// skipped, to the end of insertion.
     public func latencySummary(lastN: Int = 50) throws -> LatencySummary? {
@@ -32,7 +32,8 @@ extension TranscriptStore {
                 db,
                 sql: """
                     SELECT asr_ms, cleanup_ms, asr_done_ms, cleanup_done_ms, key_up_ms, insert_done_ms FROM dictation
-                    WHERE status = ? AND COALESCE(is_secure, 0) = 0 ORDER BY started_at DESC LIMIT ?
+                    WHERE status = ? AND COALESCE(is_secure, 0) = 0 AND COALESCE(insert_outcome, '') != 'not landed'
+                    ORDER BY started_at DESC LIMIT ?
                     """, arguments: [DictationStatus.inserted, lastN])
         }
         guard rows.count >= Self.latencyMinimumTakes else { return nil }
@@ -46,8 +47,11 @@ extension TranscriptStore {
             if let ms: Int = row["cleanup_ms"], ms >= 0 { cleanup.append(Double(ms)) }
             if let insertDone {
                 let cleanupDone: Int? = row["cleanup_done_ms"]
+                let cleanupRan = (row["cleanup_ms"] as Int?) != nil
                 let asrDone: Int? = row["asr_done_ms"]
-                if let before = cleanupDone ?? asrDone, insertDone >= before { insert.append(Double(insertDone - before)) }
+                // A take that ran cleanup without recording when it finished has no honest insert time.
+                let before = cleanupRan ? cleanupDone : (cleanupDone ?? asrDone)
+                if let before, insertDone >= before { insert.append(Double(insertDone - before)) }
                 if let keyUp: Int = row["key_up_ms"], insertDone >= keyUp { total.append(Double(insertDone - keyUp)) }
             }
         }
