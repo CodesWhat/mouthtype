@@ -246,6 +246,78 @@ import Testing
         #expect(try store.recentTakes(limit: 10).count == 1)
     }
 
+    private func exportableStore() throws -> (TranscriptStore, URL, secure: String) {
+        let (store, dir) = try makeStore()
+        let utc = TimeZone(identifier: "UTC")!
+        func take(_ minutes: Double, raw: String, final: String, app: String?) throws -> String {
+            let id = try store.begin(
+                DictationStart(startedAt: base.addingTimeInterval(minutes * 60), timeZone: utc, target: DictationTarget(appName: app)))
+            try store.recordTranscription(
+                id, TranscriptionRecord(transcription: Transcription(text: raw, processingSeconds: 0.1, engineID: "test"), rawText: raw))
+            try store.recordInsertion(id, InsertionRecord(finalText: final))
+            return id
+        }
+        try take(0, raw: "um hello there", final: "Hello there.", app: "Notes")
+        try take(1, raw: "same words", final: "same words", app: nil)
+        try take(24 * 60 + 5, raw: "next day raw", final: "Next day.", app: "Mail")
+        let secure = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120), timeZone: utc))
+        try store.finishSecureTake(secure, InsertionRecord(finalText: "", target: DictationTarget(isSecure: true)))
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(180), timeZone: utc))
+        try store.finish(failed, status: .failed, errorMessage: "engine not ready")
+        return (store, dir, secure)
+    }
+
+    @Test func exportIsMarkdownByDayWithBeforeCleanupTextAndNoSecureOrEmptyTakes() async throws {
+        let (store, dir, _) = try exportableStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        let markdown = try await model.exportMarkdown()
+        #expect(
+            markdown == """
+                # Mouthtype history
+
+                ## 2026-10-13
+
+                ### 12:05 · Mail
+
+                Next day.
+
+                Before cleanup:
+
+                > next day raw
+
+                ## 2026-10-12
+
+                ### 12:01
+
+                same words
+
+                ### 12:00 · Notes
+
+                Hello there.
+
+                Before cleanup:
+
+                > um hello there
+
+                """)
+    }
+
+    @Test func exportWritesTheFileAndSkipsClearedHistory() async throws {
+        let (store, dir, _) = try exportableStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        let file = dir.appendingPathComponent("export.md")
+        #expect(await model.exportHistory(to: file))
+        let written = try String(contentsOf: file, encoding: .utf8)
+        #expect(written.contains("Hello there.") && written.contains("> um hello there") && model.exportError == nil)
+        #expect(await model.clearHistory())
+        #expect(try await model.exportMarkdown() == "# Mouthtype history\n\nNo takes.\n")
+        let missing = dir.appendingPathComponent("no/such/folder/export.md")
+        #expect(await model.exportHistory(to: missing) == false)
+        #expect(model.exportError != nil)
+    }
+
     @Test func aTakeBeingDeletedRefusesPlayAndRecoverUntilTheDeleteSettles() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

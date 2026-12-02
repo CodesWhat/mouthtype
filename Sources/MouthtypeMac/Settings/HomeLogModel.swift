@@ -126,6 +126,8 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var deleteError: String?
     private(set) var clearError: String?
     private(set) var isClearing = false
+    private(set) var exportError: String?
+    private(set) var isExporting = false
     /// The take whose Delete awaits its second click.
     private(set) var confirmingDeleteID: String?
     @ObservationIgnored var audioPlayer: (any HistoryAudioPlaying)?
@@ -498,6 +500,31 @@ struct HomeTake: Identifiable, Equatable {
         refreshRecoverability()
         afterClear()
         return true
+    }
+
+    /// Every non-secure take with text as Markdown grouped by day, newest first, with the before-cleanup text where it differs.
+    /// Reads the whole store rather than the page's visible rows, and off the main thread.
+    func exportMarkdown() async throws -> String {
+        guard let store else { throw CocoaError(.fileNoSuchFile) }
+        let takes = try await OffPool.run { try store.exportableTakes() }
+        return HistoryExport.markdown(takes)
+    }
+
+    /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.
+    @discardableResult
+    func exportHistory(to url: URL) async -> Bool {
+        guard store != nil, !isExporting else { return false }
+        exportError = nil
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            let text = try await exportMarkdown()
+            try await OffPool.run { try Data(text.utf8).write(to: url, options: .atomic) }
+            return true
+        } catch {
+            exportError = "Couldn’t export history: \(error.localizedDescription)"
+            return false
+        }
     }
 
     func stopPlayback() {

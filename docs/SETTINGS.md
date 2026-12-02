@@ -64,6 +64,7 @@ Home lists your recent dictations grouped by day (Today, Yesterday, then dated),
 
 - **Copy** puts a take's text on the clipboard.
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
+- **Export…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it as a quote when it differs. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
 - Copy and Recover show on hover and on keyboard focus, and always on a saved recording with no transcript, which appears as its own row.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
