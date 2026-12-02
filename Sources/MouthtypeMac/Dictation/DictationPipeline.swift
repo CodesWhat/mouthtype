@@ -107,6 +107,21 @@ final class TranscribeActivity: @unchecked Sendable {
     }
 }
 
+/// Whether the last `begin` failed, so the pipeline reports only the change.
+private final class HistoryWriteHealth: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failing = false
+
+    /// True when this changes what was last reported.
+    func set(failed: Bool) -> Bool {
+        lock.withLock {
+            guard failing != failed else { return false }
+            failing = failed
+            return true
+        }
+    }
+}
+
 /// Everything after the audio is in hand, off the main actor: features, the WAV, the trim, the engine call, the
 /// timing shift and the store writes. The controller adds the paste; `--pipeline-selftest` runs it without one.
 /// A store or archive failure is logged and never stops the dictation.
@@ -116,6 +131,9 @@ struct DictationPipeline: Sendable {
     let engine: any DictationEngine
     let clock: any DictationClock
     let transcribing = TranscribeActivity()
+    /// Told when a take's history row can't be opened, and again when the next one can. Main actor, off the dictation path.
+    var historyWriteFailureChanged: (@MainActor @Sendable (Bool) -> Void)?
+    private let historyWriteHealth = HistoryWriteHealth()
 
     var audioRetention: @Sendable () -> AudioRetentionPolicy = { AudioRetentionPreference.load() }
     var vocabulary: any VocabularyProviding = EmptyVocabulary()
@@ -153,11 +171,18 @@ struct DictationPipeline: Sendable {
         guard let store else { return false }
         do {
             try await store.begin(start)
+            await reportHistoryWrite(failed: false)
             return true
         } catch {
             Log.app.error("store begin failed: \(String(describing: error), privacy: .public)")
+            await reportHistoryWrite(failed: true)
             return false
         }
+    }
+
+    private func reportHistoryWrite(failed: Bool) async {
+        guard let changed = historyWriteFailureChanged, historyWriteHealth.set(failed: failed) else { return }
+        await changed(failed)
     }
 
     /// Adds the next stretch of a recording in progress to its in-progress copy. False when it couldn't be written.

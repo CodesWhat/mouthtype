@@ -487,6 +487,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         pipeline.vocabulary = SavedVocabulary(words: dictionary, phrases: phrases)
         pipeline.smart = cleanerHost
+        pipeline.historyWriteFailureChanged = { [weak self] failed in self?.diagnostics.historyWriteFailure = failed }
         pipeline.languageRequest = { DictationLanguageSetting.load().request() }
         pipeline.languageResolver = LanguageResolver(detector: NLLanguageDetector())
         let dictation = DictationController(

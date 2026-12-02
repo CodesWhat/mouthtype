@@ -20,6 +20,8 @@ import MouthtypeCore
     var historyOpenFailure: String?
     /// Set when a damaged history file was set aside at launch and a new one started.
     var historyNotice: String?
+    /// Set when the last take's history row couldn't be written; cleared when the next one can.
+    var historyWriteFailure = false
 
     func refreshModels(speech: String, failed: Bool, cleaner: any CleanupModelManaging, level: CleanupLevel) {
         engineStatus = speech
@@ -47,6 +49,7 @@ import MouthtypeCore
         if dictionaryError != nil { return "Saved spellings need attention…" }
         if phrasesError != nil { return "Phrase replacements need attention…" }
         if historyOpenFailure != nil { return "History couldn't be opened…" }
+        if historyWriteFailure { return "History isn't saving…" }
         if historyError != nil { return "Recent takes unavailable…" }
         if historyNotice != nil { return "History was reset after damage…" }
         return nil
