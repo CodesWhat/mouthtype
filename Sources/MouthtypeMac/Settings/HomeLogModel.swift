@@ -96,6 +96,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
     /// Runs after history is cleared, so Paste Last and a waiting recovery offer can't bring its text back.
     @ObservationIgnored var afterClear: @MainActor () -> Void = {}
+    /// Called with true for the whole of a clear and false when it ends, so dictation and recovery can't start in the gap.
+    @ObservationIgnored var clearingChanged: @MainActor (Bool) -> Void = { _ in }
     /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
     @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private var confirmTask: Task<Void, Never>?
@@ -478,7 +480,11 @@ struct HomeTake: Identifiable, Equatable {
             return false
         }
         isClearing = true
-        defer { isClearing = false }
+        clearingChanged(true)
+        defer {
+            isClearing = false
+            clearingChanged(false)
+        }
         stopPlayback()
         cancelConfirm()
         let archive = archive

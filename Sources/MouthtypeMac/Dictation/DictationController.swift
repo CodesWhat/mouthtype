@@ -1016,6 +1016,14 @@ final class DictationController {
         finished()
     }
 
+    /// History was cleared: a kept Undo recording, a microphone-disconnect recording and a deferred verdict card all hold
+    /// cleared content, so none of them can run or be shown afterward.
+    func discardHistoryState() {
+        discardPendingUndo()
+        dropInterruption()
+        deferredVerdictCard = nil
+    }
+
     /// The pending interruption goes without a retry job to end its archive mark.
     private func dropInterruption() {
         if let pending = interrupted { archivedTakes.remove(pending.session.id) }

@@ -21,6 +21,11 @@ struct DictationSession: Sendable {
     /// True when History was paused as the take started. The row then keeps the counts Stats reads and nothing the take
     /// said: no text, no audio, no page details. One take sees one value, whatever the setting does mid-take.
     var historyPaused = false
+    /// True when this is a recovery of a take older than the text retention limit. Its text is returned to the user and
+    /// never written back: the row keeps counts and nothing the take said, like a paused one, but its audio is still archived.
+    var textExpired = false
+    /// The row keeps no words, page details or edit text.
+    var scrubsText: Bool { historyPaused || textExpired }
     /// What was on the clipboard once recording started, read only when a saved phrase uses `{clipboard}`.
     /// Held in memory only. `clipboardCaptured` tells an empty clipboard from no snapshot at all.
     var startClipboard: String?
@@ -64,7 +69,7 @@ extension DictationSession {
     /// The target as the row stores it. A paused take drops the page title and domain, which say what the text was about;
     /// the app stays, because Stats group by it.
     func storedTarget(_ target: DictationTarget) -> DictationTarget {
-        guard historyPaused else { return target }
+        guard scrubsText else { return target }
         var kept = target
         kept.urlDomain = nil
         kept.windowTitle = nil
@@ -309,7 +314,7 @@ struct DictationPipeline: Sendable {
 
     /// Edits as stored: while History is paused the stage, kind and word delta stay for the counts and the words go.
     private func storedEdits(_ edits: [EditOp], session: DictationSession) -> [EditOp] {
-        guard session.historyPaused else { return edits }
+        guard session.scrubsText else { return edits }
         return edits.map { EditOp(stage: $0.stage, kind: $0.kind, wordDelta: $0.wordDelta, position: $0.position) }
     }
 
@@ -363,7 +368,7 @@ struct DictationPipeline: Sendable {
                 TranscriptionRecord(
                     transcription: shifted, rawText: transcription.text, asrDoneMs: asrDoneMs, speechOnsetMs: onset,
                     language: shifted.language?.code, boostTerms: transcription.boostTermsApplied,
-                    keepsText: !session.historyPaused
+                    keepsText: !session.scrubsText
                 ))
         }
         let guarded = TranscriptGuard(language: resolvedLanguage).apply(shifted, voicedMs: voicedMs, clean: session.cleanupLevel.map { $0 != .off } ?? settings().enabled)
@@ -566,7 +571,7 @@ struct DictationPipeline: Sendable {
                     session.id,
                     InsertionRecord(
                         finalText: "", method: result.storeMethod, outcome: result.storeOutcome, focusMoved: result.focusMoved,
-                        insertDoneMs: insertDoneMs, target: result.target?.target, keepsText: false))
+                        insertDoneMs: insertDoneMs, target: result.target.map { session.storedTarget($0.target) }, keepsText: false))
             }
             archive?.remove(id: session.id)
             return
@@ -580,7 +585,7 @@ struct DictationPipeline: Sendable {
                     outcome: result.storeOutcome, focusMoved: result.focusMoved, pasteReceiptMs: result.pasteReceiptMs,
                     insertDoneMs: insertDoneMs,
                     target: result.target.map { session.storedTarget($0.target) },
-                    keepsText: !session.historyPaused
+                    keepsText: !session.scrubsText
                 ))
         }
         if let edits = cleaned?.edits, !edits.isEmpty {

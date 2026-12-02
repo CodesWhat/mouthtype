@@ -181,10 +181,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.home.canClear = { [weak self] in
             guard let self else { return false }
-            return self.dictation?.phase == .idle && self.recovery?.isRecovering != true && !self.isTerminating
+            return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
+                && !self.isTerminating
         }
+        model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
         model.home.afterClear = { [weak self] in
             self?.recovery?.forgetOffer()
+            // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
+            self?.dictation?.discardHistoryState()
+            self?.cardPresenter?.dismiss()
             self?.inserter?.forgetLast(from: self?.settingsStore)
         }
         model.microphone.testTake = setupTestTake
@@ -303,6 +308,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchedAt = Date()
     private var inputStarted = false
     private var isTerminating = false
+    /// True while Clear History runs. Dictation and recovery don't start then, so no row opens under the bulk delete.
+    private var historyClearing = false
     private var instanceLease: AppInstanceLease?
     private var launchRefused = false
     private let termination = AppTermination()
@@ -497,6 +504,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration })
         if let store {
+            // Text past its retention limit goes before Paste Last can restore it.
+            if let cutoff = TextRetentionPreference.load().cutoff(at: Date()) {
+                do { _ = try store.pruneText(olderThan: cutoff) } catch { Log.app.error("text retention failed: \(String(describing: error), privacy: .public)") }
+            }
             do { try inserter.restoreLast(from: store) } catch { Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)") }
         }
         let engine = HostEngine(host: engineHost)
@@ -603,7 +614,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
-                guard self?.isTerminating != true, self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionModel.isBusy != true else { return false }
+                guard self?.isTerminating != true, self?.historyClearing != true, self?.appUpdater.blocksNewWork != true,
+                    self?.fileTranscriptionModel.isBusy != true
+                else { return false }
                 if case .ready = engineHost.state { return true }
                 return false
             }
@@ -617,7 +630,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         dictation.canStartRecording = { [weak self] in
-            guard self?.isTerminating != true, self?.recovery?.isRecovering != true,
+            guard self?.isTerminating != true, self?.historyClearing != true, self?.recovery?.isRecovering != true,
                 self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionModel.isBusy != true,
                 self?.voiceEditModel.phase.holdsMicrophone != true, self?.microphoneHeld(byOtherThan: .dictation) != true
             else { return false }
@@ -842,7 +855,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let cutoff = textAge.cutoff(at: now) else { return }
             do {
                 let pruned = try store.pruneText(olderThan: cutoff)
-                if pruned > 0 { Log.app.info("text retention cleared \(pruned, privacy: .public) takes") }
+                if pruned > 0 {
+                    Log.app.info("text retention cleared \(pruned, privacy: .public) takes")
+                    // A cached Paste Last or Copy Last transcript may belong to a take that just lost its text.
+                    await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store) }
+                }
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
             }

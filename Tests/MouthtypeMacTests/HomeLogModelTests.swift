@@ -233,6 +233,21 @@ import Testing
         #expect(inserter.lastDelivered == nil)
     }
 
+    @Test func clearHistoryReportsItsWholeSpanSoNothingStartsInTheGap() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "one two")
+        let model = HomeLogModel(store: store, observing: false)
+        var states: [Bool] = []
+        model.clearingChanged = { states.append($0) }
+        await model.reload()
+        #expect(await model.clearHistory())
+        #expect(states == [true, false])
+        model.canClear = { false }
+        #expect(await model.clearHistory() == false)
+        #expect(states == [true, false])
+    }
+
     @Test func clearHistoryIsRefusedWhileADictationIsRunning() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -280,25 +295,35 @@ import Testing
 
                 ### 12:05 · Mail
 
+                ```
                 Next day.
+                ```
 
                 Before cleanup:
 
-                > next day raw
+                ```
+                next day raw
+                ```
 
                 ## 2026-10-12
 
                 ### 12:01
 
+                ```
                 same words
+                ```
 
                 ### 12:00 · Notes
 
+                ```
                 Hello there.
+                ```
 
                 Before cleanup:
 
-                > um hello there
+                ```
+                um hello there
+                ```
 
                 """)
     }
@@ -310,7 +335,7 @@ import Testing
         let file = dir.appendingPathComponent("export.md")
         #expect(await model.exportHistory(to: file))
         let written = try String(contentsOf: file, encoding: .utf8)
-        #expect(written.contains("Hello there.") && written.contains("> um hello there") && model.exportError == nil)
+        #expect(written.contains("Hello there.") && written.contains("um hello there") && model.exportError == nil)
         #expect(await model.clearHistory())
         #expect(try await model.exportMarkdown() == "# Mouthtype history\n\nNo takes.\n")
         let missing = dir.appendingPathComponent("no/such/folder/export.md")

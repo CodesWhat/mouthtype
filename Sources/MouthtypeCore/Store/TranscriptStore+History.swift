@@ -13,8 +13,9 @@ extension TranscriptStore {
     /// Wipes the history: every take's text and audio goes, and Stats, streaks and trophies keep what they had.
     ///
     /// A completed, non-secure take stays as a text-free stub (the same shape a secure-field take leaves) because its word
-    /// count, day, app and timings are what the totals are built from. Everything else, failed and cancelled attempts,
-    /// unfinished rows and secure-field stubs, counts toward nothing and is deleted. The audio goes first and strictly, so a
+    /// count, day, app and timings are what the totals are built from. A failed or empty take that carries a snippet edit or an
+    /// accepted remembered correction stays too, scrubbed the same way, because the trophies count those on any non-secure take.
+    /// Everything else, failed and cancelled attempts, unfinished rows and secure-field stubs, counts toward nothing and is deleted. The audio goes first and strictly, so a
     /// file that can't be removed throws and leaves the rows for a retry. With no `archive` only the stored paths are cleared.
     public func clearHistory(archive: AudioArchive? = nil) throws {
         if let archive {
@@ -32,7 +33,14 @@ extension TranscriptStore {
         }
         try pool.write { db in
             try db.execute(
-                sql: "DELETE FROM dictation WHERE status != ? OR COALESCE(is_secure, 0) = 1", arguments: [DictationStatus.inserted])
+                sql: """
+                    DELETE FROM dictation WHERE COALESCE(is_secure, 0) = 1
+                        OR (status != ?
+                            AND NOT EXISTS (SELECT 1 FROM edit_op e WHERE e.dictation_id = dictation.id AND e.stage = 'snippet')
+                            AND NOT EXISTS (
+                                SELECT 1 FROM correction c
+                                WHERE c.dictation_id = dictation.id AND c.kind = 'remember' AND c.accepted = 1))
+                    """, arguments: [DictationStatus.inserted])
             try db.execute(
                 sql: "UPDATE dictation SET \(Self.textColumnsScrub), error_message = NULL, audio_path = NULL, audio_expires_at = NULL")
             try db.execute(sql: "UPDATE edit_op SET from_text = NULL, to_text = NULL")

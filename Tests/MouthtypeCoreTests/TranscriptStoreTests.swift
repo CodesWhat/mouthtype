@@ -803,6 +803,76 @@ import Testing
         #expect(try store.dictationIDs() == Set(ids))
     }
 
+    @Test func clearHistoryKeepsAnEmptyTakeThatEarnedASnippetTrophyInput() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = AudioArchive(supportDirectory: dir)
+        let empty = try start(store)
+        try store.appendEdits(empty, [EditOp(stage: "snippet", kind: .replace, fromText: "sig", toText: "", wordDelta: 0)])
+        try store.finish(empty, status: .empty)
+        let extrasBefore = try store.achievementExtras(calibrated: false)
+        #expect(extrasBefore.snippetCount == 1)
+
+        try store.clearHistory(archive: archive)
+
+        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        let edits = try store.editOps(id: empty)
+        #expect(edits.map(\.stage) == ["snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
+    }
+
+    @Test func clearHistoryThrowsWhenTheArchiveDirectoryCantBeListed() throws {
+        let (store, dir) = try makeStore()
+        let audioDirectory = dir.appendingPathComponent("audio")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: audioDirectory.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let archive = AudioArchive(supportDirectory: dir)
+        try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
+        try Data([0]).write(to: audioDirectory.appendingPathComponent("orphan.wav"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: audioDirectory.path)
+        #expect(throws: (any Error).self) { try store.clearHistory(archive: archive) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: audioDirectory.path)
+        #expect(FileManager.default.fileExists(atPath: audioDirectory.appendingPathComponent("orphan.wav").path))
+    }
+
+    @Test func exportIncludesATakeInterruptedBeforeItsFinalTextAndGroupsEachDayOnce() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try start(store)
+        try store.recordTranscription(
+            id,
+            TranscriptionRecord(
+                transcription: Transcription(text: "heard only", processingSeconds: 0.1, engineID: "e"), rawText: "heard only"))
+        try store.finish(id, status: .failed, errorMessage: "interrupted")
+        let takes = try store.exportableTakes()
+        #expect(takes.map(\.rawText) == ["heard only"] && takes.map(\.finalText) == [""])
+        let markdown = HistoryExport.markdown(takes)
+        #expect(markdown.contains("Before cleanup:\n\n```\nheard only\n```"))
+        #expect(!markdown.contains("```\n\n```"))
+
+        func take(_ id: String, at seconds: Double, offset: Int, day: String) -> ExportedTake {
+            ExportedTake(
+                id: id, startedAt: Date(timeIntervalSince1970: seconds), utcOffsetSeconds: offset, localDay: day, finalText: id)
+        }
+        // Timestamp order interleaves two days (the zone changed between takes); each day still gets one heading.
+        let mixed = HistoryExport.markdown([
+            take("c", at: 3_000, offset: 0, day: "2026-10-13"), take("b", at: 2_000, offset: -3_600, day: "2026-10-12"),
+            take("a", at: 1_000, offset: 0, day: "2026-10-13"),
+        ])
+        #expect(mixed.components(separatedBy: "## 2026-10-13").count == 2)
+        #expect(mixed.range(of: "## 2026-10-13")!.lowerBound < mixed.range(of: "## 2026-10-12")!.lowerBound)
+    }
+
+    @Test func exportFencesTextLongerThanAnyBacktickRunItHolds() {
+        let take = ExportedTake(
+            id: "x", startedAt: Date(timeIntervalSince1970: 0), utcOffsetSeconds: 0, localDay: "1970-01-01",
+            finalText: "```swift\nlet a = 1\n````\n## Not a heading")
+        let markdown = HistoryExport.markdown([take])
+        #expect(markdown.contains("`````\n```swift\nlet a = 1\n````\n## Not a heading\n`````"))
+    }
+
     @Test func clearHistoryKeepsEveryRowWhenAnAudioFileCantBeRemoved() throws {
         let (store, dir) = try makeStore()
         let audioDirectory = dir.appendingPathComponent("audio")
