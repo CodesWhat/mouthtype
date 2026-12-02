@@ -67,6 +67,21 @@ public struct AudioArchive: Sendable {
         discardPartial(id: id)
     }
 
+    /// Like `remove(id:)`, but a file that exists and can't be removed throws, and a missing one is fine. `extra` are other
+    /// files the caller knows belong to this take.
+    public func removeStrict(id: String, also extra: [URL] = []) throws {
+        let manager = FileManager.default
+        var firstError: Error?
+        for url in [url(for: id), partialURL(for: id)] + extra {
+            do {
+                try manager.removeItem(at: url)
+            } catch {
+                if manager.fileExists(atPath: url.path) { firstError = firstError ?? error }
+            }
+        }
+        if let firstError { throw firstError }
+    }
+
     public func discardPartial(id: String) {
         try? FileManager.default.removeItem(at: partialURL(for: id))
     }

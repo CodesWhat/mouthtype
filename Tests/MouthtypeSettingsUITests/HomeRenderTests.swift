@@ -55,6 +55,9 @@ import SwiftUI
         try SettingsRender.save(bitmap, name: "home-light")
         try SettingsRender.save(try SettingsRender.render(model: model, actions: actions, dark: true), name: "home-dark")
         try SettingsRender.save(try SettingsRender.renderModal(model: model, actions: actions, dark: false), name: "general-light")
+        home.requestDelete(try #require(home.takes.first))
+        #expect(home.confirmingDeleteID == home.takes.first?.id)
+        try SettingsRender.save(try SettingsRender.render(model: model, actions: actions, dark: false), name: "home-delete-confirm-light")
         home.deactivate()
         let search = HomeLogModel(store: store, observing: false)
         search.query = "review"
@@ -65,5 +68,13 @@ import SwiftUI
         try SettingsRender.save(try SettingsRender.render(model: searchModel, actions: actions, dark: false), name: "home-search-light")
         try SettingsRender.save(try SettingsRender.render(model: searchModel, actions: actions, dark: true), name: "home-search-dark")
         search.deactivate()
+        let empty = HomeLogModel(store: store, observing: false)
+        empty.query = "no such words"
+        await empty.loadText()
+        #expect(empty.takes.isEmpty)
+        #expect(empty.emptyMessage == "No takes match \"no such words\".")
+        let emptyModel = SettingsModel(defaults: defaults, home: empty)
+        emptyModel.page = .home
+        try SettingsRender.save(try SettingsRender.render(model: emptyModel, actions: actions, dark: false), name: "home-no-match-light")
     }
 }

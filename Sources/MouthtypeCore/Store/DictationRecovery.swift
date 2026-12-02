@@ -16,6 +16,8 @@ public struct RecoverableDictation: Sendable, Equatable {
     public var isOrphan: Bool = false
     /// BCP 47 code the take was transcribed in, when its row recorded one. Recovery uses it instead of today's setting.
     public var language: String?
+    /// What the engine heard before cleanup, when the row stored it. Kept so a take that never finished can still be copied.
+    public var rawText: String?
 }
 
 /// What a launch found: the newest dictation worth offering and how many older ones were set aside.
@@ -40,7 +42,8 @@ public enum DictationRecovery {
                 guard let audio = audio(for: row, archive: archive) else { return nil }
                 return RecoverableDictation(
                     id: row.id, startedAt: Date(timeIntervalSince1970: row.startedAt), audioURL: audio.url,
-                    seconds: audio.seconds, isPartial: audio.url == archive.partialURL(for: row.id), language: row.language
+                    seconds: audio.seconds, isPartial: audio.url == archive.partialURL(for: row.id), language: row.language,
+                    rawText: row.rawText.flatMap { $0.isEmpty ? nil : $0 }
                 )
             }
         let orphans = try orphans(store: store, archive: archive, before: launchedAt)

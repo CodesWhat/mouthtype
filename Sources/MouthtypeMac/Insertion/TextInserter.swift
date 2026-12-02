@@ -58,6 +58,9 @@ final class TextInserter {
     private var termination: Task<Void, Never>?
     private var batchGeneration = 0
     private var lastText: String?
+    /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
+    private var forgotten: (text: String, fallback: String?)?
+    private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
     private var deliveryGeneration = 0
@@ -147,6 +150,19 @@ final class TextInserter {
         lastText = try store.lastTranscript()
     }
 
+    /// After a take is deleted: Paste Last falls back to the newest transcript left in the store, or to nothing when the
+    /// store can't say. A Paste Last already waiting on the clipboard can't bring the old text back either.
+    func forgetLast(from store: TranscriptStore?) {
+        let fallback: String?
+        do { fallback = try store?.lastTranscript() } catch {
+            Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)")
+            fallback = nil
+        }
+        forgotten = lastText.map { (text: $0, fallback: fallback) }
+        forgetEpoch += 1
+        lastText = fallback
+    }
+
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { focus.websiteHostReader(for: snapshot) }
 
     func snapshotApplication() -> FocusSnapshot {
@@ -194,7 +210,9 @@ final class TextInserter {
     /// Automatic pastes wait for the preceding clipboard lease; long pastes also wait between parts.
     /// The read-back runs after this returns and never posts a paste again.
     func deliver(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult {
+        let epoch = forgetEpoch
         var result = await performDelivery(text, startFocus: startFocus)
+        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { lastText = forgotten.fallback }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }
