@@ -581,15 +581,21 @@ public final class TranscriptStore: Sendable {
     /// Walks the chronological index newest first and stops at the first usable row, so the cost doesn't grow with history.
     /// Left to itself the planner picks the status index and sorts every inserted row.
     static let lastTranscriptSQL = """
-        SELECT final_text FROM dictation INDEXED BY dictation_started_at
+        SELECT id, started_at, final_text FROM dictation INDEXED BY dictation_started_at
         WHERE status = ? AND final_text IS NOT NULL AND TRIM(final_text) != ''
             AND COALESCE(is_secure, 0) = 0
         ORDER BY started_at DESC LIMIT 1
         """
 
     public func lastTranscript() throws -> String? {
+        try lastTranscriptTake()?.text
+    }
+
+    /// The take `lastTranscript` reads, with the id and start time Paste Last needs to know when that take goes away.
+    public func lastTranscriptTake() throws -> LastTranscriptTake? {
         try pool.read { db in
-            try String.fetchOne(db, sql: Self.lastTranscriptSQL, arguments: [DictationStatus.inserted])
+            guard let row = try Row.fetchOne(db, sql: Self.lastTranscriptSQL, arguments: [DictationStatus.inserted]) else { return nil }
+            return LastTranscriptTake(id: row["id"], startedAt: Date(timeIntervalSince1970: row["started_at"]), text: row["final_text"])
         }
     }
 
@@ -658,5 +664,18 @@ public final class TranscriptStore: Sendable {
             if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
         }
         inputsChanged(notify: false)
+    }
+}
+
+/// The newest inserted take with usable text.
+public struct LastTranscriptTake: Equatable, Sendable {
+    public let id: String
+    public let startedAt: Date
+    public let text: String
+
+    public init(id: String, startedAt: Date, text: String) {
+        self.id = id
+        self.startedAt = startedAt
+        self.text = text
     }
 }

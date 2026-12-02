@@ -189,7 +189,7 @@ import Testing
         #expect(inserter.lastDelivered == "delete this")
         let model = HomeLogModel(store: store, copy: { _ in }, observing: false)
         model.archive = archive
-        model.afterDelete = { _ in inserter.forgetLast(from: store) }
+        model.afterDelete = { id in inserter.forgetLast(from: store, deleted: id) }
         await model.reload()
         model.copy(try #require(model.takes.first))
         #expect(model.lastCopiedID == gone)

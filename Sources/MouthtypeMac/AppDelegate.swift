@@ -184,7 +184,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.archive = settingsArchive
         model.home.afterDelete = { [weak self] id in
             self?.recovery?.forgetOffer(id: id)
-            self?.inserter?.forgetLast(from: self?.settingsStore)
+            self?.inserter?.forgetLast(from: self?.settingsStore, deleted: id)
         }
         model.home.canClear = { [weak self] in
             guard let self else { return false }
@@ -868,7 +868,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 if pruned > 0 {
                     Log.app.info("text retention cleared \(pruned, privacy: .public) takes")
                     // A cached Paste Last or Copy Last transcript may belong to a take that just lost its text.
-                    await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store) }
+                    await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store, startedBefore: cutoff) }
                 }
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")

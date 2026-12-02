@@ -129,6 +129,8 @@ protocol DictationInserting: AnyObject {
     func cancelPendingReturn()
     /// Records a transcript as the last one for Paste Last when it is held back without going through `deliver`.
     func remember(_ text: String)
+    /// Ties the last transcript to the dictation it came from, so deleting an unrelated take leaves Paste Last alone.
+    func noteTake(id: String, startedAt: Date, text: String)
 }
 
 extension DictationInserting {
@@ -139,6 +141,7 @@ extension DictationInserting {
     func pressReturnAfterInsert(for result: DeliveryResult) async {}
     func cancelPendingReturn() {}
     func remember(_ text: String) {}
+    func noteTake(id: String, startedAt: Date, text: String) {}
     func insertionContext() -> InsertionContext? { nil }
     func clipboardText() -> String? { nil }
 }

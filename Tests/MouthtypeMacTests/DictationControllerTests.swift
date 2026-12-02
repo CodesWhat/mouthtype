@@ -287,6 +287,8 @@ private final class FakeInserter: DictationInserting {
     var deliverGate: StartGate?
     private(set) var remembered: [String] = []
     func remember(_ text: String) { remembered.append(text) }
+    private(set) var notedTakes: [(id: String, text: String)] = []
+    func noteTake(id: String, startedAt: Date, text: String) { notedTakes.append((id, text)) }
     private(set) var pendingReturnCancels = 0
     func cancelPendingReturn() { pendingReturnCancels += 1 }
 
@@ -1688,6 +1690,9 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.controller.waitForProcessing()
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.store.insertion != nil)
+        // Paste Last learns which take it holds, so deleting another one leaves it alone.
+        #expect(rig.inserter.notedTakes.map(\.text) == ["Hello world."])
+        #expect(rig.inserter.notedTakes.first?.id == rig.store.start?.id)
     }
 
     @Test func aTakeRecordedDuringALoadThatFailsEndsAsASavedRecording() async {

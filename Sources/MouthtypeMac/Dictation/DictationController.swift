@@ -808,6 +808,7 @@ final class DictationController {
         } else {
             result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
         }
+        inserter.noteTake(id: session.id, startedAt: session.startedAt, text: cleaned.text)
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
