@@ -98,6 +98,9 @@ enum CleanerState: Equatable, Sendable {
 final class CleanerHost: CleanupModelManaging {
     /// How long the model stays in memory with no cleanup use before its GPU memory is handed back.
     static let defaultIdleUnloadDelay: Duration = .seconds(10 * 60)
+    /// The least a take waits for the model while it reloads after an unload. The reload starts at key-down, so this is
+    /// what is left of it at key-up, and it outlasts the per-word cleanup budget a short take gets.
+    static let defaultReloadWait: Duration = .seconds(2)
 
     private(set) var state: CleanerState
     /// Bytes fetched so far while `state` is downloading, with a smoothed time remaining.
@@ -114,6 +117,9 @@ final class CleanerHost: CleanupModelManaging {
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var activeUses = 0
     @ObservationIgnored private let idleUnloadDelay: Duration
+    @ObservationIgnored private let reloadWait: Duration
+    /// The model was unloaded and hasn't finished loading again, so a take that needs it is waiting on a reload.
+    @ObservationIgnored private var reloadingAfterUnload = false
     @ObservationIgnored private var loadWaiters: [UUID: LoadWaiter] = [:]
     @ObservationIgnored private var rateMeter = DownloadRateMeter()
     @ObservationIgnored private let uptime: () -> TimeInterval
@@ -127,10 +133,12 @@ final class CleanerHost: CleanupModelManaging {
         model: any SmartModel, level: @escaping @MainActor () -> CleanupLevel,
         budget: (@Sendable (Int) -> Duration)? = nil, languageDetector: (any LanguageDetector)? = NLLanguageDetector(),
         idleUnloadDelay: Duration = CleanerHost.defaultIdleUnloadDelay,
+        reloadWait: Duration = CleanerHost.defaultReloadWait,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.uptime = uptime
         self.idleUnloadDelay = idleUnloadDelay
+        self.reloadWait = reloadWait
         self.model = model
         self.level = level
         smart = SmartCleanup(cleaner: model, budget: budget, languageDetector: languageDetector)
@@ -227,6 +235,7 @@ final class CleanerHost: CleanupModelManaging {
     private func finishLoad(_ result: CleanerState) {
         loadTask = nil
         state = result
+        reloadingAfterUnload = false
         if case .ready = result { scheduleIdleUnload() }
         resumeLoadWaiters()
         // The level may have dropped to basic or off while it loaded.
@@ -241,6 +250,7 @@ final class CleanerHost: CleanupModelManaging {
     private func unload(reason: String) {
         guard case .ready = state else { return }
         state = .unloaded
+        reloadingAfterUnload = true
         idleTask?.cancel()
         idleTask = nil
         unloadTask = Task { [model, smart] in
@@ -342,8 +352,11 @@ final class CleanerHost: CleanupModelManaging {
     // MARK: SmartCleaning
 
     func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
-        let deadline = ContinuousClock.now + limit
+        var deadline = ContinuousClock.now + limit
         if state == .unloaded { ensureLoaded() }
+        // A reload after an unload usually outlasts a short take's budget; wait for it a little longer rather than
+        // hand the first take after a break Basic cleanup. A first load at launch keeps the caller's limit.
+        if reloadingAfterUnload, state == .loading { deadline = max(deadline, ContinuousClock.now + reloadWait) }
         while !Task.isCancelled {
             switch state {
             case .ready:

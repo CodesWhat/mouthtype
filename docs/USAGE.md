@@ -65,7 +65,7 @@ The default level is Fast; dictations use Basic until its model finishes downloa
 - Known project spellings can be joined in clear software contexts, while ordinary phrases such as a boat in dry dock are preserved.
 - In model-backed cleanup, dictionary entries that only join words are context hints; Basic retains literal dictionary replacements.
 - Ambiguous names still have gaps, especially with Fast cleanup.
-- Neither model is downloaded until requested. Switching models loads the selected cached model and unloads the inactive one after pending work finishes. A loaded cleanup model unloads after 10 minutes without use and reloads on the next take.
+- Neither model is downloaded until requested. Switching models loads the selected cached model and unloads the inactive one after pending work finishes. A loaded cleanup model unloads after 10 minutes without use and reloads when you next start a take. A take that finishes while the model is still reloading waits up to about 2 seconds for it, so the first take after a break usually gets full cleanup instead of Basic.
 
 ## Dictionary and Transforms
 
