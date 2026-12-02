@@ -448,6 +448,7 @@ struct DictationPipeline: Sendable {
                     instructions: settings.instructions
                 ), waitingUpTo: SmartCleanup.defaultBudget(words: TextMetrics.wordCount(result.text)))
         else {
+            record.outcome = "model-not-ready"
             if let fallback = fullDictionaryFallback() { return fallback }
             return CleanedDictation(text: expanded.text, edits: edits + expanded.edits, cleanup: record)
         }
