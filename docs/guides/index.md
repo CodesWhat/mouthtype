@@ -14,7 +14,7 @@ Mouthtype is local dictation for Apple Silicon Macs running macOS 26 or later. Y
 - [Cleanup and Style](cleanup-and-style.md): cleanup levels and tones per app and website.
 - [Dictionary](dictionary.md): saved words, heard forms, suggestions and CSV import.
 - [Transforms](transforms.md): spoken phrases and Transform Selection.
-- [Transcribe audio files](../FILE-TRANSCRIPTION.md): turn a WAV, AIFF or M4A into text.
+- [Transcribe audio files](../FILE-TRANSCRIPTION.md): turn a WAV, AIFF, M4A, MP3, CAF or FLAC file into text.
 - [Automation](automation.md): the `mouthtype://` URL scheme and the `mouthtype` command.
 - [Editor hints](editor-hints.md): code names from your editor.
 - [Appearance](appearance.md): pill styles and sizes.

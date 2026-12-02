@@ -126,6 +126,50 @@ private struct ImportEngine: Transcriber {
         #expect(try Data(contentsOf: source) == Data("unchanged".utf8))
     }
 
+    @Test func droppedSupportedFileStartsTranscribingTheFirstOne() async {
+        var started: [String] = []
+        let model = FileTranscriptionModel(
+            makeJob: {
+                started.append("job"); return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil))
+            }, copy: { _ in })
+        #expect(model.drop([URL(fileURLWithPath: "/a/first.MP3"), URL(fileURLWithPath: "/a/second.txt")]))
+        await settled(model)
+        #expect(started == ["job"] && model.state == .finished && model.filename == "first.MP3")
+    }
+
+    @Test func droppedUnsupportedFileShowsTheUnsupportedFormatErrorAndKeepsTheResult() async {
+        var jobs = 0
+        let model = FileTranscriptionModel(
+            makeJob: {
+                jobs += 1; return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil))
+            }, copy: { _ in })
+        #expect(!model.drop([]))
+        model.start(URL(fileURLWithPath: "/a/good.wav"))
+        await settled(model)
+        let kept = model.text
+        #expect(!model.drop([URL(fileURLWithPath: "/a/clip.mp4")]))
+        #expect(jobs == 1 && model.state == .failed)
+        #expect(model.failedFilename == "clip.mp4" && model.errorMessage == AudioFileError.unsupportedFormat.errorDescription)
+        #expect(model.text == kept && model.filename == "good.wav")
+    }
+
+    @Test func dropsAreIgnoredWhileATranscriptionRuns() async {
+        let gate = ImportGate()
+        var jobs = 0
+        let model = FileTranscriptionModel(
+            makeJob: {
+                jobs += 1; return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: gate))
+            }, copy: { _ in })
+        model.start(URL(fileURLWithPath: "/a/one.wav"))
+        for _ in 0..<200 where await !gate.entered { await Task.yield() }
+        #expect(!model.drop([URL(fileURLWithPath: "/a/two.wav")]))
+        #expect(!model.drop([URL(fileURLWithPath: "/a/three.txt")]))
+        #expect(jobs == 1 && model.state == .transcribing && model.filename == "one.wav" && model.errorMessage == nil)
+        await gate.release()
+        await settled(model)
+        #expect(model.state == .finished)
+    }
+
     @Test func failedImportKeepsThePreviousResultAndNamesTheFileThatFailed() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

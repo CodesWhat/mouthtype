@@ -98,6 +98,21 @@ final class FileTranscriptionModel {
         }
     }
 
+    /// Handles files dropped on the window. Takes the first one, ignores the drop while a run is going, and reports a
+    /// file the decoder doesn't read the same way the decoder would.
+    @discardableResult
+    func drop(_ urls: [URL]) -> Bool {
+        guard !isBusy, let first = urls.first else { return false }
+        guard first.isFileURL, MacAudioFileDecoder.extensions.contains(first.pathExtension.lowercased()) else {
+            state = .failed
+            failedFilename = first.lastPathComponent
+            errorMessage = AudioFileError.unsupportedFormat.localizedDescription
+            return false
+        }
+        start(first)
+        return true
+    }
+
     /// A failed or cancelled import keeps the transcript that was on screen before it.
     private func restorePrevious(markingFailure: Bool = true) {
         if markingFailure { failedFilename = filename }

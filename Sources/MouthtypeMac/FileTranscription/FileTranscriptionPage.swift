@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
         let panel = NSOpenPanel()
         panel.title = "Choose an audio file"
         panel.prompt = "Transcribe"
-        panel.message = "WAV, AIFF or M4A. Up to 10 minutes and 512 MB. Your original stays unchanged."
+        panel.message = "WAV, AIFF, M4A, MP3, CAF or FLAC. Up to 10 minutes and 512 MB. Your original stays unchanged."
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = MacAudioFileDecoder.extensions.compactMap { UTType(filenameExtension: $0) }
@@ -49,7 +49,9 @@ struct FileTranscriptionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            DesignPageHeader(title: "Transcribe an audio file.", summary: "WAV, AIFF or M4A, up to 10 minutes and 512 MB. Your original stays unchanged.", titleSize: 26)
+            DesignPageHeader(
+                title: "Transcribe an audio file.", summary: "WAV, AIFF, M4A, MP3, CAF or FLAC, up to 10 minutes and 512 MB. Drop a file here or choose one. Your original stays unchanged.",
+                titleSize: 26)
             fileCard
             transcriptCard
             HStack(spacing: 8) {
@@ -67,6 +69,7 @@ struct FileTranscriptionView: View {
         .font(DesignFont.sans(DesignFont.body))
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
+        .dropDestination(for: URL.self) { urls, _ in model.drop(urls) }
     }
 
     // MARK: File row
@@ -111,7 +114,7 @@ struct FileTranscriptionView: View {
     private var detail: String {
         let parts = [model.duration.map(Self.durationText), model.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
         let text = parts.compactMap { $0 }.joined(separator: " \u{00B7} ")
-        return text.isEmpty ? (model.filename.isEmpty ? "Pick one WAV, AIFF or M4A file." : "Length shows when it finishes.") : text
+        return text.isEmpty ? (model.filename.isEmpty ? "Pick or drop one audio file." : "Length shows when it finishes.") : text
     }
 
     static func durationText(_ seconds: Double) -> String {
