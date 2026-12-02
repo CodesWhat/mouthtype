@@ -119,7 +119,8 @@ final class CrashRecovery {
         } catch {
             Log.app.error("recovery failed: \(String(describing: error), privacy: .public)")
             await pipeline.finish(session, .failed, errorMessage: DictationRecovery.interruptedMessage)
-            pill.showMessage(PillMessage("Couldn't recover", detail: "The audio is kept", isError: true), duration: 3)
+            // The offer card's header announces the failure, so the pill drops out instead of announcing it a second time.
+            pill.hide()
             var retry = item
             let archived = archive.url(for: item.id)
             if FileManager.default.fileExists(atPath: archived.path) {

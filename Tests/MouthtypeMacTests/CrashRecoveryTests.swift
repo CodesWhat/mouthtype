@@ -514,7 +514,9 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
         rig.engine.error = CocoaError(.fileReadUnknown)
         await rig.recovery.offerIfNeeded()
         await rig.recovery.recover()
-        #expect(rig.pill.messages.first?.headline == "Couldn't recover")
+        // The retry offer's header is the one announcement, so the pill carries no error message of its own.
+        #expect(rig.pill.messages.isEmpty)
+        #expect(rig.cards.presented.last?.header == "Couldn't recover\nThe audio is kept. Try Recover again.")
         let row = try #require(try rig.store.dictation(id: id))
         #expect(row.status == .failed && row.errorMessage == "interrupted")
         #expect(FileManager.default.fileExists(atPath: rig.archive.url(for: id).path))
