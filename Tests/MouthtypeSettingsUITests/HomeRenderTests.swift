@@ -55,6 +55,9 @@ import SwiftUI
         try SettingsRender.save(bitmap, name: "home-light")
         try SettingsRender.save(try SettingsRender.render(model: model, actions: actions, dark: true), name: "home-dark")
         try SettingsRender.save(try SettingsRender.renderModal(model: model, actions: actions, dark: false), name: "general-light")
+        home.requestDelete(try #require(home.takes.first))
+        #expect(home.confirmingDeleteID == home.takes.first?.id)
+        try SettingsRender.save(try SettingsRender.render(model: model, actions: actions, dark: false), name: "home-delete-confirm-light")
         home.deactivate()
         let search = HomeLogModel(store: store, observing: false)
         search.query = "review"

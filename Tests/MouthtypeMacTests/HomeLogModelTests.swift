@@ -170,6 +170,68 @@ import Testing
         #expect(recovered == ["a", "c"])
     }
 
+    @Test func deleteRemovesTheRowAndItsAudioAndPasteLastForgetsIt() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keep = try dictate(store, minutes: 1, text: "keep this")
+        let gone = try dictate(store, minutes: 2, text: "delete this")
+        let archive = AudioArchive(supportDirectory: dir)
+        try archive.write(samples: [0.1, 0.2], id: gone)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: gone).path))
+        let inserter = TextInserter(syntheticStamp: 0, inputGeneration: { nil })
+        try inserter.restoreLast(from: store)
+        #expect(inserter.lastDelivered == "delete this")
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        model.afterDelete = { try? inserter.restoreLast(from: store) }
+        await model.reload()
+        model.copy(try #require(model.takes.first))
+        #expect(model.lastCopiedID == gone)
+        let removed = await model.delete(gone)
+        #expect(removed)
+        #expect(model.takes.map(\.id) == [keep])
+        #expect(model.lastCopiedID == nil)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: gone).path))
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [keep])
+        #expect(inserter.lastDelivered == "keep this")
+    }
+
+    @Test func deleteIsRefusedWhileThatTakeIsBeingRecovered() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let busy = try dictate(store, minutes: 1, text: "recovering")
+        let model = HomeLogModel(store: store, observing: false)
+        model.isRecovering = { $0 == busy }
+        await model.reload()
+        let removed = await model.delete(busy)
+        #expect(!removed)
+        #expect(model.deleteError != nil)
+        #expect(model.takes.map(\.id) == [busy])
+        #expect(try store.recentTakes(limit: 10).count == 1)
+    }
+
+    @Test func deleteNeedsASecondClickWithinTheWindow() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "twice")
+        let model = HomeLogModel(store: store, observing: false)
+        let release = TestCell(false)
+        model.delay = { _ in while !release.value { await Task.yield() } }
+        await model.reload()
+        let take = try #require(model.takes.first)
+        model.requestDelete(take)
+        #expect(model.confirmingDeleteID == id)
+        release.value = true
+        await waitUntil { model.confirmingDeleteID == nil }
+        #expect(try store.recentTakes(limit: 10).count == 1)
+        release.value = false
+        model.requestDelete(take)
+        model.requestDelete(take)
+        await waitUntil { model.takes.isEmpty }
+        #expect(model.takes.isEmpty)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         await pollUntil(sourceLocation: sourceLocation, condition)
     }

@@ -48,6 +48,10 @@ struct HomePage: View {
                 Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let error = model.deleteError {
+                Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             content
         }
         .onAppear { model.activate() }
@@ -73,7 +77,7 @@ struct HomePage: View {
 }
 
 struct HomeTakeRow: View {
-    private enum Action { case copy, play, recover }
+    private enum Action { case copy, play, recover, delete }
 
     let take: HomeTake
     var model: HomeLogModel
@@ -82,6 +86,7 @@ struct HomeTakeRow: View {
 
     private var showsActions: Bool {
         hovering || focused != nil || take.text == nil || model.lastCopiedID == take.id || model.playingID == take.id
+            || model.confirmingDeleteID == take.id
     }
 
     var body: some View {
@@ -118,6 +123,11 @@ struct HomeTakeRow: View {
                         .accessibilityLabel("Recover this take from its saved audio")
                         .accessibilityIdentifier("home-recover-" + take.id)
                 }
+                let confirming = model.confirmingDeleteID == take.id
+                Button(confirming ? "Click again to delete" : "Delete") { model.requestDelete(take) }
+                    .buttonStyle(.designSecondary).focused($focused, equals: .delete)
+                    .accessibilityLabel(confirming ? "Confirm deleting this take" : "Delete this take")
+                    .accessibilityIdentifier("home-delete-" + take.id)
             }
             .fixedSize()
             .opacity(showsActions ? 1 : 0)

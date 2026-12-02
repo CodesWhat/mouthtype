@@ -72,6 +72,15 @@ struct HomeTake: Identifiable, Equatable {
     /// Kept audio behind finished takes, from each row's own audio path. Runs off the main thread.
     @ObservationIgnored var completedAudio: @MainActor ([TakeRecord]) async -> [RecoverableDictation] = { _ in [] }
     @ObservationIgnored var recoverTake: @MainActor (RecoverableDictation) -> Void
+    /// Where a deleted take's audio lives. Nil leaves audio alone.
+    @ObservationIgnored var archive: AudioArchive?
+    /// Whether the take with this id is mid-recovery, or has a recovery offer waiting. Delete is refused then.
+    @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
+    /// Runs after a take is deleted, so Paste Last can't bring its text back.
+    @ObservationIgnored var afterDelete: @MainActor () -> Void = {}
+    /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
+    @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    @ObservationIgnored private var confirmTask: Task<Void, Never>?
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private var records: [TakeRecord] = []
     @ObservationIgnored private var savedGeneration = 0
@@ -95,6 +104,9 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var lastCopiedID: String?
     private(set) var playingID: String?
     private(set) var playbackError: String?
+    private(set) var deleteError: String?
+    /// The take whose Delete awaits its second click.
+    private(set) var confirmingDeleteID: String?
     @ObservationIgnored var audioPlayer: (any HistoryAudioPlaying)?
     @ObservationIgnored private var playbackGeneration = 0
     private(set) var playbackEnabled = true
@@ -314,6 +326,57 @@ struct HomeTake: Identifiable, Equatable {
             stopPlayback()
             playbackError = "Couldn’t play this recording. Its audio may have expired or become unavailable."
         }
+    }
+
+    /// First click arms the confirm, a second click on the same take within three seconds deletes it.
+    func requestDelete(_ take: HomeTake) {
+        let id = take.id
+        if confirmingDeleteID == id {
+            cancelConfirm()
+            Task { @MainActor [weak self] in _ = await self?.delete(id) }
+            return
+        }
+        cancelConfirm()
+        confirmingDeleteID = id
+        confirmTask = Task { @MainActor [weak self] in
+            guard let wait = self?.delay else { return }
+            await wait(.seconds(3))
+            guard !Task.isCancelled, let self, self.confirmingDeleteID == id else { return }
+            self.confirmingDeleteID = nil
+        }
+    }
+
+    private func cancelConfirm() {
+        confirmTask?.cancel()
+        confirmTask = nil
+        confirmingDeleteID = nil
+    }
+
+    /// Hard delete: the row, its text, its audio. Returns whether it went. Refused while that take is being recovered.
+    @discardableResult
+    func delete(_ id: String) async -> Bool {
+        guard let store else { return false }
+        deleteError = nil
+        guard !isRecovering(id) else {
+            deleteError = "This take is being recovered. Try again when it finishes."
+            return false
+        }
+        if playingID == id { stopPlayback() }
+        let archive = archive
+        do {
+            try await OffPool.run { try store.delete(id, archive: archive) }
+        } catch {
+            deleteError = "Couldn’t delete this take: \(error.localizedDescription)"
+            return false
+        }
+        if lastCopiedID == id { lastCopiedID = nil }
+        records.removeAll { $0.id == id }
+        textTakes.removeAll { $0.id == id }
+        recordings.removeAll { $0.id == id }
+        rebuild()
+        refreshRecoverability()
+        afterDelete()
+        return true
     }
 
     func stopPlayback() {

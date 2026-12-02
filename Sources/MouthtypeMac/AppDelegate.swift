@@ -153,6 +153,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
     private(set) var settingsWindowBuilt = false
     var settingsStore: TranscriptStore?
+    var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
     private var builtSettingsWindow: SettingsWindow? { settingsWindowBuilt ? settingsWindow : nil }
 
@@ -166,6 +167,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Safe to repeat: completeLaunch runs it again for a window something built before the store and recovery existed.
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
+        model.home.archive = settingsArchive
+        model.home.afterDelete = { [weak self] in
+            guard let store = self?.settingsStore else { return }
+            do { try self?.inserter?.restoreLast(from: store) } catch { Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)") }
+        }
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
         model.home.canPlay = { [weak self] in
@@ -178,6 +184,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             home.saved = { [weak recovery] in try await recovery?.loadSavedRecordings() ?? [] }
             home.completedAudio = { [weak recovery] rows in await recovery?.loadCompletedRecordings(for: rows) ?? [] }
             home.canRecover = recovery.canRecover
+            home.isRecovering = { [weak recovery] id in recovery?.isRecovering == true || recovery?.offered?.id == id }
             home.recoverTake = { [weak recovery] item in recovery?.offerSaved(item) }
         }
     }
@@ -517,6 +524,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.onLevel = { [weak menuBar] level in menuBar?.setLevel(level) }
         let history = HistoryMenuSection(store: store, onError: { [weak self] error in self?.diagnostics.historyError = error })
         settingsStore = store
+        settingsArchive = archive
         let settingsSection = SettingsMenuSection(
             open: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) },
             openHome: { [weak self] in self?.settingsWindow.present(page: .home) })

@@ -40,6 +40,10 @@ Details are in [saved audio](../AUDIO-RETENTION.md).
 
 Takes from secure fields are never shown and never counted in stats. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
 
+## Deleting a take
+
+Each take on Home has a Delete button. Click it, then click again within three seconds to confirm. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
+
 ## What uses the network
 
 - **Model downloads.** The speech model and detector on first launch, the optional Fast and Thorough cleanup models when you ask, and a roughly 100 MB extra model the first time you turn on Boost saved words (off by default). These need internet access.
