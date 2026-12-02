@@ -21,6 +21,11 @@ public struct HIDKeyMappingStore: KeyMappingStore {
     public func read() throws -> [FnRemapMapping.Entry]? {
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
         guard let value = IOHIDEventSystemClientCopyProperty(client, Self.propertyKey) else { return nil }
+        return try Self.entries(from: value)
+    }
+
+    /// Parses the `UserKeyMapping` property value. Throws when it isn't an array of dictionaries of numbers.
+    static func entries(from value: Any) throws -> [FnRemapMapping.Entry] {
         guard let array = value as? [[String: Any]] else { throw KeyMappingError.unsupportedShape }
         return try array.map { dictionary in
             var entry: FnRemapMapping.Entry = [:]
