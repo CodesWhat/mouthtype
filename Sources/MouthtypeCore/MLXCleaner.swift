@@ -206,7 +206,7 @@ public actor MLXCleaner: MeasuredCleaner {
         )
     }
 
-    private nonisolated func promptInput(_ transcript: String, context: CleanupContext) throws -> UserInput {
+    nonisolated func promptInput(_ transcript: String, context: CleanupContext) throws -> UserInput {
         let sharedContext: [String: any Sendable]? = spec.disablesThinking ? ["enable_thinking": false] : nil
         switch spec.promptFormat {
         case .shared where context.voiceEdit != nil:
