@@ -536,6 +536,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(section: settingsSection)
         settingsSection.install(on: NSApp)
         menuBar.add(
+            section: LanguageMenuSection(
+                current: { DictationLanguageSetting.load() },
+                select: { [weak self] in self?.settingsWindow.model.setDictationLanguage($0) },
+                isBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
+                openSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) }),
+            startsGroup: false)
+        menuBar.add(
             section: ActionsMenuSection(
                 onPasteLast: { [weak self] in self?.pasteLast() }, onCopyLast: { [weak self] in self?.copyLast() }
             ))
