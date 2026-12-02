@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
         let panel = NSOpenPanel()
         panel.title = "Choose an audio file"
         panel.prompt = "Transcribe"
-        panel.message = "WAV, AIFF or M4A. Up to 10 minutes and 512 MB. Your original stays unchanged."
+        panel.message = "WAV, AIFF, M4A, MP3, CAF or FLAC. Up to 10 minutes and 512 MB. Your original stays unchanged."
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = MacAudioFileDecoder.extensions.compactMap { UTType(filenameExtension: $0) }
@@ -23,12 +23,37 @@ import UniformTypeIdentifiers
         guard !model.isBusy, model.hasResult, let window else { return }
         let panel = NSSavePanel()
         panel.title = "Save transcript"
-        panel.allowedContentTypes = [.utf8PlainText]
         panel.allowsOtherFileTypes = false
-        panel.nameFieldStringValue = (model.filename as NSString).deletingPathExtension + ".txt"
+        let sourceName = (model.filename as NSString).deletingPathExtension
+        var opened = false
+        let formats = TranscriptFormat.allCases
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.autoenablesItems = false
+        for format in formats {
+            popup.addItem(withTitle: format.title)
+            popup.lastItem?.isEnabled = format == .text || model.hasWords
+        }
+        func apply(_ format: TranscriptFormat) {
+            let type = format == .text ? UTType.utf8PlainText : UTType(filenameExtension: format.fileExtension)
+            panel.allowedContentTypes = type.map { [$0] } ?? []
+            // The panel opens on the source name. Later format changes keep what the user typed and swap the extension.
+            let baseName = opened ? (panel.nameFieldStringValue as NSString).deletingPathExtension : sourceName
+            opened = true
+            panel.nameFieldStringValue = baseName + "." + format.fileExtension
+        }
+        let picker = FormatPicker(popup: popup, formats: formats, apply: apply)
+        popup.target = picker
+        popup.action = #selector(FormatPicker.changed)
+        let label = NSTextField(labelWithString: "Format:")
+        let row = NSStackView(views: [label, popup])
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        panel.accessoryView = row
+        apply(.text)
         panel.beginSheetModal(for: window) { response in
+            withExtendedLifetime(picker) {}
             guard response == .OK, let url = panel.url else { return }
-            do { try model.save(to: url) } catch {
+            do { try model.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
                 let alert = NSAlert()
                 alert.messageText = "Couldn't save the transcript"
                 alert.informativeText = error.localizedDescription
@@ -38,7 +63,20 @@ import UniformTypeIdentifiers
     }
 }
 
-/// The Transcribe Audio File window content: header, a file row with its status chip, the raw transcript card, then Copy and Save Text.
+/// Target for the save panel's format popup.
+@MainActor private final class FormatPicker: NSObject {
+    let popup: NSPopUpButton
+    let formats: [TranscriptFormat]
+    let apply: (TranscriptFormat) -> Void
+    init(popup: NSPopUpButton, formats: [TranscriptFormat], apply: @escaping (TranscriptFormat) -> Void) {
+        self.popup = popup
+        self.formats = formats
+        self.apply = apply
+    }
+    @objc func changed() { apply(formats[max(0, popup.indexOfSelectedItem)]) }
+}
+
+/// The Transcribe Audio File window content: header, a file row with its status chip, the raw transcript card, then Copy and Save.
 struct FileTranscriptionView: View {
     static let size = NSSize(width: 720, height: 540)
     static let minimumSize = NSSize(width: 600, height: 460)
@@ -49,14 +87,16 @@ struct FileTranscriptionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            DesignPageHeader(title: "Transcribe an audio file.", summary: "WAV, AIFF or M4A, up to 10 minutes and 512 MB. Your original stays unchanged.", titleSize: 26)
+            DesignPageHeader(
+                title: "Transcribe an audio file.", summary: "WAV, AIFF, M4A, MP3, CAF or FLAC, up to 10 minutes and 512 MB. Drop a file here or choose one. Your original stays unchanged.",
+                titleSize: 26)
             fileCard
             transcriptCard
             HStack(spacing: 8) {
                 Button("Copy", action: model.copy).buttonStyle(.designSecondary)
                     .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
-                Button("Save Text\u{2026}", action: save).buttonStyle(.designSecondary)
-                    .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Save transcript as text").accessibilityIdentifier("file-save")
+                Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
+                    .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
                 Spacer(minLength: 8)
                 Text("On your Mac \u{00B7} Nothing is pasted automatically").designEyebrow().fixedSize(horizontal: false, vertical: true)
             }
@@ -67,6 +107,7 @@ struct FileTranscriptionView: View {
         .font(DesignFont.sans(DesignFont.body))
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
+        .dropDestination(for: URL.self) { urls, _ in model.drop(urls) }
     }
 
     // MARK: File row
@@ -111,7 +152,7 @@ struct FileTranscriptionView: View {
     private var detail: String {
         let parts = [model.duration.map(Self.durationText), model.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
         let text = parts.compactMap { $0 }.joined(separator: " \u{00B7} ")
-        return text.isEmpty ? (model.filename.isEmpty ? "Pick one WAV, AIFF or M4A file." : "Length shows when it finishes.") : text
+        return text.isEmpty ? (model.filename.isEmpty ? "Pick or drop one audio file." : "Length shows when it finishes.") : text
     }
 
     static func durationText(_ seconds: Double) -> String {
