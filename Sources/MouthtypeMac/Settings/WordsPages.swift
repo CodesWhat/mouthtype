@@ -30,7 +30,7 @@ struct PhrasesPage: View {
 
     var body: some View {
         if let editor = model.phrases {
-            PhraseEditorView(editor: editor, transformModel: cleaner as? CleanupSelection, settings: model)
+            PhraseEditorView(editor: editor, transformModel: cleaner as? CleanupSelection, settings: model, customTransforms: model.customTransforms)
         } else {
             Text("Phrases are unavailable.").font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
         }

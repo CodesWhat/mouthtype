@@ -304,6 +304,7 @@ struct AcceptRecheck {
     private let captureBudget: TimeInterval
     private let languageResolver: LanguageResolver
     private let primaryLanguage: () -> DictationLanguage
+    private let customTransformsProvider: () -> [CustomTransform]
     /// The selection's language, settled once at capture and reused when going back to Basic.
     private var language: DictationLanguage = .english
     private var captured: SelectedText?
@@ -334,6 +335,12 @@ struct AcceptRecheck {
     }
     /// The AI transform behind the current preview, or nil for Basic cleanup.
     private(set) var transform: TextTransform?
+    /// The saved custom transform behind the current preview, when one is chosen. Never set together with `transform`.
+    private(set) var customTransform: CustomTransform?
+    /// The saved custom transforms the panel offers, read when the panel prepares.
+    private(set) var customTransforms: [CustomTransform] = []
+    /// True while the preview comes from the model, built-in or custom, rather than from Basic cleanup.
+    var isAITransform: Bool { transform != nil || customTransform != nil }
     private(set) var isTransforming = false
     var hasPreview: Bool { captured != nil }
     var canAccept: Bool {
@@ -341,14 +348,14 @@ struct AcceptRecheck {
     }
     /// The preview can be edited once a result exists and nothing is generating, so a late result can't overwrite edits.
     var isEditable: Bool { captured != nil && !submitted && !isTransforming }
-    var canRetry: Bool { captured != nil && transform != nil && !submitted && !isTransforming }
+    var canRetry: Bool { captured != nil && isAITransform && !submitted && !isTransforming }
     /// Why the AI transforms are disabled, or nil when they can run.
     var transformUnavailableReason: String? {
         guard let transformer else { return "AI transforms aren’t available in this build." }
         return transformer.transformUnavailableReason
     }
     var canChooseTransform: Bool { captured != nil && !submitted && !isTransforming && transformUnavailableReason == nil }
-    var canChooseBasic: Bool { captured != nil && !submitted && !isTransforming && transform != nil }
+    var canChooseBasic: Bool { captured != nil && !submitted && !isTransforming && isAITransform }
 
     init(
         editor: any SelectionEditing, transformer: (any SelectionTransforming)? = nil,
@@ -357,8 +364,10 @@ struct AcceptRecheck {
         appName: @escaping (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.localizedName },
         captureBudget: TimeInterval = 0.15,
         languageResolver: LanguageResolver = LanguageResolver(detector: nil),
-        primaryLanguage: @escaping () -> DictationLanguage = { .english }
+        primaryLanguage: @escaping () -> DictationLanguage = { .english },
+        customTransforms: @escaping () -> [CustomTransform] = { [] }
     ) {
+        self.customTransformsProvider = customTransforms
         self.languageResolver = languageResolver
         self.primaryLanguage = primaryLanguage
         self.styleFor = styleFor
@@ -383,14 +392,15 @@ struct AcceptRecheck {
 
     /// Captures the selection (time-boxed like the menu read) and previews either Basic cleanup or, when `requested` is set,
     /// an AI transform. Basic cleanup runs the pipeline with the app or website's tone.
-    func prepare(transform requested: TextTransform? = nil) async {
+    func prepare(transform requested: TextTransform? = nil, custom requestedCustom: CustomTransform? = nil) async {
         guard !Task.isCancelled else { return }
         cancel()
+        customTransforms = customTransformsProvider()
         let id = generation
         let expected = menuSnapshot
         menuSnapshot = nil
         guard !busy() else { message = "Finish the current dictation or file job first."; return }
-        if requested != nil, let reason = transformUnavailableReason {
+        if requested != nil || requestedCustom != nil, let reason = transformUnavailableReason {
             message = reason
             return
         }
@@ -419,6 +429,14 @@ struct AcceptRecheck {
                 begin(requested)
                 return
             }
+            if let requestedCustom {
+                captured = selection
+                sourceApp = appName(selection.pid)
+                original = selection.text
+                changed()
+                begin(custom: requestedCustom)
+                return
+            }
             let cleaned = Self.basicCleanup(selection.text, style: style, language: language)
             guard !cleaned.isEmpty, cleaned.utf16.count <= 16_000 else { throw SelectionCleanupError.unavailable }
             captured = selection
@@ -444,43 +462,62 @@ struct AcceptRecheck {
         begin(kind)
     }
 
+    func choose(custom: CustomTransform) {
+        guard captured != nil, !submitted, !isTransforming else { return }
+        if let reason = transformUnavailableReason { message = reason; return }
+        begin(custom: custom)
+    }
+
     /// Back to the deterministic Basic cleanup of the same captured selection.
     func chooseBasic() {
         guard canChooseBasic else { return }
         generation += 1
         transformTask?.cancel()
         transform = nil
+        customTransform = nil
         let cleaned = Self.basicCleanup(original, style: style, language: language)
         result = cleaned.isEmpty ? cleaned : Self.restoringBoundaryWhitespace(of: original, in: cleaned)
         message = cleaned.isEmpty ? "Basic cleanup left nothing. Pick a transform or cancel." : Self.basicMessage
     }
 
     func retry() {
-        guard canRetry, let transform else { return }
-        begin(transform)
+        guard canRetry else { return }
+        if let transform { begin(transform) } else if let customTransform { begin(custom: customTransform) }
     }
 
-    private func begin(_ kind: TextTransform) {
+    private func begin(_ kind: TextTransform) { start(title: kind.title, builtin: kind, custom: nil) }
+
+    private func begin(custom: CustomTransform) { start(title: custom.name, builtin: nil, custom: custom) }
+
+    private func start(title: String, builtin: TextTransform?, custom: CustomTransform?) {
         guard let transformer, captured != nil else { return }
         transformTask?.cancel()
         generation += 1
         let id = generation
-        transform = kind
+        transform = builtin
+        customTransform = custom
         isTransforming = true
         result = ""
-        message = "\(kind.title) is running on the local model. Nothing leaves this Mac."
+        message = "\(title) is running on the local model. Nothing leaves this Mac."
         let text = original
         transformTask = Task { [weak self] in
             do {
-                let output = try await transformer.transform(kind, text: text)
-                self?.finish(id, kind, .success(output))
+                let output: String
+                if let builtin {
+                    output = try await transformer.transform(builtin, text: text)
+                } else if let custom {
+                    output = try await transformer.transform(custom: custom, text: text)
+                } else {
+                    return
+                }
+                self?.finish(id, title, .success(output))
             } catch {
-                self?.finish(id, kind, .failure(error))
+                self?.finish(id, title, .failure(error))
             }
         }
     }
 
-    private func finish(_ id: Int, _ kind: TextTransform, _ outcome: Result<String, Error>) {
+    private func finish(_ id: Int, _ title: String, _ outcome: Result<String, Error>) {
         guard id == generation, captured != nil else { return }
         isTransforming = false
         switch outcome {
@@ -492,7 +529,7 @@ struct AcceptRecheck {
                 message = "The result is over 16,000 characters. Retry or cancel."
             } else {
                 result = Self.restoringBoundaryWhitespace(of: original, in: text)
-                message = "\(kind.title) preview from the local model. Review and edit it before accepting."
+                message = "\(title) preview from the local model. Review and edit it before accepting."
             }
         case let .failure(error):
             if let cleaner = error as? CleanerError, case let .unavailable(reason) = cleaner {
@@ -500,10 +537,10 @@ struct AcceptRecheck {
             } else if let cleaner = error as? CleanerError, cleaner == .outputTruncated || cleaner == .outputTooLong {
                 message =
                     cleaner == .outputTruncated
-                    ? "\(kind.title) ran past the model's length limit, so the result was cut off and can't be used. Try a shorter selection, or cancel."
-                    : "\(kind.title) returned far more text than the selection, so the result can't be used. Retry, or cancel."
+                    ? "\(title) ran past the model's length limit, so the result was cut off and can't be used. Try a shorter selection, or cancel."
+                    : "\(title) returned far more text than the selection, so the result can't be used. Retry, or cancel."
             } else {
-                message = "\(kind.title) failed. Retry, or cancel."
+                message = "\(title) failed. Retry, or cancel."
             }
         }
         changed()
@@ -546,7 +583,7 @@ struct AcceptRecheck {
         }
         submitted = true
         message =
-            transform == nil
+            !isAITransform
             ? "Replacement requested. Check the original field. You can still copy the result."
             : "Replacement requested. Check the original field. To undo, press Cmd-Z in that app, or copy the original text from here."
     }
@@ -561,6 +598,7 @@ struct AcceptRecheck {
         message = ""
         submitted = false
         transform = nil
+        customTransform = nil
         sourceApp = nil
         refused = false
         selectionChanged = false

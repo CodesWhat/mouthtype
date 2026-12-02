@@ -11,6 +11,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private let dictionary = FileVocabulary()
     private let phrases = FilePhrases()
+    private let customTransformStore = CustomTransformStore()
     private let diagnostics = SettingsDiagnostics()
     private lazy var setupModel = SetupModel(
         diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake,
@@ -54,7 +55,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var selectionCleanupModel: SelectionCleanupModel = SelectionCleanupModel(
         // Only an AI transform the app took counts. Basic cleanup is not a rewrite.
         editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .transforms) { [weak self] in
-            self?.selectionCleanupModel.transform != nil
+            self?.selectionCleanupModel.isAITransform == true
         }, transformer: cleanerHost,
         busy: { [weak self] in
             guard let self else { return true }
@@ -72,7 +73,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case let .explicit(language): language
             case .auto: DictationLanguageSetting.candidates().first ?? .english
             }
-        })
+        },
+        customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] })
     private lazy var selectionCleanupWindow = SelectionCleanupWindow(model: selectionCleanupModel)
     private lazy var voiceEditModel = remember(
         \.builtVoiceEditModel,
@@ -149,6 +151,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
+                customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
             actions: SettingsActions(
                 openSetup: { [weak self] in self?.showSetup() }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
@@ -609,7 +612,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 capture: { [weak self] in
                     guard let self, AXIsProcessTrusted() else { return .unavailable }
                     return await self.selectionCleanupModel.captureForMenuOffMain()
-                }))
+                },
+                customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] },
+                openCustom: { [weak self] in self?.selectionCleanupWindow.present(custom: $0) }))
         menuBar.add(
             section: VoiceEditMenuSection { [weak self] in
                 guard AXIsProcessTrusted() else { return }

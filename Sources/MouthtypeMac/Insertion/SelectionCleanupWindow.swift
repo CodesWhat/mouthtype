@@ -30,12 +30,12 @@ import SwiftUI
 
     required init?(coder: NSCoder) { nil }
 
-    func present(transform: TextTransform? = nil) {
+    func present(transform: TextTransform? = nil, custom: CustomTransform? = nil) {
         preparationTask?.cancel()
         model.cancel()
         preparationTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            await model.prepare(transform: transform)
+            await model.prepare(transform: transform, custom: custom)
             guard !Task.isCancelled else { return }
             resizeToFitContent()
             // The original app keeps activation so Accept can check its exact selection.
@@ -62,6 +62,10 @@ struct SelectionCleanupView: View {
     var maximumContentHeight: CGFloat
     var close: () -> Void
     var resize: () -> Void
+
+    /// Retry and Copy original apply to every AI transform, built-in or saved.
+    static func showsRetry(_ model: SelectionCleanupModel) -> Bool { model.isAITransform }
+    static func showsCopyOriginal(_ model: SelectionCleanupModel) -> Bool { model.submitted && model.isAITransform }
     private var compact: Bool { maximumContentHeight < 420 }
     private static let bodySize: CGFloat = 13
 
@@ -114,12 +118,12 @@ struct SelectionCleanupView: View {
             }
             HStack(spacing: 8) {
                 Button("Cancel", action: close).buttonStyle(.designSecondary)
-                if model.transform != nil {
+                if Self.showsRetry(model) {
                     Button("Retry", action: model.retry).buttonStyle(.designSecondary).disabled(!model.canRetry)
                         .accessibilityIdentifier("selection-cleanup-retry")
                 }
                 Spacer(minLength: 0)
-                if model.submitted && model.transform != nil {
+                if Self.showsCopyOriginal(model) {
                     Button("Copy original", action: copyOriginal).buttonStyle(.designSecondary)
                 }
                 Button("Copy result", action: copyResult).buttonStyle(model.refused ? .designPrimary : .designSecondary)
@@ -136,13 +140,29 @@ struct SelectionCleanupView: View {
     }
 
     private var chips: some View {
-        HStack(spacing: 6) {
-            TransformChip(
-                title: "Clean up", active: model.transform == nil, enabled: model.canChooseBasic,
-                action: model.chooseBasic)
-            ForEach(TextTransform.allCases, id: \.self) { kind in
-                TransformChip(title: kind.chipTitle, active: model.transform == kind, enabled: model.canChooseTransform) {
-                    model.choose(kind)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                TransformChip(
+                    title: "Clean up", active: !model.isAITransform, enabled: model.canChooseBasic,
+                    action: model.chooseBasic)
+                ForEach(TextTransform.allCases, id: \.self) { kind in
+                    TransformChip(title: kind.chipTitle, active: model.transform == kind, enabled: model.canChooseTransform) {
+                        model.choose(kind)
+                    }
+                }
+            }
+            if !model.customTransforms.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.customTransforms) { custom in
+                            TransformChip(
+                                title: custom.name, active: model.customTransform?.id == custom.id,
+                                enabled: model.canChooseTransform
+                            ) {
+                                model.choose(custom: custom)
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -55,7 +55,7 @@ Nothing pastes automatically.
 > [!NOTE]
 > After Accept, press <kbd>Command</kbd>+<kbd>Z</kbd> in the original app to undo, or use **Copy original**. Whether the undo restores the text depends on the app.
 
-The AI transforms run on the Thorough model on your Mac, with one fixed instruction each and no free-form prompt. Limits:
+The AI transforms run on the Thorough model on your Mac, with one fixed instruction each. Your own custom transforms (below) take a free-form instruction you write. Limits:
 
 - Without the Thorough model downloaded, they're disabled and a note says why. Download it in Settings.
 - The limit is 16,000 characters.
@@ -63,6 +63,10 @@ The AI transforms run on the Thorough model on your Mac, with one fixed instruct
 
 > [!WARNING]
 > An accepted replacement is a request through Accessibility, not proof the text landed, so check the field.
+
+## Your own transforms
+
+On the Transforms page, **Your transforms** holds instructions you write yourself, like "Turn this into a bullet list" or "Translate to Spanish". Choose **New custom transform**, give it a name and an instruction, and save. It shows up in the Transform Selection menu below the built-ins, and as a chip in the panel. It needs the Thorough model like the other AI transforms, and you review the result before anything is replaced. If the model doesn't return a usable edit, the panel says so and nothing is offered to accept. You can save up to 20.
 
 ## Related
 
