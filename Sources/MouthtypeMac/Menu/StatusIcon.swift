@@ -25,7 +25,9 @@ enum StatusIcon: CaseIterable {
 
     /// The lips glyph, 16 x 15 pt with a 1x and a 2x representation. Always a template, so it follows the
     /// menu bar appearance. Recording shows the middle frame here; see `glyphFile(level:reduceMotion:)`.
-    var image: NSImage? { Self.loadImage(named: glyphFile(level: 0.5, reduceMotion: true)) }
+    var image: NSImage? {
+        Self.loadImage(named: glyphFile(level: 0.5, reduceMotion: true), description: accessibilityDescription)
+    }
 
     /// The three recording frames, closed to wide open.
     static let recordingFiles = ["recording0", "recording1", "recording2"]

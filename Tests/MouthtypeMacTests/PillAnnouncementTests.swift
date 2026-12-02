@@ -60,7 +60,7 @@ private final class NullClipboard: ClipboardWriting {
         presenter.present(.notLanded("hello"))
         #expect(announcer.spoken == ["Paste didn't land. The field didn't change"])
         presenter.present(.nowhere("hello"))
-        #expect(announcer.spoken.last == "Nothing to paste into" && announcer.spoken.count == 2)
+        #expect(announcer.spoken.last == "Nothing to paste into. Your text is safe" && announcer.spoken.count == 2)
         presenter.dismiss()
         #expect(announcer.spoken.count == 2)
     }

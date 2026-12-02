@@ -78,6 +78,7 @@ private final class FakeLoginService: LoginItemService {
     @Test func everyGlyphLoadsAsATemplateWithBothRepresentations() throws {
         for icon in StatusIcon.allCases {
             let image = try #require(icon.image, "\(icon.glyphName) did not load")
+            #expect(image.accessibilityDescription == icon.accessibilityDescription)
             #expect(image.isTemplate)
             #expect(image.size == NSSize(width: 16, height: 15))
             let pixels = image.representations.map { [$0.pixelsWide, $0.pixelsHigh] }

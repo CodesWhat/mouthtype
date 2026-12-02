@@ -26,8 +26,11 @@ extension PillMessage {
 }
 
 extension DeliveryCard {
-    /// What VoiceOver hears for this card: the header's lines read as sentences.
+    /// What VoiceOver hears for this card: the header's lines read as sentences, then the pill's error line when it says
+    /// something the header doesn't.
     var spokenHeader: String {
-        header.split(separator: "\n", omittingEmptySubsequences: true).joined(separator: ". ")
+        var lines = header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        if let pill = pillMessage, pill.isError, !lines.contains(pill.headline) { lines.append(pill.headline) }
+        return lines.joined(separator: ". ")
     }
 }
