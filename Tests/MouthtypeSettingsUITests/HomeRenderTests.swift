@@ -66,4 +66,38 @@ import SwiftUI
         try SettingsRender.save(try SettingsRender.render(model: searchModel, actions: actions, dark: true), name: "home-search-dark")
         search.deactivate()
     }
+
+    @Test func homeShowsAttentionBannerOnlyWhileDiagnosticsNeedAttention() throws {
+        FontRegistry.registerBundledFonts()
+        let diagnostics = SettingsDiagnostics()
+        diagnostics.microphoneStatus = .denied
+        diagnostics.accessibilityGranted = true
+        diagnostics.hotkeyHealth = .listening
+        #expect(diagnostics.attentionText == "Microphone access needed…")
+        func height(_ attention: String?) -> CGFloat {
+            let page = HomePage(model: HomeLogModel(store: nil, observing: false), attention: attention)
+            return NSHostingView(rootView: page.frame(width: 700)).fittingSize.height
+        }
+        let withBanner = height(diagnostics.attentionText)
+        diagnostics.microphoneStatus = .authorized
+        #expect(diagnostics.attentionText == nil)
+        let without = height(diagnostics.attentionText)
+        #expect(withBanner > without, "the banner adds a row only while attentionText is set")
+    }
+
+    @Test func fixOpensTheHealthPage() throws {
+        let name = "HomeAttentionFix-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = SettingsModel(defaults: defaults)
+        var fixed = false
+        let page = HomePage(
+            model: HomeLogModel(store: nil, observing: false), attention: "Microphone access needed…",
+            fix: {
+                model.openSettings(.health)
+                fixed = true
+            })
+        page.fix()
+        #expect(fixed && model.settingsOpen && model.modalPage == .health)
+    }
 }

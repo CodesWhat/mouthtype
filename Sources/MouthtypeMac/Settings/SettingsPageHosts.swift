@@ -13,7 +13,10 @@ extension SettingsView {
                 trailing: {
                     Button("Transcribe a file…") { model.open(.transcribeFile) }
                         .buttonStyle(.designSecondary).fixedSize().accessibilityIdentifier("home-transcribe")
-                }, content: { HomePage(model: model.home) })
+                },
+                content: {
+                    HomePage(model: model.home, attention: actions.diagnostics?.attentionText, fix: { model.openSettings(.health) })
+                })
         case .stats:
             DesignPage(title: page.headline, summary: page.summary) {
                 StatsHostPage(model: model.stats)
