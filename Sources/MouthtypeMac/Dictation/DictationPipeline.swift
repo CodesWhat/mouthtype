@@ -306,7 +306,7 @@ struct DictationPipeline: Sendable {
                     audioExpiresAt: audioPath == nil ? nil : audioRetention().expiration(from: clock.now()),
                     inputDeviceUID: audio.deviceUID, inputDeviceName: audio.deviceName, inputTransport: audio.deviceTransport,
                     sampleRateHz: Int(audio.sampleRate), rmsDb: features.rmsDb, peakDb: features.peakDb,
-                    noiseFloorDb: features.noiseFloorDb
+                    noiseFloorDb: features.noiseFloorDb, language: session.languageRequest?.resolved?.code
                 ))
         }
         return (features, audioPath != nil && (recorded || store == nil || !session.rowOpen))

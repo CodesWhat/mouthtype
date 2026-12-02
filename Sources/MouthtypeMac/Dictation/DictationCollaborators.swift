@@ -45,6 +45,8 @@ protocol DictationEngine: AnyObject, Sendable {
     /// Loads the engine a saved take in `language` needs if it isn't ready. Only recovery calls this, so live dictation
     /// never starts a download. Engines that are always ready do nothing.
     func ensurePrepared(for language: DictationLanguageRequest) async throws
+    /// Whether the engine a take in `language` reads with is loaded, so it can be transcribed even while a newer selection loads.
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool
 }
 
 extension DictationEngine {
@@ -61,6 +63,7 @@ extension DictationEngine {
         await setVocabularyBias(bias)
     }
     func ensurePrepared(for language: DictationLanguageRequest) async throws {}
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { readiness == .ready }
 }
 
 /// Every write is async so a real store keeps its blocking database calls off the main actor.
@@ -147,6 +150,8 @@ protocol DictationPill: AnyObject {
     func showPreview(_ text: String)
     func showProcessing(cancellable: Bool)
     func showMessage(_ message: PillMessage, duration: TimeInterval)
+    /// A message over a take still processing; a click on it cancels the take, like the processing pill.
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval)
     /// The line shown under a delivery card, held until `hideCardMessage`.
     func showCardMessage(_ message: PillMessage)
     /// Takes the pill down only if it is still showing the card's line.
@@ -158,6 +163,7 @@ protocol DictationPill: AnyObject {
 
 extension DictationPill {
     func showPreview(_ text: String) {}
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) { showMessage(message, duration: duration) }
     func showCardMessage(_ message: PillMessage) {}
     func hideCardMessage() {}
     var cardHeld: Bool { false }
@@ -307,17 +313,28 @@ final class HostEngine: DictationEngine {
     }
 
     func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
-        guard let engine = host.preparedEngine(for: language) else { throw EngineError.notPrepared(id: language.speechEngineID) }
+        let (engine, reloaded) = try await host.transcriber(for: language)
+        // An engine loaded again after sitting idle starts without the bias the take's own call set on the others.
+        if reloaded, let biasing = engine as? any VocabularyBiasing {
+            await biasing.setVocabularyBias(lastBias, settleWithin: lastSettle)
+        }
         return try await engine.transcribe(samples: samples, language: language)
     }
 
+    private var lastBias: VocabularyBias?
+    private var lastSettle: Duration?
+
     func setVocabularyBias(_ bias: VocabularyBias?) async {
+        lastBias = bias
+        lastSettle = nil
         for case let biasing as any VocabularyBiasing in host.preparedEngines {
             await biasing.setVocabularyBias(bias)
         }
     }
 
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async {
+        lastBias = bias
+        lastSettle = settleWithin
         for case let biasing as any VocabularyBiasing in host.preparedEngines {
             await biasing.setVocabularyBias(bias, settleWithin: settleWithin)
         }
@@ -325,6 +342,10 @@ final class HostEngine: DictationEngine {
 
     func ensurePrepared(for language: DictationLanguageRequest) async throws {
         _ = try await host.prepareEngine(for: language)
+    }
+
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
+        host.hasLoadedEngine(for: language)
     }
 
     func prefetchVocabularyModel() async {

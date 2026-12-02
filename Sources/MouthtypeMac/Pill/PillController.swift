@@ -55,6 +55,8 @@ final class PillController {
     private var lastTimestamp: CFTimeInterval?
     private var processingStart: CFTimeInterval = 0
     private var processingCancellable = false
+    /// The message on screen takes a click that cancels the take (the model-loading line).
+    private var messageCancellable = false
     /// When the current recording began; nil outside a recording and its notices.
     private var recordingStart: CFTimeInterval?
     private var messageStart: CFTimeInterval = 0
@@ -241,6 +243,15 @@ final class PillController {
         presentMessage(message, overRecording: false, duration: duration) { [weak self] in self?.hide() }
     }
 
+    /// A message over a take that is still processing: the same click-to-cancel target and tooltip as the processing pill.
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
+        showMessage(message, duration: duration)
+        messageCancellable = true
+        host.toolTip = Self.processingHelp
+        startLink()
+        updateInteractivity(pointer: NSEvent.mouseLocation)
+    }
+
     /// The line under a delivery card: the message stays up, click-through, until `hideCardMessage` or another state
     /// takes over.
     func showCardMessage(_ message: PillMessage) {
@@ -272,6 +283,7 @@ final class PillController {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
             generation += 1
             cardHeld = false
+            messageCancellable = false
             state = .hidden
             recordingStart = nil
             skin.showCardReadout(cardReadout)
@@ -283,6 +295,7 @@ final class PillController {
         guard state != .hidden else { return }
         generation += 1
         cardHeld = false
+        messageCancellable = false
         state = .hidden
         recordingStart = nil
         stopLink()
@@ -336,6 +349,7 @@ final class PillController {
     private func enter(_ next: State) {
         generation += 1
         cardHeld = false
+        messageCancellable = false
         let wasShown = isShown
         state = next
         if next != .recording && next != .handsFree { previewView.update("") }
@@ -558,7 +572,7 @@ final class PillController {
             skin.setHovered(pressedControl == nil ? control : nil)
             return
         }
-        if state == .processing {
+        if state == .processing || messageCancellable {
             panel.ignoresMouseEvents = control(at: local) == nil && pressedControl == nil
             return
         }
@@ -574,8 +588,8 @@ final class PillController {
 
     /// The control under `point`: cancel or stop on a locked pill, the whole pill while a take is processing.
     private func control(at point: CGPoint) -> PillControl? {
-        if state == .processing {
-            guard processingCancellable else { return nil }
+        if state == .processing || messageCancellable {
+            guard processingCancellable || messageCancellable else { return nil }
             return PillHit.target(for: skin.bodyFrame).contains(point) ? .pill : nil
         }
         return PillHit.control(at: point, frames: skin.controlFrames)
@@ -637,8 +651,8 @@ final class PillController {
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, reduceMotion: reduce)) }
             updateChrome(now: now)
-            if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) }
-            if recordingStart == nil, !isGrown, distance == 0 || elapsed > Marquee.duration(distance: distance, reduceMotion: reduce) { stopLink() }
+            if isGrown || messageCancellable { updateInteractivity(pointer: NSEvent.mouseLocation) }
+            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, reduceMotion: reduce) { stopLink() }
         case .hidden:
             if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) } else { stopLink() }
         }

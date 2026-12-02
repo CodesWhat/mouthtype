@@ -235,18 +235,18 @@ public final class TranscriptStore: Sendable {
     }
 
     public func recordCapture(_ id: String, _ capture: CaptureRecord) throws {
-        try update(
-            id,
-            [
-                ("status", DictationStatus.recorded),
-                ("capture_start_ms", capture.captureStartMs), ("first_sample_ms", capture.firstSampleMs),
-                ("first_nonzero_ms", capture.firstNonzeroMs), ("speech_onset_ms", capture.speechOnsetMs),
-                ("key_up_ms", capture.keyUpMs), ("audio_ms", capture.audioMs), ("voiced_ms", capture.voicedMs),
-                ("audio_path", capture.audioPath), ("audio_expires_at", capture.audioExpiresAt?.timeIntervalSince1970),
-                ("input_device_uid", capture.inputDeviceUID), ("input_device_name", capture.inputDeviceName),
-                ("input_transport", capture.inputTransport), ("sample_rate_hz", capture.sampleRateHz),
-                ("rms_db", capture.rmsDb), ("peak_db", capture.peakDb), ("noise_floor_db", capture.noiseFloorDb),
-            ])
+        var columns: [(String, (any DatabaseValueConvertible)?)] = [
+            ("status", DictationStatus.recorded),
+            ("capture_start_ms", capture.captureStartMs), ("first_sample_ms", capture.firstSampleMs),
+            ("first_nonzero_ms", capture.firstNonzeroMs), ("speech_onset_ms", capture.speechOnsetMs),
+            ("key_up_ms", capture.keyUpMs), ("audio_ms", capture.audioMs), ("voiced_ms", capture.voicedMs),
+            ("audio_path", capture.audioPath), ("audio_expires_at", capture.audioExpiresAt?.timeIntervalSince1970),
+            ("input_device_uid", capture.inputDeviceUID), ("input_device_name", capture.inputDeviceName),
+            ("input_transport", capture.inputTransport), ("sample_rate_hz", capture.sampleRateHz),
+            ("rms_db", capture.rmsDb), ("peak_db", capture.peakDb), ("noise_floor_db", capture.noiseFloorDb),
+        ]
+        if let language = capture.language { columns.append(("language", language)) }
+        try update(id, columns)
     }
 
     public func recordTranscription(_ id: String, _ record: TranscriptionRecord) throws {
