@@ -59,6 +59,13 @@ struct DictionaryReplacer: Sendable {
         return SpanRewriter.apply(spans, to: chars, stage: Self.stageName)
     }
 
+    /// Where each rule's `heard` form matches in `text`, as character ranges, so another stage can leave them alone.
+    func matchRanges(in text: String) -> [Range<Int>] {
+        guard !matcher.isEmpty, !text.isEmpty else { return [] }
+        let chars = Array(text)
+        return matcher.matches(chars, lower: TextScan.lowered(chars)).map(\.range)
+    }
+
     /// Exact aliases are handled by replacement, not by broad phonetic hints.
     func cleanupVocabulary() -> [String] { setup.cleanupVocabulary }
 
