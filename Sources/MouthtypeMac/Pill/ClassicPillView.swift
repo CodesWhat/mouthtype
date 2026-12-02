@@ -50,6 +50,11 @@ final class ClassicPillView: NSView, PillSkinView {
     private var lineLayers: [CATextLayer] = []
     private let discs: [PillControl: Disc] = [.cancel: Disc(), .stop: Disc()]
 
+    /// The edge the capsule hangs from; a change lays everything out again.
+    var anchor: PillAnchor = .bottom {
+        didSet { if anchor != oldValue { relayout() } }
+    }
+
     /// The pill size this view is drawn at; a size change builds a new view.
     let pillScale: PillScale
     private let metrics: ClassicPillLayout.Metrics
@@ -226,7 +231,8 @@ final class ClassicPillView: NSView, PillSkinView {
 
     private func capsule(width: CGFloat, height: CGFloat? = nil) -> CGRect {
         ClassicPillLayout.capsuleFrame(
-            width: width, height: height ?? self.height, bounds: bounds.size, bottomMargin: PillGeometry.verticalMargin, scale: scale
+            width: width, height: height ?? self.height, bounds: bounds.size, bottomMargin: PillGeometry.verticalMargin, scale: scale,
+            anchor: anchor
         )
     }
 
@@ -525,11 +531,11 @@ final class ClassicPillView: NSView, PillSkinView {
     private func pillTransform(scale s: CGFloat, drop: CGFloat) -> CATransform3D {
         let pill = capsule(width: width, height: height)
         let dx = (1 - s) * (pill.midX - bounds.midX)
-        let dy = (1 - s) * (pill.midY - bounds.midY) - drop
+        let dy = (1 - s) * (pill.midY - bounds.midY) - drop * anchor.travelSign
         return CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), s, s, 1)
     }
 
-    /// 260 ms ease-out: fades in, grows from 90 percent and rises 5 pt. Fade only under Reduce Motion.
+    /// 260 ms ease-out: fades in, grows from 90 percent and rises 5 pt (falls, at the top edge). Fade only under Reduce Motion.
     func appear(reduceMotion: Bool) {
         presented = true
         withoutActions {

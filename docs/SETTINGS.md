@@ -314,7 +314,7 @@ Nothing is stored: the names live in memory for that one dictation, aren't logge
 
 ## Appearance
 
-**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix or Minimal), Pill size, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
+**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix or Minimal), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card. Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
 
@@ -327,14 +327,23 @@ Pill size is Automatic, Standard or Large and applies to every style.
 - Sizes are in points, so Automatic only adjusts proportion on large screens.
 - A size change applies the next time the live pill appears, and the preview shows Automatic as Standard.
 
+### Pill position
+
+Pill position is Bottom (the default) or Top and applies to every style.
+
+- Bottom is the bottom centre of the screen the pointer is on, just above the Dock.
+- Top is the top centre of that screen, just under the menu bar and the notch area. A message grows downward from it, and a delivery card opens below the pill.
+- A top pill never folds the delivery card into itself, so Matrix and Minimal show the card in a separate panel under the pill, as Classic does.
+- A position change applies the next time the live pill appears. The Appearance preview always draws the pill at the bottom.
+
 ### Controls by style
 
 Only the controls that apply to the selected style show:
 
 | Style | Controls |
 | --- | --- |
-| Classic, Glass, Matrix, Minimal | Pill size, Text font and Override individual fonts |
-| Hi-Fi | Pill size and Readout colour |
+| Classic, Glass, Matrix, Minimal | Pill size, Pill position, Text font and Override individual fonts |
+| Hi-Fi | Pill size, Pill position and Readout colour |
 
 The text-font sample shows the selected font; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
 

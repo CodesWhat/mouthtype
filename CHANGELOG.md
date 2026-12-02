@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Appearance has a Pill position setting, Bottom or Top. Top centres the pill under the menu bar of the screen the pointer is on, grows messages downward and opens delivery cards below it. Bottom is unchanged and stays the default.
+
 ## [0.12.5] - 2026-11-30
 
 ### Fixed

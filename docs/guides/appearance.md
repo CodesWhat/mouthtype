@@ -24,6 +24,10 @@ A size change applies the next time the pill shows up.
 | **Standard** | The normal size. |
 | **Large** | Draws everything at twice the Standard size. |
 
+## Pill position
+
+**Bottom** (the default) puts the pill at the bottom centre of the screen the pointer is on. **Top** puts it at the top centre, just under the menu bar, with messages growing downward and delivery cards opening below it. A change applies the next time the pill shows up.
+
 ## Fonts and colors
 
 Classic, Glass, Matrix and Minimal get a **Text font** choice. **Override individual fonts** is off by default. Turn it on to set Heading, Body and Readout separately, each with Use base font as its default. **Reset fonts to defaults** clears them.

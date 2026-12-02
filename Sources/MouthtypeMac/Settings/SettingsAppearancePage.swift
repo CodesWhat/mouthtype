@@ -52,6 +52,13 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-pill-size")
             }
+            DesignRow(title: "Pill position", detail: "Top centre sits under the menu bar. Applies the next time the pill shows.") {
+                DesignSegmented(
+                    title: "Pill position", selection: Binding(get: { model.pillPosition }, set: { model.setPillPosition($0) }),
+                    choices: PillPosition.allCases.map { DesignChoice($0.title, $0) }
+                )
+                .accessibilityIdentifier("settings-pill-position")
+            }
             if model.skin.hasReadoutColour {
                 DesignRow(title: "Readout colour", detail: "The meter, timer and message text on the chassis.") {
                     DesignSegmented(

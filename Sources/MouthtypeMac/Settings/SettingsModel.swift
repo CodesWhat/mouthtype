@@ -50,6 +50,7 @@ import UniformTypeIdentifiers
     private(set) var quietOtherAudio = true
     private(set) var skin: PillSkinKind
     private(set) var pillSize: PillSize
+    private(set) var pillPosition: PillPosition
     private(set) var readoutColour: PillReadoutColour
     private(set) var fontOverrides: TextFontOverrides
     private(set) var fontFamilies: [String] = []
@@ -137,6 +138,7 @@ import UniformTypeIdentifiers
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
+        pillPosition = PillPositionPreference.current(defaults)
         readoutColour = PillReadoutPreference.current(defaults)
         font = TextFontPreference.current(defaults)
         fontOverrides = TextFontOverrides.load(defaults)
@@ -302,6 +304,7 @@ import UniformTypeIdentifiers
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
+        pillPosition = PillPositionPreference.current(defaults)
         readoutColour = PillReadoutPreference.current(defaults)
         font = TextFontPreference.current(defaults)
         recordingMode = RecordingModePreference.current(defaults)
@@ -584,6 +587,11 @@ import UniformTypeIdentifiers
     func setPillSize(_ value: PillSize) {
         PillSizePreference.set(value, in: defaults)
         pillSize = value
+        onSkinChanged(skin)
+    }
+    func setPillPosition(_ value: PillPosition) {
+        PillPositionPreference.set(value, in: defaults)
+        pillPosition = value
         onSkinChanged(skin)
     }
     func setReadoutColour(_ value: PillReadoutColour) {

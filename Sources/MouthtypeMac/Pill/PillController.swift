@@ -29,6 +29,8 @@ final class PillController {
     let host: PillHostView
     private(set) var skinKind: PillSkinKind
     private(set) var skin: any PillSkinView
+    /// Where the pill sits on its screen, as of the last time it was down. A change waits for the next show, like size.
+    private(set) var position: PillPosition
     /// What the size setting resolved to for the pill on screen or about to be.
     private(set) var pillScale: PillScale
     var panelSize: CGSize { PillGeometry.panelSize(for: pillScale) }
@@ -81,13 +83,14 @@ final class PillController {
         levelSource = level
         skinKind = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
+        position = PillPositionPreference.current(defaults)
         readout = PillReadoutPreference.current(defaults)
         let scale = pillSize.resolved(visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
         pillScale = scale
         skin = Self.makeSkin(skinKind, scale: scale, readout: readout)
         let panelSize = PillGeometry.panelSize(for: scale)
         host = PillHostView(frame: NSRect(origin: .zero, size: panelSize))
-        previewView = PillPreviewView(frame: Self.previewFrame(panelSize: panelSize, scale: scale))
+        previewView = PillPreviewView(frame: Self.previewFrame(panelSize: panelSize, scale: scale, position: position))
         panel = PillPanel(
             contentRect: NSRect(origin: .zero, size: panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -122,12 +125,15 @@ final class PillController {
         }
     }
 
-    /// The live preview readout sits centred over the pill, one pill height higher at the large size.
-    private static func previewFrame(panelSize: CGSize, scale: PillScale) -> NSRect {
+    /// The live preview readout sits centred over the pill, one pill height higher at the large size. A pill at the top of
+    /// the screen has it the same distance under instead.
+    static func previewFrame(panelSize: CGSize, scale: PillScale, position: PillPosition = .bottom) -> NSRect {
         let width = ClassicPillLayout.messageCap * scale.factor
+        let height: CGFloat = 100
+        let rise = 94 + ClassicPillLayout.height * (scale.factor - 1)
         return NSRect(
-            x: ((panelSize.width - width) / 2).rounded(.down), y: 94 + ClassicPillLayout.height * (scale.factor - 1),
-            width: width, height: 100
+            x: ((panelSize.width - width) / 2).rounded(.down), y: position == .bottom ? rise : panelSize.height - rise - height,
+            width: width, height: height
         )
     }
 
@@ -161,6 +167,7 @@ final class PillController {
     private func install(_ new: any PillSkinView) {
         skin.removeFromSuperview()
         skin = new
+        new.anchor = position.anchor
         new.frame = host.bounds
         new.autoresizingMask = [.width, .height]
         new.applyTypography(Typography.current())
@@ -183,12 +190,21 @@ final class PillController {
         pillSize = PillSizePreference.current(defaults)
         let scale = pillSize.resolved(visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
         let colour = PillReadoutPreference.current(defaults)
-        guard kind != skinKind || scale != pillScale || (kind == .hifi && colour != readout) else { return }
+        let nextPosition = PillPositionPreference.current(defaults)
+        let moved = nextPosition != position
+        position = nextPosition
+        guard kind != skinKind || scale != pillScale || (kind == .hifi && colour != readout) else {
+            if moved {
+                skin.anchor = position.anchor
+                previewView.frame = Self.previewFrame(panelSize: panelSize, scale: pillScale, position: position)
+            }
+            return
+        }
         readout = colour
         skinKind = kind
         pillScale = scale
         panel.setContentSize(panelSize)
-        previewView.frame = Self.previewFrame(panelSize: panelSize, scale: scale)
+        previewView.frame = Self.previewFrame(panelSize: panelSize, scale: scale, position: position)
         install(Self.makeSkin(kind, scale: scale, readout: colour))
     }
 
@@ -351,7 +367,7 @@ final class PillController {
         let screens = screensSource()
         guard
             let origin = PillPlacement.origin(
-                pointer: pointerSource(), screens: screens, panelSize: panelSize, pillPadding: Self.pillPadding
+                pointer: pointerSource(), screens: screens, panelSize: panelSize, pillPadding: Self.pillPadding, position: position
             )
         else { return }
         panel.setFrame(
@@ -374,20 +390,27 @@ final class PillController {
         let size = PillGeometry.panelSize(for: scale)
         guard
             let origin = PillPlacement.origin(
-                pointer: pointer, screens: placements, panelSize: size, pillPadding: Self.pillPadding
+                pointer: pointer, screens: placements, panelSize: size, pillPadding: Self.pillPadding, position: position
             )
         else { return nil }
         // A message with a detail line (or wrapped onto more) makes the capsule taller than its resting height, and the
         // card has to clear that.
         var pillHeight = skinKind.pillHeight * scale.factor
         if isShown, !isGrown, case .message = state { pillHeight = max(pillHeight, skin.messageSize.height) }
+        let originY = origin.y.rounded(.down)
         let maxFace =
-            screen.visibleFrame.maxY - origin.y.rounded(.down) - Self.pillPadding - Self.cardRowHeight * scale.factor
+            screen.visibleFrame.maxY - originY - Self.pillPadding - Self.cardRowHeight * scale.factor
             - CardLayout.shadowMargin * scale.factor
+        // Under a top pill the card goes below it in a panel of its own: nothing folds into a pill that hangs from an edge
+        // it can't grow away from, so there is no merger.
+        let atBottom = position == .bottom
+        let midX: CGFloat = origin.x.rounded(.down) + size.width / 2
+        let top: CGFloat = originY + Self.pillPadding + pillHeight
+        let bottom: CGFloat = originY + size.height - Self.pillPadding - pillHeight
         return .init(
-            midX: origin.x.rounded(.down) + size.width / 2,
-            top: origin.y.rounded(.down) + Self.pillPadding + pillHeight,
-            visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale, maxFaceHeight: maxFace, readout: readout, merger: self
+            midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale,
+            maxFaceHeight: atBottom ? maxFace : nil, position: position, bottom: bottom, readout: readout,
+            merger: atBottom ? self : nil
         )
     }
 
