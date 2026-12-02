@@ -71,6 +71,7 @@ public final class EngineHost {
     @ObservationIgnored private let makeEngine: @Sendable (String) throws -> any Transcriber
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let idleUnloadDelay: Duration
+    @ObservationIgnored private let idleSleep: @Sendable (Duration) async throws -> Void
     /// One countdown per prepared engine that isn't selected; a use restarts it.
     @ObservationIgnored private var idleTasks: [String: Task<Void, Never>] = [:]
     /// Engines released after sitting idle. A take that needs one loads it again from disk.
@@ -80,8 +81,10 @@ public final class EngineHost {
         engineID: String = EngineHost.defaultEngineID,
         makeEngine: @escaping @Sendable (String) throws -> any Transcriber = { try EngineCatalog.make(id: $0) },
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-        idleUnloadDelay: Duration = EngineHost.defaultIdleUnloadDelay
+        idleUnloadDelay: Duration = EngineHost.defaultIdleUnloadDelay,
+        idleSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.idleSleep = idleSleep
         self.uptime = uptime
         self.engineID = engineID
         self.makeEngine = makeEngine
@@ -141,8 +144,8 @@ public final class EngineHost {
     /// Starts (or restarts) the countdown after which a prepared engine that isn't selected is dropped.
     private func scheduleIdleRelease(of id: String) {
         idleTasks[id]?.cancel()
-        idleTasks[id] = Task { [weak self, idleUnloadDelay] in
-            try? await Task.sleep(for: idleUnloadDelay)
+        idleTasks[id] = Task { [weak self, idleUnloadDelay, idleSleep] in
+            try? await idleSleep(idleUnloadDelay)
             guard !Task.isCancelled else { return }
             self?.releaseIdle(id)
         }

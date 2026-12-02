@@ -52,6 +52,44 @@ private final class LockedCounter: @unchecked Sendable {
 
 @MainActor
 @Suite struct EngineHostTests {
+    /// Stands in for the idle countdown's sleep: each countdown waits here until the test fires it, and a cancelled
+    /// countdown leaves at once, so no test depends on how long a real delay takes under load.
+    private final class IdleSleeper: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: [Int: CheckedContinuation<Void, Error>] = [:]
+        private var next = 0
+
+        var pending: Int { lock.withLock { waiting.count } }
+
+        func sleep(_ delay: Duration) async throws {
+            let id = lock.withLock { () -> Int in
+                next += 1; return next
+            }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let cancelled = lock.withLock { () -> Bool in
+                        if Task.isCancelled { return true }
+                        waiting[id] = continuation
+                        return false
+                    }
+                    if cancelled { continuation.resume(throwing: CancellationError()) }
+                }
+            } onCancel: {
+                let continuation = lock.withLock { waiting.removeValue(forKey: id) }
+                continuation?.resume(throwing: CancellationError())
+            }
+        }
+
+        /// Ends every countdown that is waiting, as if its delay had passed.
+        func fire() {
+            let all = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
+                defer { waiting = [:] }
+                return Array(waiting.values)
+            }
+            for continuation in all { continuation.resume() }
+        }
+    }
+
     private func settle(_ host: EngineHost) async {
         await pollUntil { host.state != .loading }
     }
@@ -289,14 +327,17 @@ private final class LockedCounter: @unchecked Sendable {
     @Test func anEngineThatIsntSelectedIsReleasedAfterSittingIdleAndReloadsOnDemand() async throws {
         let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
         let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
-        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleUnloadDelay: .milliseconds(50))
+        let sleeper = IdleSleeper()
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleSleep: sleeper.sleep)
         await host.load()
         host.select(language: .explicit(.japanese))
         await settle(host)
         #expect(host.engine?.id == WhisperEngine.turboID)
         #expect(host.preparedEngines.count == 2)
+        #expect(sleeper.pending == 1)
 
         // The earlier English engine is released; the selected Whisper stays.
+        sleeper.fire()
         await pollUntil { host.preparedEngines.count == 1 }
         #expect(host.preparedEngines.first?.id == WhisperEngine.turboID)
         #expect(host.engine?.id == WhisperEngine.turboID)
@@ -312,11 +353,13 @@ private final class LockedCounter: @unchecked Sendable {
     @Test func aReleasedEngineIsNotLoadedEvenWhileTheWhisperThatCouldStandInIs() async throws {
         let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
         let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
-        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleUnloadDelay: .milliseconds(50))
+        let sleeper = IdleSleeper()
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleSleep: sleeper.sleep)
         await host.load()
         host.select(language: .explicit(.japanese))
         await settle(host)
         #expect(host.hasLoadedEngine(for: .english))
+        sleeper.fire()
         await pollUntil { host.preparedEngines.count == 1 }
         #expect(!host.hasLoadedEngine(for: .english))
         #expect(host.hasLoadedEngine(for: .explicit(.japanese)))
@@ -341,9 +384,12 @@ private final class LockedCounter: @unchecked Sendable {
 
     @Test func theSelectedEngineIsNeverReleased() async throws {
         let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
-        let host = EngineHost(makeEngine: { _ in english }, idleUnloadDelay: .milliseconds(20))
+        let sleeper = IdleSleeper()
+        let host = EngineHost(makeEngine: { _ in english }, idleSleep: sleeper.sleep)
         await host.load()
-        try await Task.sleep(for: .milliseconds(200))
+        // The selected engine never gets a countdown, so there is nothing that could release it.
+        #expect(sleeper.pending == 0)
+        sleeper.fire()
         #expect(host.preparedEngines.count == 1)
         #expect(host.engine?.id == EngineHost.defaultEngineID)
     }
@@ -351,13 +397,17 @@ private final class LockedCounter: @unchecked Sendable {
     @Test func selectingAnEngineBackBeforeItsIdleTimeEndsKeepsIt() async throws {
         let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
         let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
-        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleUnloadDelay: .milliseconds(150))
+        let sleeper = IdleSleeper()
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleSleep: sleeper.sleep)
         await host.load()
         host.select(language: .explicit(.japanese))
         await settle(host)
         host.select(language: .english)
         await settle(host)
-        try await Task.sleep(for: .milliseconds(500))
+        // English's countdown was cancelled when it was selected again; only the idle Whisper is still counting down.
+        await pollUntil { sleeper.pending == 1 }
+        sleeper.fire()
+        await pollUntil { host.preparedEngines.count == 1 }
         // English is selected again, so only the idle Whisper goes.
         #expect(host.preparedEngines.map(\.id) == [EngineHost.defaultEngineID])
         #expect(host.engine?.id == EngineHost.defaultEngineID)
