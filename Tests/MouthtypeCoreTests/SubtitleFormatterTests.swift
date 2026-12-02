@@ -51,7 +51,41 @@ import Testing
 
     @Test func emptyInputGivesAnEmptySrtAndABareVttHeader() {
         #expect(SubtitleFormatter.srt(words: []) == "")
-        #expect(SubtitleFormatter.vtt(words: []) == "WEBVTT\n")
+        #expect(SubtitleFormatter.vtt(words: []) == "WEBVTT\n\n")
         #expect(SubtitleFormatter.cues(from: [word("  ", 0, 1), word("bad", .nan, 1)]).isEmpty)
+    }
+
+    @Test func anIsolatedZeroDurationWordStillGetsAPositiveCue() {
+        let words = [word("Done.", 0, 1), word("Um", 2, 2)]
+        #expect(SubtitleFormatter.srt(words: words).hasSuffix("2\n00:00:02,000 --> 00:00:02,001\nUm\n"))
+        #expect(SubtitleFormatter.vtt(words: words).hasSuffix("00:00:02.000 --> 00:00:02.001\nUm\n"))
+    }
+
+    @Test func pausesCompareInWholeMilliseconds() {
+        #expect(SubtitleFormatter.cues(from: [word("a", 0, 0.2), word("b", 0.8, 1)]).count == 1)
+        #expect(SubtitleFormatter.cues(from: [word("a", 0, 0.2), word("b", 0.801, 1)]).count == 2)
+    }
+
+    @Test func sentenceEndsIncludeUnicodeTerminatorsAndClosingQuotes() {
+        let japanese = SubtitleFormatter.cues(from: [word("終わり。", 0, 0.5), word("次", 0.5, 1)])
+        #expect(japanese.map(\.text) == ["終わり。", "次"])
+        let quoted = SubtitleFormatter.cues(from: [word("\"Go.\u{201D}", 0, 0.5), word("Then", 0.5, 1)])
+        #expect(quoted.map(\.text) == ["\"Go.\u{201D}", "Then"])
+    }
+
+    @Test func japaneseUnitsJoinWithoutSpacesAndLatinStillGetThem() {
+        let output = SubtitleFormatter.srt(words: [word("ありが", 0, 0.3), word("とう", 0.3, 0.6), word("ok", 0.6, 0.8)])
+        #expect(output == "1\n00:00:00,000 --> 00:00:00,800\nありがとう ok\n")
+    }
+
+    @Test func aSingleOversizedUnitIsSplitIntoBoundedCues() {
+        let long = String(repeating: "a", count: 200)
+        let byLength = SubtitleFormatter.cues(from: [word(long, 0, 3)])
+        #expect(byLength.count == 3 && byLength.allSatisfy { $0.text.count <= 84 })
+        #expect(byLength.map(\.text).joined() == long)
+        let slow = SubtitleFormatter.cues(from: [word("stretched", 0, 20)])
+        #expect(slow.count == 3 && slow.allSatisfy { $0.end - $0.start <= 7 })
+        #expect(slow.map(\.text).joined() == "stretched")
+        #expect(slow.first?.start == 0 && slow.last?.end == 20)
     }
 }

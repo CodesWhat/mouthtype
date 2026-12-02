@@ -127,7 +127,7 @@ private struct ImportEngine: Transcriber {
         #expect(try Data(contentsOf: source) == Data("unchanged".utf8))
     }
 
-    @Test func subtitleExportKeepsTimesIncreasingAcrossAChunkBoundary() async throws {
+    @Test func subtitleExportWritesFileRelativeEngineTimingsPastTheFirstThirtySeconds() async throws {
         let words = [
             WordTiming(word: "Before", start: 28.5, end: 29.4, confidence: 1), WordTiming(word: "the", start: 29.4, end: 29.8, confidence: 1),
             WordTiming(word: "boundary.", start: 29.8, end: 30.4, confidence: 1),
@@ -170,6 +170,19 @@ private struct ImportEngine: Transcriber {
         #expect(model.drop([URL(fileURLWithPath: "/a/first.MP3"), URL(fileURLWithPath: "/a/second.txt")]))
         await settled(model)
         #expect(started == ["job"] && model.state == .finished && model.filename == "first.MP3")
+    }
+
+    @Test func droppedFolderWithAnAudioSuffixShowsTheUnsupportedFormatError() async throws {
+        var jobs = 0
+        let model = FileTranscriptionModel(
+            makeJob: {
+                jobs += 1; return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil))
+            }, copy: { _ in })
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/recording.wav")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        #expect(!model.drop([folder]))
+        #expect(jobs == 0 && model.state == .failed && model.errorMessage == AudioFileError.unsupportedFormat.errorDescription)
     }
 
     @Test func droppedUnsupportedFileShowsTheUnsupportedFormatErrorAndKeepsTheResult() async {

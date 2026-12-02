@@ -24,7 +24,8 @@ import UniformTypeIdentifiers
         let panel = NSSavePanel()
         panel.title = "Save transcript"
         panel.allowsOtherFileTypes = false
-        let baseName = (model.filename as NSString).deletingPathExtension
+        let sourceName = (model.filename as NSString).deletingPathExtension
+        var opened = false
         let formats = TranscriptFormat.allCases
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         popup.autoenablesItems = false
@@ -35,6 +36,9 @@ import UniformTypeIdentifiers
         func apply(_ format: TranscriptFormat) {
             let type = format == .text ? UTType.utf8PlainText : UTType(filenameExtension: format.fileExtension)
             panel.allowedContentTypes = type.map { [$0] } ?? []
+            // The panel opens on the source name. Later format changes keep what the user typed and swap the extension.
+            let baseName = opened ? (panel.nameFieldStringValue as NSString).deletingPathExtension : sourceName
+            opened = true
             panel.nameFieldStringValue = baseName + "." + format.fileExtension
         }
         let picker = FormatPicker(popup: popup, formats: formats, apply: apply)

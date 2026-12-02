@@ -127,7 +127,8 @@ final class FileTranscriptionModel {
     @discardableResult
     func drop(_ urls: [URL]) -> Bool {
         guard !isBusy, let first = urls.first else { return false }
-        guard first.isFileURL, MacAudioFileDecoder.extensions.contains(first.pathExtension.lowercased()) else {
+        let isFolder = (try? first.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == false
+        guard first.isFileURL, !isFolder, MacAudioFileDecoder.extensions.contains(first.pathExtension.lowercased()) else {
             state = .failed
             failedFilename = first.lastPathComponent
             errorMessage = AudioFileError.unsupportedFormat.localizedDescription
