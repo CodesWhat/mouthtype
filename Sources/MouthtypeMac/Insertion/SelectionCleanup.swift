@@ -302,6 +302,10 @@ struct AcceptRecheck {
     private let styleFor: (SelectedText) async -> StyleOptions
     private let appName: (pid_t) -> String?
     private let captureBudget: TimeInterval
+    private let languageResolver: LanguageResolver
+    private let primaryLanguage: () -> DictationLanguage
+    /// The selection's language, settled once at capture and reused when going back to Basic.
+    private var language: DictationLanguage = .english
     private var captured: SelectedText?
     /// What the menu read when it opened. The panel's own capture has to match it, or the user clicked on one selection and
     /// would be shown another.
@@ -351,8 +355,12 @@ struct AcceptRecheck {
         busy: @escaping () -> Bool = { false }, changed: @escaping () -> Void = {},
         styleFor: @escaping (SelectedText) async -> StyleOptions = { _ in .formal },
         appName: @escaping (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.localizedName },
-        captureBudget: TimeInterval = 0.15
+        captureBudget: TimeInterval = 0.15,
+        languageResolver: LanguageResolver = LanguageResolver(detector: nil),
+        primaryLanguage: @escaping () -> DictationLanguage = { .english }
     ) {
+        self.languageResolver = languageResolver
+        self.primaryLanguage = primaryLanguage
         self.styleFor = styleFor
         self.appName = appName
         self.captureBudget = captureBudget
@@ -402,6 +410,7 @@ struct AcceptRecheck {
             guard id == generation, !Task.isCancelled else { return }
             guard !busy() else { message = "Finish the current dictation or file job first."; return }
             style = resolvedStyle
+            language = detectLanguage(of: selection.text)
             if let requested {
                 captured = selection
                 sourceApp = appName(selection.pid)
@@ -410,7 +419,7 @@ struct AcceptRecheck {
                 begin(requested)
                 return
             }
-            let cleaned = Self.basicCleanup(selection.text, style: style)
+            let cleaned = Self.basicCleanup(selection.text, style: style, language: language)
             guard !cleaned.isEmpty, cleaned.utf16.count <= 16_000 else { throw SelectionCleanupError.unavailable }
             captured = selection
             sourceApp = appName(selection.pid)
@@ -441,7 +450,7 @@ struct AcceptRecheck {
         generation += 1
         transformTask?.cancel()
         transform = nil
-        let cleaned = Self.basicCleanup(original, style: style)
+        let cleaned = Self.basicCleanup(original, style: style, language: language)
         result = cleaned.isEmpty ? cleaned : Self.restoringBoundaryWhitespace(of: original, in: cleaned)
         message = cleaned.isEmpty ? "Basic cleanup left nothing. Pick a transform or cancel." : Self.basicMessage
     }
@@ -510,13 +519,19 @@ struct AcceptRecheck {
         return leading + result.trimmingCharacters(in: .whitespacesAndNewlines) + String(trailing)
     }
 
+    /// Detects across every supported language, primary first so a short or unsure selection falls back to it.
+    private func detectLanguage(of text: String) -> DictationLanguage {
+        let primary = primaryLanguage()
+        return languageResolver.detect(text, candidates: [primary] + DictationLanguage.allCases.filter { $0 != primary })
+    }
+
     /// The deterministic stages plus the tone pass. Formal also softens swearing; the other tones leave it as written.
-    private static func basicCleanup(_ text: String, style: StyleOptions) -> String {
+    private static func basicCleanup(_ text: String, style: StyleOptions, language: DictationLanguage) -> String {
         let options = TextPipelineOptions(
             fillers: true, spokenCommands: true, selfCorrection: false, countedLists: false,
             notation: false, numbers: false, dictionary: false, snippets: false, blend: false, whitespace: true,
             profanity: true, style: style)
-        return TextPipeline().run(TextPipelineInput(text: text, options: options)).text
+        return TextPipeline().run(TextPipelineInput(text: text, options: options, language: language)).text
     }
 
     func accept() {

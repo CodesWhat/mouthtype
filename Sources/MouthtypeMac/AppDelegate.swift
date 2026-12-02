@@ -61,6 +61,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return await SelectionCleanupStyle.resolve(
                 selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
                 styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
+        },
+        languageResolver: LanguageResolver(detector: NLLanguageDetector()),
+        primaryLanguage: {
+            switch DictationLanguageSetting.load() {
+            case let .explicit(language): language
+            case .auto: DictationLanguageSetting.candidates().first ?? .english
+            }
         })
     private lazy var selectionCleanupWindow = SelectionCleanupWindow(model: selectionCleanupModel)
     private lazy var voiceEditModel = remember(
@@ -233,9 +240,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Hands the engine the current bias now, so turning the setting on starts the model download without waiting for a take.
     private func refreshVocabularyBias() {
-        let bias = VocabularyBoostSetting.bias(enabled: VocabularyBoostSetting.isEnabled(), rules: dictionary.dictionary())
+        let enabled = VocabularyBoostSetting.isEnabled()
+        let rules = dictionary.dictionary()
         let engine = HostEngine(host: engineHost)
-        Task { await engine.setVocabularyBias(bias) }
+        Task {
+            await VocabularyBoostSetting.refresh(
+                enabled: enabled, rules: rules, setBias: { await engine.setVocabularyBias($0) },
+                prefetch: { await engine.prefetchVocabularyModel() },
+                disable: { await engine.disableVocabularyBoost() })
+        }
     }
 
     private let micCapture = MicCapture()

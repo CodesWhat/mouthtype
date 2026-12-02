@@ -230,9 +230,16 @@ public struct TextPipeline: Sendable {
         }
         if options.numbers {
             let formatter = numberFormatter
+            // A saved heard form that contains number words must reach the dictionary stage as spoken.
+            let keep = options.dictionary && !input.dictionary.isEmpty ? DictionaryReplacer(rules: input.dictionary) : nil
             run("number format") { current in
                 let chars = Array(current)
-                return SpanRewriter.apply(formatter.spans(in: current), to: chars, stage: "number format")
+                var spans = formatter.spans(in: current)
+                if let keep {
+                    let held = keep.matchRanges(in: current)
+                    spans.removeAll { span in held.contains { $0.overlaps(span.range) } }
+                }
+                return SpanRewriter.apply(spans, to: chars, stage: "number format")
             }
         }
         if options.dictionary, !input.dictionary.isEmpty {

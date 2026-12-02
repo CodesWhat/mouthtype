@@ -327,6 +327,18 @@ final class HostEngine: DictationEngine {
         _ = try await host.prepareEngine(for: language)
     }
 
+    func prefetchVocabularyModel() async {
+        for case let biasing as any VocabularyBiasing in host.preparedEngines {
+            await biasing.prefetchVocabularyModel()
+        }
+    }
+
+    func disableVocabularyBoost() async {
+        for case let biasing as any VocabularyBiasing in host.preparedEngines {
+            await biasing.disableVocabularyBoost()
+        }
+    }
+
     func preview(samples: [Float]) async throws -> String? {
         try await preview(samples: samples, language: .english)
     }
