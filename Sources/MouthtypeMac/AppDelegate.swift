@@ -179,6 +179,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.recovery?.forgetOffer(id: id)
             self?.inserter?.forgetLast(from: self?.settingsStore)
         }
+        model.home.canClear = { [weak self] in
+            guard let self else { return false }
+            return self.dictation?.phase == .idle && self.recovery?.isRecovering != true && !self.isTerminating
+        }
+        model.home.afterClear = { [weak self] in
+            self?.recovery?.forgetOffer()
+            self?.inserter?.forgetLast(from: self?.settingsStore)
+        }
         model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore

@@ -39,7 +39,7 @@ public final class TranscriptStore: Sendable {
     /// read made at the same revision is still good.
     public var inputsRevision: Int { revision.withLock { $0 } }
 
-    private func inputsChanged(notify: Bool) {
+    func inputsChanged(notify: Bool) {
         revision.withLock { $0 &+= 1 }
         if notify { NotificationCenter.default.post(name: Self.achievementInputsChanged, object: self) }
     }

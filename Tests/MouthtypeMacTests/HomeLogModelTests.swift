@@ -204,6 +204,48 @@ import Testing
         #expect(inserter.lastDelivered == nil)
     }
 
+    @Test func clearHistoryEmptiesTheListRemovesAudioKeepsStatsAndForgetsPasteLast() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try dictate(store, minutes: 1, text: "one two three")
+        let second = try dictate(store, minutes: 2, text: "four five")
+        let archive = AudioArchive(supportDirectory: dir)
+        try archive.write(samples: [0.1], id: first)
+        try archive.write(samples: [0.2], id: second)
+        let statsBefore = try store.stats(now: base, timeZone: TimeZone(identifier: "UTC")!)
+        let inserter = TextInserter(syntheticStamp: 0, inputGeneration: { nil })
+        try inserter.restoreLast(from: store)
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        var cleared = 0
+        model.afterClear = {
+            cleared += 1
+            inserter.forgetLast(from: store)
+        }
+        await model.reload()
+        #expect(model.takes.count == 2)
+        #expect(await model.clearHistory())
+        #expect(model.takes.isEmpty && model.clearError == nil && cleared == 1)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: first).path))
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: second).path))
+        #expect(try store.stats(now: base, timeZone: TimeZone(identifier: "UTC")!) == statsBefore)
+        #expect(inserter.lastDelivered == nil)
+    }
+
+    @Test func clearHistoryIsRefusedWhileADictationIsRunning() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "keep me")
+        let model = HomeLogModel(store: store, observing: false)
+        model.canClear = { false }
+        await model.reload()
+        #expect(await model.clearHistory() == false)
+        #expect(model.clearError != nil)
+        #expect(model.takes.count == 1)
+        #expect(try store.recentTakes(limit: 10).count == 1)
+    }
+
     @Test func aTakeBeingDeletedRefusesPlayAndRecoverUntilTheDeleteSettles() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

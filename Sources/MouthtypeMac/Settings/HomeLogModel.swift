@@ -92,6 +92,10 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
+    /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
+    @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
+    /// Runs after history is cleared, so Paste Last and a waiting recovery offer can't bring its text back.
+    @ObservationIgnored var afterClear: @MainActor () -> Void = {}
     /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
     @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private var confirmTask: Task<Void, Never>?
@@ -120,6 +124,8 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var playingID: String?
     private(set) var playbackError: String?
     private(set) var deleteError: String?
+    private(set) var clearError: String?
+    private(set) var isClearing = false
     /// The take whose Delete awaits its second click.
     private(set) var confirmingDeleteID: String?
     @ObservationIgnored var audioPlayer: (any HistoryAudioPlaying)?
@@ -456,6 +462,41 @@ struct HomeTake: Identifiable, Equatable {
         rebuild()
         refreshRecoverability()
         afterDelete(id)
+        return true
+    }
+
+    /// Wipes every take's text and archived audio. Stats, streaks and trophies keep their totals (see
+    /// `TranscriptStore.clearHistory`). Refused while a dictation or recovery is running. Returns whether it went.
+    @discardableResult
+    func clearHistory() async -> Bool {
+        guard let store, !isClearing else { return false }
+        clearError = nil
+        guard canClear() else {
+            clearError = "Mouthtype is busy. Try again when the current dictation finishes."
+            return false
+        }
+        isClearing = true
+        defer { isClearing = false }
+        stopPlayback()
+        cancelConfirm()
+        let archive = archive
+        do {
+            try await OffPool.run { try store.clearHistory(archive: archive) }
+        } catch {
+            clearError = "Couldn’t clear history: \(error.localizedDescription)"
+            return false
+        }
+        lastCopiedID = nil
+        // Anything read or scanned before the clear still has the takes in it.
+        fetchEpoch += 1
+        savedGeneration += 1
+        savedTask?.cancel()
+        records = []
+        textTakes = []
+        recordings = []
+        rebuild()
+        refreshRecoverability()
+        afterClear()
         return true
     }
 

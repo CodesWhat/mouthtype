@@ -1,0 +1,32 @@
+import SwiftUI
+import MouthtypeCore
+
+/// Advanced: what to do with the history already saved.
+struct HistoryDataSection: View {
+    let model: SettingsModel
+    @State private var confirmClear = false
+
+    var body: some View {
+        DesignSection(
+            eyebrow: "HISTORY",
+            footer: model.home.clearError
+        ) {
+            DesignRow(
+                title: "Clear history",
+                detail: "Removes every take\u{2019}s text and saved audio. Your Stats, streaks and trophies stay."
+            ) {
+                Button("Clear History\u{2026}") { confirmClear = true }
+                    .buttonStyle(.designSecondary).fixedSize()
+                    .disabled(model.home.isClearing)
+                    .accessibilityIdentifier("settings-clear-history")
+            }
+        }
+        .confirmationDialog("Clear all history?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear History", role: .destructive) {
+                Task { await model.home.clearHistory() }
+            }
+        } message: {
+            Text("This removes the text and audio of every take and can\u{2019}t be undone. Stats, streaks and trophies keep their totals.")
+        }
+    }
+}

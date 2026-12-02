@@ -54,6 +54,7 @@ extension SettingsView {
         }
         SendAfterInsertSection(model: model)
         AudioRetentionSection(model: model)
+        HistoryDataSection(model: model)
         DesignSection(eyebrow: "FILES & KEYS") {
             DesignRow(title: "Dictionary file", detail: actions.diagnostics?.dictionaryError ?? "The saved spellings file, as plain text.") {
                 Button("Edit dictionary file…", action: actions.editDictionary).buttonStyle(.designSecondary).fixedSize()

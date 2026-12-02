@@ -44,6 +44,10 @@ Takes from secure fields are never shown and never counted in stats. Audio you i
 
 Each take on Home has a Delete button. Click it, then click again within three seconds to confirm. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
 
+## Clearing history
+
+**Settings → Advanced → History → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts count toward nothing and are removed outright. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+
 ## What uses the network
 
 - **Model downloads.** The speech model and detector on first launch, the optional Fast and Thorough cleanup models when you ask, and a roughly 100 MB extra model the first time you turn on Boost saved words (off by default). These need internet access.

@@ -149,6 +149,11 @@ final class CrashRecovery {
         if offered?.id == id { offered = nil }
     }
 
+    /// Drops whatever offer is waiting, for a history clear that removed its take and audio.
+    func forgetOffer() {
+        offered = nil
+    }
+
     func offerSaved(_ item: RecoverableDictation) {
         guard !isRecovering else { return }
         offered = item

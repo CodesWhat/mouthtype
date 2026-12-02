@@ -726,4 +726,102 @@ import Testing
         }
         #expect(try store.latencySummary(lastN: 5)?.speechMs == 100)
     }
+
+    // MARK: Clear history
+
+    /// Three finished takes over two days with edits, an accepted correction, saved audio, and a cancelled, failed and secure row.
+    private func filledHistory(_ store: TranscriptStore, archive: AudioArchive) throws -> [String] {
+        try FileManager.default.createDirectory(at: archive.directory, withIntermediateDirectories: true)
+        var ids: [String] = []
+        for (n, day) in [0.0, 0, 1].enumerated() {
+            let id = try start(store, at: Self.noon.addingTimeInterval(-day * 86_400 + Double(n)))
+            let wav = try archive.write(samples: [0.1, 0.2], id: id)
+            try store.recordCapture(id, CaptureRecord(audioMs: 2_000, voicedMs: 1_500, audioPath: wav.url.path, audioExpiresAt: Self.noon))
+            try store.recordTranscription(
+                id,
+                TranscriptionRecord(
+                    transcription: Transcription(text: "heard words number \(n)", processingSeconds: 0.1, engineID: "e"),
+                    rawText: "heard words number \(n)"))
+            try store.recordInsertion(
+                id,
+                InsertionRecord(
+                    finalText: "Final words number \(n) here", target: DictationTarget(appName: "Notes", windowTitle: "Secret plans")))
+            ids.append(id)
+        }
+        try store.appendEdits(ids[0], [EditOp(stage: "snippet", kind: .replace, fromText: "sig", toText: "Best, Scott", wordDelta: 1)])
+        let offer = try store.recordCorrectionOffer(dictationID: ids[0], heard: "scot", corrected: "Scott")
+        try store.recordCorrectionOutcome(offer, accepted: true)
+        let cancelled = try start(store)
+        try store.finish(cancelled, status: .cancelled)
+        let failed = try start(store)
+        let failedWav = try archive.write(samples: [0.3], id: failed)
+        try store.recordCapture(failed, CaptureRecord(audioPath: failedWav.url.path))
+        try store.finish(failed, status: .failed, errorMessage: "engine not ready")
+        let secure = try start(store)
+        try store.finishSecureTake(secure, InsertionRecord(finalText: "", target: DictationTarget(isSecure: true)))
+        return ids
+    }
+
+    @Test func clearHistoryRemovesTextAndAudioButKeepsStatsStreaksAndTrophyInputs() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = AudioArchive(supportDirectory: dir)
+        let ids = try filledHistory(store, archive: archive)
+        let statsBefore = try store.stats(now: Self.noon, timeZone: Self.utc)
+        let extrasBefore = try store.achievementExtras(calibrated: false)
+        #expect(statsBefore.wordsToday > 0)
+        #expect(try store.recentTakes(limit: 10).count == 3)
+
+        try store.clearHistory(archive: archive)
+
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        #expect(try store.recentTakes(limit: 10, query: "words").isEmpty)
+        #expect(try store.lastTranscript() == nil)
+        #expect(try store.stats(now: Self.noon, timeZone: Self.utc) == statsBefore)
+        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.audioPaths().isEmpty)
+        let leftover = try FileManager.default.contentsOfDirectory(at: archive.directory, includingPropertiesForKeys: nil)
+        #expect(leftover.filter { $0.pathExtension == "wav" }.isEmpty)
+        for id in ids {
+            let row = try #require(try store.dictation(id: id))
+            #expect(row.rawText == nil && row.finalText == nil && row.windowTitle == nil)
+            #expect((row.wordsFinal ?? 0) > 0)
+        }
+        let edits = try store.editOps(id: ids[0])
+        #expect(edits.map(\.stage) == ["snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
+        let offers = try store.corrections(dictationID: ids[0])
+        #expect(offers.count == 1 && offers[0].accepted == true && offers[0].heard.isEmpty && offers[0].corrected.isEmpty)
+    }
+
+    @Test func clearHistoryDropsRowsThatCountTowardNothing() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = AudioArchive(supportDirectory: dir)
+        let ids = try filledHistory(store, archive: archive)
+        try store.clearHistory(archive: archive)
+        // Only the three finished takes remain: the cancelled, failed and secure rows are gone.
+        #expect(try store.dictationIDs() == Set(ids))
+    }
+
+    @Test func clearHistoryKeepsEveryRowWhenAnAudioFileCantBeRemoved() throws {
+        let (store, dir) = try makeStore()
+        let audioDirectory = dir.appendingPathComponent("audio")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: audioDirectory.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let archive = AudioArchive(supportDirectory: dir)
+        let ids = try filledHistory(store, archive: archive)
+        // A read-only directory refuses removal.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: audioDirectory.path)
+        #expect(throws: (any Error).self) { try store.clearHistory(archive: archive) }
+        #expect(try store.recentTakes(limit: 10).count == ids.count)
+    }
+
+    @Test func clearHistoryWorksOnAnEmptyStore() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try store.clearHistory(archive: AudioArchive(supportDirectory: dir))
+        #expect(try store.dictationIDs().isEmpty)
+    }
 }
