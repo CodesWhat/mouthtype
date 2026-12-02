@@ -228,6 +228,7 @@ enum SmartCleanupGuard {
 
         if english, let reason = changedIntent(input: input, output: trimmed) { return reason }
         if let literal = missingLiteral(input: input, output: trimmed) { return "literal \"\(literal)\" changed" }
+        if let lost = missingEmoji(input: input, output: trimmed) { return "emoji \(lost) missing" }
         let comparableInput = english ? writtenForm(input) : input
         let comparableOutput = english ? writtenForm(trimmed) : trimmed
         let outputSpellings = Set(comparableOutput.split(whereSeparator: \.isWhitespace).map { stripped($0).lowercased() })
@@ -862,6 +863,17 @@ enum SmartCleanupGuard {
             swap(&previous, &current)
         }
         return previous.last?.firstName
+    }
+
+    /// An emoji the deterministic stage wrote must come out of the model unchanged.
+    private static func missingEmoji(input: String, output: String) -> String? {
+        func emoji(_ text: String) -> [Character] {
+            text.filter { c in
+                c.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value >= 0x203C) }
+            }
+        }
+        let kept = Set(emoji(output))
+        return emoji(input).first { !kept.contains($0) }.map(String.init)
     }
 
     private static func missingLiteral(input: String, output: String) -> String? {

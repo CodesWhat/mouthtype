@@ -33,6 +33,9 @@ extension SettingsView {
             ModalToggleRow(
                 title: "Slash commands in coding apps", detail: "In terminals, editors and agent apps, \u{201C}slash research\u{201D} types /research.",
                 isOn: Binding(get: { model.cleanup.slashCommands }, set: { model.setSlashCommands($0) }), identifier: "settings-slash-commands")
+            ModalToggleRow(
+                title: "Say an emoji by name", detail: "English only. \u{201C}thumbs up emoji\u{201D} types \u{1F44D}.",
+                isOn: Binding(get: { model.cleanup.spokenEmoji }, set: { model.setSpokenEmoji($0) }), identifier: "settings-spoken-emoji")
             ModalToggleRow(title: "Format numbers", isOn: Binding(get: { model.cleanup.numbers }, set: { model.setNumbers($0) }), identifier: "settings-numbers")
             ModalToggleRow(
                 title: "Lowercase sentence starts", detail: "Shows as a Custom tone on the Style page.",
