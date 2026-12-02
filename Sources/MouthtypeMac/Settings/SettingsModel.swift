@@ -26,6 +26,8 @@ import UniformTypeIdentifiers
     let spellings: SpellingEditor?
     let spellingSuggestions: SpellingSuggestionsModel?
     let phrases: PhraseEditor?
+    /// The editor behind the Your transforms card on the Transforms page. Nil where a model is built without one.
+    let customTransforms: CustomTransformEditor?
     /// Opens or focuses the Transcribe Audio File window, which is separate from this one. Set by the app.
     @ObservationIgnored let openTranscribeWindow: @MainActor () -> Void
     /// Asks whether to throw away an unsaved draft. Injectable so tests can answer without a modal alert.
@@ -94,6 +96,7 @@ import UniformTypeIdentifiers
         home: HomeLogModel = HomeLogModel(observing: false),
         stats: StatsModel = StatsModel(observing: false),
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
+        customTransforms: CustomTransformEditor? = nil,
         openTranscribeWindow: @escaping @MainActor () -> Void = {}
     ) {
         self.openTranscribeWindow = openTranscribeWindow
@@ -104,6 +107,7 @@ import UniformTypeIdentifiers
         self.spellings = spellings
         self.spellingSuggestions = spellingSuggestions
         self.phrases = phrases
+        self.customTransforms = customTransforms
         if let spellings, let spellingSuggestions {
             spellingSuggestions.onRulesChanged = { [weak spellings] in spellings?.reload() }
             spellings.onLibraryChanged = { [weak spellingSuggestions] in spellingSuggestions?.libraryChanged() }
@@ -249,7 +253,10 @@ import UniformTypeIdentifiers
         } else {
             spellingSuggestions?.deactivate()
         }
-        if page == .transforms { phrases?.reload() }
+        if page == .transforms {
+            phrases?.reload()
+            customTransforms?.reload()
+        }
     }
 
     func deactivateWords() { spellingSuggestions?.deactivate() }
