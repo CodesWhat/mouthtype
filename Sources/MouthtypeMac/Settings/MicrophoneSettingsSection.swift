@@ -46,10 +46,10 @@ struct MicrophoneTestRows: View {
                 case .transcribing:
                     ProgressView().controlSize(.small).accessibilityLabel("Transcribing the test take")
                 case .idle:
-                    Button("Test microphone", action: take.start).buttonStyle(.designSecondary).fixedSize()
+                    Button("Test microphone") { take.start(owner: .settings) }.buttonStyle(.designSecondary).fixedSize()
                         .accessibilityIdentifier("settings-microphone-test")
                 case .finished, .failed:
-                    Button("Test again", action: take.start).buttonStyle(.designSecondary).fixedSize()
+                    Button("Test again") { take.start(owner: .settings) }.buttonStyle(.designSecondary).fixedSize()
                         .accessibilityIdentifier("settings-microphone-test")
                 }
             }

@@ -25,7 +25,9 @@ struct SpellingEditorView: View {
                 editor: editor,
                 revealAdvanced: revealAdvanced.map { reveal in
                     {
-                        editor.cancel(); reveal()
+                        // A draft stays until the caller has confirmed discarding it.
+                        if !editor.isDirty { editor.cancel() }
+                        reveal()
                     }
                 })
         }
@@ -313,7 +315,7 @@ struct SpellingWordSheet: View {
                         .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
                     if let revealAdvanced {
                         Button("Open Advanced", action: revealAdvanced)
-                            .buttonStyle(.designSecondary).fixedSize().disabled(editor.isDirty)
+                            .buttonStyle(.designSecondary).fixedSize()
                             .accessibilityIdentifier("spelling-open-advanced")
                     }
                 }

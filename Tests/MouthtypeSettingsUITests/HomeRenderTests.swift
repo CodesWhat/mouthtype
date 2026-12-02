@@ -90,14 +90,11 @@ import SwiftUI
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let model = SettingsModel(defaults: defaults)
-        var fixed = false
-        let page = HomePage(
-            model: HomeLogModel(store: nil, observing: false), attention: "Microphone access needed…",
-            fix: {
-                model.openSettings(.health)
-                fixed = true
-            })
+        let diagnostics = SettingsDiagnostics()
+        diagnostics.microphoneStatus = .denied
+        let page = SettingsView(model: model, actions: SettingsActions(diagnostics: diagnostics)).homePage
+        #expect(page.attention != nil)
         page.fix()
-        #expect(fixed && model.settingsOpen && model.modalPage == .health)
+        #expect(model.settingsOpen && model.modalPage == .health)
     }
 }

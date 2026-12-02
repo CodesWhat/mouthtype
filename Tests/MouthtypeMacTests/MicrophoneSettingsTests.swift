@@ -136,4 +136,30 @@ import Testing
         guard case let .failed(message) = take.state else { Issue.record("expected failure: \(take.state)"); return }
         #expect(!message.isEmpty)
     }
+
+    @Test func theAdmissionRuleRefusesATestTakeWhileDictationIsProcessingOnAFreeMicrophone() throws {
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .recording, microphoneHeldElsewhere: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: true))
+        #expect(AppDelegate.testTakeAdmitted(dictationPhase: nil, microphoneHeldElsewhere: false))
+        #expect(AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false))
+
+        // Wired the way the app wires it: a processing dictation with a free microphone never starts the capture.
+        let (model, take, capture, cleanup) = try testModel(
+            canStart: AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false))
+        defer { cleanup() }
+        model.testTake?.start(owner: .settings)
+        #expect(take.state == .failed(SetupTestTake.busyMessage))
+        #expect(capture.started == 0)
+    }
+
+    @Test func closingOneScreenCancelsOnlyItsOwnTestTake() async throws {
+        let (model, take, _, cleanup) = try testModel()
+        defer { cleanup() }
+        model.testTake?.start(owner: .settings)
+        await take.cancel(owner: .setup)
+        #expect(take.state == .recording, "Setup closing leaves a take Settings started")
+        await take.cancel(owner: .settings)
+        #expect(take.state == .idle)
+    }
 }
