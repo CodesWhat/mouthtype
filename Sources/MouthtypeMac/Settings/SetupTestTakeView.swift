@@ -10,7 +10,7 @@ struct SetupTestTakeView: View {
         VStack(spacing: 8) {
             switch take.state {
             case .idle:
-                Button("Try a test take", action: take.start).buttonStyle(.designSecondary)
+                Button("Try a test take") { take.start(owner: .setup) }.buttonStyle(.designSecondary)
                     .accessibilityIdentifier("setup-test-take")
                 note("Optional. Records a few seconds here. Nothing is pasted or saved.")
             case .recording:

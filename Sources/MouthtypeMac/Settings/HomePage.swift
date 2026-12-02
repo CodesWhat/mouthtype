@@ -59,11 +59,17 @@ enum HomeListItem: Identifiable, Equatable {
 /// element of the lazy stack, so a day with hundreds of takes only builds the rows on screen.
 struct HomePage: View {
     var model: HomeLogModel
+    /// Why dictation needs attention, the same line the menu shows. Nil hides the banner.
+    var attention: String?
+    var fix: () -> Void = {}
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             @Bindable var model = model
             VStack(alignment: .leading, spacing: 20) {
+                if let attention {
+                    HomeAttentionBanner(text: attention, fix: fix)
+                }
                 TextField("Search saved takes", text: $model.searchText)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Search saved takes")
@@ -108,6 +114,28 @@ struct HomePage: View {
                     .padding(.top, 20)
             }
         }
+    }
+}
+
+/// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health.
+struct HomeAttentionBanner: View {
+    let text: String
+    let fix: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(text).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Fix", action: fix)
+                .buttonStyle(.designSecondary).fixedSize()
+                .accessibilityLabel("Fix: open Health in Settings")
+                .accessibilityIdentifier("home-attention-fix")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.hair2))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-attention")
     }
 }
 

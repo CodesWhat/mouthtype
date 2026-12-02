@@ -19,7 +19,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
         canStart: { [weak self] in
             guard let self else { return true }
-            return (self.dictation.map { $0.phase == .idle } ?? true) && !self.microphoneHeld(byOtherThan: .setupTest)
+            return Self.testTakeAdmitted(dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest))
         })
     private lazy var setupWindow = SetupWindow(
         model: setupModel,
@@ -179,6 +179,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.recovery?.forgetOffer(id: id)
             self?.inserter?.forgetLast(from: self?.settingsStore)
         }
+        model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
         model.home.canPlay = { [weak self] in
@@ -621,6 +622,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         historySection = history
         dictation.onAttemptFinished = { [weak self, weak menuBar] in
             menuBar?.refreshAfterTake(); self?.builtSettingsWindow?.model.home.refreshRecoverability()
+            // Health reads this cached summary, so a take that completes while it is open must update it.
+            if self?.builtSettingsWindow != nil { self?.refreshLatency() }
         }
         dictation.onHandsFreeChanged = { [weak menuBar] active in menuBar?.setHandsFree(active) }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
@@ -887,6 +890,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictionary.reloadIfChanged()
         if case .error(let message) = dictionary.status { diagnostics.dictionaryError = message } else { diagnostics.dictionaryError = nil }
         diagnostics.phrasesError = phrases.healthError()
+        refreshLatency()
+    }
+
+    private func refreshLatency() {
+        diagnostics.latency = try? settingsStore?.latencySummary()
     }
 
     /// The setup poll refreshes only what `SetupReadiness` reads. Engine state and microphone preparation are observed
@@ -1182,6 +1190,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 _ = await prepareCapture()
             }
         }
+    }
+
+    /// A test take starts only while no dictation is recording or processing (none built counts as idle) and nothing
+    /// else holds the microphone.
+    static func testTakeAdmitted(dictationPhase: DictationController.Phase?, microphoneHeldElsewhere: Bool) -> Bool {
+        (dictationPhase ?? .idle) == .idle && !microphoneHeldElsewhere
     }
 
     /// True while a consumer other than `owner` is recording from the shared microphone. Dictation, the setup test

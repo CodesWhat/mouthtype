@@ -61,6 +61,8 @@ struct SettingsDiagnosticsView: View {
                 }
                 if state.canRemapFn, !state.remapChecked, let globe = state.globe, globe.hasConflict {
                     row("Globe key", (globe.menuText ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced options, hides the emoji picker instead.") {
+                        Button("Open Advanced", action: model.revealAdvanced).buttonStyle(.designSecondary).fixedSize()
+                            .accessibilityIdentifier("health-open-advanced")
                         Button("Keyboard Settings…", action: actions.openKeyboardSettings).buttonStyle(.designSecondary).fixedSize()
                     }
                 }
@@ -83,6 +85,11 @@ struct SettingsDiagnosticsView: View {
                     }
                     if let notice = state.historyNotice { ModalCardNote(text: notice) }
                     if let error = state.historyError, state.historyOpenFailure == nil { ModalCardNote(text: "Recent takes: " + error) }
+                }
+            }
+            if let readout = state.latencyReadout {
+                DesignSection(eyebrow: "SPEED") {
+                    row("Speed", readout) { EmptyView() }
                 }
             }
             DesignSection(eyebrow: "STATUS") {

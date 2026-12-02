@@ -767,10 +767,11 @@ final class DictationController {
         let clipboard = inputs.needsClipboard ? (session.clipboardCaptured ? session.startClipboard : inserter.clipboardText()) : nil
         let hintNames = await session.editorHints?.value.map(\.text) ?? []
         let destination = S1MiniControls.destination(forBundleID: session.startFocus?.bundleID)
-        let cleaned = await pipeline.clean(
+        var cleaned = await pipeline.clean(
             transcribed, inputs: inputs, context: context, clipboard: clipboard, destination: destination,
             appName: session.startFocus?.appName, codingTarget: session.codingTarget,
             hintNames: hintNames)
+        if cleaned.cleanup.ms != nil { cleaned.cleanup.doneMs = pipeline.elapsedMs(since: session) }
         releasePrewarm(session)
         guard !cleaned.text.isEmpty else {
             await pipeline.finishEmpty(cleaned, session: session)

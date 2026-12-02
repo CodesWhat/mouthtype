@@ -133,6 +133,7 @@ import SwiftUI
         model.home.deactivate()
         model.stats.deactivate()
         model.deactivateWords()
+        if let testTake = model.microphone.testTake { Task { await testTake.cancel(owner: .settings) } }
     }
 
     /// The window a new sheet or panel should attach to: the Mouthtype window, or the Settings sheet when one is up,
