@@ -539,7 +539,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             section: LanguageMenuSection(
                 current: { DictationLanguageSetting.load() },
                 select: { [weak self] in self?.settingsWindow.model.setDictationLanguage($0) },
-                isBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
+                isBusy: { [weak self] in
+                    (self?.dictation?.phase ?? .idle) != .idle || self?.recovery?.isRecovering == true
+                },
                 openSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) }),
             startsGroup: false)
         menuBar.add(

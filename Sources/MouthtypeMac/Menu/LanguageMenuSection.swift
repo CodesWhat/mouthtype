@@ -4,7 +4,7 @@ import MouthtypeCore
 /// The Language submenu: Auto-detect, the Mac's candidate languages and the current explicit choice, with a check on
 /// the saved setting. Picks go through the same setter as the Settings picker, and are disabled while a take runs.
 @MainActor
-final class LanguageMenuSection: NSObject, MenuSection {
+final class LanguageMenuSection: NSObject, MenuSection, NSMenuDelegate {
     private let current: @MainActor () -> DictationLanguageSetting
     private let candidates: @MainActor () -> [DictationLanguage]
     private let select: @MainActor (DictationLanguageSetting) -> Void
@@ -28,6 +28,8 @@ final class LanguageMenuSection: NSObject, MenuSection {
         self.isBusy = isBusy
         self.openSettings = openSettings
         super.init()
+        submenu.autoenablesItems = false
+        submenu.delegate = self
         parent.submenu = submenu
         refresh()
     }
@@ -49,6 +51,7 @@ final class LanguageMenuSection: NSObject, MenuSection {
         submenu.addItem(.separator())
         let more = NSMenuItem(title: "More Languages\u{2026}", action: #selector(showSettings), keyEquivalent: "")
         more.target = self
+        more.isEnabled = !busy
         submenu.addItem(more)
     }
 
@@ -67,5 +70,12 @@ final class LanguageMenuSection: NSObject, MenuSection {
         refresh()
     }
 
-    @objc private func showSettings() { openSettings() }
+    @objc private func showSettings() {
+        guard !isBusy() else { return }
+        openSettings()
+    }
+
+    /// The submenu rebuilds itself each time it opens, so enablement follows the live busy state, not the one the last
+    /// `refresh` saw.
+    func menuNeedsUpdate(_ menu: NSMenu) { refresh() }
 }
