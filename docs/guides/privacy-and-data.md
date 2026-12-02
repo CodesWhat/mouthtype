@@ -27,7 +27,12 @@ Uninstalling the app doesn't remove the folder. Quit Mouthtype before you remove
 
 ## Retention
 
-Text history is kept indefinitely. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
+Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
+
+- **Keep text for:** Forever (the default), 1 year, 90 days or 30 days. A take older than the limit loses its text, the text from before cleanup, its search entry, word timings, page title and website, and the words in its edit and correction records.
+- The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export.
+- The limit applies at launch and again every six hours while Mouthtype is idle, the same pass that applies the audio limits. Picking a shorter limit clears text at the next pass, not at the moment you choose it, and cleared text can't be restored.
+- Recordings aren't touched by this setting. They follow the audio limits below.
 
 - Age: 14, 30 or 90 days, or No age limit.
 - Size: 2 GB or 10 GB.

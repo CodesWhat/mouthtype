@@ -44,6 +44,7 @@ import UniformTypeIdentifiers
     private(set) var dockIconMode = DockIconMode.fallback
     private(set) var voiceEditShortcut = VoiceEditShortcut.off
     private(set) var audioRetention = AudioRetentionPolicy()
+    private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
@@ -295,6 +296,7 @@ import UniformTypeIdentifiers
         microphone.refresh()
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         audioRetention = AudioRetentionPreference.load(defaults)
+        textRetention = TextRetentionPreference.load(defaults)
         livePreview = LivePreviewPreference.isEnabled(defaults)
         dockIconMode = DockIconMode.current(defaults)
         voiceEditShortcut = VoiceEditShortcut.current(defaults)
@@ -521,6 +523,11 @@ import UniformTypeIdentifiers
     func setAudioRetentionAge(_ value: AudioRetentionAge) {
         AudioRetentionPreference.setAge(value, in: defaults)
         audioRetention = AudioRetentionPreference.load(defaults)
+    }
+
+    func setTextRetention(_ value: TextRetentionAge) {
+        TextRetentionPreference.set(value, in: defaults)
+        textRetention = TextRetentionPreference.load(defaults)
     }
 
     func setAudioRetentionSize(_ value: AudioRetentionSize) {

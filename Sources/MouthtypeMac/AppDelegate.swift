@@ -830,12 +830,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runAudioPurge(archive: AudioArchive, store: TranscriptStore) {
         let policy = AudioRetentionPreference.load()
+        let textAge = TextRetentionPreference.load()
         Task.detached {
+            let now = Date()
             do {
-                let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: Date())
+                let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)
                 Log.app.info("audio purge removed \(removed.count, privacy: .public) files")
             } catch {
                 Log.app.error("audio purge failed: \(String(describing: error), privacy: .public)")
+            }
+            guard let cutoff = textAge.cutoff(at: now) else { return }
+            do {
+                let pruned = try store.pruneText(olderThan: cutoff)
+                if pruned > 0 { Log.app.info("text retention cleared \(pruned, privacy: .public) takes") }
+            } catch {
+                Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
             }
         }
     }

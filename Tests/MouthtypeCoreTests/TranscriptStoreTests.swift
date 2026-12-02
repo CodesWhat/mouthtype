@@ -818,6 +818,73 @@ import Testing
         #expect(try store.recentTakes(limit: 10).count == ids.count)
     }
 
+    // MARK: Text retention
+
+    @Test func textRetentionAgesCutOffFromNowAndForeverNeverDoes() {
+        let now = Self.noon
+        #expect(TextRetentionAge.forever.cutoff(at: now) == nil)
+        #expect(TextRetentionAge.days30.cutoff(at: now) == now.addingTimeInterval(-30 * 86_400))
+        #expect(TextRetentionAge.days90.cutoff(at: now) == now.addingTimeInterval(-90 * 86_400))
+        #expect(TextRetentionAge.days365.cutoff(at: now) == now.addingTimeInterval(-365 * 86_400))
+    }
+
+    @Test func pruningTextClearsOnlyOlderTakesAndTheyKeepCountingInStats() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = AudioArchive(supportDirectory: dir)
+        let ids = try filledHistory(store, archive: archive)
+        let statsBefore = try store.stats(now: Self.noon, timeZone: Self.utc)
+        let extrasBefore = try store.achievementExtras(calibrated: false)
+        let audioBefore = try store.audioPaths().count
+
+        // Half a day back: only the take from the day before is older.
+        let pruned = try store.pruneText(olderThan: Self.noon.addingTimeInterval(-43_200))
+        #expect(pruned == 1)
+        let old = try #require(try store.dictation(id: ids[2]))
+        #expect(old.rawText == nil && old.finalText == nil && old.detText == nil && old.wordTimingsJson == nil)
+        #expect(old.windowTitle == nil && old.appName == "Notes" && (old.wordsFinal ?? 0) > 0 && old.status == .inserted)
+        for id in ids.prefix(2) {
+            let kept = try #require(try store.dictation(id: id))
+            #expect(kept.finalText != nil && kept.rawText != nil && kept.windowTitle == "Secret plans")
+        }
+        #expect(try store.recentTakes(limit: 10).count == 2)
+        #expect(try store.recentTakes(limit: 10, query: "number").count == 2)
+        // The edits and the accepted correction belong to a newer take and stay readable.
+        #expect(try store.editOps(id: ids[0]).first?.toText == "Best, Scott")
+        #expect(try store.corrections(dictationID: ids[0]).first?.corrected == "Scott")
+        // Counts, streaks, trophy inputs and the audio are untouched.
+        #expect(try store.stats(now: Self.noon, timeZone: Self.utc) == statsBefore)
+        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.audioPaths().count == audioBefore)
+
+        // Repeating the prune finds nothing more to do.
+        #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(-43_200)) == 0)
+    }
+
+    @Test func pruningTextBlanksEditsAndCorrectionsOfTheOlderTakes() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = AudioArchive(supportDirectory: dir)
+        let ids = try filledHistory(store, archive: archive)
+        let extrasBefore = try store.achievementExtras(calibrated: false)
+        // Everything is older than an hour from now.
+        #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(3_600)) == 3)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        #expect(try store.recentTakes(limit: 10, query: "words").isEmpty)
+        let edits = try store.editOps(id: ids[0])
+        #expect(edits.map(\.stage) == ["snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
+        let offers = try store.corrections(dictationID: ids[0])
+        #expect(offers.count == 1 && offers[0].accepted == true && offers[0].heard.isEmpty && offers[0].corrected.isEmpty)
+        #expect(try store.achievementExtras(calibrated: false) == extrasBefore)
+        #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(3_600)) == 0)
+    }
+
+    @Test func pruningTextOnAnEmptyStoreDoesNothing() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(try store.pruneText(olderThan: Self.noon) == 0)
+    }
+
     // MARK: Paused takes
 
     private func recordedTake(_ store: TranscriptStore, at date: Date, keepsText: Bool) throws -> String {
