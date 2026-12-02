@@ -94,7 +94,7 @@ Limits:
 
 ## AI transforms for selected text
 
-Pick **Fix grammar**, **Make shorter**, **More formal** or **More casual** in the Transform Selection panel. The local Thorough cleanup model (Gemma 4 E4B) runs the one instruction on your selection. Nothing leaves the Mac and there is no free-form prompt.
+Pick **Fix grammar**, **Make shorter**, **More formal** or **More casual** in the Transform Selection panel. The local Thorough cleanup model (Gemma 4 E4B) runs the one instruction on your selection. Nothing leaves the Mac. The four built-ins each run one fixed instruction. Your own instructions are separate, see below.
 
 The result appears in the same editable result box.
 
@@ -105,6 +105,10 @@ The result appears in the same editable result box.
 | Accept | n/a | Same guarded replacement as Basic cleanup (app, field, range and text must still match) |
 | Retry | n/a | Shown only while an AI transform is chosen; reruns the transform |
 | Cancel | n/a | Drops it |
+
+### Custom transforms
+
+Save your own instruction on the Transforms page (**Your transforms**), like "Turn this into a bullet list" or "Translate to Spanish". Each saved transform appears in the Transform Selection menu after the built-ins and as an extra chip row in the panel. It runs on the Thorough model through the same prompt, guard and preview as editing by voice: the selection is passed as data, and a reply that isn't an edit of the text (a refusal, chatter, an echo of the instruction, or output far longer than the selection) is dropped with a message instead of becoming a preview. Accept, Copy result, Retry and Cancel behave as they do for the built-ins. Instructions stay on your Mac in `custom-transforms.json`; the text you transform is never written to disk.
 
 Limits:
 

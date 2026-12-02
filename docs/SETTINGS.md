@@ -35,7 +35,7 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | Language | Switches the dictation language: Auto-detect, your Mac's languages, or the current choice. More Languages… opens Settings on General. Disabled while a take is recording or processing |
 | Paste Last Take, Copy Last Take | Act on the latest take, with their global shortcuts |
 | Recent Takes | Lists recent takes (shown when there are takes). Stats live inside it |
-| Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, Edit Transforms… |
+| Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, then any custom transforms you saved, then Edit Transforms… |
 | Transcribe Audio File… | Opens the Transcribe Audio File window |
 | Saved Recordings | Interrupted or failed recordings |
 | Check for Updates… | Checks for a new version |
@@ -433,6 +433,8 @@ With nothing to offer it shows one line saying so. Each suggestion shows what it
 ## Transforms
 
 **Transforms** (phrases) is a page in this window, with the same save, cancel and draft protection as Dictionary. See the Dictionary section for the unsaved-draft prompt. For the Transform Selection panel, see [writing tools](WRITING-TOOLS.md).
+
+**Your transforms** is a card on the Transforms page for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the card and never overwritten. The four built-in transforms can't be edited or removed.
 
 ## First-run setup
 
