@@ -2,12 +2,15 @@ import AppKit
 import MouthtypeCore
 import os
 
-/// The Transform Selection submenu: the five transforms the panel offers as chips, then a way into the Transforms page.
+/// The Transform Selection submenu: the five transforms the panel offers as chips, the user's own saved transforms, then a way
+/// into the Transforms page.
 /// Each transform opens the panel with that choice made. They need a readable selection, so they disable when there is
 /// none, and the AI ones also disable while the Thorough model is missing.
 @MainActor final class TransformSelectionMenuSection: NSObject, MenuSection, NSMenuDelegate {
     static let title = "Transform Selection"
     private let open: (TextTransform?) -> Void
+    private let openCustom: (CustomTransform) -> Void
+    private let customTransforms: () -> [CustomTransform]
     private let editTransforms: () -> Void
     private let aiUnavailableReason: () -> String?
     private let capture: @MainActor () async -> MenuCapture
@@ -23,9 +26,12 @@ import os
     /// `open` gets nil for Clean up and the AI transform otherwise.
     init(
         open: @escaping (TextTransform?) -> Void, editTransforms: @escaping () -> Void,
-        aiUnavailableReason: @escaping () -> String? = { nil }, capture: @escaping @MainActor () async -> MenuCapture = { .ready }
+        aiUnavailableReason: @escaping () -> String? = { nil }, capture: @escaping @MainActor () async -> MenuCapture = { .ready },
+        customTransforms: @escaping () -> [CustomTransform] = { [] }, openCustom: @escaping (CustomTransform) -> Void = { _ in }
     ) {
         self.open = open
+        self.openCustom = openCustom
+        self.customTransforms = customTransforms
         self.editTransforms = editTransforms
         self.aiUnavailableReason = aiUnavailableReason
         self.capture = capture
@@ -109,8 +115,20 @@ import os
         for kind in TextTransform.allCases {
             add(kind.chipTitle, #selector(runTransform(_:)), enabled: enabled && reason == nil, object: kind.rawValue, tip: reason)
         }
+        let custom = customTransforms()
+        if !custom.isEmpty {
+            submenu.addItem(.separator())
+            for transform in custom {
+                add(transform.name, #selector(runCustom(_:)), enabled: enabled && reason == nil, object: transform, tip: reason)
+            }
+        }
         submenu.addItem(.separator())
         add("Edit Transforms…", #selector(runEdit), enabled: true)
+    }
+
+    @objc private func runCustom(_ sender: NSMenuItem) {
+        guard let transform = sender.representedObject as? CustomTransform else { return }
+        openCustom(transform)
     }
 
     @objc private func runTransform(_ sender: NSMenuItem) {

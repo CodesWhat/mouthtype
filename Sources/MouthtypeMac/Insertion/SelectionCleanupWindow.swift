@@ -30,12 +30,12 @@ import SwiftUI
 
     required init?(coder: NSCoder) { nil }
 
-    func present(transform: TextTransform? = nil) {
+    func present(transform: TextTransform? = nil, custom: CustomTransform? = nil) {
         preparationTask?.cancel()
         model.cancel()
         preparationTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            await model.prepare(transform: transform)
+            await model.prepare(transform: transform, custom: custom)
             guard !Task.isCancelled else { return }
             resizeToFitContent()
             // The original app keeps activation so Accept can check its exact selection.
@@ -136,13 +136,29 @@ struct SelectionCleanupView: View {
     }
 
     private var chips: some View {
-        HStack(spacing: 6) {
-            TransformChip(
-                title: "Clean up", active: model.transform == nil, enabled: model.canChooseBasic,
-                action: model.chooseBasic)
-            ForEach(TextTransform.allCases, id: \.self) { kind in
-                TransformChip(title: kind.chipTitle, active: model.transform == kind, enabled: model.canChooseTransform) {
-                    model.choose(kind)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                TransformChip(
+                    title: "Clean up", active: !model.isAITransform, enabled: model.canChooseBasic,
+                    action: model.chooseBasic)
+                ForEach(TextTransform.allCases, id: \.self) { kind in
+                    TransformChip(title: kind.chipTitle, active: model.transform == kind, enabled: model.canChooseTransform) {
+                        model.choose(kind)
+                    }
+                }
+            }
+            if !model.customTransforms.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.customTransforms) { custom in
+                            TransformChip(
+                                title: custom.name, active: model.customTransform?.id == custom.id,
+                                enabled: model.canChooseTransform
+                            ) {
+                                model.choose(custom: custom)
+                            }
+                        }
+                    }
                 }
             }
         }
