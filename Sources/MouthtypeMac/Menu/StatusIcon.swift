@@ -13,6 +13,16 @@ enum StatusIcon: CaseIterable {
         }
     }
 
+    /// What VoiceOver says for this state.
+    var accessibilityDescription: String {
+        switch self {
+        case .idle: "Mouthtype"
+        case .recording: "Mouthtype, recording"
+        case .processing: "Mouthtype, processing"
+        case .unavailable: "Mouthtype, needs attention"
+        }
+    }
+
     /// The lips glyph, 16 x 15 pt with a 1x and a 2x representation. Always a template, so it follows the
     /// menu bar appearance. Recording shows the middle frame here; see `glyphFile(level:reduceMotion:)`.
     var image: NSImage? { Self.loadImage(named: glyphFile(level: 0.5, reduceMotion: true)) }
@@ -42,7 +52,7 @@ enum StatusIcon: CaseIterable {
     static let glyphDirectory = "MenuBar"
     static let pointSize = NSSize(width: 16, height: 15)
 
-    static func loadImage(named name: String, bundle: Bundle = .module) -> NSImage? {
+    static func loadImage(named name: String, description: String = "Mouthtype", bundle: Bundle = .module) -> NSImage? {
         let image = NSImage(size: pointSize)
         for suffix in ["", "@2x"] {
             guard let url = bundle.url(forResource: "glyph-\(name)\(suffix)", withExtension: "png", subdirectory: glyphDirectory),
@@ -52,7 +62,7 @@ enum StatusIcon: CaseIterable {
             image.addRepresentation(rep)
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Mouthtype"
+        image.accessibilityDescription = description
         return image
     }
 

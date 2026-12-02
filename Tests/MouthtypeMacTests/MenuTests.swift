@@ -342,3 +342,27 @@ private final class FakeLoginService: LoginItemService {
         #expect(GlobalShortcuts.Shortcut.copyLast.modifiers == 0x100 | 0x1000)
     }
 }
+
+@MainActor @Suite struct StatusIconAccessibilityTests {
+    @Test func everyStateHasADistinctNonEmptyDescription() {
+        let descriptions = StatusIcon.allCases.map(\.accessibilityDescription)
+        #expect(descriptions.allSatisfy { !$0.isEmpty })
+        #expect(Set(descriptions).count == StatusIcon.allCases.count)
+        #expect(StatusIcon.idle.accessibilityDescription == "Mouthtype")
+    }
+
+    @Test func glyphImagesCarryTheirStatesDescription() throws {
+        for icon in StatusIcon.allCases {
+            let image = try #require(StatusIcon.loadImage(named: icon.glyphFile(level: 0.5, reduceMotion: true), description: icon.accessibilityDescription))
+            #expect(image.accessibilityDescription == icon.accessibilityDescription)
+        }
+    }
+
+    @Test func applyGlyphPutsTheDescriptionOnTheButton() {
+        let bar = MenuBarController()
+        for icon in StatusIcon.allCases {
+            bar.setIcon(icon)
+            #expect(bar.statusAccessibilityLabel == icon.accessibilityDescription)
+        }
+    }
+}
