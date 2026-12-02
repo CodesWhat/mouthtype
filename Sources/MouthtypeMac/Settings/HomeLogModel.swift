@@ -18,6 +18,7 @@ struct HomeTake: Identifiable, Equatable {
 /// purged audio updates the page without a reopen. Closing the window stops the observation; reopening starts it fresh.
 /// Reads run off the main thread and only `limit` rows are ever fetched.
 @MainActor @Observable final class HomeLogModel {
+    /// How many takes show at first, and how many each "Show older takes" adds.
     static let limit = 50
     var query = "" {
         didSet {
@@ -57,6 +58,10 @@ struct HomeTake: Identifiable, Equatable {
     }
     @ObservationIgnored var searchDebounce: Duration = .milliseconds(200)
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    /// How many takes the page shows. Grows by `limit` per `loadOlder()`, back to `limit` when the window closes.
+    @ObservationIgnored private(set) var visibleLimit = HomeLogModel.limit
+    /// Whether the store holds takes past `visibleLimit`. Known from fetching one extra row.
+    private(set) var hasMore = false
 
     @ObservationIgnored var store: TranscriptStore? {
         didSet { if store !== oldValue, isActive { observe() } }
@@ -159,6 +164,7 @@ struct HomeTake: Identifiable, Equatable {
         stopPlayback()
         guard isActive else { return }
         isActive = false
+        visibleLimit = Self.limit
         observation?.cancel()
         observation = nil
         savedTask?.cancel()
@@ -205,7 +211,7 @@ struct HomeTake: Identifiable, Equatable {
     /// Fetches the newest takes off the main thread.
     func loadText() async {
         guard let store else { apply(nil, failure: "Recent takes are unavailable."); return }
-        let limit = Self.limit
+        let limit = visibleLimit + 1
         let fetch = fetchRecent
         let query = query
         let generation = lifecycleGeneration
@@ -229,7 +235,7 @@ struct HomeTake: Identifiable, Equatable {
         let generation = observationGeneration
         guard let store else { return }
         observation = store.observeRecentTakes(
-            limit: Self.limit, query: query,
+            limit: visibleLimit + 1, query: query,
             onError: { error in
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
             },
@@ -291,9 +297,19 @@ struct HomeTake: Identifiable, Equatable {
         for recording in byID.values where query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             merged.append(HomeTake(id: recording.id, startedAt: recording.startedAt, text: nil, appName: nil, recoverable: recording))
         }
-        let next = Array(merged.sorted { $0.startedAt > $1.startedAt }.prefix(Self.limit))
+        let sorted = merged.sorted { $0.startedAt > $1.startedAt }
+        let more = sorted.count > visibleLimit
+        if hasMore != more { hasMore = more }
+        let next = Array(sorted.prefix(visibleLimit))
         if next != takes { takes = next }
         if let playingID, !next.contains(where: { $0.id == playingID && $0.recoverable != nil }) { stopPlayback() }
+    }
+
+    /// Shows another page of older takes. While active the observation restarts at the new limit and delivers at once.
+    func loadOlder() {
+        guard hasMore else { return }
+        visibleLimit += Self.limit
+        if isActive { observe() }
     }
 
     func copy(_ take: HomeTake) {

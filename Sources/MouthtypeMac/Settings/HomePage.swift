@@ -38,7 +38,7 @@ struct HomePage: View {
     var model: HomeLogModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 20) {
             @Bindable var model = model
             TextField("Search saved takes", text: $model.searchText)
                 .textFieldStyle(.roundedBorder)
@@ -71,6 +71,11 @@ struct HomePage: View {
                 DesignSection(eyebrow: group.title) {
                     ForEach(group.takes) { take in HomeTakeRow(take: take, model: model) }
                 }
+            }
+            if model.hasMore {
+                Button("Show older takes") { model.loadOlder() }
+                    .buttonStyle(.designSecondary)
+                    .accessibilityIdentifier("home-show-older")
             }
         }
     }

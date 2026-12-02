@@ -232,6 +232,35 @@ import Testing
         #expect(try store.recentTakes(limit: 10).isEmpty)
     }
 
+    @Test func olderTakesLoadInPagesAndANewTakeKeepsTheGrownLimit() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for index in 0..<120 { try dictate(store, minutes: Double(index), text: "take \(index)") }
+        let model = HomeLogModel(store: store)
+        await waitUntil { !model.takes.isEmpty }
+        #expect(model.takes.count == 50 && model.hasMore)
+        model.loadOlder()
+        await waitUntil { model.takes.count == 100 }
+        #expect(model.takes.count == 100 && model.hasMore)
+        model.loadOlder()
+        await waitUntil { model.takes.count == 120 }
+        #expect(model.takes.count == 120 && !model.hasMore)
+        try dictate(store, minutes: 500, text: "brand new")
+        await waitUntil { model.takes.first?.text == "brand new" }
+        #expect(model.takes.count == 121 && !model.hasMore)
+        model.deactivate()
+        #expect(model.visibleLimit == 50)
+    }
+
+    @Test func exactlyOnePageHasNoOlderTakes() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for index in 0..<50 { try dictate(store, minutes: Double(index), text: "take \(index)") }
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+        #expect(model.takes.count == 50 && !model.hasMore)
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         await pollUntil(sourceLocation: sourceLocation, condition)
     }
