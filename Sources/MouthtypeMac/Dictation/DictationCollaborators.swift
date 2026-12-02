@@ -310,17 +310,28 @@ final class HostEngine: DictationEngine {
     }
 
     func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
-        guard let engine = host.preparedEngine(for: language) else { throw EngineError.notPrepared(id: language.speechEngineID) }
+        let (engine, reloaded) = try await host.transcriber(for: language)
+        // An engine loaded again after sitting idle starts without the bias the take's own call set on the others.
+        if reloaded, let biasing = engine as? any VocabularyBiasing {
+            await biasing.setVocabularyBias(lastBias, settleWithin: lastSettle)
+        }
         return try await engine.transcribe(samples: samples, language: language)
     }
 
+    private var lastBias: VocabularyBias?
+    private var lastSettle: Duration?
+
     func setVocabularyBias(_ bias: VocabularyBias?) async {
+        lastBias = bias
+        lastSettle = nil
         for case let biasing as any VocabularyBiasing in host.preparedEngines {
             await biasing.setVocabularyBias(bias)
         }
     }
 
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async {
+        lastBias = bias
+        lastSettle = settleWithin
         for case let biasing as any VocabularyBiasing in host.preparedEngines {
             await biasing.setVocabularyBias(bias, settleWithin: settleWithin)
         }

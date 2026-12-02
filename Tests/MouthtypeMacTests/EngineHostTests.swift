@@ -279,6 +279,54 @@ private final class GatedEngine: Transcriber, @unchecked Sendable {
         #expect(host.state.statusText == "Engine failed: \(message)")
     }
 
+    @Test func anEngineThatIsntSelectedIsReleasedAfterSittingIdleAndReloadsOnDemand() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleUnloadDelay: .milliseconds(50))
+        await host.load()
+        host.select(language: .explicit(.japanese))
+        await settle(host)
+        #expect(host.engine?.id == WhisperEngine.turboID)
+        #expect(host.preparedEngines.count == 2)
+
+        // The earlier English engine is released; the selected Whisper stays.
+        await pollUntil { host.preparedEngines.count == 1 }
+        #expect(host.preparedEngines.first?.id == WhisperEngine.turboID)
+        #expect(host.engine?.id == WhisperEngine.turboID)
+
+        // A take that needs English loads it again instead of falling back to Whisper.
+        let adapter = HostEngine(host: host)
+        #expect(try await adapter.transcribe(samples: [0], language: .english).engineID == EngineHost.defaultEngineID)
+        #expect(await english.prepares == 2)
+        #expect(await whisper.prepares == 1)
+        #expect(host.engine?.id == WhisperEngine.turboID && host.state != .loading)
+    }
+
+    @Test func theSelectedEngineIsNeverReleased() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let host = EngineHost(makeEngine: { _ in english }, idleUnloadDelay: .milliseconds(20))
+        await host.load()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(host.preparedEngines.count == 1)
+        #expect(host.engine?.id == EngineHost.defaultEngineID)
+    }
+
+    @Test func selectingAnEngineBackBeforeItsIdleTimeEndsKeepsIt() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
+        let host = EngineHost(makeEngine: { $0 == english.id ? english : whisper }, idleUnloadDelay: .milliseconds(150))
+        await host.load()
+        host.select(language: .explicit(.japanese))
+        await settle(host)
+        host.select(language: .english)
+        await settle(host)
+        try await Task.sleep(for: .milliseconds(500))
+        // English is selected again, so only the idle Whisper goes.
+        #expect(host.preparedEngines.map(\.id) == [EngineHost.defaultEngineID])
+        #expect(host.engine?.id == EngineHost.defaultEngineID)
+        #expect(await english.prepares == 1)
+    }
+
     @Test func unknownEngineReportsFailed() async {
         let host = EngineHost(engineID: "nope")
         await host.load()

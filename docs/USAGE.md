@@ -48,6 +48,8 @@ The speech model and a small speech detector download on first launch. The detec
 
 Transcription runs locally. Parakeet v3 covers 25 European languages, and Whisper engines decode in the language you picked or detect it. **Settings → General → Language** chooses between Auto-detect and a fixed language. English gets every cleanup rule and other languages get a smaller set, see [languages](LANGUAGES.md). Smart cleanup is a separate optional model download, with basic cleanup available without it.
 
+When your languages need both speech models (Parakeet and Whisper Turbo), the one you aren't using is released from memory after 10 minutes without a take. Switching back, or dictating a take recorded on it, loads it again from disk, which takes a few seconds.
+
 ## Cleanup models
 
 | Level | Model | Download |
