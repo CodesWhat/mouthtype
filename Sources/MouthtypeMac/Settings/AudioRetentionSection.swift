@@ -9,8 +9,18 @@ struct AudioRetentionSection: View {
         DesignSection(
             eyebrow: "STORAGE",
             footer:
-                "The oldest completed recordings are removed when either limit is reached. Changes apply the next time Mouthtype launches."
+                "The oldest completed recordings are removed when either limit is reached. Text older than its limit is cleared, and the take still counts in Stats. Changes apply the next time Mouthtype launches."
         ) {
+            DesignRow(title: "Keep text for", detail: "Older takes lose their text, search entry and word timings. Their recordings follow the audio limit below.") {
+                DesignPopup(
+                    title: "Keep text for", selection: Binding(get: { model.textRetention }, set: { model.setTextRetention($0) }),
+                    choices: [
+                        DesignChoice("Forever", TextRetentionAge.forever), DesignChoice("1 year", .days365),
+                        DesignChoice("90 days", .days90), DesignChoice("30 days", .days30),
+                    ]
+                )
+                .accessibilityIdentifier("settings-text-age")
+            }
             DesignRow(title: "Keep finished audio for", detail: "Recovery audio is kept 30 days, then follows this limit.") {
                 DesignPopup(
                     title: "Keep completed recordings", selection: Binding(get: { model.audioRetention.age }, set: { model.setAudioRetentionAge($0) }),

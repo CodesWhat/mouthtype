@@ -341,6 +341,7 @@ final class DictationController {
             cleanupStyle: cleanupStyle, cleanupLevel: cleanupLevel, cleanupInstructions: cleanupInstructions,
             languageRequest: languageRequest
         )
+        current.historyPaused = pipeline.historyPaused()
         pendingCancel = false
         phase = .recording
         captureStarting = true
@@ -572,7 +573,7 @@ final class DictationController {
             }
             self?.stopAtLimit()
         }
-        guard pipeline.archive?.writesPartials == true else { return }
+        guard pipeline.archive?.writesPartials == true, !session.historyPaused else { return }
         let interval = limits.partialFlushEvery
         let capture = capture
         let pipeline = pipeline
@@ -734,7 +735,10 @@ final class DictationController {
 
     private func captureForProcessing(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> AudioFeatures {
         let captured = await pipeline.recordCaptureAndArchive(audio, session: session, keyUpMs: keyUpMs)
-        if captured.durable { archivedTakes.insert(session.id) } else { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
+        // A paused take is never archived, so it has no saved audio to point at and nothing to preserve at quit.
+        if !session.historyPaused {
+            if captured.durable { archivedTakes.insert(session.id) } else { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
+        }
         return captured.features
     }
 
@@ -788,7 +792,8 @@ final class DictationController {
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
-        if result.method == .paste, result.outcome == .unknown {
+        // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
+        if result.method == .paste, result.outcome == .unknown, !session.historyPaused {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
         let card = DeliveryCard.forDelivery(result, transcript: cleaned.text)
@@ -1009,6 +1014,14 @@ final class DictationController {
                 .discard: { [weak self] in Task { await self?.discardInterrupted() } },
             ])
         finished()
+    }
+
+    /// History was cleared: a kept Undo recording, a microphone-disconnect recording and a deferred verdict card all hold
+    /// cleared content, so none of them can run or be shown afterward.
+    func discardHistoryState() {
+        discardPendingUndo()
+        dropInterruption()
+        deferredVerdictCard = nil
     }
 
     /// The pending interruption goes without a retry job to end its archive mark.

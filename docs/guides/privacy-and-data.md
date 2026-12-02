@@ -27,7 +27,12 @@ Uninstalling the app doesn't remove the folder. Quit Mouthtype before you remove
 
 ## Retention
 
-Text history is kept indefinitely. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
+Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
+
+- **Keep text for:** Forever (the default), 1 year, 90 days or 30 days. A take older than the limit loses its text, the text from before cleanup, its search entry, word timings, page title and website, and the words in its edit and correction records.
+- The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export.
+- The limit applies at launch and again every six hours while Mouthtype is idle, the same pass that applies the audio limits. Picking a shorter limit clears text at the next pass, not at the moment you choose it, and cleared text can't be restored.
+- Recordings aren't touched by this setting. They follow the audio limits below.
 
 - Age: 14, 30 or 90 days, or No age limit.
 - Size: 2 GB or 10 GB.
@@ -43,6 +48,18 @@ Takes from secure fields are never shown and never counted in stats. Audio you i
 ## Deleting a take
 
 Each take on Home has a Delete button. Click it, then click again within three seconds to confirm. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
+
+## Exporting history
+
+**Export…** on Home writes every take that still has text to a Markdown file you choose, including the text from before cleanup. Nothing is uploaded. The file is plain text, so keep it as private as the database.
+
+## Pausing history
+
+**Pause History** in the menu, or **Settings → Advanced → History → Pause history**, stops new takes from keeping anything they said. The take is still dictated and pasted. Its row keeps the word count, time and app so Stats, streaks and trophies count it, but not the text, the saved audio, the page title or the website. There is no Home entry, no search hit and no export for it, and Mouthtype doesn't offer to learn a spelling from it. A take interrupted while paused can't be recovered, because no audio was saved. Pause stays on, across launches, until you turn it off. It applies to the next take you start and leaves existing history alone. Paste Last Take still has the last text until you quit.
+
+## Clearing history
+
+**Settings → Advanced → History → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts count toward nothing and are removed outright. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 

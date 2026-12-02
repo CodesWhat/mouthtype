@@ -82,6 +82,7 @@ final class CrashRecovery {
         // A finished take keeps its row as it was: a closed session turns every store write into a no-op.
         var session = DictationSession(id: item.id, startedAt: item.startedAt, keyDownAt: clock.nowNanos(), rowOpen: rowOpen(for: item))
         // The take is read in the language it was recorded in, not whatever the setting says today.
+        if let cutoff = TextRetentionPreference.load().cutoff(at: clock.now()), item.startedAt < cutoff { session.textExpired = true }
         session.languageRequest = item.language.flatMap { DictationLanguage(code: $0) }.map { .explicit($0) }
         pill.showProcessing(cancellable: false)
         do {
@@ -148,6 +149,11 @@ final class CrashRecovery {
     /// Drops the offer for a take that was deleted, so the card's Recover has nothing left to act on.
     func forgetOffer(id: String) {
         if offered?.id == id { offered = nil }
+    }
+
+    /// Drops whatever offer is waiting, for a history clear that removed its take and audio.
+    func forgetOffer() {
+        offered = nil
     }
 
     func offerSaved(_ item: RecoverableDictation) {

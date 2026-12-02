@@ -35,6 +35,7 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | Language | Switches the dictation language: Auto-detect, your Mac's languages, or the current choice. More Languages… opens Settings on General. Disabled while a take is recording or processing |
 | Paste Last Take, Copy Last Take | Act on the latest take, with their global shortcuts |
 | Recent Takes | Lists recent takes (shown when there are takes). Stats live inside it |
+| Pause History | Checked while new takes keep no text or audio. Stats still count them. Stays on until you turn it off |
 | Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, Edit Transforms… |
 | Transcribe Audio File… | Opens the Transcribe Audio File window |
 | Saved Recordings | Interrupted or failed recordings |
@@ -64,6 +65,7 @@ Home lists your recent dictations grouped by day (Today, Yesterday, then dated),
 
 - **Copy** puts a take's text on the clipboard.
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
+- **Export…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
 - Copy and Recover show on hover and on keyboard focus, and always on a saved recording with no transcript, which appears as its own row.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
@@ -254,7 +256,9 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Format numbers, Lowercase sentence starts and Drop the final full stop.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - Press Return after inserting, a list of apps that get one Return after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype presses Return only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never presses Return in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
-- Keep finished audio for, Dictionary file, and Remap Fn.
+- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days or 30 days; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
+- **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
+- **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. See [privacy and data](guides/privacy-and-data.md#clearing-history).
 
 ### Boost saved words
 

@@ -44,6 +44,7 @@ import UniformTypeIdentifiers
     private(set) var dockIconMode = DockIconMode.fallback
     private(set) var voiceEditShortcut = VoiceEditShortcut.off
     private(set) var audioRetention = AudioRetentionPolicy()
+    private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
@@ -67,6 +68,7 @@ import UniformTypeIdentifiers
     private(set) var boostSavedWords = false
     private(set) var editorHints = false
     private(set) var contextNames = true
+    private(set) var historyPaused = false
     private(set) var boostStatus = VocabularyBoostStatusCenter.current
     private(set) var chunkedTerminals: Set<String> = []
     /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
@@ -294,6 +296,7 @@ import UniformTypeIdentifiers
         microphone.refresh()
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         audioRetention = AudioRetentionPreference.load(defaults)
+        textRetention = TextRetentionPreference.load(defaults)
         livePreview = LivePreviewPreference.isEnabled(defaults)
         dockIconMode = DockIconMode.current(defaults)
         voiceEditShortcut = VoiceEditShortcut.current(defaults)
@@ -323,6 +326,7 @@ import UniformTypeIdentifiers
         boostSavedWords = VocabularyBoostSetting.isEnabled(defaults)
         editorHints = EditorHintsSetting.isEnabled(defaults)
         contextNames = ContextNamesSetting.isEnabled(defaults)
+        historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
         sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
@@ -506,6 +510,11 @@ import UniformTypeIdentifiers
         editorHints = enabled
     }
 
+    func setHistoryPaused(_ paused: Bool) {
+        HistoryPauseSetting.set(paused, in: defaults)
+        historyPaused = paused
+    }
+
     func setContextNames(_ enabled: Bool) {
         ContextNamesSetting.set(enabled, in: defaults)
         contextNames = enabled
@@ -514,6 +523,11 @@ import UniformTypeIdentifiers
     func setAudioRetentionAge(_ value: AudioRetentionAge) {
         AudioRetentionPreference.setAge(value, in: defaults)
         audioRetention = AudioRetentionPreference.load(defaults)
+    }
+
+    func setTextRetention(_ value: TextRetentionAge) {
+        TextRetentionPreference.set(value, in: defaults)
+        textRetention = TextRetentionPreference.load(defaults)
     }
 
     func setAudioRetentionSize(_ value: AudioRetentionSize) {

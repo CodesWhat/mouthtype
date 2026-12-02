@@ -39,7 +39,7 @@ public final class TranscriptStore: Sendable {
     /// read made at the same revision is still good.
     public var inputsRevision: Int { revision.withLock { $0 } }
 
-    private func inputsChanged(notify: Bool) {
+    func inputsChanged(notify: Bool) {
         revision.withLock { $0 &+= 1 }
         if notify { NotificationCenter.default.post(name: Self.achievementInputsChanged, object: self) }
     }
@@ -251,8 +251,9 @@ public final class TranscriptStore: Sendable {
 
     public func recordTranscription(_ id: String, _ record: TranscriptionRecord) throws {
         let t = record.transcription
-        let timings = String(decoding: try JSONEncoder().encode(t.words), as: UTF8.self)
-        let boost = try record.boostTerms.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        // A paused take keeps no text, word timings or boost terms, only the counts Stats reads.
+        let timings = record.keepsText ? String(decoding: try JSONEncoder().encode(t.words), as: UTF8.self) : nil
+        let boost = record.keepsText ? try record.boostTerms.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } : nil
         try update(
             id,
             [
@@ -262,7 +263,7 @@ public final class TranscriptStore: Sendable {
                 ("asr_confidence", t.confidence.map { Double($0) }), ("language", record.language),
                 ("word_timings_json", timings), ("boost_terms_applied_json", boost),
                 ("asr_done_ms", record.asrDoneMs), ("speech_onset_ms", record.speechOnsetMs),
-                ("raw_text", record.rawText), ("words_raw", TextMetrics.wordCount(record.rawText)),
+                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.wordCount(record.rawText)),
             ])
     }
 
@@ -274,7 +275,7 @@ public final class TranscriptStore: Sendable {
         let cleanup = record.cleanup
         var columns: [(String, (any DatabaseValueConvertible)?)] = [
             ("status", DictationStatus.inserted),
-            ("final_text", record.finalText), ("det_text", record.detText),
+            ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
             ("words_final", TextMetrics.wordCount(record.finalText)), ("chars_final", record.finalText.count),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),
             ("cleanup_level", cleanup?.level), ("style", cleanup?.style), ("cleanup_ms", cleanup?.ms),

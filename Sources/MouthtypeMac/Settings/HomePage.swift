@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import MouthtypeCore
 
 /// One day of takes on Home, newest day first.
@@ -70,10 +71,21 @@ struct HomePage: View {
                 if let attention {
                     HomeAttentionBanner(text: attention, fix: fix)
                 }
-                TextField("Search saved takes", text: $model.searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Search saved takes")
-                    .accessibilityIdentifier("home-search")
+                HStack(spacing: 12) {
+                    TextField("Search saved takes", text: $model.searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Search saved takes")
+                        .accessibilityIdentifier("home-search")
+                    Button("Export\u{2026}") { Self.chooseExport(model) }
+                        .buttonStyle(.designSecondary).fixedSize()
+                        .disabled(model.isExporting)
+                        .accessibilityLabel("Export history as Markdown")
+                        .accessibilityIdentifier("home-export")
+                }
+                if let error = model.exportError {
+                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let error = model.playbackError {
                     Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -87,6 +99,23 @@ struct HomePage: View {
         }
         .onAppear { model.activate() }
         .onDisappear { model.deactivate() }
+    }
+
+    /// Asks where to save, then writes every non-secure take as Markdown. A sheet on the Settings window when it is open.
+    @MainActor private static func chooseExport(_ model: HomeLogModel) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = "mouthtype-history.md"
+        panel.message = "Saves every take with text, grouped by day, with the text from before cleanup."
+        let handle: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in await model.exportHistory(to: url) }
+        }
+        if let window = SettingsNSWindow.existing {
+            panel.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            panel.begin(completionHandler: handle)
+        }
     }
 
     @ViewBuilder private var content: some View {

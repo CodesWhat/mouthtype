@@ -92,6 +92,12 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
+    /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
+    @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
+    /// Runs after history is cleared, so Paste Last and a waiting recovery offer can't bring its text back.
+    @ObservationIgnored var afterClear: @MainActor () -> Void = {}
+    /// Called with true for the whole of a clear and false when it ends, so dictation and recovery can't start in the gap.
+    @ObservationIgnored var clearingChanged: @MainActor (Bool) -> Void = { _ in }
     /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
     @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private var confirmTask: Task<Void, Never>?
@@ -120,6 +126,10 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var playingID: String?
     private(set) var playbackError: String?
     private(set) var deleteError: String?
+    private(set) var clearError: String?
+    private(set) var isClearing = false
+    private(set) var exportError: String?
+    private(set) var isExporting = false
     /// The take whose Delete awaits its second click.
     private(set) var confirmingDeleteID: String?
     @ObservationIgnored var audioPlayer: (any HistoryAudioPlaying)?
@@ -457,6 +467,70 @@ struct HomeTake: Identifiable, Equatable {
         refreshRecoverability()
         afterDelete(id)
         return true
+    }
+
+    /// Wipes every take's text and archived audio. Stats, streaks and trophies keep their totals (see
+    /// `TranscriptStore.clearHistory`). Refused while a dictation or recovery is running. Returns whether it went.
+    @discardableResult
+    func clearHistory() async -> Bool {
+        guard let store, !isClearing else { return false }
+        clearError = nil
+        guard canClear() else {
+            clearError = "Mouthtype is busy. Try again when the current dictation finishes."
+            return false
+        }
+        isClearing = true
+        clearingChanged(true)
+        defer {
+            isClearing = false
+            clearingChanged(false)
+        }
+        stopPlayback()
+        cancelConfirm()
+        let archive = archive
+        do {
+            try await OffPool.run { try store.clearHistory(archive: archive) }
+        } catch {
+            clearError = "Couldn’t clear history: \(error.localizedDescription)"
+            return false
+        }
+        lastCopiedID = nil
+        // Anything read or scanned before the clear still has the takes in it.
+        fetchEpoch += 1
+        savedGeneration += 1
+        savedTask?.cancel()
+        records = []
+        textTakes = []
+        recordings = []
+        rebuild()
+        refreshRecoverability()
+        afterClear()
+        return true
+    }
+
+    /// Every non-secure take with text as Markdown grouped by day, newest first, with the before-cleanup text where it differs.
+    /// Reads the whole store rather than the page's visible rows, and off the main thread.
+    func exportMarkdown() async throws -> String {
+        guard let store else { throw CocoaError(.fileNoSuchFile) }
+        let takes = try await OffPool.run { try store.exportableTakes() }
+        return HistoryExport.markdown(takes)
+    }
+
+    /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.
+    @discardableResult
+    func exportHistory(to url: URL) async -> Bool {
+        guard store != nil, !isExporting else { return false }
+        exportError = nil
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            let text = try await exportMarkdown()
+            try await OffPool.run { try Data(text.utf8).write(to: url, options: .atomic) }
+            return true
+        } catch {
+            exportError = "Couldn’t export history: \(error.localizedDescription)"
+            return false
+        }
     }
 
     func stopPlayback() {
