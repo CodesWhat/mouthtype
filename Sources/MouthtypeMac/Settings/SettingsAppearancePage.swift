@@ -8,7 +8,7 @@ extension PillSize {
 
 extension PillSkinKind {
     /// The tiles the picker shows. Glass is Classic on the system material, so it is a switch on Classic, not a tile.
-    static let pickerKinds: [PillSkinKind] = [.classic, .matrix, .minimal, .hifi]
+    static let pickerKinds: [PillSkinKind] = [.classic, .matrix, .minimal, .hifi, .notch]
 
     /// The tile a stored skin belongs to; a saved `glass` loads as Classic with Glass on.
     var pickerKind: PillSkinKind { self == .glass ? .classic : self }
@@ -45,18 +45,25 @@ extension SettingsView {
                         .labelsHidden().toggleStyle(.designSwitch).accessibilityIdentifier("settings-pill-glass")
                 }
             }
-            DesignRow(title: "Pill size", detail: "Automatic picks Large on wide screens.") {
+            let notch = model.skin == .notch
+            DesignRow(title: "Pill size", detail: notch ? "Not used by the Notch style, which matches your notch." : "Automatic picks Large on wide screens.") {
                 DesignSegmented(
                     title: "Pill size", selection: Binding(get: { model.pillSize }, set: { model.setPillSize($0) }),
                     choices: PillSize.allCases.map { DesignChoice($0.title, $0) }
                 )
+                .disabled(notch)
                 .accessibilityIdentifier("settings-pill-size")
             }
-            DesignRow(title: "Pill position", detail: "Top centre sits under the menu bar. Applies the next time the pill shows.") {
+            DesignRow(
+                title: "Pill position",
+                detail: notch ? "Top (set by the Notch style)." : "Top centre sits under the menu bar. Applies the next time the pill shows."
+            ) {
                 DesignSegmented(
-                    title: "Pill position", selection: Binding(get: { model.pillPosition }, set: { model.setPillPosition($0) }),
+                    title: "Pill position",
+                    selection: Binding(get: { notch ? .top : model.pillPosition }, set: { model.setPillPosition($0) }),
                     choices: PillPosition.allCases.map { DesignChoice($0.title, $0) }
                 )
+                .disabled(notch)
                 .accessibilityIdentifier("settings-pill-position")
             }
             if model.skin.hasReadoutColour {
@@ -116,9 +123,13 @@ extension SettingsView {
                         onStatus: { status in DispatchQueue.main.async { if model.previewStatus != status { model.previewStatus = status } } }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Text("\(model.skin.title) \u{00B7} live preview \u{00B7} \(model.pillSize.previewTitle) size".uppercased())
-                        .font(DesignFont.mono(DesignFont.eyebrow)).tracking(DesignFont.eyebrowTracking)
-                        .foregroundStyle(model.previewWallpaper.captionColor).padding(.bottom, 10).accessibilityHidden(true)
+                    Text(
+                        (model.skin == .notch
+                            ? "\(model.skin.title) \u{00B7} live preview"
+                            : "\(model.skin.title) \u{00B7} live preview \u{00B7} \(model.pillSize.previewTitle) size").uppercased()
+                    )
+                    .font(DesignFont.mono(DesignFont.eyebrow)).tracking(DesignFont.eyebrowTracking)
+                    .foregroundStyle(model.previewWallpaper.captionColor).padding(.bottom, 10).accessibilityHidden(true)
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .overlay(alignment: .topTrailing) { wallpaperPicker.padding(10) }
@@ -127,8 +138,12 @@ extension SettingsView {
                 .preference(key: PreviewWidthKey.self, value: proxy.size.width)
             }.frame(height: 190)
             VStack(alignment: .leading, spacing: 2) {
-                Text(PreviewFit.caption(size: model.pillSize, scale: PreviewFit.scale(availableWidth: previewWidth)))
-                    .accessibilityIdentifier("settings-pill-size-caption")
+                Text(
+                    model.skin == .notch
+                        ? PreviewFit.notchCaption(scale: PreviewFit.scale(availableWidth: previewWidth))
+                        : PreviewFit.caption(size: model.pillSize, scale: PreviewFit.scale(availableWidth: previewWidth))
+                )
+                .accessibilityIdentifier("settings-pill-size-caption")
                 if let line = GlassPreviewCaption.text(model.previewStatus) {
                     Text(line).accessibilityIdentifier("settings-glass-caption")
                 }
@@ -180,7 +195,7 @@ private struct PreviewWidthKey: PreferenceKey {
         glassEnvironment: GlassPillEnvironment = .system
     ) -> NSImage? {
         let canvas = PreviewFit.canvas
-        let scale = size.resolved(visibleWidth: 0)
+        let scale = skin.scale(for: size, visibleWidth: 0)
         let height = skin.pillHeight * scale.factor + 2 * PillGeometry.verticalMargin
         let frame = NSRect(x: 0, y: 0, width: canvas.width, height: height)
         guard let view = try? PillSkinFactory.make(skin, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment) else { return nil }

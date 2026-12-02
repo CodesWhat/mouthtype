@@ -58,8 +58,8 @@ import Testing
             #expect(PillSkinPreference.current(defaults) == kind)
             #expect(defaults.string(forKey: "pillSkin") == kind.rawValue)
         }
-        #expect(PillSkinKind.allCases == [.classic, .glass, .matrix, .minimal, .hifi])
-        #expect(PillSkinKind.allCases.map(\.rawValue) == ["classic", "glass", "matrix", "minimal", "hifi"])
+        #expect(PillSkinKind.allCases == [.classic, .glass, .matrix, .minimal, .hifi, .notch])
+        #expect(PillSkinKind.allCases.map(\.rawValue) == ["classic", "glass", "matrix", "minimal", "hifi", "notch"])
         #expect(PillSkinKind.default == .classic)
     }
 

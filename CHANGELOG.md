@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Appearance has a Pill position setting, Bottom or Top. Top centres the pill under the menu bar of the screen the pointer is on, grows messages downward and opens delivery cards below it. Bottom is unchanged and stays the default.
+- Appearance has a Notch pill style. It is a black tab flush with the top of the screen that grows out of the notch, with the timer on the left wing and the level meter on the right. A locked recording adds Cancel and Stop to the wings, and a message drops below the tab. It measures the notch of the screen the pointer is on, and a screen without one gets the same tab hanging from its menu bar. It ignores Pill size and Pill position, which are greyed out while it is selected.
 
 ## [0.12.5] - 2026-11-30
 

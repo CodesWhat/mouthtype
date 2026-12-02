@@ -4,6 +4,11 @@ enum PillPlacement {
     struct Screen: Equatable {
         var frame: CGRect
         var visibleFrame: CGRect
+        /// How much of the top the camera housing takes, 0 on a screen without one.
+        var safeAreaTop: CGFloat = 0
+        /// The widths of the two strips either side of the housing, nil when the screen reports none.
+        var auxLeftWidth: CGFloat?
+        var auxRightWidth: CGFloat?
     }
 
     /// Distance from the bottom of the visible frame (above the Dock) to the bottom of the pill.
@@ -30,5 +35,19 @@ enum PillPlacement {
             case .top: visible.maxY - topInset - panelSize.height + pillPadding
             }
         return CGPoint(x: visible.midX - panelSize.width / 2, y: y)
+    }
+
+    /// Origin for the notch pill's panel, whose top edge is the pill's: centred on the notch and flush with the top of the
+    /// screen the pointer is on, else the first. A screen without a notch has the tab hang from the bottom of the menu bar
+    /// instead, so it never covers a menu. The notch measured for that screen comes back with it. Nil when there are no
+    /// screens.
+    static func notchOrigin(
+        pointer: CGPoint, screens: [Screen], panelSize: CGSize, statusBarThickness: CGFloat = NotchGeometry.fallbackHeight
+    ) -> (origin: CGPoint, notch: NotchGeometry.Notch)? {
+        guard let screen = screen(pointer: pointer, screens: screens) else { return nil }
+        let notch = NotchGeometry.measure(screen, statusBarThickness: statusBarThickness)
+        let top = notch.hasNotch ? screen.frame.maxY : screen.visibleFrame.maxY
+        let midX = notch.hasNotch ? screen.frame.midX : screen.visibleFrame.midX
+        return (CGPoint(x: midX - panelSize.width / 2, y: top - panelSize.height), notch)
     }
 }

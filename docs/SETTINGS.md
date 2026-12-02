@@ -314,7 +314,7 @@ Nothing is stored: the names live in memory for that one dictation, aren't logge
 
 ## Appearance
 
-**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix or Minimal), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
+**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card. Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
 
@@ -336,6 +336,17 @@ Pill position is Bottom (the default) or Top and applies to every style.
 - A top pill never folds the delivery card into itself, so Matrix and Minimal show the card in a separate panel under the pill, as Classic does.
 - A position change applies the next time the live pill appears. The Appearance preview always draws the pill at the bottom.
 
+### Notch style
+
+Notch is a black tab that sits flush with the top of the screen and grows out of the notch.
+
+- The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
+- While Mouthtype transcribes, a short run of bars travels along the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card.
+- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width hanging from the bottom of the menu bar.
+- Pill size and Pill position don't apply. Both rows are greyed out while Notch is selected, and the pill is always at the top at the Standard size.
+- The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.
+- The Appearance preview draws the tab inside the preview frame rather than flush with a screen edge.
+
 ### Controls by style
 
 Only the controls that apply to the selected style show:
@@ -344,6 +355,7 @@ Only the controls that apply to the selected style show:
 | --- | --- |
 | Classic, Glass, Matrix, Minimal | Pill size, Pill position, Text font and Override individual fonts |
 | Hi-Fi | Pill size, Pill position and Readout colour |
+| Notch | Text font and Override individual fonts. Pill size and Pill position are greyed out |
 
 The text-font sample shows the selected font; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
 

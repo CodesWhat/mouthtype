@@ -11,6 +11,7 @@ Appearance controls how the recording pill and delivery cards look. Open it from
 | Glass | Uses the system glass material. |
 | Matrix | A pixel-art look with a padlock sprite. |
 | Minimal | The quietest option. |
+| Notch | A black tab flush with the top of the screen that grows out of the notch. Pill size and Pill position don't apply to it. |
 
 Delivery cards are drawn for the style you pick and scale with the pill size.
 

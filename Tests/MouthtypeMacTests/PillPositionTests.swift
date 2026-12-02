@@ -205,7 +205,7 @@ import Testing
     }
 
     @Test func aTopPillShowsAtTheTopCentreUnderTheMenuBar() {
-        for kind in PillSkinKind.allCases {
+        for kind in PillSkinKind.allCases where kind != .notch {
             let (controller, _) = make(skin: kind, position: .top)
             controller.showRecording()
             let frame = controller.panel.frame
@@ -219,7 +219,7 @@ import Testing
     }
 
     @Test func aBottomPillIsWhereItAlwaysWas() {
-        for kind in PillSkinKind.allCases {
+        for kind in PillSkinKind.allCases where kind != .notch {
             let (controller, _) = make(skin: kind, position: .bottom)
             controller.showRecording()
             let capsule = controller.skin.bodyFrame
@@ -373,7 +373,7 @@ import Testing
         FontRegistry.registerBundledFonts()
         for scale in [PillScale.standard, .large] {
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
-            for kind in PillSkinKind.allCases {
+            for kind in PillSkinKind.allCases where kind != .notch {
                 for anchor in [PillAnchor.bottom, .top] {
                     let view = try PillSkinFactory.make(kind, frame: frame, scale: scale)
                     view.anchor = anchor

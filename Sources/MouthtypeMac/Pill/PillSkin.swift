@@ -8,7 +8,7 @@ enum PillControl: Hashable, Sendable {
 }
 
 enum PillSkinKind: String, CaseIterable, Sendable {
-    case classic, glass, matrix, minimal, hifi
+    case classic, glass, matrix, minimal, hifi, notch
 
     static let `default` = PillSkinKind.classic
 
@@ -19,6 +19,7 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         case .matrix: "Matrix"
         case .minimal: "Minimal"
         case .hifi: "Hi-Fi"
+        case .notch: "Notch"
         }
     }
 
@@ -28,7 +29,13 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         case .classic, .glass: ClassicPillLayout.height
         case .matrix, .minimal: MatrixPillLayout.height
         case .hifi: HiFiPillView.artSize.height
+        case .notch: NotchPillLayout.restingHeight(NotchGeometry.virtual)
         }
+    }
+
+    /// What the size setting resolves to for this skin. The notch pill matches the hardware, so it is always Standard.
+    func scale(for size: PillSize, visibleWidth: CGFloat) -> PillScale {
+        self == .notch ? .standard : size.resolved(visibleWidth: visibleWidth)
     }
 }
 
@@ -45,6 +52,7 @@ enum PillSkinFactory {
         case .matrix: return MatrixPillView(frame: frame, size: scale)
         case .minimal: return MinimalPillView(frame: frame, size: scale)
         case .hifi: return HiFiPillView(frame: frame, assets: try PillAssets.loadHiFi(), size: scale, readout: readout)
+        case .notch: return NotchPillView(frame: frame, size: scale)
         }
     }
 }
@@ -244,6 +252,11 @@ enum PillGeometry {
     /// Tall enough for a message wrapped onto many lines; the panel is click-through, so spare room costs nothing.
     static let maxPillSize = CGSize(width: ClassicPillLayout.messageCap, height: 160)
     static let panelSize = panelSize(for: .standard)
+
+    /// The panel for a skin: the notch pill's is fixed, the others grow with the pill.
+    static func panelSize(for kind: PillSkinKind, scale: PillScale) -> CGSize {
+        kind == .notch ? NotchPillLayout.panelSize : panelSize(for: scale)
+    }
 
     /// The panel grows with the pill, so a large message has the same room a standard one does.
     static func panelSize(for scale: PillScale) -> CGSize {
