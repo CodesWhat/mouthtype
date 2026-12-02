@@ -135,6 +135,7 @@ import UniformTypeIdentifiers
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
         dictationLanguage = DictationLanguageSetting.load(defaults)
+        autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
@@ -490,6 +491,27 @@ import UniformTypeIdentifiers
     func setLearnCorrections(_ enabled: Bool) {
         CorrectionSettings.set(enabled, in: defaults)
         learnCorrections = enabled
+    }
+
+    /// The languages Auto-detect chooses among.
+    private(set) var autoDetectLanguages: [DictationLanguage]
+
+    /// Saves the Auto-detect list. An empty list is ignored; the list can't be empty.
+    func setAutoDetectLanguages(_ languages: [DictationLanguage]) {
+        guard !languages.isEmpty, languages != autoDetectLanguages else { return }
+        DictationLanguageSetting.setAutoDetectLanguages(languages, in: defaults)
+        autoDetectLanguages = languages
+        onDictationLanguageChanged(dictationLanguage)
+    }
+
+    /// Whether the current language setting runs on Whisper Turbo, including the Auto-detect list.
+    var usesWhisper: Bool { dictationLanguage.usesWhisper(candidates: autoDetectLanguages) }
+
+    var dictationLanguageDetail: String { dictationLanguage.detailText(usesWhisper: usesWhisper) }
+
+    /// Menu label for the Auto-detect list: the language itself when there is one, otherwise a count.
+    var autoDetectSummary: String {
+        autoDetectLanguages.count == 1 ? autoDetectLanguages[0].englishName : "\(autoDetectLanguages.count) languages"
     }
 
     func setDictationLanguage(_ value: DictationLanguageSetting) {
