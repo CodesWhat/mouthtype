@@ -7,6 +7,8 @@ import QuartzCore
 enum PillMotion {
     enum Timing {
         case none, spring
+        /// A slightly underdamped spring cut to settle in `duration`, for a first appearance.
+        case springSettling(TimeInterval)
         case ease(TimeInterval, delay: TimeInterval = 0)
         case easeIn(TimeInterval)
     }
@@ -36,6 +38,13 @@ enum PillMotion {
             spring.stiffness = 331
             spring.damping = 36.4
             spring.duration = spring.settlingDuration
+            animation = spring
+        case .springSettling(let duration):
+            let spring = CASpringAnimation(keyPath: keyPath)
+            spring.mass = 1
+            spring.stiffness = 900
+            spring.damping = 48
+            spring.duration = duration
             animation = spring
         case .ease(let duration, let delay):
             animation = CABasicAnimation(keyPath: keyPath)

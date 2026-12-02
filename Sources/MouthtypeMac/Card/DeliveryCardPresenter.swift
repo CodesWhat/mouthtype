@@ -4,6 +4,12 @@ import AppKit
 @MainActor
 protocol CardSurface: AnyObject {
     func render(_ state: CardViewState?)
+    /// The pill the card hangs from has changed since the card was drawn.
+    func reposition()
+}
+
+extension CardSurface {
+    func reposition() {}
 }
 
 @MainActor
@@ -92,6 +98,8 @@ final class DeliveryCardPresenter: DictationCards {
         surface.render(state)
         announcer.announce(card.spokenHeader)
         onCardChange?(card)
+        // The pill's line under the card is laid out by now, which can have moved the edge the card hangs from.
+        surface.reposition()
         guard card.kind.isOffer else { return }
         openOffer = card
         let shown = generation

@@ -8,7 +8,7 @@ enum PillControl: Hashable, Sendable {
 }
 
 enum PillSkinKind: String, CaseIterable, Sendable {
-    case classic, glass, matrix, minimal, hifi
+    case classic, glass, matrix, minimal, hifi, notch
 
     static let `default` = PillSkinKind.classic
 
@@ -19,6 +19,7 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         case .matrix: "Matrix"
         case .minimal: "Minimal"
         case .hifi: "Hi-Fi"
+        case .notch: "Notch"
         }
     }
 
@@ -28,7 +29,13 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         case .classic, .glass: ClassicPillLayout.height
         case .matrix, .minimal: MatrixPillLayout.height
         case .hifi: HiFiPillView.artSize.height
+        case .notch: NotchPillLayout.restingHeight(NotchGeometry.virtual)
         }
+    }
+
+    /// What the size setting resolves to for this skin. The notch pill matches the hardware, so it is always Standard.
+    func scale(for size: PillSize, visibleWidth: CGFloat) -> PillScale {
+        self == .notch ? .standard : size.resolved(visibleWidth: visibleWidth)
     }
 }
 
@@ -45,6 +52,7 @@ enum PillSkinFactory {
         case .matrix: return MatrixPillView(frame: frame, size: scale)
         case .minimal: return MinimalPillView(frame: frame, size: scale)
         case .hifi: return HiFiPillView(frame: frame, assets: try PillAssets.loadHiFi(), size: scale, readout: readout)
+        case .notch: return NotchPillView(frame: frame, size: scale)
         }
     }
 }
@@ -185,6 +193,57 @@ enum PillSizePreference {
     }
 }
 
+/// Which edge of the screen the pill sits at, top centre or bottom centre. Bottom is how it has always sat.
+enum PillPosition: String, CaseIterable, Sendable {
+    case bottom, top
+
+    static let `default` = PillPosition.bottom
+
+    var title: String {
+        switch self {
+        case .bottom: "Bottom"
+        case .top: "Top"
+        }
+    }
+
+    var anchor: PillAnchor {
+        switch self {
+        case .bottom: .bottom
+        case .top: .top
+        }
+    }
+}
+
+/// The edge of its panel a skin hangs its capsule from. Messages grow away from it: upward from the bottom edge,
+/// downward from the top one.
+enum PillAnchor: Sendable {
+    case bottom, top
+
+    /// +1 when the pill's appear travel starts below its resting place and -1 when it starts above, so it moves in from
+    /// the edge it sits on.
+    var travelSign: CGFloat { self == .bottom ? 1 : -1 }
+
+    /// The y of a capsule `height` tall inside a view `viewHeight` tall, `margin` in from this anchor's edge.
+    func capsuleY(height: CGFloat, viewHeight: CGFloat, margin: CGFloat) -> CGFloat {
+        switch self {
+        case .bottom: margin
+        case .top: viewHeight - margin - height
+        }
+    }
+}
+
+enum PillPositionPreference {
+    static let key = "pillPosition"
+
+    static func current(_ defaults: UserDefaults = .standard) -> PillPosition {
+        defaults.string(forKey: key).flatMap(PillPosition.init(rawValue:)) ?? .default
+    }
+
+    static func set(_ position: PillPosition, in defaults: UserDefaults = .standard) {
+        defaults.set(position.rawValue, forKey: key)
+    }
+}
+
 /// Where the pill sits in its panel. Both skins draw inside the same fixed panel, anchored on its bottom margin, so
 /// switching skins never moves or resizes the window.
 enum PillGeometry {
@@ -193,6 +252,11 @@ enum PillGeometry {
     /// Tall enough for a message wrapped onto many lines; the panel is click-through, so spare room costs nothing.
     static let maxPillSize = CGSize(width: ClassicPillLayout.messageCap, height: 160)
     static let panelSize = panelSize(for: .standard)
+
+    /// The panel for a skin: the notch pill's is fixed, the others grow with the pill.
+    static func panelSize(for kind: PillSkinKind, scale: PillScale) -> CGSize {
+        kind == .notch ? NotchPillLayout.panelSize : panelSize(for: scale)
+    }
 
     /// The panel grows with the pill, so a large message has the same room a standard one does.
     static func panelSize(for scale: PillScale) -> CGSize {
@@ -231,6 +295,8 @@ enum PillHit {
 /// What a look has to do to be the pill. The controller owns state, timing and placement; a skin only draws.
 @MainActor
 protocol PillSkinView: NSView {
+    /// The edge the capsule hangs from. Set before the pill shows; the skin lays itself out again at once.
+    var anchor: PillAnchor { get set }
     var isLocked: Bool { get }
     /// How far the current message has to scroll, 0 when it sits still.
     var messageScrollDistance: Int { get }

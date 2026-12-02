@@ -97,11 +97,14 @@ enum MatrixPillLayout {
         return m.height
     }
 
-    /// The capsule inside a view of `bounds`: centred across, `bottomMargin` up from the bottom.
+    /// The capsule inside a view of `bounds`: centred across, `bottomMargin` in from the bottom edge, or from the top edge
+    /// for a `.top` anchor, so a taller capsule grows downward from it.
     static func capsuleFrame(
-        width: CGFloat, height: CGFloat, bounds: CGSize, bottomMargin: CGFloat, scale: CGFloat
+        width: CGFloat, height: CGFloat, bounds: CGSize, bottomMargin: CGFloat, scale: CGFloat, anchor: PillAnchor = .bottom
     ) -> CGRect {
-        CGRect(x: ClassicPillLayout.snap((bounds.width - width) / 2, scale: scale), y: bottomMargin, width: width, height: height)
+        ClassicPillLayout.capsuleFrame(
+            width: width, height: height, bounds: bounds, bottomMargin: bottomMargin, scale: scale, anchor: anchor
+        )
     }
 
     /// The squircle's corner reference for a card of corner `radius`: the path's corner is `cornerFactor` of it.

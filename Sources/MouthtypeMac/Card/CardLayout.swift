@@ -134,15 +134,28 @@ enum CardLayout {
         return CGFloat(min(1, max(0, remaining / total)))
     }
 
-    /// Where the card's panel sits: centred over `pillMidX`, its face `pillGap` above `pillTop`, nudged to stay on
-    /// `visible`. The panel carries `shadowMargin` around the face.
-    static func panelFrame(face: CGSize, pillMidX: CGFloat, pillTop: CGFloat, visible: CGRect, scale k: CGFloat = 1) -> CGRect {
+    /// Which side of the pill the card's face sits on: above a bottom pill, below a top one.
+    enum Edge: Equatable, Sendable { case above, below }
+
+    /// Where the card's panel sits: centred over `pillMidX`, its face `pillGap` above `pillTop` (or, for `.below`, under
+    /// `pillBottom`), nudged to stay on `visible`. The panel carries `shadowMargin` around the face.
+    static func panelFrame(
+        face: CGSize, pillMidX: CGFloat, pillTop: CGFloat, visible: CGRect, scale k: CGFloat = 1, edge: Edge = .above,
+        pillBottom: CGFloat = 0
+    ) -> CGRect {
         let shadowMargin = Self.shadowMargin * k, pillGap = Self.pillGap * k
         let size = CGSize(width: face.width + 2 * shadowMargin, height: face.height + 2 * shadowMargin)
         var x = pillMidX - size.width / 2
         x = min(max(x, visible.minX), max(visible.minX, visible.maxX - size.width))
-        var y = pillTop + pillGap - shadowMargin
-        y = min(y, visible.maxY - size.height)
+        var y: CGFloat
+        switch edge {
+        case .above:
+            y = pillTop + pillGap - shadowMargin
+            y = min(y, visible.maxY - size.height)
+        case .below:
+            y = pillBottom - pillGap - size.height + shadowMargin
+            y = max(y, visible.minY)
+        }
         return CGRect(x: x.rounded(.down), y: y.rounded(.down), width: size.width, height: size.height)
     }
 }
