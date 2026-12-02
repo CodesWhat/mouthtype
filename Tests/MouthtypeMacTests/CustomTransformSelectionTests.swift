@@ -125,6 +125,8 @@ private let spanish = CustomTransform(id: "s", name: "Spanish", instruction: "Tr
     private func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
 
     @Test func savedTransformsAppearAfterTheBuiltInsAndOpenOnClick() async throws {
+        // performActionForItem dispatches through NSApp, which only exists once something has created the shared application.
+        _ = NSApplication.shared
         var opened: [CustomTransform] = []
         let section = TransformSelectionMenuSection(
             open: { _ in }, editTransforms: {}, customTransforms: { [bullets, spanish] }, openCustom: { opened.append($0) })
