@@ -32,11 +32,12 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | --- | --- |
 | Open Mouthtype | Opens Home |
 | Settings… | Opens the Settings modal on General |
-| Language | Switches the dictation language: Auto-detect, your Mac's languages, or the current choice. More Languages… opens Settings on General. Disabled while a take is recording or processing |
+| Language | Switches the dictation language: Auto-detect, the languages in your Auto-detect list, or the current choice. More Languages… opens Settings on General. Disabled while a take is recording or processing |
 | Paste Last Take, Copy Last Take | Act on the latest take, with their global shortcuts |
 | Recent Takes | Lists recent takes (shown when there are takes). Stats live inside it |
 | Pause History | Checked while new takes keep no text or audio. Stats still count them. Stays on until you turn it off |
 | Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, then any custom transforms you saved, then Edit Transforms… |
+| Edit Selection by Voice | Records one spoken instruction for the selected text and shows the replacement to accept or cancel. Needs the Thorough model and Accessibility. See [transforms](guides/transforms.md#edit-selection-by-voice) |
 | Transcribe Audio File… | Opens the Transcribe Audio File window |
 | Saved Recordings | Interrupted or failed recordings |
 | Check for Updates… | Checks for a new version |
@@ -49,6 +50,11 @@ A few items only appear when they apply:
 - Stop and Cancel appear during hands-free recording.
 - Healthy model and permission lines stay out of the menu. An attention message opens Settings > Health when something needs repair.
 - Recent items copy their full text and exclude secure fields.
+- When a take fails after its audio was saved, the pill message says where it went: "Audio saved. Recover it from Saved Recordings" when the take is listed there, or "Audio saved on this Mac" when it isn't. With no audio saved it says "Try again".
+
+While the Mouthtype window is in front, the menu bar at the top of the screen also has File, Edit (Undo, Redo, Cut, Copy, Paste, Select All, Delete), Window (Minimize, Zoom, Bring All to Front) and Help (Mouthtype Help) menus.
+
+VoiceOver reads the menu bar icon's state ("Mouthtype", "recording", "processing" or "needs attention"), announces pill error messages and reads the header of a delivery card when it appears. None of this has been checked with VoiceOver on a Mac (see [known limits](KNOWN-LIMITS.md)).
 
 ### Transcribe Audio File
 
@@ -61,12 +67,16 @@ See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation beha
 
 ## Home
 
-Home lists your recent dictations grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off).
+Home lists your recent dictations grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off). It shows the newest 50 takes, and **Show older takes** at the bottom adds 50 more each time. The page goes back to 50 when you close the window. **Search saved takes** filters across your whole retained history by words in the text or the app name.
 
-- **Copy** puts a take's text on the clipboard.
+When something needs repair, a line at the top says what, with a **Fix** button that opens Settings on Health. The reasons are the same ones Health shows: microphone or Accessibility access, the speech or cleanup model, the dictation input, saved spellings or phrases, and history that can't be opened, isn't saving or was reset after damage.
+
+- **Copy** puts a take's text on the clipboard and reads **Copied** for a moment.
+- **Original** (also **Copy before cleanup** in the right-click menu) copies what the speech model heard before cleanup. It shows only on takes that kept that text.
+- **Delete** removes one take. Click it, then click **Click again to delete** within three seconds. See [privacy and data](guides/privacy-and-data.md#deleting-a-take).
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
 - **Export…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
-- Copy and Recover show on hover and on keyboard focus, and always on a saved recording with no transcript, which appears as its own row.
+- The row buttons (Copy, Original, Play, Recover, Delete) show on hover and on keyboard focus. A saved recording with no transcript appears as its own row, reads "No transcript. The audio is saved." and keeps its buttons showing.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
 
@@ -346,7 +356,7 @@ Notch is a black tab that sits flush with the top of the screen and grows out of
 
 - The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
 - While Mouthtype transcribes, a short run of bars travels along the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card.
-- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width hanging from the bottom of the menu bar, centred on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
+- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centred on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
 - Pill size and Pill position don't apply. Both rows are greyed out while Notch is selected, and the pill is always at the top at the Standard size.
 - The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.
 - The Appearance preview draws the tab inside the preview frame rather than flush with a screen edge.
@@ -458,6 +468,8 @@ With nothing to offer it shows one line saying so. Each suggestion shows what it
 ## Transforms
 
 **Transforms** (phrases) is a page in this window, with the same save, cancel and draft protection as Dictionary. See the Dictionary section for the unsaved-draft prompt. For the Transform Selection panel, see [writing tools](WRITING-TOOLS.md).
+
+**Edit by voice shortcut** on the Transforms page sets an optional global shortcut for Edit Selection by Voice: Off (the default), ⌃⌥E or ⌃⌥⌘E. The same command is in the menu. It records an instruction up to 20 seconds, works on up to 8,000 selected characters and uses the Thorough model. See [transforms](guides/transforms.md#edit-selection-by-voice).
 
 **Your transforms** is a card on the Transforms page for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the card and never overwritten. The four built-in transforms can't be edited or removed.
 

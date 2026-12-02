@@ -74,7 +74,7 @@ test("installation and update help cover 0.12.5 and the manual first upgrade", a
   );
   await expect(page.locator("#install")).toContainText("0.12.5");
   await expect(page.locator("#your-build")).toContainText(
-    "General, Mac, Health and an optional Advanced page",
+    "General, Microphone, Mac, Health and an optional Advanced page",
   );
   await expect(
     page.locator('a[href="https://docs.mouthtype.app/getting-started/install-notes/#updates"]'),

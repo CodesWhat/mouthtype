@@ -30,7 +30,7 @@ The bundled app also has isolated paste and recovery self-tests, which take desk
 
 ## The Mouthtype window
 
-The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
+The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Microphone, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
 
 Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed and wait for dictation, recovery and file transcription to finish.
 
@@ -83,6 +83,7 @@ Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and 
 
 - **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
 - Below the phrases, **On selected text** lists the menu bar transforms and whether the Thorough model they need is ready.
+- **Your transforms** saves your own instructions for Transform Selection. The same page has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
 - For example, set “my work email” to your email address, then say it alone or inside a sentence. Matching ignores capitalization, uses whole phrases, and picks the longest match.
 - The library starts empty and is stored locally in `~/Library/Application Support/Mouthtype/phrases.json`.
 - Add, edit, or delete transforms in the sheet; save or cancel a draft before changing selection. Duplicate triggers are rejected.
@@ -139,7 +140,7 @@ Questions still keep their question marks. These presets don't add enthusiasm or
 
 ## Microphone, live words and files
 
-**Settings → General → Microphone** follows System Default or remembers a named input for Mouthtype. A missing chosen microphone is reported instead of silently using another input. The choice applies to the next take and does not change the Mac’s system input.
+**Settings → Microphone** follows System Default or remembers a named input for Mouthtype. A missing chosen microphone is reported instead of silently using another input. The choice applies to the next take and does not change the Mac’s system input.
 
 **Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. Quieting mutes supported output while recording and restores the state Mouthtype still owns. If a crash leaves the output muted, the next launch unmutes it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 

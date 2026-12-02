@@ -31,12 +31,12 @@ A size change applies the next time the pill shows up.
 
 ## Fonts and colors
 
-Classic, Glass, Matrix and Minimal get a **Text font** choice. **Override individual fonts** is off by default. Turn it on to set Heading, Body and Readout separately, each with Use base font as its default. **Reset fonts to defaults** clears them.
+Classic, Glass, Matrix, Minimal and Notch get a **Text font** choice. **Override individual fonts** is off by default. Turn it on to set Heading, Body and Readout separately, each with Use base font as its default. **Reset fonts to defaults** clears them.
 
 | Control | Applies to | Choices |
 | --- | --- | --- |
-| **Text font** | Classic, Glass, Matrix, Minimal | Your font choice. |
-| **Override individual fonts** | Classic, Glass, Matrix, Minimal | Heading, Body and Readout separately. Off by default. |
+| **Text font** | Classic, Glass, Matrix, Minimal, Notch | Your font choice. |
+| **Override individual fonts** | Classic, Glass, Matrix, Minimal, Notch | Heading, Body and Readout separately. Off by default. |
 | **Readout colour** | Hi-Fi | Amber, Cool white or Red. |
 
 Hi-Fi's bitmap readouts keep their own artwork.
