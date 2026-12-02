@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import Synchronization
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -62,7 +63,19 @@ private struct FixedLanguageDetector: LanguageDetector {
 
 @MainActor private final class BasicOnlyTransformer: SelectionTransforming {
     var transformUnavailableReason: String? { nil }
-    func transform(_ transform: TextTransform, text: String) async throws -> String { text }
+    func transform(_ transform: TextTransform, text: String) async throws -> String { "Rewritten by the model" }
+}
+
+/// Counts how often the language was asked for, so a test can see detection ran once per capture.
+private final class CountingLanguageDetector: LanguageDetector {
+    private let seen = Mutex(0)
+    let language: DictationLanguage
+    init(language: DictationLanguage) { self.language = language }
+    var calls: Int { seen.withLock { $0 } }
+    func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+        seen.withLock { $0 += 1 }
+        return [(language, 0.9)]
+    }
 }
 
 @MainActor @Suite struct SelectionCleanupTests {
@@ -79,13 +92,32 @@ private struct FixedLanguageDetector: LanguageDetector {
     }
 
     @Test func aGermanSelectionKeepsUmAndErThroughBasicOnPrepareAndChooseBasic() async {
-        let model = model(text: Self.german, detects: .german, transformer: BasicOnlyTransformer())
+        let words = { (text: String) in text.split(separator: " ").map { $0.trimmingCharacters(in: .punctuationCharacters) } }
+        let plain = model(text: Self.german, detects: .german, transformer: BasicOnlyTransformer())
+        await plain.prepare()
+        let basic = plain.result
+        #expect(words(basic).contains("Um") && words(basic).contains("er"))
+
+        let detector = CountingLanguageDetector(language: .german)
+        let editor = SelectionFixture()
+        editor.selected = SelectedText(pid: 123, element: nil, range: NSRange(location: 0, length: Self.german.utf16.count), text: Self.german)
+        let transformed = SelectionCleanupModel(
+            editor: editor, transformer: BasicOnlyTransformer(),
+            languageResolver: LanguageResolver(detector: detector), primaryLanguage: { .english })
+        await transformed.prepare(transform: .fixGrammar)
+        await pollUntil { !transformed.isTransforming }
+        #expect(transformed.result == "Rewritten by the model")
+        transformed.chooseBasic()
+        #expect(transformed.result == basic)
+        #expect(detector.calls == 1)
+    }
+
+    @Test func aJapaneseSelectionWithAnEmbeddedEnglishCommandIsDetectedNotTreatedAsEnglish() async {
+        let text = "設定を変更するには「new line」を入力してください。"
+        let model = model(text: text, detects: .japanese)
         await model.prepare()
-        #expect(model.result.contains("Um") && model.result.contains("er"))
-        await model.prepare(transform: .fixGrammar)
-        await pollUntil { !model.isTransforming }
-        model.chooseBasic()
-        #expect(model.result.contains("Um") && model.result.contains("er"))
+        #expect(model.result.contains("new line"))
+        #expect(!model.result.contains("\n"))
     }
 
     @Test func anEnglishSelectionStillLosesFillers() async {
