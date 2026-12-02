@@ -155,6 +155,32 @@ private final class FakeSystem: HotkeySystem {
         service.stop()
     }
 
+    @Test func aRestartWhileProcessingKeepsTheKeyTapForEsc() throws {
+        let (service, system) = make()
+        try service.start()
+        service.setProcessing(true)
+        service.stop()
+        try service.start()
+        #expect(system.tap(.keys) != nil)
+        #expect(service.keyTapInstalled)
+        service.setProcessing(false)
+        #expect(service.keyTapInstalled == false)
+        #expect(system.tap(.keys) == nil)
+        service.stop()
+    }
+
+    @Test func aRefusedKeyTapWhileProcessingDoesNotFailStart() throws {
+        let (service, system) = make()
+        try service.start()
+        service.setProcessing(true)
+        service.stop()
+        system.refused = [.keys]
+        try service.start()
+        #expect(service.keyTapInstalled == false)
+        #expect(service.health != .off)
+        service.stop()
+    }
+
     @Test func switchingSourceRestartsTheTapsForTheNewSource() throws {
         let (service, system) = make()
         try service.start()
@@ -213,6 +239,18 @@ private final class FakeSystem: HotkeySystem {
         await pollUntil { tap.enableCalls >= 1 }
         #expect(tap.enableCalls == 1)
         #expect(service.health == .listening)
+    }
+
+    @Test func aKeyTapTimeoutIsPassedThroughAndReenabled() async throws {
+        let (service, system) = make(.remapped(keyCode: 80))
+        try service.start()
+        defer { service.stop() }
+        let tap = try #require(system.tap(.keys))
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        let result = handleTapEvent(type: .tapDisabledByTimeout, event: event, context: tap.context)
+        #expect(result?.takeUnretainedValue() === event)
+        await pollUntil { tap.enableCalls >= 1 }
+        #expect(tap.enableCalls == 1)
     }
 
     @Test func aTapThatWontComeBackShowsRecovering() async throws {
