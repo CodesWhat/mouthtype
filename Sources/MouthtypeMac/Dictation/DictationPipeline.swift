@@ -18,6 +18,10 @@ struct DictationSession: Sendable {
     var codingTarget = false
     /// False when the store is missing or `begin` failed; later writes are then skipped.
     var rowOpen = false
+    /// What was on the clipboard once recording started, read only when a saved phrase uses `{clipboard}`.
+    /// Held in memory only. `clipboardCaptured` tells an empty clipboard from no snapshot at all.
+    var startClipboard: String?
+    var clipboardCaptured = false
     /// Code names read from the editor for this dictation (see `EditorHintsGatherer`). Held in memory only: never
     /// stored, logged or written to history. Nil when the setting is off or the app isn't one it covers.
     var editorHints: Task<[VocabularyBias.Term], Never>?
@@ -45,8 +49,11 @@ struct CleanupInputs: Sendable {
     var snippets: [Snippet]
     var now: Date
 
-    var needsClipboard: Bool {
-        settings.enabled && settings.pipelineOptions.snippets && snippets.contains { $0.expansion.localizedCaseInsensitiveContains("{clipboard}") }
+    var needsClipboard: Bool { settings.enabled && settings.pipelineOptions.snippets && usesClipboardPhrase }
+
+    /// Some saved phrase expands `{clipboard}`, whatever the cleanup level.
+    var usesClipboardPhrase: Bool {
+        snippets.contains { $0.expansion.localizedCaseInsensitiveContains("{clipboard}") }
     }
 }
 
@@ -103,6 +110,21 @@ final class TranscribeActivity: @unchecked Sendable {
     }
 }
 
+/// Whether the last `begin` failed, so a success is reported only when it ends a failure.
+private final class HistoryWriteHealth: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failing = false
+
+    /// True for every failure, and for the first success after one.
+    func set(failed: Bool) -> Bool {
+        lock.withLock {
+            guard failed || failing else { return false }
+            failing = failed
+            return true
+        }
+    }
+}
+
 /// Everything after the audio is in hand, off the main actor: features, the WAV, the trim, the engine call, the
 /// timing shift and the store writes. The controller adds the paste; `--pipeline-selftest` runs it without one.
 /// A store or archive failure is logged and never stops the dictation.
@@ -112,6 +134,9 @@ struct DictationPipeline: Sendable {
     let engine: any DictationEngine
     let clock: any DictationClock
     let transcribing = TranscribeActivity()
+    /// Told when a take's history row can't be opened, and again when the next one can. Main actor, off the dictation path.
+    var historyWriteFailureChanged: (@MainActor @Sendable (Bool) -> Void)?
+    private let historyWriteHealth = HistoryWriteHealth()
 
     var audioRetention: @Sendable () -> AudioRetentionPolicy = { AudioRetentionPreference.load() }
     var vocabulary: any VocabularyProviding = EmptyVocabulary()
@@ -149,11 +174,18 @@ struct DictationPipeline: Sendable {
         guard let store else { return false }
         do {
             try await store.begin(start)
+            await reportHistoryWrite(failed: false)
             return true
         } catch {
             Log.app.error("store begin failed: \(String(describing: error), privacy: .public)")
+            await reportHistoryWrite(failed: true)
             return false
         }
+    }
+
+    private func reportHistoryWrite(failed: Bool) async {
+        guard let changed = historyWriteFailureChanged, historyWriteHealth.set(failed: failed) else { return }
+        await changed(failed)
     }
 
     /// Adds the next stretch of a recording in progress to its in-progress copy. False when it couldn't be written.
@@ -434,7 +466,8 @@ struct DictationPipeline: Sendable {
             record.ms = Int(totalMs.rounded()) + modelMs
             if totalMs > budget {
                 Log.app.error("Basic fallback took \(totalMs, format: .fixed(precision: 1)) ms; delivering the guarded text")
-                record.outcome = "timeout"
+                // A model that wasn't ready is the diagnosis; the retry's overrun doesn't replace it.
+                if record.outcome != "model-not-ready" { record.outcome = "timeout" }
                 return timedOut()
             }
             return CleanedDictation(
@@ -450,6 +483,7 @@ struct DictationPipeline: Sendable {
                     instructions: settings.instructions
                 ), waitingUpTo: SmartCleanup.defaultBudget(words: TextMetrics.wordCount(result.text)))
         else {
+            record.outcome = "model-not-ready"
             if let fallback = fullDictionaryFallback() { return fallback }
             return CleanedDictation(text: expanded.text, edits: edits + expanded.edits, cleanup: record)
         }
