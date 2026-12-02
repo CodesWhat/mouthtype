@@ -287,6 +287,48 @@ import Testing
         #expect(copied.count == 1)
     }
 
+    @Test func copiedStateClearsAfterTheDelayOnATestClock() async throws {
+        let gate = TestCell(false)
+        let waited = TestCell<[Duration]>([])
+        let model = HomeLogModel(copy: { _ in })
+        model.delay = { duration in
+            waited.value.append(duration)
+            while !gate.value { await Task.yield() }
+        }
+        let take = HomeTake(id: "a", startedAt: base, text: "hello", appName: nil)
+        model.copy(take)
+        #expect(model.lastCopiedID == "a")
+        await waitUntil { !waited.value.isEmpty }
+        #expect(waited.value == [.seconds(2)])
+        #expect(model.lastCopiedID == "a")
+        gate.value = true
+        await waitUntil { model.lastCopiedID == nil }
+        #expect(model.lastCopiedID == nil)
+    }
+
+    @Test func aNewCopyIsNotClearedByTheOlderTimer() async throws {
+        let gate = TestCell(false)
+        let model = HomeLogModel(copy: { _ in })
+        model.delay = { _ in while !gate.value { await Task.yield() } }
+        model.copy(HomeTake(id: "a", startedAt: base, text: "one", appName: nil))
+        model.copy(HomeTake(id: "b", startedAt: base, text: "two", appName: nil))
+        gate.value = true
+        await waitUntil { model.lastCopiedID == nil }
+        #expect(model.lastCopiedID == nil)
+    }
+
+    @Test func emptyMessageNamesTheQueryOnlyWhenSearching() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+        #expect(model.emptyMessage == "No takes yet. Hold your shortcut and talk, and they land here.")
+        model.query = "zebra"
+        await model.reload()
+        #expect(model.takes.isEmpty)
+        #expect(model.emptyMessage == "No takes match \"zebra\".")
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         await pollUntil(sourceLocation: sourceLocation, condition)
     }

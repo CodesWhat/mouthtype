@@ -68,5 +68,13 @@ import SwiftUI
         try SettingsRender.save(try SettingsRender.render(model: searchModel, actions: actions, dark: false), name: "home-search-light")
         try SettingsRender.save(try SettingsRender.render(model: searchModel, actions: actions, dark: true), name: "home-search-dark")
         search.deactivate()
+        let empty = HomeLogModel(store: store, observing: false)
+        empty.query = "no such words"
+        await empty.loadText()
+        #expect(empty.takes.isEmpty)
+        #expect(empty.emptyMessage == "No takes match \"no such words\".")
+        let emptyModel = SettingsModel(defaults: defaults, home: empty)
+        emptyModel.page = .home
+        try SettingsRender.save(try SettingsRender.render(model: emptyModel, actions: actions, dark: false), name: "home-no-match-light")
     }
 }

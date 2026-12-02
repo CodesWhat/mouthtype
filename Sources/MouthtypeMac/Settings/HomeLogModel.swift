@@ -88,6 +88,7 @@ struct HomeTake: Identifiable, Equatable {
     /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
     @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private var confirmTask: Task<Void, Never>?
+    @ObservationIgnored private var copiedTask: Task<Void, Never>?
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private var records: [TakeRecord] = []
     @ObservationIgnored private var savedGeneration = 0
@@ -322,14 +323,34 @@ struct HomeTake: Identifiable, Equatable {
     func copy(_ take: HomeTake) {
         guard let text = take.text else { return }
         copyText(text)
-        lastCopiedID = take.id
+        markCopied(take.id)
+    }
+
+    /// Shows the Copied state, then clears it two seconds later unless another copy has replaced it.
+    private func markCopied(_ id: String) {
+        lastCopiedID = id
+        copiedTask?.cancel()
+        copiedTask = Task { @MainActor [weak self] in
+            guard let wait = self?.delay else { return }
+            await wait(.seconds(2))
+            guard !Task.isCancelled, let self, self.lastCopiedID == id else { return }
+            self.lastCopiedID = nil
+        }
+    }
+
+    /// What the page says when there are no takes to list.
+    var emptyMessage: String {
+        if let error { return error }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "No takes yet. Hold your shortcut and talk, and they land here." }
+        return "No takes match \"\(trimmed)\"."
     }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
     func copyRaw(_ take: HomeTake) {
         guard let raw = take.rawText else { return }
         copyText(raw)
-        lastCopiedID = take.id
+        markCopied(take.id)
     }
 
     func recover(_ take: HomeTake) {

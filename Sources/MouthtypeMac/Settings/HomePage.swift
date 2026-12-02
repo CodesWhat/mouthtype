@@ -61,7 +61,7 @@ struct HomePage: View {
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
             DesignSection(eyebrow: "Recent takes") {
-                Text(model.error ?? (model.query.isEmpty ? "No takes yet. Hold your shortcut and talk, and they land here." : "No matching takes."))
+                Text(model.emptyMessage)
                     .font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
@@ -113,7 +113,7 @@ struct HomeTakeRow: View {
                 if take.text != nil {
                     Button(model.lastCopiedID == take.id ? "Copied" : "Copy") { model.copy(take) }
                         .buttonStyle(.designSecondary).focused($focused, equals: .copy)
-                        .accessibilityLabel("Copy this take")
+                        .accessibilityLabel(model.lastCopiedID == take.id ? "Copied" : "Copy this take")
                         .accessibilityIdentifier("home-copy-" + take.id)
                     if take.rawText != nil {
                         Button("Original") { model.copyRaw(take) }
