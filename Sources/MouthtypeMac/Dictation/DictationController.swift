@@ -304,8 +304,12 @@ final class DictationController {
         switch engine.readiness {
         case .ready: break
         case .loading:
-            // The take records now; its transcription waits for the model (see `awaitEngine`).
-            break
+            // The take records now; its transcription waits for the model (see `awaitEngine`). A paused take is never
+            // archived, so a failed wait would lose the audio: it isn't started until the model it needs is loaded.
+            if pipeline.historyPaused(), !engine.hasPreparedEngine(for: pipeline.languageRequest()) {
+                pill.showMessage(Self.engineLoadingPausedMessage, duration: 3)
+                return
+            }
         case .failed:
             pill.showMessage(
                 PillMessage("Speech engine unavailable", detail: "Choose Retry Speech Model in the menu", isError: true), duration: 3
@@ -856,6 +860,9 @@ final class DictationController {
     private static let engineLoadPoll: TimeInterval = 0.1
 
     static let engineLoadingMessage = PillMessage("Loading model", detail: "Your words will be typed when it's ready")
+
+    /// With History paused nothing is kept to fall back on, so a take isn't recorded until the model is loaded.
+    static let engineLoadingPausedMessage = PillMessage("Loading model", detail: "History is paused. Try again in a moment")
 
     /// The take heard nothing: say which microphone was listening and offer the Sound pane. The card's detail line keeps
     /// the pill up under it, like any card that carries one.

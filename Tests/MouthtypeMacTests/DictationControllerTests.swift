@@ -1706,6 +1706,23 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(last?.detail?.hasPrefix("Audio saved") == true)
     }
 
+    @Test func aPressWhileTheEngineLoadsWithHistoryPausedIsRefusedInsteadOfRecordingAudioThatCouldBeLost() async {
+        let rig = Rig(historyPaused: true)
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .idle)
+        #expect(!rig.log.contains("capture.start"))
+        #expect(rig.pill.messages == [DictationController.engineLoadingPausedMessage])
+        #expect(rig.store.finishes.isEmpty)
+
+        // Once the model is up the same press records and delivers as usual.
+        rig.engine.readiness = .ready
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
     @Test func aTakeStillWaitingPastTheCapIsKeptAsASavedRecording() async {
         let rig = Rig()
         rig.controller.engineLoadWait = 0.2
