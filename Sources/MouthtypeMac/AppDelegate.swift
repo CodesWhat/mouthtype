@@ -166,6 +166,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Safe to repeat: completeLaunch runs it again for a window something built before the store and recovery existed.
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
+        model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
         model.home.canPlay = { [weak self] in

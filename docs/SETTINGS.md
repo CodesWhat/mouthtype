@@ -115,6 +115,8 @@ Choose **Hold to talk** or **Press to toggle** under Recording behavior beside t
 
 Find this under Settings > Microphone. Choose **System Default** to follow macOS, or select a microphone for Mouthtype only. The explicit choice is remembered by its persistent device identity, so reconnecting it under a new runtime ID keeps the choice. This does not change the Mac's system input. Use Refresh inputs after connecting a device.
 
+**Test microphone** records a few seconds with a live level bar, then shows what Mouthtype heard, or why it could not. It uses the same test take as Setup, is refused while a dictation is running or another feature holds the microphone, and pastes and saves nothing.
+
 An unavailable saved microphone stays selected and visible. Reconnect it or explicitly select another input; Mouthtype does not silently record from a different microphone. An unreadable saved choice is retained until you explicitly choose a replacement.
 
 Changing the setting applies to the next dictation and does not replace an active capture. Preparation coalesces one newer selection, rejects stale completion and remains unready if choices keep changing.
