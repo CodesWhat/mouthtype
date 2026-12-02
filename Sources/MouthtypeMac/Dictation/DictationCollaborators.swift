@@ -42,6 +42,9 @@ protocol DictationEngine: AnyObject, Sendable {
     func setVocabularyBias(_ bias: VocabularyBias?) async
     /// `settleWithin` is how long a changed vocabulary may hold the call for the engine's model. Nil never waits.
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async
+    /// Loads the engine a saved take in `language` needs if it isn't ready. Only recovery calls this, so live dictation
+    /// never starts a download. Engines that are always ready do nothing.
+    func ensurePrepared(for language: DictationLanguageRequest) async throws
 }
 
 extension DictationEngine {
@@ -57,6 +60,7 @@ extension DictationEngine {
     func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async {
         await setVocabularyBias(bias)
     }
+    func ensurePrepared(for language: DictationLanguageRequest) async throws {}
 }
 
 /// Every write is async so a real store keeps its blocking database calls off the main actor.
@@ -317,6 +321,10 @@ final class HostEngine: DictationEngine {
         for case let biasing as any VocabularyBiasing in host.preparedEngines {
             await biasing.setVocabularyBias(bias, settleWithin: settleWithin)
         }
+    }
+
+    func ensurePrepared(for language: DictationLanguageRequest) async throws {
+        _ = try await host.prepareEngine(for: language)
     }
 
     func preview(samples: [Float]) async throws -> String? {

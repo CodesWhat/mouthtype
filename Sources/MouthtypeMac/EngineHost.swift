@@ -64,6 +64,8 @@ public final class EngineHost {
     // Keep prepared models for earlier takes whose captured language differs from the current setting.
     @ObservationIgnored private var prepared: [String: any Transcriber] = [:]
     @ObservationIgnored private var generation = 0
+    /// Loads started by `prepareEngine`, so concurrent callers for one engine share a single load.
+    @ObservationIgnored private var preparing: [String: Task<any Transcriber, Error>] = [:]
     @ObservationIgnored private let makeEngine: @Sendable (String) throws -> any Transcriber
     @ObservationIgnored private var task: Task<Void, Never>?
 
@@ -93,6 +95,30 @@ public final class EngineHost {
         prepared[language.speechEngineID] ?? prepared[WhisperEngine.turboID]
     }
 
+    /// The engine a take in `language` needs, loaded now if this session hasn't prepared it. Only the cache changes:
+    /// `engine`, `state`, the selection and its generation stay as they are, so a take recorded on the other engine can
+    /// be read without moving live dictation. Callers that must never start a download don't call this.
+    func prepareEngine(for language: DictationLanguageRequest) async throws -> any Transcriber {
+        let id = language.speechEngineID
+        if let cached = prepared[id] { return cached }
+        if let running = preparing[id] { return try await running.value }
+        let make = makeEngine
+        let load = Task { @MainActor () throws -> any Transcriber in
+            defer { preparing[id] = nil }
+            Log.engine.info("engine \(id, privacy: .public) loading for a saved take")
+            let transcriber = try make(id)
+            try await transcriber.prepare()
+            _ = try await transcriber.transcribe(samples: [Float](repeating: 0, count: 16_000))
+            // A selection that loaded the same engine meanwhile already filled the cache; keep one instance.
+            if let existing = prepared[id] { return existing }
+            prepared[id] = transcriber
+            Log.engine.info("engine \(id, privacy: .public) prepared for a saved take")
+            return transcriber
+        }
+        preparing[id] = load
+        return try await load.value
+    }
+
     var preparedEngines: [any Transcriber] { Array(prepared.values) }
 
     public func start() {
@@ -120,6 +146,22 @@ public final class EngineHost {
             engine = cached
             downloadSettled = true
             state = .ready(engineID: engineID, loadSeconds: 0)
+            return
+        }
+        if let running = preparing[engineID] {
+            // A recovery is already loading this engine; share it instead of starting a second load.
+            do {
+                let shared = try await running.value
+                try Task.checkCancellation()
+                guard loadGeneration == generation else { return }
+                downloadSettled = true
+                engine = shared
+                state = .ready(engineID: engineID, loadSeconds: 0)
+            } catch {
+                guard loadGeneration == generation, !Task.isCancelled else { return }
+                state = .failed(message: error.localizedDescription)
+                Log.engine.error("engine \(engineID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
             return
         }
         Log.engine.info("engine \(engineID, privacy: .public) loading")

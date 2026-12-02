@@ -63,6 +63,12 @@ final class CrashRecovery {
     /// The card's Recover.
     func recover() async {
         guard !isRecovering, let item = offered else { return }
+        // A stale offer for a take that already finished must not reopen its row.
+        if item.isOrphan, let row = try? store.dictation(id: item.id), [.inserted, .cancelled].contains(row.status) {
+            offered = nil
+            onFinished?()
+            return
+        }
         guard canRecover() else {
             presentOffer(item, header: "Recovery is waiting\nFinish dictating or retry the speech model first.")
             return
@@ -90,7 +96,8 @@ final class CrashRecovery {
             } else {
                 voicedMs = AudioFeatures.compute(samples: samples, sampleRate: Int(AudioCapture.targetSampleRate)).voicedMs
             }
-            guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: voicedMs) else {
+            // The take's engine may not be the one loaded this session; it loads here, after the silence check.
+            guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: voicedMs, prepareEngine: true) else {
                 pill.showMessage(PillMessage("Nothing to recover", detail: "No speech in the audio"), duration: 3)
                 return
             }
@@ -152,12 +159,14 @@ final class CrashRecovery {
     }
 
     /// Whether the take's row takes writes. A finished take keeps its row as it was. Audio with no row gets one here
-    /// (pointing at its WAV when there is one), so Recover and Discard end it and it leaves Saved Recordings; when the
+    /// (pointing at its WAV when there is one), once: a retry reuses it. Recover and Discard end it and it leaves Saved Recordings; when the
     /// store can't write it, the session stays closed and nothing is written.
     private func rowOpen(for item: RecoverableDictation) -> Bool {
         if item.isCompleted { return false }
         guard item.isOrphan else { return true }
         do {
+            // A failed Recover leaves the orphan's row behind and offers the item again: reuse the row it made.
+            if try store.dictation(id: item.id) != nil { return true }
             try store.begin(DictationStart(id: item.id, startedAt: item.startedAt))
             if !item.isPartial {
                 try store.recordCapture(item.id, CaptureRecord(audioPath: item.audioURL.path))
