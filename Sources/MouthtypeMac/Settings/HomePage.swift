@@ -82,7 +82,7 @@ struct HomePage: View {
 }
 
 struct HomeTakeRow: View {
-    private enum Action { case copy, play, recover, delete }
+    private enum Action { case copy, copyRaw, play, recover, delete }
 
     let take: HomeTake
     var model: HomeLogModel
@@ -115,6 +115,12 @@ struct HomeTakeRow: View {
                         .buttonStyle(.designSecondary).focused($focused, equals: .copy)
                         .accessibilityLabel("Copy this take")
                         .accessibilityIdentifier("home-copy-" + take.id)
+                    if take.rawText != nil {
+                        Button("Original") { model.copyRaw(take) }
+                            .buttonStyle(.designSecondary).focused($focused, equals: .copyRaw)
+                            .accessibilityLabel("Copy this take from before cleanup")
+                            .accessibilityIdentifier("home-copy-raw-" + take.id)
+                    }
                 }
                 if take.recoverable != nil {
                     Button(model.playingID == take.id ? "Stop" : "Play") { model.togglePlayback(take) }
@@ -140,6 +146,10 @@ struct HomeTakeRow: View {
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(hovering ? DesignPalette.hair2 : Color.clear)
         .contentShape(Rectangle())
+        .contextMenu {
+            if take.text != nil { Button("Copy") { model.copy(take) } }
+            if take.rawText != nil { Button("Copy before cleanup") { model.copyRaw(take) } }
+        }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
     }

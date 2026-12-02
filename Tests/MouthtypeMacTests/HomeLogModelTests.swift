@@ -261,6 +261,32 @@ import Testing
         #expect(model.takes.count == 50 && !model.hasMore)
     }
 
+    @Test func copyBeforeCleanupUsesTheRawTextOnlyWhenItDiffers() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let changed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120), target: DictationTarget()))
+        try store.recordTranscription(
+            changed,
+            TranscriptionRecord(transcription: Transcription(text: "um so basically ship it", processingSeconds: 0.1, engineID: "test"), rawText: "um so basically ship it"))
+        try store.recordInsertion(changed, InsertionRecord(finalText: "Ship it."))
+        let same = try store.begin(DictationStart(startedAt: base.addingTimeInterval(60), target: DictationTarget()))
+        try store.recordTranscription(
+            same, TranscriptionRecord(transcription: Transcription(text: "already clean", processingSeconds: 0.1, engineID: "test"), rawText: "already clean"))
+        try store.recordInsertion(same, InsertionRecord(finalText: "already clean"))
+        let bare = try dictate(store, minutes: 0, text: "no raw stored")
+        var copied: [String] = []
+        let model = HomeLogModel(store: store, copy: { copied.append($0) }, observing: false)
+        await model.reload()
+        let byID = Dictionary(uniqueKeysWithValues: model.takes.map { ($0.id, $0) })
+        #expect(byID[changed]?.rawText == "um so basically ship it")
+        #expect(byID[same]?.rawText == nil)
+        #expect(byID[bare]?.rawText == nil)
+        model.copyRaw(try #require(byID[changed]))
+        #expect(copied == ["um so basically ship it"] && model.lastCopiedID == changed)
+        model.copyRaw(try #require(byID[same]))
+        #expect(copied.count == 1)
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         await pollUntil(sourceLocation: sourceLocation, condition)
     }

@@ -9,6 +9,8 @@ struct HomeTake: Identifiable, Equatable {
     var text: String?
     var appName: String?
     var recoverable: RecoverableDictation?
+    /// What the speech engine heard, before cleanup. Nil when it's missing or the same as `text`.
+    var rawText: String?
 }
 
 /// The data behind the Home page: recent takes from the transcript store, newest first, plus the saved audio
@@ -277,7 +279,12 @@ struct HomeTake: Identifiable, Equatable {
         records
             .filter { $0.isSecure != true && !($0.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .sorted { $0.startedAt > $1.startedAt }
-            .map { HomeTake(id: $0.id, startedAt: Date(timeIntervalSince1970: $0.startedAt), text: $0.finalText, appName: $0.appName) }
+            .map { record in
+                HomeTake(
+                    id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt), text: record.finalText,
+                    appName: record.appName,
+                    rawText: record.rawText.flatMap { $0.isEmpty || $0 == record.finalText ? nil : $0 })
+            }
     }
 
     /// Saved audio joins its take by id. A saved recording with no transcript becomes its own take, in date order.
@@ -315,6 +322,13 @@ struct HomeTake: Identifiable, Equatable {
     func copy(_ take: HomeTake) {
         guard let text = take.text else { return }
         copyText(text)
+        lastCopiedID = take.id
+    }
+
+    /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
+    func copyRaw(_ take: HomeTake) {
+        guard let raw = take.rawText else { return }
+        copyText(raw)
         lastCopiedID = take.id
     }
 
