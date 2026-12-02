@@ -304,8 +304,8 @@ final class DictationController {
         switch engine.readiness {
         case .ready: break
         case .loading:
-            pill.showMessage(PillMessage("Loading model", detail: "Try again in a moment"), duration: 2.5)
-            return
+            // The take records now; its transcription waits for the model (see `awaitEngine`).
+            break
         case .failed:
             pill.showMessage(
                 PillMessage("Speech engine unavailable", detail: "Choose Retry Speech Model in the menu", isError: true), duration: 3
@@ -751,6 +751,7 @@ final class DictationController {
         }
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
+        try await awaitEngine(for: audio, session: session)
         guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
@@ -809,6 +810,32 @@ final class DictationController {
             await inserter.pressReturnAfterInsert(for: result)
         }
     }
+
+    /// A take recorded while the speech model was still loading waits here for it, up to `engineLoadWait`. It throws when
+    /// the load fails or runs past the cap; the audio is already archived, so the take ends as a saved recording.
+    /// Silence skips the wait: the pipeline finishes it as empty without the engine.
+    private func awaitEngine(for audio: CapturedAudio, session: DictationSession) async throws {
+        guard engine.readiness == .loading, SilenceTrimmer.voicedRange(audio.samples) != nil else { return }
+        // A language switch also loads, but a take in the language it came from reads on the engine already prepared.
+        guard !engine.hasPreparedEngine(for: session.languageRequest ?? pipeline.languageRequest()) else { return }
+        if phase != .recording {
+            pill.showMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1)
+        }
+        var waited: TimeInterval = 0
+        while engine.readiness == .loading {
+            guard waited < engineLoadWait else { throw EngineWaitError.timedOut }
+            try await clock.sleep(forSeconds: Self.engineLoadPoll)
+            waited += Self.engineLoadPoll
+        }
+        if engine.readiness == .failed { throw EngineWaitError.failed }
+        showProcessing()
+    }
+
+    /// How long a take recorded during a model load waits for it before it is kept as a saved recording.
+    @ObservationIgnored var engineLoadWait: TimeInterval = 60
+    private static let engineLoadPoll: TimeInterval = 0.1
+
+    static let engineLoadingMessage = PillMessage("Loading model", detail: "Your words will be typed when it's ready")
 
     /// The take heard nothing: say which microphone was listening and offer the Sound pane. The card's detail line keeps
     /// the pill up under it, like any card that carries one.
@@ -1089,6 +1116,9 @@ final class DictationController {
 
     static let busyMessage = PillMessage("Mouthtype is busy", detail: "Try again in a moment")
 
+    /// Why a take recorded during a model load couldn't be transcribed.
+    enum EngineWaitError: Error { case timedOut, failed }
+
     /// Where a failed take's audio ended up.
     enum SavedAudio { case none, listed, unlisted }
 
@@ -1100,6 +1130,15 @@ final class DictationController {
 
     /// A failed take whose audio was archived says where it is instead of asking for a retry.
     static func pillMessage(for error: Error, audio: SavedAudio = .none) -> PillMessage {
+        if let error = error as? EngineWaitError {
+            let detail =
+                switch audio {
+                case .none: "Try again"
+                case .listed: "Audio saved. Recover it from Saved Recordings"
+                case .unlisted: "Audio saved on this Mac"
+                }
+            return PillMessage(error == .failed ? "Speech engine unavailable" : "Speech model still loading", detail: detail, isError: true)
+        }
         guard let error = error as? CaptureError else {
             let detail =
                 switch audio {

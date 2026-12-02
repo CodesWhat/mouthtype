@@ -45,6 +45,8 @@ protocol DictationEngine: AnyObject, Sendable {
     /// Loads the engine a saved take in `language` needs if it isn't ready. Only recovery calls this, so live dictation
     /// never starts a download. Engines that are always ready do nothing.
     func ensurePrepared(for language: DictationLanguageRequest) async throws
+    /// Whether a take in `language` can be transcribed right now, even while a newer selection loads.
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool
 }
 
 extension DictationEngine {
@@ -61,6 +63,7 @@ extension DictationEngine {
         await setVocabularyBias(bias)
     }
     func ensurePrepared(for language: DictationLanguageRequest) async throws {}
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { readiness == .ready }
 }
 
 /// Every write is async so a real store keeps its blocking database calls off the main actor.
@@ -325,6 +328,10 @@ final class HostEngine: DictationEngine {
 
     func ensurePrepared(for language: DictationLanguageRequest) async throws {
         _ = try await host.prepareEngine(for: language)
+    }
+
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
+        host.preparedEngine(for: language) != nil
     }
 
     func prefetchVocabularyModel() async {
