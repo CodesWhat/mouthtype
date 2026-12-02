@@ -64,6 +64,8 @@ final class DeliveryCardPresenter: DictationCards {
     private let clock: any DictationClock
     private(set) var state: CardViewState?
     private var generation = 0
+    /// Speaks each card's header to VoiceOver, since the card's panel never takes focus.
+    var announcer: any Announcer = SystemAnnouncer()
 
     var onUndo: (@MainActor () -> Void)?
     var onCardChange: (@MainActor (DeliveryCard?) -> Void)?
@@ -88,6 +90,7 @@ final class DeliveryCardPresenter: DictationCards {
         generation += 1
         state = CardViewState(card: card)
         surface.render(state)
+        announcer.announce(card.spokenHeader)
         onCardChange?(card)
         guard card.kind.isOffer else { return }
         openOffer = card

@@ -65,6 +65,8 @@ final class PillController {
     var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     /// True while the message on screen is the one held under a card, which stays until the card goes.
     private(set) var cardHeld = false
+    /// Where error messages are spoken for VoiceOver. A card's line is not announced here; the card announces its header.
+    var announcer: any Announcer = SystemAnnouncer()
     /// The delivery card folded into the pill (Matrix and Minimal), nil while the pill is a plain pill.
     private(set) var cardView: DeliveryCardView?
     private var cardReadout: CardReadout?
@@ -233,6 +235,7 @@ final class PillController {
     }
 
     func showMessage(_ message: PillMessage, duration: TimeInterval = 2.5) {
+        if message.isError { announcer.announce(message.spokenText) }
         enter(.message(message))
         recordingStart = nil
         presentMessage(message, overRecording: false, duration: duration) { [weak self] in self?.hide() }

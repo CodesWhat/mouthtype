@@ -32,6 +32,7 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | --- | --- |
 | Open Mouthtype | Opens Home |
 | Settings… | Opens the Settings modal on General |
+| Language | Switches the dictation language: Auto-detect, your Mac's languages, or the current choice. More Languages… opens Settings on General. Disabled while a take is recording or processing |
 | Paste Last Take, Copy Last Take | Act on the latest take, with their global shortcuts |
 | Recent Takes | Lists recent takes (shown when there are takes). Stats live inside it |
 | Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, Edit Transforms… |
