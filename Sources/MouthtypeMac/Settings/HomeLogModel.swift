@@ -527,8 +527,7 @@ struct HomeTake: Identifiable, Equatable {
     /// Reads the whole store rather than the page's visible rows, and off the main thread.
     func exportMarkdown() async throws -> String {
         guard let store else { throw CocoaError(.fileNoSuchFile) }
-        let takes = try await OffPool.run { try store.exportableTakes() }
-        return HistoryExport.markdown(takes)
+        return try await OffPool.run { HistoryExport.markdown(try store.exportableTakes()) }
     }
 
     /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.
@@ -539,8 +538,11 @@ struct HomeTake: Identifiable, Equatable {
         isExporting = true
         defer { isExporting = false }
         do {
-            let text = try await exportMarkdown()
-            try await OffPool.run { try Data(text.utf8).write(to: url, options: .atomic) }
+            // Read, format and write in one off-main step, so a long history never builds its Markdown on the main actor.
+            guard let store else { throw CocoaError(.fileNoSuchFile) }
+            try await OffPool.run {
+                try Data(HistoryExport.markdown(try store.exportableTakes()).utf8).write(to: url, options: .atomic)
+            }
             return true
         } catch {
             exportError = "Couldn’t export history: \(error.localizedDescription)"

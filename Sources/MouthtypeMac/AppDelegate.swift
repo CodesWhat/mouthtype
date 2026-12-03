@@ -514,10 +514,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration })
         if let store {
-            // Text past its retention limit goes before Paste Last can restore it.
-            if let cutoff = TextRetentionPreference.load().cutoff(at: Date()) {
-                do { _ = try store.pruneText(olderThan: cutoff) } catch { Log.app.error("text retention failed: \(String(describing: error), privacy: .public)") }
-            }
+            // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
+            // Last restored before it finishes is checked against the same cutoff when it does.
             do { try inserter.restoreLast(from: store) } catch { Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)") }
         }
         let engine = HostEngine(host: engineHost)
@@ -855,22 +853,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let textAge = TextRetentionPreference.load()
         Task.detached {
             let now = Date()
+            // Text first: it is quick, and Paste Last may already hold a take that is about to lose its text.
             do {
-                let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)
-                Log.app.info("audio purge removed \(removed.count, privacy: .public) files")
-            } catch {
-                Log.app.error("audio purge failed: \(String(describing: error), privacy: .public)")
-            }
-            guard let cutoff = textAge.cutoff(at: now) else { return }
-            do {
-                let pruned = try store.pruneText(olderThan: cutoff)
-                if pruned > 0 {
-                    Log.app.info("text retention cleared \(pruned, privacy: .public) takes")
+                if let cutoff = try TextRetentionPreference.prune(store, age: textAge, now: now) {
+                    Log.app.info("text retention cleared takes")
                     // A cached Paste Last or Copy Last transcript may belong to a take that just lost its text.
                     await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store, startedBefore: cutoff) }
                 }
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
+            }
+            do {
+                let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)
+                Log.app.info("audio purge removed \(removed.count, privacy: .public) files")
+            } catch {
+                Log.app.error("audio purge failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
