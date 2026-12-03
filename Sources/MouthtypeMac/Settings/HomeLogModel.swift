@@ -90,6 +90,10 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var archive: AudioArchive?
     /// Whether the take with this id is mid-recovery, or has a recovery offer waiting. Delete is refused then.
     @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
+    /// Whether the take's kept audio is being inserted right now. Delete is refused then.
+    @ObservationIgnored var isInserting: @MainActor (String) -> Bool = { _ in false }
+    /// Runs when a delete starts, before the row goes, so a waiting card can't act on the take's audio any more.
+    @ObservationIgnored var beforeDelete: @MainActor (String) -> Void = { _ in }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
@@ -451,8 +455,13 @@ struct HomeTake: Identifiable, Equatable {
             deleteError = "This take is being recovered. Try again when it finishes."
             return false
         }
+        guard !isInserting(id) else {
+            deleteError = "This take is being inserted. Try again when it finishes."
+            return false
+        }
         guard deletingIDs.insert(id).inserted else { return false }
         defer { deletingIDs.remove(id) }
+        beforeDelete(id)
         if playingID == id { stopPlayback() }
         let archive = archive
         do {

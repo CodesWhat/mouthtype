@@ -118,6 +118,8 @@ final class DictationController {
     @ObservationIgnored private var flusher: Task<Void, Never>?
     @ObservationIgnored private var limitCardUp = false
     @ObservationIgnored private var interrupted: PendingInterruption?
+    /// Takes whose kept audio is being inserted now, from a card's Insert or Undo. Their rows can't be deleted meanwhile.
+    @ObservationIgnored private var insertingIDs: Set<String> = []
     @ObservationIgnored private let limits: Limits
     /// Read-backs still running, by id. A newer take's paste must not displace an older one that is still waiting.
     @ObservationIgnored private var verifying: [Int: PendingVerification] = [:]
@@ -994,10 +996,14 @@ final class DictationController {
         pending.timer.cancel()
         undo = nil
         captureFinalizations += 1
+        insertingIDs.insert(pending.session.id)
         enqueue { [self] previous in
             // Like process(): the audio is reopened and archived before waiting on the earlier take, so Quit behind a
             // long one finds it already saved.
-            defer { archivedTakes.remove(pending.session.id) }
+            defer {
+                archivedTakes.remove(pending.session.id)
+                insertingIDs.remove(pending.session.id)
+            }
             await pipeline.reopen(pending.session)
             showProcessing()
             let keyUpMs = clock.milliseconds(from: pending.session.keyDownAt, to: pending.cancelledAt)
@@ -1076,6 +1082,20 @@ final class DictationController {
         deferredVerdictCard = nil
     }
 
+    /// Whether this take's kept audio is being inserted right now. Deleting its row then would leave the paste with no take.
+    func isInserting(_ id: String) -> Bool { insertingIDs.contains(id) }
+
+    /// The take is being deleted from History: its kept audio and the card offering to insert or undo it go with it, so
+    /// the audio in memory can't be typed after the row and the file are gone.
+    func discardPending(for id: String) {
+        if interrupted?.session.id == id {
+            dropInterruption()
+            unsavedQueuedAudio[id] = nil
+            cards.dismiss()
+        }
+        if undo?.session.id == id { discardPendingUndo() }
+    }
+
     /// The pending interruption goes without a retry job to end its archive mark.
     private func dropInterruption() {
         if let pending = interrupted { archivedTakes.remove(pending.session.id) }
@@ -1086,8 +1106,12 @@ final class DictationController {
     func insertInterrupted() async {
         guard !shuttingDown, canStartRecording(), let pending = interrupted else { return }
         interrupted = nil
+        insertingIDs.insert(pending.session.id)
         enqueue { [self] previous in
-            defer { archivedTakes.remove(pending.session.id) }
+            defer {
+                archivedTakes.remove(pending.session.id)
+                insertingIDs.remove(pending.session.id)
+            }
             await previous?.value
             showProcessing()
             do {

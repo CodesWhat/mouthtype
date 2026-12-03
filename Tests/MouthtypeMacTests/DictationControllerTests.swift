@@ -3287,6 +3287,57 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.delivered == ["Hello world."])
     }
 
+    @Test func deletingATakeDropsItsMicDisconnectCardSoItsAudioCannotBeInsertedAfterwards() async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        let id = try #require(rig.store.start?.id)
+        #expect(rig.cards.presented.last?.kind == .micDisconnected)
+        let dismissals = { rig.log.all.filter { $0 == "card.dismiss" }.count }
+        let before = dismissals()
+
+        // Another take's delete leaves the card alone.
+        rig.controller.discardPending(for: "someone-else")
+        #expect(dismissals() == before)
+
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before + 1)
+        await rig.controller.insertInterrupted()
+        await rig.controller.discardInterrupted()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(!rig.log.contains("engine.transcribe"))
+    }
+
+    @Test func deletingACancelledTakeDropsItsUndoAudio() async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        await rig.controller.undoCancel()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(!rig.log.contains("engine.transcribe"))
+    }
+
+    @Test func aTakeIsMarkedInsertingFromTheCardsInsertUntilItsJobEnds() async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        let id = try #require(rig.store.start?.id)
+        #expect(!rig.controller.isInserting(id))
+        let gate = StartGate()
+        rig.inserter.deliverGate = gate
+        let inserting = Task { await rig.controller.insertInterrupted() }
+        await rig.until { rig.controller.isInserting(id) && rig.inserter.delivered.count == 1 }
+        #expect(rig.controller.isInserting(id))
+        #expect(!rig.controller.isInserting("someone-else"))
+        gate.open()
+        await inserting.value
+        #expect(!rig.controller.isInserting(id))
+    }
+
     // MARK: Microphone lost
 
     @Test(arguments: [true, false], [true, false])

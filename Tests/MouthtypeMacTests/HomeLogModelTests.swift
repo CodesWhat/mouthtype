@@ -364,6 +364,32 @@ import Testing
         #expect(model.takes.isEmpty)
     }
 
+    @Test func deleteIsRefusedWhileThatTakesAudioIsBeingInsertedAndOtherwiseDropsItsPendingCardFirst() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let busy = try dictate(store, minutes: 1, text: "being inserted")
+        let idle = try dictate(store, minutes: 2, text: "waiting on a card")
+        let model = HomeLogModel(store: store, observing: false)
+        var dropped: [String] = []
+        model.isInserting = { $0 == busy }
+        model.beforeDelete = { id in
+            dropped.append(id)
+            // The row is still there when the card is invalidated, so nothing can insert in between.
+            #expect((try? store.recentTakes(limit: 10).map(\.id))?.contains(id) == true)
+        }
+        await model.reload()
+
+        #expect(await model.delete(busy) == false)
+        #expect(model.deleteError == "This take is being inserted. Try again when it finishes.")
+        #expect(dropped.isEmpty)
+        #expect(try store.recentTakes(limit: 10).map(\.id).contains(busy))
+
+        #expect(await model.delete(idle))
+        #expect(dropped == [idle])
+        #expect(model.deleteError == nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [busy])
+    }
+
     @Test func aReadStartedBeforeALoadOlderCantReplaceTheLongerList() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -182,6 +182,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
         model.home.archive = settingsArchive
+        model.home.isInserting = { [weak self] id in self?.dictation?.isInserting(id) == true }
+        model.home.beforeDelete = { [weak self] id in self?.dictation?.discardPending(for: id) }
         model.home.afterDelete = { [weak self] id in
             self?.recovery?.forgetOffer(id: id)
             self?.inserter?.forgetLast(from: self?.settingsStore, deleted: id)
