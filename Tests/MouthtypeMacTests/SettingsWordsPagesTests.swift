@@ -13,6 +13,7 @@ import MouthtypeCore
         let spellings: SpellingEditor
         let suggestions: SpellingSuggestionsModel
         let phrases: PhraseEditor
+        let customTransforms: CustomTransformEditor
         func cleanup() {
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: dir)
@@ -28,8 +29,12 @@ import MouthtypeCore
         let spellings = SpellingEditor(store: vocabulary)
         let suggestions = SpellingSuggestionsModel(vocabulary: vocabulary, dismissedURL: dir.appendingPathComponent("dismissed.json"))
         let phrases = PhraseEditor(store: FilePhrases(url: dir.appendingPathComponent("phrases.json")))
-        let model = SettingsModel(defaults: defaults, spellings: spellings, spellingSuggestions: suggestions, phrases: phrases)
-        return Fixture(dir: dir, defaults: defaults, suite: suite, model: model, spellings: spellings, suggestions: suggestions, phrases: phrases)
+        let customTransforms = CustomTransformEditor(store: CustomTransformStore(url: dir.appendingPathComponent("transforms.json")))
+        let model = SettingsModel(
+            defaults: defaults, spellings: spellings, spellingSuggestions: suggestions, phrases: phrases, customTransforms: customTransforms)
+        return Fixture(
+            dir: dir, defaults: defaults, suite: suite, model: model, spellings: spellings, suggestions: suggestions, phrases: phrases,
+            customTransforms: customTransforms)
     }
 
     @Test func switchingAwayFromADirtySpellingKeepsTheDraftWhenTheUserKeepsEditing() throws {
@@ -105,6 +110,26 @@ import MouthtypeCore
         #expect(f.spellings.isDirty, "the draft survives until the quit is certain")
         window.discardDraftForQuit()
         #expect(!f.spellings.isDirty)
+    }
+
+    @Test func quitAsksAboutAnUnsavedCustomTransformAndKeepEditingPreservesIt() throws {
+        let f = try fixture()
+        defer { f.cleanup() }
+        let window = SettingsWindow(model: f.model, reduceTransparency: { true })
+        defer { window.close() }
+        var asked: [SettingsModel.DraftKind] = []
+        f.model.confirmDiscard = { _, kind in
+            asked.append(kind); return false
+        }
+        f.model.page = .transforms
+        f.customTransforms.newTransform()
+        f.customTransforms.instruction = "Make it a haiku"
+        #expect(!window.resolveDraftForQuit())
+        #expect(asked == [.customTransform] && f.customTransforms.instruction == "Make it a haiku")
+        f.model.confirmDiscard = { _, _ in true }
+        #expect(window.resolveDraftForQuit())
+        window.discardDraftForQuit()
+        #expect(!f.customTransforms.isDirty)
     }
 
     @Test func settingsSheetsTargetTheMouthtypeWindowDirectly() throws {

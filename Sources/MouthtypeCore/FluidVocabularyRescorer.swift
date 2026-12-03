@@ -76,10 +76,13 @@ struct FluidVocabularyRescorer: VocabularyRescoring {
     }
 }
 
-/// Holds a loaded model so a vocabulary change rebuilds only the session, not the 100 MB model.
+/// Holds a loaded model so a vocabulary change rebuilds only the session, not the 100 MB model. Callers that load
+/// while another load is running share it, so two never fetch or move the same partial download.
 actor ModelStore<Model: Sendable> {
     private let loader: @Sendable (@Sendable (VocabularyBoostStatus) -> Void) async throws -> Model
     private var models: Model?
+    private var inFlight: Task<Model, Error>?
+    private let listeners = ProgressListeners()
     /// Bumped by `release()`, so a load that was in flight across one doesn't leave the model resident.
     private var releases = 0
 
@@ -87,10 +90,19 @@ actor ModelStore<Model: Sendable> {
         self.loader = loader
     }
 
+    /// Progress goes to every caller waiting on the shared load, so whichever one is current still sees it.
     func load(report: @escaping @Sendable (VocabularyBoostStatus) -> Void) async throws -> Model {
         if let models { return models }
+        let id = listeners.add(report)
+        defer { listeners.remove(id) }
+        if let inFlight { return try await inFlight.value }
         let generation = releases
-        let loaded = try await loader(report)
+        let loader = loader
+        let listeners = listeners
+        let task = Task { try await loader { listeners.send($0) } }
+        inFlight = task
+        defer { inFlight = nil }
+        let loaded = try await task.value
         if generation == releases, !Task.isCancelled { models = loaded }
         return loaded
     }
@@ -103,7 +115,35 @@ actor ModelStore<Model: Sendable> {
     var isLoaded: Bool { models != nil }
 }
 
+private final class ProgressListeners: Sendable {
+    private let reports = Mutex<[Int: @Sendable (VocabularyBoostStatus) -> Void]>([:])
+    private let next = Mutex(0)
+
+    func add(_ report: @escaping @Sendable (VocabularyBoostStatus) -> Void) -> Int {
+        let id = next.withLock { value in
+            value += 1
+            return value
+        }
+        reports.withLock { $0[id] = report }
+        return id
+    }
+
+    func remove(_ id: Int) { reports.withLock { _ = $0.removeValue(forKey: id) } }
+
+    func send(_ status: VocabularyBoostStatus) {
+        let current = reports.withLock { Array($0.values) }
+        for report in current { report(status) }
+    }
+}
+
 typealias CtcModelStore = ModelStore<CtcModels>
+
+/// Whether the Names (CTC) model is already on disk.
+public enum VocabularyBoostModel {
+    public static var isCached: Bool {
+        CtcModels.modelsExist(at: CtcModels.defaultCacheDirectory(for: .ctc110m))
+    }
+}
 
 extension ModelStore where Model == CtcModels {
     init() {

@@ -47,7 +47,8 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
                 let models = try await ctc.load(report: report)
                 return try await FluidVocabularyRescorer.make(bias: bias, models: models)
             },
-            release: { await ctc.release() }
+            release: { await ctc.release() },
+            prefetch: { report in _ = try await ctc.load(report: report) }
         )
     }
 
@@ -61,6 +62,15 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
     /// is boosted. Without one the build runs fully in the background.
     public func setVocabularyBias(_ bias: VocabularyBias?, settleWithin: Duration?) async {
         await booster.setBias(bias, settleWithin: settleWithin)
+    }
+
+    public func disableVocabularyBoost() async {
+        await booster.disable()
+    }
+
+    /// Downloads the boost model when no words are saved, so Setup's Names download does real work on a fresh install.
+    public func prefetchVocabularyModel() async {
+        await booster.prefetch()
     }
 
     /// Resolves once the boost model for the current vocabulary is ready or has failed. True when it is ready.

@@ -99,8 +99,8 @@ import MouthtypeCore
         defer { cleanup() }
         model.setDictationLanguage(.explicit(.japanese))
         model.modalPage = .general
-        #expect(model.dictationLanguage.usesWhisper)
-        #expect(model.dictationLanguage.detailText.contains("1.6 GB"))
+        #expect(model.usesWhisper)
+        #expect(model.dictationLanguageDetail.contains("1.6 GB"))
         let bitmap = try SettingsRender.renderModal(model: model, actions: actions(), dark: dark)
         #expect(bitmap.pixelsWide >= 760 && bitmap.pixelsHigh >= 540)
         try SettingsRender.save(bitmap, name: "general-whisper-\(dark ? "dark" : "light")")

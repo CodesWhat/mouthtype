@@ -306,6 +306,24 @@ import Testing
         #expect(p.run(TextPipelineInput(text: "i have seven")).text == "I have 7")
     }
 
+    // MARK: Dictionary spellings with number words
+
+    @Test func aSavedSpellingWithNumberWordsSurvivesNumberFormatting() {
+        let dictionary = [DictionaryRule(heard: "twenty one pilots", written: "Twenty One Pilots")]
+        #expect(run("I like twenty one pilots", dictionary: dictionary).text == "I like Twenty One Pilots")
+    }
+
+    @Test func numbersOutsideASavedSpellingStillFormat() {
+        let dictionary = [DictionaryRule(heard: "twenty one pilots", written: "Twenty One Pilots")]
+        let out = run("twenty one pilots played thirty two songs", dictionary: dictionary).text
+        #expect(out == "Twenty One Pilots played 32 songs")
+    }
+
+    @Test func numberWordsFormatAsUsualWithoutAMatchingEntry() {
+        let dictionary = [DictionaryRule(heard: "twenty one pilots", written: "Twenty One Pilots")]
+        #expect(run("I have twenty one tabs", dictionary: dictionary).text == "I have 21 tabs")
+    }
+
     // MARK: Performance
 
     static func paragraph(words target: Int) -> String {

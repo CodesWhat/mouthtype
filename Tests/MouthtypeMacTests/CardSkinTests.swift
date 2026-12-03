@@ -315,7 +315,9 @@ private final class CardRig {
             for (size, scale) in [("standard", PillScale.standard), ("large", .large)] {
                 let rig = CardRig(skin: kind.rawValue, size: size)
                 let anchor = try #require(rig.pill.cardAnchor())
-                #expect(anchor.style == kind.cardStyle && anchor.scale == scale && anchor.merger != nil)
+                // The notch tab ignores the size setting and never folds a card into itself.
+                let expected = kind == .notch ? PillScale.standard : scale
+                #expect(anchor.style == kind.cardStyle && anchor.scale == expected && (anchor.merger != nil) == (kind != .notch))
             }
         }
     }

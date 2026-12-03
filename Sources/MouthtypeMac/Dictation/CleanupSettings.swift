@@ -9,6 +9,8 @@ struct CleanupSettings: Equatable, Sendable {
     var spokenCommands = true
     /// "slash research" becomes "/research" in coding targets. Absent means on.
     var slashCommands = true
+    /// "thumbs up emoji" types the character, English only. Absent means off.
+    var spokenEmoji = false
     var numbers = true
     var style = StyleOptions.formal
     /// Your own tone and formatting instructions for Thorough cleanup, for every app and site no rule of its own covers. Empty means none.
@@ -24,6 +26,7 @@ struct CleanupSettings: Equatable, Sendable {
         static let spokenCommands = "cleanupSpokenCommands"
         static let numbers = "cleanupNumbers"
         static let slashCommands = "cleanupSlashCommands"
+        static let spokenEmoji = "cleanupSpokenEmoji"
         static let capitalisation = "cleanupCapitalisation"
         static let endingPunctuation = "cleanupEndingPunctuation"
         /// Absent means off.
@@ -37,7 +40,8 @@ struct CleanupSettings: Equatable, Sendable {
         let legacyOff = defaults.object(forKey: Key.legacyEnabled) as? Bool == false
         return CleanupSettings(
             level: stored ?? (legacyOff ? .off : .light), fillers: flag(Key.fillers), spokenCommands: flag(Key.spokenCommands),
-            slashCommands: flag(Key.slashCommands), numbers: flag(Key.numbers),
+            slashCommands: flag(Key.slashCommands),
+            spokenEmoji: defaults.object(forKey: Key.spokenEmoji) as? Bool ?? false, numbers: flag(Key.numbers),
             style: StyleOptions(
                 capitalisation: defaults.string(forKey: Key.capitalisation).flatMap(Capitalisation.init(rawValue:)) ?? .sentence,
                 endingPunctuation: defaults.string(forKey: Key.endingPunctuation).flatMap(EndingPunctuation.init(rawValue:)) ?? .keep,
@@ -53,6 +57,7 @@ struct CleanupSettings: Equatable, Sendable {
         defaults.set(spokenCommands, forKey: Key.spokenCommands)
         defaults.set(numbers, forKey: Key.numbers)
         defaults.set(slashCommands, forKey: Key.slashCommands)
+        defaults.set(spokenEmoji, forKey: Key.spokenEmoji)
         defaults.set(style.capitalisation.rawValue, forKey: Key.capitalisation)
         defaults.set(style.endingPunctuation.rawValue, forKey: Key.endingPunctuation)
         defaults.set(style.excited, forKey: Key.excited)
@@ -68,7 +73,7 @@ struct CleanupSettings: Equatable, Sendable {
         guard enabled else { return .none }
         return TextPipelineOptions(
             fillers: fillers, spokenCommands: spokenCommands, slashCommands: slashCommands,
-            countedLists: spokenCommands, numbers: numbers, style: style)
+            countedLists: spokenCommands, emoji: spokenEmoji, numbers: numbers, style: style)
     }
 
     /// The `style` column value: the preset name, or "custom".

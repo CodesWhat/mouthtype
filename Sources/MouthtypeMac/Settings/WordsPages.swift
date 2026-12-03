@@ -10,7 +10,7 @@ struct SavedSpellingsPage: View {
                 title: "Your names, spelled right.",
                 summary: "Teach Mouthtype the words it keeps mishearing. Save a spelling once and it sticks."
             ) {
-                SpellingEditorView(editor: editor, suggestions: suggestions)
+                SpellingEditorView(editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced() } })
             }
         } else {
             DesignPage(title: "Your names, spelled right.") {
@@ -30,7 +30,7 @@ struct PhrasesPage: View {
 
     var body: some View {
         if let editor = model.phrases {
-            PhraseEditorView(editor: editor, transformModel: cleaner as? CleanupSelection, settings: model)
+            PhraseEditorView(editor: editor, transformModel: cleaner as? CleanupSelection, settings: model, customTransforms: model.customTransforms)
         } else {
             Text("Phrases are unavailable.").font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
         }

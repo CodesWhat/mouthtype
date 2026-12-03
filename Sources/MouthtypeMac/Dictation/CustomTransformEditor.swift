@@ -1,0 +1,85 @@
+import Foundation
+import MouthtypeCore
+import Observation
+
+/// The draft behind the "Your transforms" card on the Transforms page: the saved list plus one name and instruction being
+/// typed. Validation is `CustomTransform.make`, so the sheet and the store agree on what saves.
+@MainActor @Observable final class CustomTransformEditor {
+    private let store: CustomTransformStore
+    private(set) var items: [CustomTransform] = []
+    private(set) var original: CustomTransform?
+    var name = ""
+    var instruction = ""
+    private(set) var error: String?
+    private(set) var loadFailed = false
+    /// Called after the saved list changes, so a menu built from it can refresh.
+    @ObservationIgnored var onChanged: () -> Void = {}
+
+    var isDirty: Bool { name != (original?.name ?? "") || instruction != (original?.instruction ?? "") }
+    var canSave: Bool {
+        !loadFailed && isDirty && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var atLimit: Bool { items.count >= CustomTransform.maxCount }
+
+    init(store: CustomTransformStore) {
+        self.store = store
+        reload()
+    }
+
+    func reload() {
+        guard !isDirty else { return }
+        do {
+            items = try store.all()
+            loadFailed = false
+            error = nil
+            if let original { setDraft(items.first { $0.id == original.id }) }
+        } catch {
+            self.error = error.localizedDescription
+            loadFailed = true
+        }
+    }
+
+    func select(_ transform: CustomTransform) {
+        guard !isDirty else { return }
+        setDraft(transform)
+        error = nil
+    }
+
+    func newTransform() {
+        guard !isDirty else { return }
+        setDraft(nil)
+        error = nil
+    }
+
+    func cancel() {
+        setDraft(original)
+        error = nil
+    }
+
+    func save() {
+        guard canSave else { return }
+        do {
+            let saved = try store.save(name: name, instruction: instruction, replacing: original?.id)
+            setDraft(saved)
+            reload()
+            onChanged()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func delete() {
+        guard !isDirty, !loadFailed, let original else { return }
+        do {
+            try store.remove(id: original.id)
+            setDraft(nil)
+            reload()
+            onChanged()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func setDraft(_ transform: CustomTransform?) {
+        original = transform
+        name = transform?.name ?? ""
+        instruction = transform?.instruction ?? ""
+    }
+}

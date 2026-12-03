@@ -1,17 +1,18 @@
-# Known limits for 0.12.5
+# Known limits for 0.13.0
 
 > [!NOTE]
-> This page covers what 0.12.5 doesn't promise. Most of it is evidence the maintainer didn't collect, not behavior known to be broken. For fixes to problems you can hit today, see [troubleshooting](TROUBLESHOOTING.md).
+> This page covers what 0.13.0 doesn't promise. Most of it is evidence the maintainer didn't collect, not behavior known to be broken. For fixes to problems you can hit today, see [troubleshooting](TROUBLESHOOTING.md).
 
 ## Not verified
 
 | Area | What isn't verified | Safe assumption |
 | --- | --- | --- |
-| Fresh install | Installing on a Mac that has never run Mouthtype wasn't verified for 0.12.5. That was a maintainer scope decision. | The first-run permission prompts and model downloads were tested only on machines that already had grants and caches, so they may behave differently on yours. |
+| Fresh install | Installing on a Mac that has never run Mouthtype wasn't verified for 0.13.0. That was a maintainer scope decision. | The first-run permission prompts and model downloads were tested only on machines that already had grants and caches, so they may behave differently on yours. |
 | Non-English speech | Dictation in languages other than English was checked with fixtures and synthetic voices, not by people speaking those languages on a Mac. Auto-detect's language picks weren't measured on real speech. | Expect more corrections outside English, most of all in the Beta languages. Pick the language yourself if Auto-detect guesses wrong. |
 | Japanese, Hindi and Tamil (Beta) | These languages were checked with synthetic speech only, never a fluent speaker or a physical microphone. The Whisper Turbo model is a separate 1.6 GB download, and live words are unavailable while it is in use, including English takes in an Auto-detect set that contains these languages. | Expect more corrections than in the Parakeet languages. Cleanup is Basic only, and the download path hasn't been run on a fresh machine. |
 | Press Return after inserting | The list in Settings > Advanced was checked with unit tests and offscreen renders only, never in a live app. | Try it in a throwaway chat before relying on it. Terminals can't confirm a paste, so when you add one Mouthtype presses Return once the terminal has read the pasted text, and skips it if that read doesn't come within 2 seconds. Other apps send only when Mouthtype can confirm the text landed. Neither has been tried in live apps yet. |
 | New screens | The Models page, the name accuracy card, the test take, the Microphone page and the cleanup instructions were checked by renders and tests, not by using them on a device. | They should work as described, but nobody has run through them on a Mac for this release. |
+| Test microphone and file drop | The Test microphone row and dropping a file on Transcribe Audio File were checked with unit tests and renders, not with a real microphone or a real drag. | Use the file picker if a drop doesn't register, and run the test row once before you rely on a new microphone. |
 | Bluetooth and USB microphones | Not physically verified. Microphone removal, reconnection and sleep are only lightly covered. | Built-in microphones are the tested path. Setup's microphone status can lag a recovered input until you return to the app and refresh it. |
 | History playback | Play/Stop and capture/lifecycle behavior have automated coverage, but speaker output has not been verified on a device. | Missing or expired audio cannot be recreated by playback; text remains available. |
 | Achievements | Trophy rules, the backfill and the toast are covered by tests and renders, and nobody has used the shelf or toast with VoiceOver on a Mac. | Trophies only count what is already on this Mac. Turn Achievements off in Settings > Mac if the toast gets in the way. |
@@ -30,6 +31,7 @@
 | Clear Glass over a dark window on a light wallpaper can be hard to read. Glass picks clear or smoked from the wallpaper it measures, so a dark window behind it on a bright desktop can lower the contrast. | Switch Pill style on the Appearance page. Under Reduce Transparency, Glass is solid instead. |
 | The Matrix padlock sprite is low-detail at its 9 px size. It's a pixel-art sprite. | Choose Pill size Large (Settings → Appearance) for more room. |
 | The Hi-Fi ears and 4 px gap were positioned by eye and haven't had a physical display check. | Use Classic if the spacing looks wrong on your display. |
+| The Notch style's wing widths come from the notch measurements macOS reports, and the tab's top-flush placement under AppKit and its fallback in a scaled display mode (such as Scale to Fit Below Built-in Camera) were only checked with stubbed screen metrics. None of it has had a physical check on a notched Mac or after a display change. | Use another style if the tab doesn't line up with your notch. |
 | The Hi-Fi card falls back to the Classic card for text its pixel font can't draw. Characters outside the font's range would turn into question marks. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
 
 ## Secure Input

@@ -6,7 +6,7 @@ Click a text field, hold <kbd>Fn</kbd> and speak, then release to paste. Double-
 
 ## Mac release
 
-The latest published release, 0.12.5, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
+The latest published release, 0.13.0, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
 
 > [!NOTE]
 > Existing alpha.1–3 users need this download once to get the built-in updater.
@@ -30,7 +30,7 @@ The bundled app also has isolated paste and recovery self-tests, which take desk
 
 ## The Mouthtype window
 
-The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
+The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Microphone, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
 
 Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed and wait for dictation, recovery and file transcription to finish.
 
@@ -48,6 +48,8 @@ The speech model and a small speech detector download on first launch. The detec
 
 Transcription runs locally. Parakeet v3 covers 25 European languages, and Whisper engines decode in the language you picked or detect it. **Settings → General → Language** chooses between Auto-detect and a fixed language. English gets every cleanup rule and other languages get a smaller set, see [languages](LANGUAGES.md). Smart cleanup is a separate optional model download, with basic cleanup available without it.
 
+When your languages need both speech models (Parakeet and Whisper Turbo), the one you aren't using is released from memory after 10 minutes without a take. Switching back, or dictating a take recorded on it, loads it again from disk, which takes a few seconds.
+
 ## Cleanup models
 
 | Level | Model | Download |
@@ -63,7 +65,7 @@ The default level is Fast; dictations use Basic until its model finishes downloa
 - Known project spellings can be joined in clear software contexts, while ordinary phrases such as a boat in dry dock are preserved.
 - In model-backed cleanup, dictionary entries that only join words are context hints; Basic retains literal dictionary replacements.
 - Ambiguous names still have gaps, especially with Fast cleanup.
-- Neither model is downloaded until requested. Switching models loads the selected cached model and unloads the inactive one after pending work finishes. A loaded cleanup model unloads after 10 minutes without use and reloads on the next take.
+- Neither model is downloaded until requested. Switching models loads the selected cached model and unloads the inactive one after pending work finishes. A loaded cleanup model unloads after 10 minutes without use and reloads when you next start a take. A take that finishes while the model is still reloading waits up to about 2 seconds for it, so the first take after a break usually gets full cleanup instead of Basic.
 
 ## Dictionary and Transforms
 
@@ -81,6 +83,7 @@ Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and 
 
 - **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
 - Below the phrases, **On selected text** lists the menu bar transforms and whether the Thorough model they need is ready.
+- **Your transforms** saves your own instructions for Transform Selection. The same page has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
 - For example, set “my work email” to your email address, then say it alone or inside a sentence. Matching ignores capitalization, uses whole phrases, and picks the longest match.
 - The library starts empty and is stored locally in `~/Library/Application Support/Mouthtype/phrases.json`.
 - Add, edit, or delete transforms in the sheet; save or cancel a draft before changing selection. Duplicate triggers are rejected.
@@ -137,11 +140,11 @@ Questions still keep their question marks. These presets don't add enthusiasm or
 
 ## Microphone, live words and files
 
-**Settings → General → Microphone** follows System Default or remembers a named input for Mouthtype. A missing chosen microphone is reported instead of silently using another input. The choice applies to the next take and does not change the Mac’s system input.
+**Settings → Microphone** follows System Default or remembers a named input for Mouthtype. A missing chosen microphone is reported instead of silently using another input. The choice applies to the next take and does not change the Mac’s system input.
 
 **Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. Quieting mutes supported output while recording and restores the state Mouthtype still owns. If a crash leaves the output muted, the next launch unmutes it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
-Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import one WAV, AIFF or M4A up to 10 minutes and 512 MB. The full raw result is selectable, with explicit Copy and Save Text. It preserves the original and does not paste, run cleanup or change dictation statistics. See [file transcription](FILE-TRANSCRIPTION.md).
+Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import one WAV, AIFF, M4A, MP3, CAF or FLAC file (choose it or drop it on the window) up to 10 minutes and 512 MB. The full raw result is selectable, with explicit Copy and Save (Text, SRT or WebVTT). It preserves the original and does not paste, run cleanup or change dictation statistics. See [file transcription](FILE-TRANSCRIPTION.md).
 
 ## Experimental Linux source
 
@@ -171,7 +174,7 @@ Click is the default sound set: a bright key-down thunk to start, a duller key-u
 
 ## Data
 
-History, settings, dictionary and audio stay on this Mac. The default store is `~/Library/Application Support/Mouthtype/mouthtype.sqlite`; recordings are in its sibling `audio` directory. Text history is retained indefinitely.
+History, settings, dictionary and audio stay on this Mac. The default store is `~/Library/Application Support/Mouthtype/mouthtype.sqlite`; recordings are in its sibling `audio` directory. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
 **Settings > Advanced > Storage** offers 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
 

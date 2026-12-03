@@ -6,6 +6,14 @@ import MouthtypeCore
     /// Why transforms can't run right now, or nil when they can.
     var transformUnavailableReason: String? { get }
     func transform(_ transform: TextTransform, text: String) async throws -> String
+    /// Runs a transform the user wrote, through the voice-edit prompt path.
+    func transform(custom: CustomTransform, text: String) async throws -> String
+}
+
+extension SelectionTransforming {
+    func transform(custom: CustomTransform, text: String) async throws -> String {
+        throw CleanerError.unavailable(reason: "Custom transforms aren’t available in this build.")
+    }
 }
 
 enum TransformAvailability {

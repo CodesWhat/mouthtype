@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import MouthtypeCore
 
 /// One day of takes on Home, newest day first.
@@ -33,20 +34,66 @@ struct HomeDayGroup: Identifiable, Equatable {
     }
 }
 
-/// The Home page: recent takes grouped by day, one card per day. Full text wraps, never truncates.
+/// One lazily built element of the Home list: a day's heading, or one take with its place in that day's card.
+enum HomeListItem: Identifiable, Equatable {
+    case header(String)
+    case take(HomeTake, isFirst: Bool, isLast: Bool)
+
+    var id: String {
+        switch self {
+        case .header(let title): "day-" + title
+        case .take(let take, _, _): "take-" + take.id
+        }
+    }
+
+    static func items(_ groups: [HomeDayGroup]) -> [HomeListItem] {
+        groups.flatMap { group in
+            [HomeListItem.header(group.title)]
+                + group.takes.enumerated().map { index, take in
+                    .take(take, isFirst: index == 0, isLast: index == group.takes.count - 1)
+                }
+        }
+    }
+}
+
+/// The Home page: recent takes grouped by day, one card per day. Full text wraps, never truncates. Every take is its own
+/// element of the lazy stack, so a day with hundreds of takes only builds the rows on screen.
 struct HomePage: View {
     var model: HomeLogModel
+    /// Why dictation needs attention, the same line the menu shows. Nil hides the banner.
+    var attention: String?
+    var fix: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             @Bindable var model = model
-            TextField("Search saved takes", text: $model.searchText)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Search saved takes")
-                .accessibilityIdentifier("home-search")
-            if let error = model.playbackError {
-                Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 20) {
+                if let attention {
+                    HomeAttentionBanner(text: attention, fix: fix)
+                }
+                HStack(spacing: 12) {
+                    TextField("Search saved takes", text: $model.searchText)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Search saved takes")
+                        .accessibilityIdentifier("home-search")
+                    Button("Export\u{2026}") { Self.chooseExport(model) }
+                        .buttonStyle(.designSecondary).fixedSize()
+                        .disabled(model.isExporting)
+                        .accessibilityLabel("Export history as Markdown")
+                        .accessibilityIdentifier("home-export")
+                }
+                if let error = model.exportError {
+                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = model.playbackError {
+                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = model.deleteError {
+                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             content
         }
@@ -54,34 +101,93 @@ struct HomePage: View {
         .onDisappear { model.deactivate() }
     }
 
+    /// Asks where to save, then writes every non-secure take as Markdown. A sheet on the Settings window when it is open.
+    @MainActor private static func chooseExport(_ model: HomeLogModel) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = "mouthtype-history.md"
+        panel.message = "Saves every take with text, grouped by day, with the text from before cleanup."
+        let handle: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in await model.exportHistory(to: url) }
+        }
+        if let window = SettingsNSWindow.existing {
+            panel.beginSheetModal(for: window, completionHandler: handle)
+        } else {
+            panel.begin(completionHandler: handle)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
             DesignSection(eyebrow: "Recent takes") {
-                Text(model.error ?? (model.query.isEmpty ? "No takes yet. Hold your shortcut and talk, and they land here." : "No matching takes."))
+                Text(model.emptyMessage)
                     .font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
             }
+            .padding(.top, 20)
         } else {
-            ForEach(HomeDayGroup.group(model.takes)) { group in
-                DesignSection(eyebrow: group.title) {
-                    ForEach(group.takes) { take in HomeTakeRow(take: take, model: model) }
+            ForEach(HomeListItem.items(HomeDayGroup.group(model.takes))) { item in
+                switch item {
+                case .header(let title):
+                    DesignEyebrow(title).padding(.top, 20).padding(.bottom, 6)
+                case .take(let take, let isFirst, let isLast):
+                    HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast)
                 }
+            }
+            if model.hasMore {
+                Button("Show older takes") { model.loadOlder() }
+                    .buttonStyle(.designSecondary)
+                    .accessibilityIdentifier("home-show-older")
+                    .padding(.top, 20)
             }
         }
     }
 }
 
+/// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health.
+struct HomeAttentionBanner: View {
+    let text: String
+    let fix: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(text).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Fix", action: fix)
+                .buttonStyle(.designSecondary).fixedSize()
+                .accessibilityLabel("Fix: open Health in Settings")
+                .accessibilityIdentifier("home-attention-fix")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.hair2))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-attention")
+    }
+}
+
 struct HomeTakeRow: View {
-    private enum Action { case copy, play, recover }
+    private enum Action { case copy, copyRaw, play, recover, delete }
 
     let take: HomeTake
     var model: HomeLogModel
+    /// Where the row sits in its day's card, which decides its corners, borders and the line above it.
+    var isFirst = true
+    var isLast = true
     @State private var hovering = false
     @FocusState private var focused: Action?
 
     private var showsActions: Bool {
         hovering || focused != nil || take.text == nil || model.lastCopiedID == take.id || model.playingID == take.id
+            || model.confirmingDeleteID == take.id
+    }
+
+    private var cardShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? 12 : 0, bottomLeadingRadius: isLast ? 12 : 0,
+            bottomTrailingRadius: isLast ? 12 : 0, topTrailingRadius: isFirst ? 12 : 0, style: .continuous)
     }
 
     var body: some View {
@@ -103,8 +209,14 @@ struct HomeTakeRow: View {
                 if take.text != nil {
                     Button(model.lastCopiedID == take.id ? "Copied" : "Copy") { model.copy(take) }
                         .buttonStyle(.designSecondary).focused($focused, equals: .copy)
-                        .accessibilityLabel("Copy this take")
+                        .accessibilityLabel(model.lastCopiedID == take.id ? "Copied" : "Copy this take")
                         .accessibilityIdentifier("home-copy-" + take.id)
+                }
+                if take.rawText != nil {
+                    Button("Original") { model.copyRaw(take) }
+                        .buttonStyle(.designSecondary).focused($focused, equals: .copyRaw)
+                        .accessibilityLabel("Copy this take from before cleanup")
+                        .accessibilityIdentifier("home-copy-raw-" + take.id)
                 }
                 if take.recoverable != nil {
                     Button(model.playingID == take.id ? "Stop" : "Play") { model.togglePlayback(take) }
@@ -118,13 +230,31 @@ struct HomeTakeRow: View {
                         .accessibilityLabel("Recover this take from its saved audio")
                         .accessibilityIdentifier("home-recover-" + take.id)
                 }
+                let confirming = model.confirmingDeleteID == take.id
+                Button(confirming ? "Click again to delete" : "Delete") { model.requestDelete(take) }
+                    .buttonStyle(.designSecondary).focused($focused, equals: .delete)
+                    .accessibilityLabel(confirming ? "Confirm deleting this take" : "Delete this take")
+                    .accessibilityIdentifier("home-delete-" + take.id)
             }
             .fixedSize()
             .opacity(showsActions ? 1 : 0)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(hovering ? DesignPalette.hair2 : Color.clear)
+        .background(DesignPalette.surface)
+        .overlay(alignment: .top) { if !isFirst { DesignHairline() } }
+        .clipShape(cardShape)
+        .overlay {
+            // The outline reaches past the row on the sides that join a neighbour, so only the card's outer edge shows.
+            cardShape.strokeBorder(DesignPalette.hair2, lineWidth: 1)
+                .padding(.top, isFirst ? 0 : -16).padding(.bottom, isLast ? 0 : -16)
+        }
+        .clipped()
         .contentShape(Rectangle())
+        .contextMenu {
+            if take.text != nil { Button("Copy") { model.copy(take) } }
+            if take.rawText != nil { Button("Copy before cleanup") { model.copyRaw(take) } }
+        }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
     }

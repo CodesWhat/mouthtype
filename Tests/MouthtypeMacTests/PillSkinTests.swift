@@ -58,8 +58,8 @@ import Testing
             #expect(PillSkinPreference.current(defaults) == kind)
             #expect(defaults.string(forKey: "pillSkin") == kind.rawValue)
         }
-        #expect(PillSkinKind.allCases == [.classic, .glass, .matrix, .minimal, .hifi])
-        #expect(PillSkinKind.allCases.map(\.rawValue) == ["classic", "glass", "matrix", "minimal", "hifi"])
+        #expect(PillSkinKind.allCases == [.classic, .glass, .matrix, .minimal, .hifi, .notch])
+        #expect(PillSkinKind.allCases.map(\.rawValue) == ["classic", "glass", "matrix", "minimal", "hifi", "notch"])
         #expect(PillSkinKind.default == .classic)
     }
 
@@ -289,6 +289,30 @@ import Testing
         click(controller, at: CGPoint(x: 1, y: 1))
         #expect(fired == [.pill])
         #expect(controller.host.toolTip == PillController.processingHelp)
+        controller.hide()
+    }
+
+    @Test(arguments: PillSkinKind.allCases) func clickingACancellableMessageFiresPillOnce(kind: PillSkinKind) {
+        let controller = makePillController(skin: kind)
+        var fired: [PillControl] = []
+        controller.onControl = { fired.append($0) }
+        controller.showCancellableMessage(PillMessage("Loading model", detail: "Your words will be typed when it's ready"), duration: 5)
+        let body = controller.skin.bodyFrame
+        click(controller, at: CGPoint(x: body.midX, y: body.midY))
+        click(controller, at: CGPoint(x: 1, y: 1))
+        #expect(fired == [.pill])
+        #expect(controller.host.toolTip == PillController.processingHelp)
+        controller.hide()
+    }
+
+    @Test(arguments: PillSkinKind.allCases) func anOrdinaryMessageHasNoClickTarget(kind: PillSkinKind) {
+        let controller = makePillController(skin: kind)
+        var fired: [PillControl] = []
+        controller.onControl = { fired.append($0) }
+        controller.showMessage(PillMessage("Loading model"), duration: 5)
+        let body = controller.skin.bodyFrame
+        click(controller, at: CGPoint(x: body.midX, y: body.midY))
+        #expect(fired.isEmpty)
         controller.hide()
     }
 

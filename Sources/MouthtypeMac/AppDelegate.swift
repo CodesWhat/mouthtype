@@ -11,16 +11,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private let dictionary = FileVocabulary()
     private let phrases = FilePhrases()
+    private let customTransformStore = CustomTransformStore()
     private let diagnostics = SettingsDiagnostics()
     private lazy var setupModel = SetupModel(
         diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake,
         onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() })
-    private lazy var setupTestTake = SetupTestTake(
-        capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
-        canStart: { [weak self] in
-            guard let self else { return true }
-            return (self.dictation.map { $0.phase == .idle } ?? true) && !self.microphoneHeld(byOtherThan: .setupTest)
-        })
+    private lazy var setupTestTake: SetupTestTake = {
+        let take = SetupTestTake(
+            capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
+            canStart: { [weak self] in
+                guard let self else { return true }
+                return Self.testTakeAdmitted(dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest))
+            })
+        take.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
+        return take
+    }()
     private lazy var setupWindow = SetupWindow(
         model: setupModel,
         actions: SetupActions(
@@ -50,7 +55,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var selectionCleanupModel: SelectionCleanupModel = SelectionCleanupModel(
         // Only an AI transform the app took counts. Basic cleanup is not a rewrite.
         editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .transforms) { [weak self] in
-            self?.selectionCleanupModel.transform != nil
+            self?.selectionCleanupModel.isAITransform == true
         }, transformer: cleanerHost,
         busy: { [weak self] in
             guard let self else { return true }
@@ -61,7 +66,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return await SelectionCleanupStyle.resolve(
                 selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
                 styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
-        })
+        },
+        languageResolver: LanguageResolver(detector: NLLanguageDetector()),
+        primaryLanguage: {
+            switch DictationLanguageSetting.load() {
+            case let .explicit(language): language
+            case .auto: DictationLanguageSetting.candidates().first ?? .english
+            }
+        },
+        customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] })
     private lazy var selectionCleanupWindow = SelectionCleanupWindow(model: selectionCleanupModel)
     private lazy var voiceEditModel = remember(
         \.builtVoiceEditModel,
@@ -138,6 +151,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
+                customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
             actions: SettingsActions(
                 openSetup: { [weak self] in self?.showSetup() }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
@@ -153,6 +167,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
     private(set) var settingsWindowBuilt = false
     var settingsStore: TranscriptStore?
+    var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
     private var builtSettingsWindow: SettingsWindow? { settingsWindowBuilt ? settingsWindow : nil }
 
@@ -166,6 +181,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Safe to repeat: completeLaunch runs it again for a window something built before the store and recovery existed.
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
+        model.home.archive = settingsArchive
+        model.home.afterDelete = { [weak self] id in
+            self?.recovery?.forgetOffer(id: id)
+            self?.inserter?.forgetLast(from: self?.settingsStore, deleted: id)
+        }
+        model.home.canClear = { [weak self] in
+            guard let self else { return false }
+            return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
+                && !self.isTerminating
+        }
+        model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
+        model.home.afterClear = { [weak self] in
+            self?.recovery?.forgetOffer()
+            // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
+            self?.dictation?.discardHistoryState()
+            self?.cardPresenter?.dismiss()
+            self?.inserter?.forgetLast(from: self?.settingsStore)
+        }
+        model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
         model.home.canPlay = { [weak self] in
@@ -178,6 +212,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             home.saved = { [weak recovery] in try await recovery?.loadSavedRecordings() ?? [] }
             home.completedAudio = { [weak recovery] rows in await recovery?.loadCompletedRecordings(for: rows) ?? [] }
             home.canRecover = recovery.canRecover
+            home.isRecovering = { [weak recovery] id in recovery?.recoveringID == id }
             home.recoverTake = { [weak recovery] item in recovery?.offerSaved(item) }
         }
     }
@@ -233,9 +268,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Hands the engine the current bias now, so turning the setting on starts the model download without waiting for a take.
     private func refreshVocabularyBias() {
-        let bias = VocabularyBoostSetting.bias(enabled: VocabularyBoostSetting.isEnabled(), rules: dictionary.dictionary())
+        let enabled = VocabularyBoostSetting.isEnabled()
+        let rules = dictionary.dictionary()
         let engine = HostEngine(host: engineHost)
-        Task { await engine.setVocabularyBias(bias) }
+        Task {
+            await VocabularyBoostSetting.refresh(
+                enabled: enabled, rules: rules, setBias: { await engine.setVocabularyBias($0) },
+                prefetch: { await engine.prefetchVocabularyModel() },
+                disable: { await engine.disableVocabularyBoost() })
+        }
     }
 
     private let micCapture = MicCapture()
@@ -274,12 +315,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchedAt = Date()
     private var inputStarted = false
     private var isTerminating = false
+    /// True while Clear History runs. Dictation and recovery don't start then, so no row opens under the bulk delete.
+    private var historyClearing = false
     private var instanceLease: AppInstanceLease?
     private var launchRefused = false
     private let termination = AppTermination()
     private lazy var dockPresence = DockPresence()
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        DictationLanguageSetting.seedAutoDetectLanguages()
         Log.app.info("launch \(AppInfo.version, privacy: .public)")
         let arguments = CommandLine.arguments
         // The two file/visual modes need no permissions and touch neither the remap, the mic nor the real database.
@@ -468,6 +512,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration })
         if let store {
+            // Text past its retention limit goes before Paste Last can restore it.
+            if let cutoff = TextRetentionPreference.load().cutoff(at: Date()) {
+                do { _ = try store.pruneText(olderThan: cutoff) } catch { Log.app.error("text retention failed: \(String(describing: error), privacy: .public)") }
+            }
             do { try inserter.restoreLast(from: store) } catch { Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)") }
         }
         let engine = HostEngine(host: engineHost)
@@ -487,6 +535,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         pipeline.vocabulary = SavedVocabulary(words: dictionary, phrases: phrases)
         pipeline.smart = cleanerHost
+        pipeline.historyWriteFailureChanged = { [weak self] failed in self?.diagnostics.historyWriteFailure = failed }
         pipeline.languageRequest = { DictationLanguageSetting.load().request() }
         pipeline.languageResolver = LanguageResolver(detector: NLLanguageDetector())
         let dictation = DictationController(
@@ -517,6 +566,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         pill.onLevel = { [weak menuBar] level in menuBar?.setLevel(level) }
         let history = HistoryMenuSection(store: store, onError: { [weak self] error in self?.diagnostics.historyError = error })
         settingsStore = store
+        settingsArchive = archive
         let settingsSection = SettingsMenuSection(
             open: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) },
             openHome: { [weak self] in self?.settingsWindow.present(page: .home) })
@@ -534,12 +584,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(section: EngineRetryMenuSection(host: engineHost), startsGroup: false)
         menuBar.add(section: UpdateAvailableMenuSection(updater: appUpdater), startsGroup: false)
         menuBar.add(section: settingsSection)
-        NSApp.mainMenu = settingsSection.applicationMenu()
+        settingsSection.install(on: NSApp)
+        menuBar.add(
+            section: LanguageMenuSection(
+                current: { DictationLanguageSetting.load() },
+                select: { [weak self] in self?.settingsWindow.model.setDictationLanguage($0) },
+                isBusy: { [weak self] in
+                    (self?.dictation?.phase ?? .idle) != .idle || self?.recovery?.isRecovering == true
+                },
+                openSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) }),
+            startsGroup: false)
         menuBar.add(
             section: ActionsMenuSection(
                 onPasteLast: { [weak self] in self?.pasteLast() }, onCopyLast: { [weak self] in self?.copyLast() }
             ))
         menuBar.add(section: history, startsGroup: false)
+        menuBar.add(
+            section: PauseHistoryMenuSection(
+                isPaused: { HistoryPauseSetting.isPaused() },
+                setPaused: { [weak self] in self?.settingsWindow.model.setHistoryPaused($0) }),
+            startsGroup: false)
         menuBar.add(
             section: TransformSelectionMenuSection(
                 open: { [weak self] in self?.selectionCleanupWindow.present(transform: $0) },
@@ -548,17 +612,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 capture: { [weak self] in
                     guard let self, AXIsProcessTrusted() else { return .unavailable }
                     return await self.selectionCleanupModel.captureForMenuOffMain()
-                }))
+                },
+                customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] },
+                openCustom: { [weak self] in self?.selectionCleanupWindow.present(custom: $0) }))
         menuBar.add(
-            section: VoiceEditMenuSection { [weak self] in
-                guard AXIsProcessTrusted() else { return }
-                self?.voiceEditWindow.present()
-            }, startsGroup: false)
+            section: VoiceEditMenuSection { [weak self] in self?.openVoiceEdit() }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
-                guard self?.isTerminating != true, self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionModel.isBusy != true else { return false }
+                guard self?.isTerminating != true, self?.historyClearing != true, self?.appUpdater.blocksNewWork != true,
+                    self?.fileTranscriptionModel.isBusy != true
+                else { return false }
                 if case .ready = engineHost.state { return true }
                 return false
             }
@@ -572,7 +637,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         dictation.canStartRecording = { [weak self] in
-            guard self?.isTerminating != true, self?.recovery?.isRecovering != true,
+            guard self?.isTerminating != true, self?.historyClearing != true, self?.recovery?.isRecovering != true,
                 self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionModel.isBusy != true,
                 self?.voiceEditModel.phase.holdsMicrophone != true, self?.microphoneHeld(byOtherThan: .dictation) != true
             else { return false }
@@ -590,6 +655,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         historySection = history
         dictation.onAttemptFinished = { [weak self, weak menuBar] in
             menuBar?.refreshAfterTake(); self?.builtSettingsWindow?.model.home.refreshRecoverability()
+            // Health reads this cached summary, so a take that completes while it is open must update it.
+            if self?.builtSettingsWindow != nil { self?.refreshLatency() }
         }
         dictation.onHandsFreeChanged = { [weak menuBar] active in menuBar?.setHandsFree(active) }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
@@ -783,12 +850,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runAudioPurge(archive: AudioArchive, store: TranscriptStore) {
         let policy = AudioRetentionPreference.load()
+        let textAge = TextRetentionPreference.load()
         Task.detached {
+            let now = Date()
             do {
-                let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: Date())
+                let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)
                 Log.app.info("audio purge removed \(removed.count, privacy: .public) files")
             } catch {
                 Log.app.error("audio purge failed: \(String(describing: error), privacy: .public)")
+            }
+            guard let cutoff = textAge.cutoff(at: now) else { return }
+            do {
+                let pruned = try store.pruneText(olderThan: cutoff)
+                if pruned > 0 {
+                    Log.app.info("text retention cleared \(pruned, privacy: .public) takes")
+                    // A cached Paste Last or Copy Last transcript may belong to a take that just lost its text.
+                    await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store, startedBefore: cutoff) }
+                }
+            } catch {
+                Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
@@ -856,6 +936,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictionary.reloadIfChanged()
         if case .error(let message) = dictionary.status { diagnostics.dictionaryError = message } else { diagnostics.dictionaryError = nil }
         diagnostics.phrasesError = phrases.healthError()
+        if builtSettingsWindow != nil { refreshLatency() }
+    }
+
+    private func refreshLatency() {
+        diagnostics.latency = try? settingsStore?.latencySummary()
     }
 
     /// The setup poll refreshes only what `SetupReadiness` reads. Engine state and microphone preparation are observed
@@ -1037,11 +1122,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             shortcuts.register(.copyLast) { [weak self] in self?.copyLast() }
         }
         if let voiceEdit = VoiceEditShortcut.current().shortcut {
-            shortcuts.register(voiceEdit) { [weak self] in
-                guard AXIsProcessTrusted() else { return }
-                self?.voiceEditWindow.present()
-            }
+            shortcuts.register(voiceEdit) { [weak self] in self?.openVoiceEdit() }
         }
+    }
+
+    private func openVoiceEdit() {
+        VoiceEditAccess.open(
+            trusted: AXIsProcessTrusted(), present: { voiceEditWindow.present() },
+            refuse: { showNotice($0, duration: 3) })
     }
 
     private func activateShortcut(_ shortcut: DictationShortcut?) -> String? {
@@ -1153,6 +1241,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A test take starts only while no dictation is recording or processing (none built counts as idle) and nothing
+    /// else holds the microphone.
+    static func testTakeAdmitted(dictationPhase: DictationController.Phase?, microphoneHeldElsewhere: Bool) -> Bool {
+        (dictationPhase ?? .idle) == .idle && !microphoneHeldElsewhere
+    }
+
     /// True while a consumer other than `owner` is recording from the shared microphone. Dictation, the setup test
     /// take and voice edit all ask this before they start.
     private func microphoneHeld(byOtherThan owner: CaptureOwner) -> Bool {
@@ -1161,8 +1255,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func microphoneSelectionChanged() {
         micCapture.invalidatePreparation()
-        guard dictation?.phase == .idle, !isTerminating else { return }
+        guard dictation?.phase == .idle, micCapture.holder == nil, !isTerminating else { return }
         Task { _ = await prepareCapture() }
+    }
+
+    /// A test take lets go of the microphone. A selection change during the take skipped its preparation, so redo it now.
+    private func testTakeReleasedMicrophone() {
+        guard Self.needsPreparationAfterRelease(isPrepared: micCapture.isPrepared, dictationPhase: dictation?.phase) else { return }
+        Task { _ = await prepareCapture() }
+    }
+
+    static func needsPreparationAfterRelease(isPrepared: Bool, dictationPhase: DictationController.Phase?) -> Bool {
+        !isPrepared && (dictationPhase ?? .idle) == .idle
     }
 
     private func prepareCapture() async -> Bool {
@@ -1171,7 +1275,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         guard !micCapture.preparation.isPreparing, !isTerminating else { return false }
-        guard dictation?.phase != .recording else { return false }
+        guard dictation?.phase != .recording, micCapture.holder == nil else { return false }
         do {
             let ready = try await micCapture.prepare()
             Log.capture.info("microphone prepared: \(ready, privacy: .public)")

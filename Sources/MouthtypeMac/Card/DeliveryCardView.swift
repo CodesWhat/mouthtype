@@ -178,7 +178,7 @@ final class DeliveryCardView: NSView {
     private var typography = Typography.current()
     /// When the Undo clock started, shared with the card's other view so a skin change doesn't restart it.
     private(set) var countdownStart: CFTimeInterval?
-    /// The tallest the face may be; a longer transcript scrolls to fit. Set for a card folded into a pill on a short screen.
+    /// The tallest the face may be; a longer transcript scrolls to fit. Set for a card folded into a pill, or hung under a top pill, on a short screen.
     var maxFaceHeight: CGFloat?
     private var backdrop: GlassPillPolicy.Backdrop?
     private(set) var frames: CardLayout.Frames?
@@ -392,7 +392,7 @@ final class DeliveryCardView: NSView {
                 headerTextHeight: headerHeight, headerLineHeight: Typography.lineHeight(headerFont),
                 transcriptTextHeight: transcriptHeight, transcriptLineHeight: lineHeight,
                 buttonLabelWidths: card.actions.map { action in (labels[action] ?? []).map { $0.size().width }.max() ?? 0 },
-                hasCountdownBar: card.countdown != nil && !embedded, maxHeight: embedded ? maxFaceHeight : nil
+                hasCountdownBar: card.countdown != nil && !embedded, maxHeight: maxFaceHeight
             ), scale: k, showsDot: palette.showsDot)
         frames = layout
 

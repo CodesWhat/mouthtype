@@ -56,8 +56,9 @@ import MouthtypeCore
             controller.window?.contentView = NSHostingView(rootView: SettingsView(model: model, actions: SettingsActions(), favicons: SettingsRender.favicons).frame(width: 1000, height: 690))
             try render(#require(controller.window?.contentView), size: NSSize(width: 1000, height: 690), name: "functional-\(page.rawValue)")
         }
-        controller.window?.contentView = NSHostingView(rootView: SettingsModalView(model: model).frame(width: 760, height: 540).environment(\.siteFavicons, SettingsRender.favicons))
-        try render(#require(controller.window?.contentView), size: NSSize(width: 760, height: 540), name: "functional-general")
+        controller.window?.contentView = NSHostingView(
+            rootView: SettingsModalView(model: model).frame(width: SettingsModalView.size.width, height: SettingsModalView.size.height).environment(\.siteFavicons, SettingsRender.favicons))
+        try render(#require(controller.window?.contentView), size: SettingsModalView.size, name: "functional-general")
         #expect(controller.window?.isVisible == false)
     }
 }

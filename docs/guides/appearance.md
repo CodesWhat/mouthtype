@@ -11,6 +11,7 @@ Appearance controls how the recording pill and delivery cards look. Open it from
 | Glass | Uses the system glass material. |
 | Matrix | A pixel-art look with a padlock sprite. |
 | Minimal | The quietest option. |
+| Notch | A black tab flush with the top of the screen that grows out of the notch. Pill size and Pill position don't apply to it. |
 
 Delivery cards are drawn for the style you pick and scale with the pill size.
 
@@ -24,14 +25,18 @@ A size change applies the next time the pill shows up.
 | **Standard** | The normal size. |
 | **Large** | Draws everything at twice the Standard size. |
 
+## Pill position
+
+**Bottom** (the default) puts the pill at the bottom centre of the screen the pointer is on. **Top** puts it at the top centre, just under the menu bar, with messages growing downward and delivery cards opening below it. A change applies the next time the pill shows up.
+
 ## Fonts and colors
 
-Classic, Glass, Matrix and Minimal get a **Text font** choice. **Override individual fonts** is off by default. Turn it on to set Heading, Body and Readout separately, each with Use base font as its default. **Reset fonts to defaults** clears them.
+Classic, Glass, Matrix, Minimal and Notch get a **Text font** choice. **Override individual fonts** is off by default. Turn it on to set Heading, Body and Readout separately, each with Use base font as its default. **Reset fonts to defaults** clears them.
 
 | Control | Applies to | Choices |
 | --- | --- | --- |
-| **Text font** | Classic, Glass, Matrix, Minimal | Your font choice. |
-| **Override individual fonts** | Classic, Glass, Matrix, Minimal | Heading, Body and Readout separately. Off by default. |
+| **Text font** | Classic, Glass, Matrix, Minimal, Notch | Your font choice. |
+| **Override individual fonts** | Classic, Glass, Matrix, Minimal, Notch | Heading, Body and Readout separately. Off by default. |
 | **Readout colour** | Hi-Fi | Amber, Cool white or Red. |
 
 Hi-Fi's bitmap readouts keep their own artwork.

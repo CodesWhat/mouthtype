@@ -24,6 +24,8 @@ extension PillSkinKind {
         case .glass: .glass
         case .matrix: .matrix
         case .minimal: .minimal
+        // A tab with no card folded into it: the card is drawn in the dark classic style in a panel under it.
+        case .notch: .classic
         }
     }
 }

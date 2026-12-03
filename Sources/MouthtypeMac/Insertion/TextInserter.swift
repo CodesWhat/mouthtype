@@ -58,6 +58,12 @@ final class TextInserter {
     private var termination: Task<Void, Never>?
     private var batchGeneration = 0
     private var lastText: String?
+    /// The dictation `lastText` came from. Only trusted while its text is still `lastText`, so a transcript that
+    /// arrived any other way (a transform, a restored line) never counts as a take.
+    private var lastTake: LastTranscriptTake?
+    /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
+    private var forgotten: (text: String, fallback: LastTranscriptTake?)?
+    private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
     private var deliveryGeneration = 0
@@ -143,8 +149,61 @@ final class TextInserter {
     /// The last transcript handed to `deliver`, whether or not it landed.
     var lastDelivered: String? { lastText }
 
+    /// A take that was never handed to `deliver` (typed late into a different field, so it waits on a Copy card) is still the
+    /// last transcript: Paste Last and Copy Last must offer it rather than an earlier take.
+    func remember(_ text: String) {
+        lastText = text
+    }
+
     func restoreLast(from store: TranscriptStore) throws {
-        lastText = try store.lastTranscript()
+        adopt(try store.lastTranscriptTake())
+    }
+
+    /// Ties the transcript just handed to `deliver` (or `remember`) to the dictation it came from, so deleting or pruning
+    /// that take can tell whether Paste Last is holding it. Ignored when `text` isn't the current last transcript.
+    func noteTake(id: String, startedAt: Date, text: String) {
+        guard lastText == text else { return }
+        lastTake = LastTranscriptTake(id: id, startedAt: startedAt, text: text)
+    }
+
+    /// The remembered dictation, while it is still the one Paste Last holds.
+    private var currentTake: LastTranscriptTake? {
+        guard let lastTake, lastTake.text == lastText else { return nil }
+        return lastTake
+    }
+
+    private func adopt(_ take: LastTranscriptTake?) {
+        lastText = take?.text
+        lastTake = take
+    }
+
+    /// After the whole history is cleared: Paste Last falls back to the newest transcript left in the store, or to nothing
+    /// when the store can't say. A Paste Last already waiting on the clipboard can't bring the old text back either.
+    func forgetLast(from store: TranscriptStore?) {
+        replaceLast(from: store)
+    }
+
+    /// After one take is deleted. Paste Last only changes if it was holding that take.
+    func forgetLast(from store: TranscriptStore?, deleted id: String) {
+        guard currentTake?.id == id else { return }
+        replaceLast(from: store)
+    }
+
+    /// After text retention scrubbed every take that started before `cutoff`. Paste Last only changes if it was holding one.
+    func forgetLast(from store: TranscriptStore?, startedBefore cutoff: Date) {
+        guard let take = currentTake, take.startedAt < cutoff else { return }
+        replaceLast(from: store)
+    }
+
+    private func replaceLast(from store: TranscriptStore?) {
+        let fallback: LastTranscriptTake?
+        do { fallback = try store?.lastTranscriptTake() } catch {
+            Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)")
+            fallback = nil
+        }
+        forgotten = lastText.map { (text: $0, fallback: fallback) }
+        forgetEpoch += 1
+        adopt(fallback)
     }
 
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { focus.websiteHostReader(for: snapshot) }
@@ -194,7 +253,9 @@ final class TextInserter {
     /// Automatic pastes wait for the preceding clipboard lease; long pastes also wait between parts.
     /// The read-back runs after this returns and never posts a paste again.
     func deliver(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult {
+        let epoch = forgetEpoch
         var result = await performDelivery(text, startFocus: startFocus)
+        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { adopt(forgotten.fallback) }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }

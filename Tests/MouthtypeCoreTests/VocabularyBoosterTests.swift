@@ -1,5 +1,6 @@
 import FluidAudio
 import Foundation
+import Synchronization
 import Testing
 @testable import MouthtypeCore
 
@@ -409,6 +410,28 @@ private let maya = VocabularyBias(terms: ["Maya"])
         #expect(await store.isLoaded == false)
         #expect(try await store.load(report: { _ in }) == 2)
         #expect(await store.isLoaded)
+    }
+
+    @Test func loadsThatOverlapShareOneFetchAndBothSeeProgress() async throws {
+        let gate = Counter()
+        let loads = Counter()
+        let store = ModelStore<Int>(loader: { report in
+            let n = loads.next()
+            report(.downloading(fraction: 0.5))
+            while gate.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+            report(.downloading(fraction: 1))
+            return n
+        })
+        let first = Task { try await store.load(report: { _ in }) }
+        while loads.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let seen = Mutex<[VocabularyBoostStatus]>([])
+        let second = Task { try await store.load(report: { status in seen.withLock { $0.append(status) } }) }
+        try await Task.sleep(for: .milliseconds(50))
+        _ = gate.next()
+        #expect(try await first.value == 1)
+        #expect(try await second.value == 1)
+        #expect(loads.count == 1)
+        #expect(seen.withLock { $0 }.contains(.downloading(fraction: 1)))
     }
 }
 

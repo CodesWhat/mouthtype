@@ -12,6 +12,8 @@ struct PhraseEditorView: View {
     var transformModel: CleanupSelection?
     /// Where the optional Edit Selection by Voice shortcut lives. Nil where the page is built without settings, as in most tests.
     var settings: SettingsModel?
+    /// The saved custom transforms. Nil where the page is built without a library, as in most tests.
+    var customTransforms: CustomTransformEditor?
     @State private var sheetOpen = false
 
     private static let triggerColumn: CGFloat = 150
@@ -28,6 +30,7 @@ struct PhraseEditorView: View {
             }
             whenYouSay
             onSelectedText
+            if let customTransforms { CustomTransformsSection(editor: customTransforms) }
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             PhraseFormSheet(editor: editor) { sheetOpen = false }

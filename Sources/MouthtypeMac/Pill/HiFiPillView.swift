@@ -46,6 +46,13 @@ final class HiFiPillView: NSView, PillSkinView {
     private var messageWidth = 0
     private var pressedControl: PillControl?
     private(set) var isLocked = false
+    /// The edge the pill hangs from; a change moves it to the other side of the panel.
+    var anchor: PillAnchor = .bottom {
+        didSet {
+            guard anchor != oldValue else { return }
+            withoutActions { pill.frame = pillFrame() }
+        }
+    }
     /// How far the current message has to scroll, 0 when it sits centred.
     private(set) var messageScrollDistance = 0
 
@@ -63,10 +70,7 @@ final class HiFiPillView: NSView, PillSkinView {
         container.opacity = 0
         layer?.addSublayer(container)
 
-        pill.frame = CGRect(
-            x: ((bounds.width - pillSize.width) / 2).rounded(.down), y: PillGeometry.verticalMargin,
-            width: pillSize.width, height: pillSize.height
-        )
+        pill.frame = pillFrame()
         container.addSublayer(pill)
         add(pill, image: assets.chassis, rect: PillLayout.Rect(x: 0, y: 0, w: layout.size.w, h: layout.size.h))
 
@@ -113,6 +117,14 @@ final class HiFiPillView: NSView, PillSkinView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     var bodyFrame: CGRect { pill.frame }
+
+    private func pillFrame() -> CGRect {
+        CGRect(
+            x: ((bounds.width - pillSize.width) / 2).rounded(.down),
+            y: anchor.capsuleY(height: pillSize.height, viewHeight: bounds.height, margin: PillGeometry.verticalMargin),
+            width: pillSize.width, height: pillSize.height
+        )
+    }
 
     /// The cap sprites' frames in this view, while locked and showing the meter.
     var controlFrames: [PillControl: CGRect] {
@@ -351,7 +363,7 @@ final class HiFiPillView: NSView, PillSkinView {
     func appear(reduceMotion: Bool) {
         withoutActions {
             container.opacity = 0
-            container.transform = reduceMotion ? CATransform3DIdentity : CATransform3DMakeTranslation(0, -travel, 0)
+            container.transform = reduceMotion ? CATransform3DIdentity : CATransform3DMakeTranslation(0, -travel * anchor.travelSign, 0)
         }
         CATransaction.begin()
         CATransaction.setAnimationDuration(Self.fadeIn)
@@ -367,7 +379,7 @@ final class HiFiPillView: NSView, PillSkinView {
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeIn))
         CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } }
         container.opacity = 0
-        if !reduceMotion { container.transform = CATransform3DMakeTranslation(0, travel / 2, 0) }
+        if !reduceMotion { container.transform = CATransform3DMakeTranslation(0, travel / 2 * anchor.travelSign, 0) }
         CATransaction.commit()
     }
 

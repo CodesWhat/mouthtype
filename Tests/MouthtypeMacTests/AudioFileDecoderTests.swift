@@ -50,6 +50,22 @@ import MouthtypeCore
         #expect(try Data(contentsOf: source) == before)
     }
 
+    @Test(arguments: ["mp3", "caf", "flac"])
+    func decodesFixtureFormatsToTheExpectedSampleCount(ext: String) async throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/tone.\(ext)")
+        let before = try Data(contentsOf: source)
+        let result = try await MacAudioFileDecoder().decode(source, limits: .standard)
+        // 0.5 s at 16 kHz is 8,000 samples. All three fixtures decode to exactly that today, MP3 included because its
+        // encoder padding is trimmed by the file's metadata. The tolerance covers resampler rounding only.
+        let expected = ["mp3": 8_000, "caf": 8_000, "flac": 8_000]
+        #expect(abs(result.samples.count - expected[ext, default: 0]) <= 64)
+        #expect(abs(result.durationSeconds - 0.5) < 0.1)
+        let allFinite = result.samples.allSatisfy { $0.isFinite }
+        #expect(allFinite)
+        #expect((result.samples.map { abs($0) }.max() ?? 0) > 0.03)
+        #expect(try Data(contentsOf: source) == before)
+    }
+
     @Test(arguments: ["wav", "aiff", "m4a"])
     func retainsRightChannelAudioWhenLeftIsSilent(ext: String) async throws {
         let root = try directory()

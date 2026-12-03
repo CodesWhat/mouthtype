@@ -21,6 +21,9 @@ import Observation
         var heardSpeech: Bool { !transcript.isEmpty }
     }
 
+    /// The screen a take was started from, so closing one screen leaves the other's take alone.
+    enum Owner: Equatable { case setup, settings }
+
     /// How long a take records unless it is stopped sooner.
     static let duration: Duration = .seconds(4)
     /// The level shown while recording runs from this floor up to 0 dB.
@@ -29,6 +32,7 @@ import Observation
     private(set) var state: State = .idle
     /// The input level right now, 0 to 1, while recording.
     private(set) var level = 0.0
+    private(set) var owner: Owner?
 
     private let capture: any DictationCapturing
     private let engine: any DictationEngine
@@ -38,6 +42,8 @@ import Observation
     private let sleep: @Sendable (Duration) async throws -> Void
     private var task: Task<Void, Never>?
     private var stopRequested = false
+    /// Runs when a take lets go of the microphone, so anything that was held off during the take can run.
+    var onCaptureReleased: (@MainActor () -> Void)?
 
     init(
         capture: any DictationCapturing, engine: any DictationEngine, readLevel: @escaping @MainActor () -> Float,
@@ -63,7 +69,7 @@ import Observation
     static let busyMessage = "Mouthtype is busy with a dictation. Try again in a moment."
 
     /// Starts a take. Does nothing while one runs or while a dictation holds the microphone.
-    func start() {
+    func start(owner: Owner = .setup) {
         guard !isBusy else { return }
         guard canStart() else {
             state = .failed(Self.busyMessage)
@@ -71,6 +77,7 @@ import Observation
         }
         stopRequested = false
         level = 0
+        self.owner = owner
         state = .recording
         let request = language()
         task = Task { [weak self] in await self?.run(language: request) }
@@ -88,8 +95,10 @@ import Observation
         level = 0
     }
 
-    /// Drops a take in progress, for a window that closes mid-recording.
-    func cancel() async {
+    /// Drops a take in progress, for a window that closes mid-recording. With an `owner`, only a take that screen
+    /// started is dropped.
+    func cancel(owner: Owner? = nil) async {
+        if let owner, self.owner != owner { return }
         task?.cancel()
         await task?.value
         task = nil
@@ -103,6 +112,7 @@ import Observation
             return
         } catch {
             state = .failed(error.localizedDescription)
+            onCaptureReleased?()
             return
         }
         var peakDb = AudioFeatures.silenceDb
@@ -118,6 +128,7 @@ import Observation
         if Task.isCancelled {
             await capture.cancel()
             state = .idle
+            onCaptureReleased?()
             return
         }
         state = .transcribing
@@ -127,8 +138,10 @@ import Observation
             audio = try await capture.stop()
         } catch {
             state = .failed(error.localizedDescription)
+            onCaptureReleased?()
             return
         }
+        onCaptureReleased?()
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         let kind = SilentTakeKind.classify(features)
         var transcript = ""

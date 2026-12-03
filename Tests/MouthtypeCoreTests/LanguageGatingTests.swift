@@ -35,6 +35,7 @@ import Testing
         ("numbers", TextPipelineOptions.none.only { $0.numbers = true }, "I have twenty three apples"),
         ("selfCorrection", TextPipelineOptions.none.only { $0.selfCorrection = true }, "meet at two actually three"),
         ("countedLists", TextPipelineOptions.none.only { $0.countedLists = true }, "first apples second pears third plums"),
+        ("emoji", TextPipelineOptions.none.only { $0.emoji = true }, "nice thumbs up emoji"),
         ("profanity", TextPipelineOptions.none.only { $0.profanity = true }, "this is fucking great"),
     ]
 

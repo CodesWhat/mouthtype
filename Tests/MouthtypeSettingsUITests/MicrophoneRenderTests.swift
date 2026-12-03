@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import MouthtypeCore
 import Testing
 @testable import MouthtypeMac
 
@@ -38,4 +39,36 @@ import Testing
             }
         }
     }
+
+    @Test func testMicrophoneRowShowsOnlyWithATestTake() throws {
+        FontRegistry.registerBundledFonts()
+        let suite = "microphone-render-test-row-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let device = MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
+        let model = MicrophoneSettingsModel(defaults: defaults, devices: { [device] }, defaultInput: { 42 })
+        func height() -> CGFloat { NSHostingView(rootView: MicrophoneSettingsSection(model: model).frame(width: 590)).fittingSize.height }
+        let without = height()
+        model.testTake = SetupTestTake(capture: RenderCapture(), engine: RenderEngine(), readLevel: { -40 })
+        #expect(height() > without, "the Test microphone row is added when a test take is wired")
+    }
+}
+
+@MainActor private final class RenderCapture: DictationCapturing {
+    func start(keyDownAtNanos: UInt64) async throws {}
+    func stop() async throws -> CapturedAudio {
+        CapturedAudio(
+            samples: [], sampleRate: 16_000, deviceUID: nil, deviceName: "", deviceTransport: "",
+            firstSampleMs: 0, firstNonzeroMs: nil, captureStartMs: 0, audioMs: 0)
+    }
+    func cancel() async {}
+}
+
+@MainActor private final class RenderEngine: DictationEngine {
+    var readiness: EngineReadiness { .ready }
+    func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
+        Transcription(text: "", processingSeconds: 0, engineID: "fake")
+    }
+    func transcribe(samples: [Float]) async throws -> Transcription { Transcription(text: "", processingSeconds: 0, engineID: "fake") }
+    func setVocabularyBias(_ bias: VocabularyBias?) async {}
 }
