@@ -118,7 +118,7 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private(set) var reloadTask: Task<Void, Never>?
     /// The off-main read behind `loadText()`. Replaceable so a test can make it slow.
     @ObservationIgnored var fetchRecent: @Sendable (TranscriptStore, Int) throws -> [TakeRecord] = { store, limit in
-        try store.recentTakes(limit: limit)
+        try store.recentTakes(limit: limit, includingAudioOnly: true)
     }
     private(set) var takes: [HomeTake] = []
     private(set) var error: String?
@@ -239,7 +239,7 @@ struct HomeTake: Identifiable, Equatable {
         do {
             let records = try await OffPool.run {
                 try query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? fetch(store, limit) : store.recentTakes(limit: limit, query: query)
+                    ? fetch(store, limit) : store.recentTakes(limit: limit, query: query, includingAudioOnly: true)
             }
             guard generation == lifecycleGeneration, epoch == fetchEpoch, !Task.isCancelled else { return }
             apply(records, failure: nil)
@@ -256,7 +256,7 @@ struct HomeTake: Identifiable, Equatable {
         let generation = observationGeneration
         guard let store else { return }
         observation = store.observeRecentTakes(
-            limit: visibleLimit + 1, query: query,
+            limit: visibleLimit + 1, query: query, includingAudioOnly: true,
             onError: { [weak self] error in
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
                 MainActor.assumeIsolated {
@@ -298,17 +298,22 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
-    /// Newest first. Secure rows and blank transcripts are dropped.
+    /// Newest first. Secure rows are dropped, and so are blank transcripts unless the take still has audio: text retention
+    /// clears the text of a take whose recording is kept, and that row stays as an audio-only take.
     static func takes(from records: [TakeRecord]) -> [HomeTake] {
         records
-            .filter { $0.isSecure != true && !($0.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .filter { $0.isSecure != true && (hasText($0) || $0.audioPath != nil) }
             .sorted { $0.startedAt > $1.startedAt }
             .map { record in
                 HomeTake(
-                    id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt), text: record.finalText,
-                    appName: record.appName,
+                    id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
+                    text: hasText(record) ? record.finalText : nil, appName: record.appName,
                     rawText: rawText(of: record))
             }
+    }
+
+    private static func hasText(_ record: TakeRecord) -> Bool {
+        !(record.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// What the engine heard, when it differs from the final text.
@@ -325,10 +330,11 @@ struct HomeTake: Identifiable, Equatable {
 
     private func rebuild() {
         var byID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var merged = textTakes.map { take -> HomeTake in
+        // An audio-only take whose recording is gone has nothing to show, so it waits for its audio to attach.
+        var merged = textTakes.compactMap { take -> HomeTake? in
             var take = take
             take.recoverable = byID.removeValue(forKey: take.id)
-            return take
+            return take.text == nil && take.recoverable == nil ? nil : take
         }
         for recording in byID.values where query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             merged.append(

@@ -777,6 +777,36 @@ import Testing
         #expect(model.takes.first?.recoverable == audio)
     }
 
+    @Test func aTakeWhoseTextWasPrunedStaysAsAnAudioOnlyRowWithPlayAndRecover() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kept = try dictate(store, minutes: 1, text: "old words")
+        let gone = try dictate(store, minutes: 2, text: "old words too")
+        let recent = try dictate(store, minutes: 10, text: "still has text")
+        for id in [kept, gone, recent] {
+            try store.recordCapture(id, CaptureRecord(audioMs: 1000, audioPath: "/tmp/\(id).wav"))
+            try store.recordInsertion(id, InsertionRecord(finalText: id == recent ? "still has text" : "old words"))
+        }
+        try store.pruneText(olderThan: base.addingTimeInterval(5 * 60))
+        let audio = recording(kept, minutes: 1)
+        let model = HomeLogModel(store: store, observing: false)
+        model.completedAudio = { rows in rows.filter { $0.id == kept }.map { _ in audio } }
+
+        await model.reload()
+        // The pruned take whose file is still there is listed with its audio and no text. The one whose file is gone has nothing to show.
+        #expect(model.takes.map(\.id) == [recent, kept])
+        let audioOnly = try #require(model.takes.last)
+        #expect(audioOnly.text == nil && audioOnly.rawText == nil && audioOnly.recoverable == audio)
+
+        // Searching only finds rows that still have text.
+        model.query = "words"
+        await model.reload()
+        #expect(model.takes.isEmpty)
+        model.query = "still"
+        await model.reload()
+        #expect(model.takes.map(\.id) == [recent])
+    }
+
     @Test func completedAudioFollowsEachRowsPathAndIgnoresTheStampedExpiry() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
