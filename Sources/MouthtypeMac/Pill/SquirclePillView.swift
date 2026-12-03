@@ -86,6 +86,10 @@ class SquirclePillView: NSView, PillSkinView {
     private var width: CGFloat
     private var height: CGFloat
     private var presented = false
+    /// The edge the capsule hangs from; a change lays everything out again.
+    var anchor: PillAnchor = .bottom {
+        didSet { if anchor != oldValue { relayout() } }
+    }
     /// When the fade-out in flight began, how long it takes and the opacity it started from; nil when none is.
     private var fadeOut: (start: CFTimeInterval, duration: TimeInterval, from: Float)?
     /// The opacity the last `appear` began from: 0 for a pill coming up from nothing, above 0 for one turned round mid
@@ -154,7 +158,9 @@ class SquirclePillView: NSView, PillSkinView {
         return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rowHeight)
     }
 
-    var growsIntoCard: Bool { true }
+    /// Only a bottom pill grows upward into the card. At the top there is nothing to grow into, so the card gets its own
+    /// panel under the pill, as it does for Classic.
+    var growsIntoCard: Bool { anchor == .bottom }
     var grownFrame: CGRect? { cardWidth == nil ? nil : capsuleRect }
     /// Where the card's content goes: the capsule less its row, in this view's coordinates.
     var cardFrame: CGRect? {
@@ -414,7 +420,8 @@ class SquirclePillView: NSView, PillSkinView {
 
     private func capsule(width: CGFloat, height: CGFloat? = nil) -> CGRect {
         MatrixPillLayout.capsuleFrame(
-            width: width, height: height ?? self.height, bounds: bounds.size, bottomMargin: PillGeometry.verticalMargin, scale: scale
+            width: width, height: height ?? self.height, bounds: bounds.size, bottomMargin: PillGeometry.verticalMargin, scale: scale,
+            anchor: anchor
         )
     }
 
@@ -944,7 +951,7 @@ class SquirclePillView: NSView, PillSkinView {
     private func pillTransform(scale s: CGFloat, drop: CGFloat) -> CATransform3D {
         let pill = capsule(width: width, height: height)
         let dx = (1 - s) * (pill.midX - bounds.midX)
-        let dy = (1 - s) * (pill.midY - bounds.midY) - drop
+        let dy = (1 - s) * (pill.midY - bounds.midY) - drop * anchor.travelSign
         return CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), s, s, 1)
     }
 

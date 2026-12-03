@@ -20,6 +20,8 @@ enum MicrophoneChoice: Hashable {
     private(set) var preferred: PreferredMicrophone?
     private(set) var error: String?
     private(set) var systemDefaultName: String?
+    /// The one test-take owner, shared with Setup. Nil hides the Test microphone row.
+    var testTake: SetupTestTake?
 
     var status: String {
         if choice == .priorityList, let priority {

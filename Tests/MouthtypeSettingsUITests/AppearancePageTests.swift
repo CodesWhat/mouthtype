@@ -54,7 +54,7 @@ import Testing
     }
 
     @Test func glassIsASwitchOnClassicNotATile() {
-        #expect(PillSkinKind.pickerKinds == [.classic, .matrix, .minimal, .hifi])
+        #expect(PillSkinKind.pickerKinds == [.classic, .matrix, .minimal, .hifi, .notch])
         #expect(PillSkinKind.glass.pickerKind == .classic && PillSkinKind.classic.pickerKind == .classic)
         for skin in PillSkinKind.allCases { #expect(skin.hasGlassSwitch == (skin == .classic || skin == .glass), "glass switch for \(skin)") }
     }

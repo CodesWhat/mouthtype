@@ -671,6 +671,56 @@ private struct Rig {
         #expect(blocked.finalText == "third" && rig.poster.posts == 2)
     }
 
+    @Test func aPasteLastWaitingOnTheLeaseDropsSilentlyWhenHistoryIsClearedMeanwhile() async {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        _ = await rig.inserter.deliver("secret take", startFocus: nil)
+        var cleared = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !cleared {
+                cleared = true
+                // Clear History lands while Paste Last waits, and the lease then runs out unread, which used to end in a Copy card.
+                rig.inserter.forgetLast(from: nil)
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let result = await rig.inserter.pasteLast()
+        let dropped = try? #require(result)
+        #expect(cleared)
+        #expect(dropped?.method == DeliveryResult.Method.none && dropped?.finalText == "")
+        #expect(dropped.flatMap { DeliveryCard.forDelivery($0, transcript: "") } == nil)
+        #expect(dropped?.transcriptStaysOnClipboard == false)
+        #expect(rig.poster.posts == 1 && rig.pasteboard.writes.count == 1)
+        #expect(rig.pasteboard.publishedText == "original")
+        #expect(rig.inserter.lastDelivered == nil)
+    }
+
+    @Test func aPasteLastWaitingOnTheLeaseStillPastesWhenNothingWasForgotten() async {
+        let rig = Rig(chunks: true)
+        defer { rig.poster.onPost = nil; rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        var consumed = 0
+        rig.poster.onPost = {
+            if rig.poster.posts == 2 {
+                while consumed < 2 {
+                    consumed += 1
+                    rig.pasteboard.read()
+                }
+            }
+        }
+        _ = await rig.inserter.deliver("kept take", startFocus: nil)
+        rig.pauses.observe = { delay in
+            if delay == 0.02, consumed == 0 {
+                consumed += 1
+                rig.pasteboard.read()
+            }
+        }
+        let result = await rig.inserter.pasteLast()
+        #expect(result?.method == .paste)
+        #expect(rig.poster.posts == 2)
+        #expect(rig.inserter.lastDelivered == "kept take")
+    }
+
     @Test func anExpiredUnreadLeaseDoesNotAdmitTheWaitingPaste() async {
         let rig = Rig(chunks: true)
         defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
@@ -1171,6 +1221,80 @@ private struct Rig {
         let rig = Rig(restrictedToPID: 100)
         let result = await rig.inserter.deliver("Only for the test window", startFocus: nil)
         #expect(result.method == .paste && rig.poster.posts == 1)
+    }
+
+    @Test func aRememberedTranscriptIsWhatPasteLastOffersWithoutBeingDelivered() async {
+        let rig = Rig()
+        _ = await rig.inserter.deliver("older take", startFocus: nil)
+        rig.inserter.remember("held back take")
+        #expect(rig.inserter.lastDelivered == "held back take")
+        #expect(rig.inserter.copyLast())
+        #expect(rig.pasteboard.writes.last?.text == "held back take")
+    }
+
+    private func lastTakeStore(_ names: [String]) throws -> (store: TranscriptStore, ids: [String], dir: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-last-\(UUID().uuidString)")
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        var ids: [String] = []
+        for (n, name) in names.enumerated() {
+            let id = try store.begin(DictationStart(startedAt: Date(timeIntervalSince1970: 1_000 + Double(n * 100))))
+            try store.recordInsertion(id, InsertionRecord(finalText: name))
+            ids.append(id)
+        }
+        return (store, ids, dir)
+    }
+
+    @Test func deletingAnUnrelatedTakeLeavesPasteLastOnAnUnstoredTake() async throws {
+        let rig = Rig()
+        let (store, ids, dir) = try lastTakeStore(["stored one", "stored two"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A paused take is never stored, but it is still the last transcript.
+        _ = await rig.inserter.deliver("paused take", startFocus: nil)
+        rig.inserter.noteTake(id: "paused-id", startedAt: Date(timeIntervalSince1970: 5_000), text: "paused take")
+
+        rig.inserter.forgetLast(from: store, deleted: ids[1])
+        #expect(rig.inserter.lastDelivered == "paused take")
+        rig.inserter.forgetLast(from: store, deleted: "paused-id")
+        #expect(rig.inserter.lastDelivered == "stored two")
+    }
+
+    @Test func deletingTheRememberedTakeFallsBackToTheNewestStoredOne() async throws {
+        let rig = Rig()
+        let (store, ids, dir) = try lastTakeStore(["older", "newer"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try rig.inserter.restoreLast(from: store)
+        #expect(rig.inserter.lastDelivered == "newer")
+        rig.inserter.forgetLast(from: store, deleted: ids[0])
+        #expect(rig.inserter.lastDelivered == "newer")
+        try store.delete(ids[1])
+        rig.inserter.forgetLast(from: store, deleted: ids[1])
+        #expect(rig.inserter.lastDelivered == "older")
+    }
+
+    @Test func aTranscriptThatIsNotATakeIsNeverReplacedByADelete() async throws {
+        let rig = Rig()
+        let (store, ids, dir) = try lastTakeStore(["a take"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try rig.inserter.restoreLast(from: store)
+        // Something else (a transform) hands text to deliver, so the remembered take is no longer the last transcript.
+        _ = await rig.inserter.deliver("transformed text", startFocus: nil)
+        rig.inserter.noteTake(id: ids[0], startedAt: Date(timeIntervalSince1970: 1_000), text: "a take")
+        rig.inserter.forgetLast(from: store, deleted: ids[0])
+        #expect(rig.inserter.lastDelivered == "transformed text")
+    }
+
+    @Test func textRetentionOnlyReplacesPasteLastWhenItHoldsATakeFromBeforeTheCutoff() async throws {
+        let rig = Rig()
+        let (store, _, dir) = try lastTakeStore(["old", "recent"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        _ = await rig.inserter.deliver("recent", startFocus: nil)
+        rig.inserter.noteTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+
+        rig.inserter.forgetLast(from: store, startedBefore: Date(timeIntervalSince1970: 1_050))
+        #expect(rig.inserter.lastDelivered == "recent")
+        _ = try store.pruneText(olderThan: Date(timeIntervalSince1970: 1_200))
+        rig.inserter.forgetLast(from: store, startedBefore: Date(timeIntervalSince1970: 1_200))
+        #expect(rig.inserter.lastDelivered == nil)
     }
 
     @Test func restoredHistoryCanBeCopiedAndPastedWithoutAClipboardWriteAtLaunch() async throws {

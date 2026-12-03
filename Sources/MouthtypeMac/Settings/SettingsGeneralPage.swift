@@ -20,7 +20,7 @@ extension SettingsView {
             }
             DesignRow(
                 title: "Language",
-                detail: model.dictationLanguage.detailText
+                detail: model.dictationLanguageDetail
             ) {
                 DesignPopup(
                     title: "Language",
@@ -32,6 +32,28 @@ extension SettingsView {
                 .accessibilityIdentifier("settings-dictation-language")
                 DesignInfoButton(title: "Language", text: DictationLanguageSetting.infoText)
                     .accessibilityIdentifier("settings-dictation-language-info")
+            }
+            if model.dictationLanguage == .auto {
+                DesignRow(title: "Auto-detect languages", detail: "The languages Auto-detect chooses among.") {
+                    Menu(model.autoDetectSummary) {
+                        ForEach(DictationLanguage.allCases.sorted { $0.englishName < $1.englishName }, id: \.self) { language in
+                            Toggle(
+                                language.englishName,
+                                isOn: Binding(
+                                    get: { model.autoDetectLanguages.contains(language) },
+                                    set: { on in
+                                        var list = model.autoDetectLanguages.filter { $0 != language }
+                                        if on { list.append(language) }
+                                        model.setAutoDetectLanguages(list)
+                                    })
+                            )
+                            .disabled(model.autoDetectLanguages == [language])
+                        }
+                    }
+                    .fixedSize()
+                    .accessibilityLabel("Auto-detect languages")
+                    .accessibilityIdentifier("settings-auto-detect-languages")
+                }
             }
             if let error = model.recordingModeError { ModalCardNote(text: error, tone: .red) }
             if let notice = model.recordingModeNotice { ModalCardNote(text: notice) }

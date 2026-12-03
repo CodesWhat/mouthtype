@@ -361,6 +361,58 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         #expect(await host.readiness(waitingUpTo: .seconds(60)) != nil)
     }
 
+    @Test func aTakeAfterAnUnloadWaitsForTheReloadPastItsOwnBudget() async {
+        let gate = DownloadGate()
+        let model = FakeSmartModel(downloaded: true)
+        let host = CleanerHost(model: model, level: { .light }, budget: { _ in .seconds(60) }, reloadWait: .seconds(30))
+        host.start()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        model.loadGate = gate
+        host.unloadForMemoryPressure()
+        host.recordingStarted()
+        await settle(host) { $0 == .loading }
+        Task {
+            try? await Task.sleep(for: .milliseconds(80)); await gate.release()
+        }
+        // The caller's own budget is far shorter than the reload; the reload wait carries it through.
+        let ready = await host.runReady(SmartCleanupRequest(text: "keep this take", level: .light), waitingUpTo: .milliseconds(20))
+        #expect(ready?.result.outcome == .ok)
+        #expect(model.loads == 2)
+    }
+
+    @Test func aReloadThatOutlastsTheReloadWaitStillFallsBack() async {
+        let gate = DownloadGate()
+        let model = FakeSmartModel(downloaded: true)
+        let host = CleanerHost(model: model, level: { .light }, budget: { _ in .seconds(60) }, reloadWait: .milliseconds(40))
+        host.start()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        model.loadGate = gate
+        host.unloadForMemoryPressure()
+        host.recordingStarted()
+        await settle(host) { $0 == .loading }
+        #expect(await host.readiness(waitingUpTo: .milliseconds(10)) == nil)
+        await gate.release()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        // The next take finds it ready at once.
+        #expect(await host.readiness(waitingUpTo: .milliseconds(10)) != nil)
+    }
+
+    @Test func aLongCallerBudgetDoesNotStretchTheReloadWait() async {
+        let gate = DownloadGate()
+        let model = FakeSmartModel(downloaded: true)
+        let host = CleanerHost(model: model, level: { .light }, budget: { _ in .seconds(60) }, reloadWait: .milliseconds(50))
+        host.start()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        model.loadGate = gate
+        host.unloadForMemoryPressure()
+        host.recordingStarted()
+        await settle(host) { $0 == .loading }
+        let start = ContinuousClock.now
+        #expect(await host.readiness(waitingUpTo: .seconds(30)) == nil)
+        #expect(ContinuousClock.now - start < .seconds(5))
+        await gate.release()
+    }
+
     private func idleHost(_ delay: Duration, configure: (FakeSmartModel) -> Void = { _ in }) -> (CleanerHost, FakeSmartModel) {
         let model = FakeSmartModel(downloaded: true)
         configure(model)

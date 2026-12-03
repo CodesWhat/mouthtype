@@ -9,7 +9,7 @@ public struct AudioFileLimits: Sendable {
 }
 
 public enum AudioFileError: Error, Equatable {
-    case busy, empty, unsupportedFormat, tooLong, tooLarge, invalidAudio, cannotReplaceSource
+    case busy, empty, unsupportedFormat, tooLong, tooLarge, invalidAudio, cannotReplaceSource, noWordTimings
 }
 
 public struct DecodedAudioFile: Sendable {
@@ -86,10 +86,11 @@ extension AudioFileError: LocalizedError {
         switch self {
         case .busy: "Finish or cancel the current task first."
         case .empty: "The file contains no audio."
-        case .unsupportedFormat: "Choose a WAV, AIFF or M4A audio file."
+        case .unsupportedFormat: "Choose a WAV, AIFF, M4A, MP3, CAF or FLAC audio file."
         case .tooLong: "Choose an audio file no longer than 10 minutes."
         case .tooLarge: "Choose an audio file no larger than 512 MB."
         case .invalidAudio: "The audio file could not be read. Your original is unchanged."
+        case .noWordTimings: "This transcript has no word timings, so it can only be saved as text."
         case .cannotReplaceSource: "Choose a different name. The original audio file is preserved."
         }
     }

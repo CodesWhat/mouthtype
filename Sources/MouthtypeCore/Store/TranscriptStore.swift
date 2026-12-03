@@ -39,7 +39,7 @@ public final class TranscriptStore: Sendable {
     /// read made at the same revision is still good.
     public var inputsRevision: Int { revision.withLock { $0 } }
 
-    private func inputsChanged(notify: Bool) {
+    func inputsChanged(notify: Bool) {
         revision.withLock { $0 &+= 1 }
         if notify { NotificationCenter.default.post(name: Self.achievementInputsChanged, object: self) }
     }
@@ -235,24 +235,25 @@ public final class TranscriptStore: Sendable {
     }
 
     public func recordCapture(_ id: String, _ capture: CaptureRecord) throws {
-        try update(
-            id,
-            [
-                ("status", DictationStatus.recorded),
-                ("capture_start_ms", capture.captureStartMs), ("first_sample_ms", capture.firstSampleMs),
-                ("first_nonzero_ms", capture.firstNonzeroMs), ("speech_onset_ms", capture.speechOnsetMs),
-                ("key_up_ms", capture.keyUpMs), ("audio_ms", capture.audioMs), ("voiced_ms", capture.voicedMs),
-                ("audio_path", capture.audioPath), ("audio_expires_at", capture.audioExpiresAt?.timeIntervalSince1970),
-                ("input_device_uid", capture.inputDeviceUID), ("input_device_name", capture.inputDeviceName),
-                ("input_transport", capture.inputTransport), ("sample_rate_hz", capture.sampleRateHz),
-                ("rms_db", capture.rmsDb), ("peak_db", capture.peakDb), ("noise_floor_db", capture.noiseFloorDb),
-            ])
+        var columns: [(String, (any DatabaseValueConvertible)?)] = [
+            ("status", DictationStatus.recorded),
+            ("capture_start_ms", capture.captureStartMs), ("first_sample_ms", capture.firstSampleMs),
+            ("first_nonzero_ms", capture.firstNonzeroMs), ("speech_onset_ms", capture.speechOnsetMs),
+            ("key_up_ms", capture.keyUpMs), ("audio_ms", capture.audioMs), ("voiced_ms", capture.voicedMs),
+            ("audio_path", capture.audioPath), ("audio_expires_at", capture.audioExpiresAt?.timeIntervalSince1970),
+            ("input_device_uid", capture.inputDeviceUID), ("input_device_name", capture.inputDeviceName),
+            ("input_transport", capture.inputTransport), ("sample_rate_hz", capture.sampleRateHz),
+            ("rms_db", capture.rmsDb), ("peak_db", capture.peakDb), ("noise_floor_db", capture.noiseFloorDb),
+        ]
+        if let language = capture.language { columns.append(("language", language)) }
+        try update(id, columns)
     }
 
     public func recordTranscription(_ id: String, _ record: TranscriptionRecord) throws {
         let t = record.transcription
-        let timings = String(decoding: try JSONEncoder().encode(t.words), as: UTF8.self)
-        let boost = try record.boostTerms.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
+        // A paused take keeps no text, word timings or boost terms, only the counts Stats reads.
+        let timings = record.keepsText ? String(decoding: try JSONEncoder().encode(t.words), as: UTF8.self) : nil
+        let boost = record.keepsText ? try record.boostTerms.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } : nil
         try update(
             id,
             [
@@ -262,7 +263,7 @@ public final class TranscriptStore: Sendable {
                 ("asr_confidence", t.confidence.map { Double($0) }), ("language", record.language),
                 ("word_timings_json", timings), ("boost_terms_applied_json", boost),
                 ("asr_done_ms", record.asrDoneMs), ("speech_onset_ms", record.speechOnsetMs),
-                ("raw_text", record.rawText), ("words_raw", TextMetrics.wordCount(record.rawText)),
+                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.wordCount(record.rawText)),
             ])
     }
 
@@ -274,7 +275,7 @@ public final class TranscriptStore: Sendable {
         let cleanup = record.cleanup
         var columns: [(String, (any DatabaseValueConvertible)?)] = [
             ("status", DictationStatus.inserted),
-            ("final_text", record.finalText), ("det_text", record.detText),
+            ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
             ("words_final", TextMetrics.wordCount(record.finalText)), ("chars_final", record.finalText.count),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),
             ("cleanup_level", cleanup?.level), ("style", cleanup?.style), ("cleanup_ms", cleanup?.ms),
@@ -378,10 +379,18 @@ public final class TranscriptStore: Sendable {
         }
     }
 
-    /// Deletes the take. With an `archive`, its archived WAV and in-progress copy go too, so no audio outlives its row.
+    /// Deletes the take. With an `archive`, its archived WAV and in-progress copy go first, so no audio outlives its row:
+    /// a file that can't be removed throws and leaves the row, and the delete can be tried again. A stored audio path
+    /// outside the archive goes too when it is named for this take.
     public func delete(_ id: String, archive: AudioArchive? = nil) throws {
+        if let archive {
+            let stored = try pool.read { db in
+                try String.fetchOne(db, sql: "SELECT audio_path FROM dictation WHERE id = ?", arguments: [id])
+            }
+            let extra = [stored.map { URL(fileURLWithPath: $0) }].compactMap { $0 }.filter { $0.lastPathComponent == "\(id).wav" }
+            try archive.removeStrict(id: id, also: extra)
+        }
         try pool.write { db in try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id]) }
-        archive?.remove(id: id)
         inputsChanged(notify: true)
     }
 
@@ -534,15 +543,25 @@ public final class TranscriptStore: Sendable {
     }
 
     /// The newest takes with usable text, secure-field rows excluded, filtered in SQL so the limit is the row count.
-    public func recentTakes(limit: Int, query: String = "") throws -> [TakeRecord] {
-        try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query) }
+    /// With `includingAudioOnly` and no search, a completed take whose text was pruned but whose audio is still kept is
+    /// listed too, so its recording stays reachable. A search only matches rows that still have text.
+    public func recentTakes(limit: Int, query: String = "", includingAudioOnly: Bool = false) throws -> [TakeRecord] {
+        try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
     }
 
-    private static func fetchRecentTakes(_ db: Database, limit: Int, query: String = "") throws -> [TakeRecord] {
+    private static func fetchRecentTakes(
+        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false
+    ) throws -> [TakeRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var search = ""
+        var usable = "(final_text IS NOT NULL AND TRIM(final_text) != '')"
         var arguments: StatementArguments = []
-        if !trimmed.isEmpty {
+        if trimmed.isEmpty {
+            if includingAudioOnly {
+                usable = "(\(usable) OR (status = ? AND audio_path IS NOT NULL))"
+                arguments += [DictationStatus.inserted]
+            }
+        } else {
             guard let pattern = FTS5Pattern(matchingAllPrefixesIn: trimmed) else { return [] }
             search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
             arguments += [pattern.rawPattern]
@@ -552,7 +571,7 @@ public final class TranscriptStore: Sendable {
             db,
             sql: """
                 SELECT \(TakeRecord.columns) FROM dictation
-                WHERE final_text IS NOT NULL AND TRIM(final_text) != '' AND COALESCE(is_secure, 0) = 0
+                WHERE \(usable) AND COALESCE(is_secure, 0) = 0
                 \(search)
                 ORDER BY started_at DESC, id DESC LIMIT ?
                 """, arguments: arguments)
@@ -561,10 +580,12 @@ public final class TranscriptStore: Sendable {
     /// Calls `onChange` on the main queue now and again whenever the dictation table changes: a new take, a status
     /// change, or audio saved, expired or purged. Reads happen off the main thread.
     public func observeRecentTakes(
-        limit: Int, query: String = "", onError: @escaping @Sendable (Error) -> Void,
+        limit: Int, query: String = "", includingAudioOnly: Bool = false, onError: @escaping @Sendable (Error) -> Void,
         onChange: @escaping @Sendable ([TakeRecord]) -> Void
     ) -> TakesObservation {
-        let observation = ValueObservation.tracking { db in try Self.fetchRecentTakes(db, limit: limit, query: query) }
+        let observation = ValueObservation.tracking { db in
+            try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly)
+        }
         let cancellable = observation.start(in: pool, scheduling: .async(onQueue: .main), onError: onError, onChange: onChange)
         return TakesObservation(cancellable)
     }
@@ -572,15 +593,21 @@ public final class TranscriptStore: Sendable {
     /// Walks the chronological index newest first and stops at the first usable row, so the cost doesn't grow with history.
     /// Left to itself the planner picks the status index and sorts every inserted row.
     static let lastTranscriptSQL = """
-        SELECT final_text FROM dictation INDEXED BY dictation_started_at
+        SELECT id, started_at, final_text FROM dictation INDEXED BY dictation_started_at
         WHERE status = ? AND final_text IS NOT NULL AND TRIM(final_text) != ''
             AND COALESCE(is_secure, 0) = 0
         ORDER BY started_at DESC LIMIT 1
         """
 
     public func lastTranscript() throws -> String? {
+        try lastTranscriptTake()?.text
+    }
+
+    /// The take `lastTranscript` reads, with the id and start time Paste Last needs to know when that take goes away.
+    public func lastTranscriptTake() throws -> LastTranscriptTake? {
         try pool.read { db in
-            try String.fetchOne(db, sql: Self.lastTranscriptSQL, arguments: [DictationStatus.inserted])
+            guard let row = try Row.fetchOne(db, sql: Self.lastTranscriptSQL, arguments: [DictationStatus.inserted]) else { return nil }
+            return LastTranscriptTake(id: row["id"], startedAt: Date(timeIntervalSince1970: row["started_at"]), text: row["final_text"])
         }
     }
 
@@ -649,5 +676,18 @@ public final class TranscriptStore: Sendable {
             if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
         }
         inputsChanged(notify: false)
+    }
+}
+
+/// The newest inserted take with usable text.
+public struct LastTranscriptTake: Equatable, Sendable {
+    public let id: String
+    public let startedAt: Date
+    public let text: String
+
+    public init(id: String, startedAt: Date, text: String) {
+        self.id = id
+        self.startedAt = startedAt
+        self.text = text
     }
 }

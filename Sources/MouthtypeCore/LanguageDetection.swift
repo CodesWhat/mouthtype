@@ -29,7 +29,7 @@ public struct LanguageResolver: Sendable {
 
     public func detect(_ text: String, candidates: [DictationLanguage]) -> DictationLanguage {
         let primary = candidates.first ?? .english
-        guard candidates.count > 1, let detector, TextMetrics.wordCount(text) >= minimumWords else { return primary }
+        guard candidates.count > 1, let detector, TextMetrics.segmentedWordCount(text) >= minimumWords else { return primary }
         guard let best = detector.hypotheses(for: text, among: candidates).first,
             candidates.contains(best.language), best.confidence >= confidence
         else { return primary }

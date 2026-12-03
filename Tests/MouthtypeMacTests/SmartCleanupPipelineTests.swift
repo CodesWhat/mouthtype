@@ -333,11 +333,11 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         #expect(cleaned.text == (level == .off ? raw : det))
     }
 
-    @Test func aModelThatIsNotReadyRunsAsBasic() async {
+    @Test func aModelThatIsNotReadyRunsAsBasicAndRecordsIt() async {
         let cleaner = ScriptedCleaner(returning: "x")
         let (pipeline, _) = pipeline(cleaner, ready: false)
         let cleaned = await clean(pipeline)
-        #expect(cleaner.calls == 0 && cleaned.text == det && cleaned.cleanup.level == "basic" && cleaned.cleanup.outcome == "ok")
+        #expect(cleaner.calls == 0 && cleaned.text == det && cleaned.cleanup.level == "basic" && cleaned.cleanup.outcome == "model-not-ready")
     }
 
     @Test(arguments: [CleanupLevel.light, .medium], [false, true])
@@ -356,7 +356,7 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         #expect(fallback.text == basic.text)
         #expect(fallback.edits == basic.edits)
         #expect(fallback.cleanup.level == "basic" && fallback.cleanup.cleanerID == "deterministic")
-        #expect(fallback.cleanup.outcome == "ok")
+        #expect(fallback.cleanup.outcome == "model-not-ready")
         #expect(cleaner.calls == 0)
         if overlappingPhrase {
             #expect(fallback.text.contains("unchanged {date}"))
@@ -438,7 +438,7 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         let transcribed = TranscribedDictation(text: raw, rawText: raw, asrDoneMs: 0, words: [])
         let cleaned = await pipeline.clean(transcribed, inputs: inputs, context: nil, clipboard: nil)
         #expect(cleaner.calls == 0 && cleaned.text == det)
-        #expect(cleaned.cleanup.level == "basic" && cleaned.cleanup.cleanerID == "deterministic" && cleaned.cleanup.outcome == "ok")
+        #expect(cleaned.cleanup.level == "basic" && cleaned.cleanup.cleanerID == "deterministic" && cleaned.cleanup.outcome == "model-not-ready")
     }
 
     @Test func noRuleLevelKeepsTheGlobalLevel() throws {

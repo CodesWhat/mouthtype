@@ -91,6 +91,8 @@ final class DictationController {
     @ObservationIgnored private var termination: Task<Bool, Never>?
     @ObservationIgnored private var captureFinalizations = 0
     @ObservationIgnored private var terminationCapture: (session: DictationSession, audio: CapturedAudio, keyUpMs: Int)?
+    /// Takes whose audio is safely archived, so a failure can say where to find it. Cleared when the take's job ends.
+    @ObservationIgnored private var archivedTakes: Set<String> = []
     @ObservationIgnored private var unsavedQueuedAudio: [String: (session: DictationSession, audio: CapturedAudio, keyUpMs: Int)] = [:]
     @ObservationIgnored private var interruptedDuringStart = false
     /// Bumped by every recording start. A take may press Return only if no recording started since it was released.
@@ -116,6 +118,8 @@ final class DictationController {
     @ObservationIgnored private var flusher: Task<Void, Never>?
     @ObservationIgnored private var limitCardUp = false
     @ObservationIgnored private var interrupted: PendingInterruption?
+    /// Takes whose kept audio is being inserted now, from a card's Insert or Undo. Their rows can't be deleted meanwhile.
+    @ObservationIgnored private var insertingIDs: Set<String> = []
     @ObservationIgnored private let limits: Limits
     /// Read-backs still running, by id. A newer take's paste must not displace an older one that is still waiting.
     @ObservationIgnored private var verifying: [Int: PendingVerification] = [:]
@@ -174,13 +178,13 @@ final class DictationController {
         cards.onDismissed = { [weak self] card in
             if card.kind == .cancelled { self?.discardPendingUndo() }
             // The row is already failed with its audio archived, so closing the card leaves the take in Saved Recordings.
-            if card.kind == .micDisconnected { self?.interrupted = nil }
+            if card.kind == .micDisconnected { self?.dropInterruption() }
         }
         cards.onCardChange = { [weak self] card in
             guard let self else { return }
             self.shownCard = card
             // Another card took the place of the microphone card: its Insert and Discard are gone, so stop holding the take.
-            if let card, card.kind != .micDisconnected { self.interrupted = nil }
+            if let card, card.kind != .micDisconnected { self.dropInterruption() }
             // A card raised during a recording (the limit warning) must not take the recording's pill.
             if let message = card?.pillMessage, self.phase != .recording {
                 self.pill.showCardMessage(message)
@@ -302,8 +306,12 @@ final class DictationController {
         switch engine.readiness {
         case .ready: break
         case .loading:
-            pill.showMessage(PillMessage("Loading model", detail: "Try again in a moment"), duration: 2.5)
-            return
+            // The take records now; its transcription waits for the model (see `awaitEngine`). A paused take is never
+            // archived, so a failed wait would lose the audio: it isn't started until the model it needs is loaded.
+            if pipeline.historyPaused(), !engine.hasPreparedEngine(for: pipeline.languageRequest()) {
+                pill.showMessage(Self.engineLoadingPausedMessage, duration: 3)
+                return
+            }
         case .failed:
             pill.showMessage(
                 PillMessage("Speech engine unavailable", detail: "Choose Retry Speech Model in the menu", isError: true), duration: 3
@@ -339,6 +347,7 @@ final class DictationController {
             cleanupStyle: cleanupStyle, cleanupLevel: cleanupLevel, cleanupInstructions: cleanupInstructions,
             languageRequest: languageRequest
         )
+        current.historyPaused = pipeline.historyPaused()
         pendingCancel = false
         phase = .recording
         captureStarting = true
@@ -360,6 +369,15 @@ final class DictationController {
             startError = error
         }
         if startError == nil {
+            // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read before
+            // the focus reads below, which can stall on the foreground app. A page's own cleanup level isn't known yet, so
+            // a browser with website rules snapshots for any {clipboard} phrase and drops the copy once the level is.
+            let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
+            let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
+            if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
+                current.startClipboard = inserter.clipboardText()
+                current.clipboardCaptured = true
+            }
             let detailedFocus = inserter.snapshotFocus()
             if detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
@@ -403,6 +421,14 @@ final class DictationController {
                 current.cleanupStyle = appStyles.resolve(bundleID: startFocus.bundleID, websiteHost: websiteHost, fallback: cleanupStyle)
                 current.cleanupLevel = appStyles.resolveLevel(bundleID: startFocus.bundleID, websiteHost: websiteHost)
                 current.cleanupInstructions = appStyles.resolveInstructions(bundleID: startFocus.bundleID, websiteHost: websiteHost)
+                if current.clipboardCaptured,
+                    !pipeline.cleanupInputs(
+                        style: current.cleanupStyle, level: current.cleanupLevel, instructions: current.cleanupInstructions
+                    ).needsClipboard
+                {
+                    current.startClipboard = nil
+                    current.clipboardCaptured = false
+                }
                 if current.cleanupLevel != cleanupLevel, let level = current.cleanupLevel {
                     pipeline.smart?.recordingStarted(level: level, take: current.id)
                 }
@@ -553,7 +579,7 @@ final class DictationController {
             }
             self?.stopAtLimit()
         }
-        guard pipeline.archive?.writesPartials == true else { return }
+        guard pipeline.archive?.writesPartials == true, !session.historyPaused else { return }
         let interval = limits.partialFlushEvery
         let capture = capture
         let pipeline = pipeline
@@ -620,8 +646,13 @@ final class DictationController {
         showProcessing()
         captureFinalizations += 1
         let epoch = recordingEpoch
+        // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
+        // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
+        let releaseFocus = inserter.snapshotFocus()
         enqueue { [self] previous in
-            await process(current, releasedAt: nanos, stopped: stopped, saving: saving, after: previous, returnEpoch: epoch)
+            await process(
+                current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
+                returnEpoch: epoch)
         }
     }
 
@@ -672,11 +703,14 @@ final class DictationController {
     }
 
     private func process(
-        _ session: DictationSession, releasedAt: UInt64, stopped: Task<CapturedAudio, Error>,
+        _ session: DictationSession, releasedAt: UInt64, releaseFocus: FocusSnapshot?, stopped: Task<CapturedAudio, Error>,
         saving: Task<Void, Never>?, after previous: Task<Void, Never>?, returnEpoch: Int
     ) async {
         var savingCapture = true
-        defer { if savingCapture { captureFinalizations -= 1 } }
+        defer {
+            if savingCapture { captureFinalizations -= 1 }
+            archivedTakes.remove(session.id)
+        }
         do {
             // A capture cut short by the input going away still holds what was said; it goes through like any other.
             let audio = try await stopped.value
@@ -692,7 +726,7 @@ final class DictationController {
             if waits { showProcessing() }
             try await transcribeAndDeliver(
                 audio, features: features, session: session, holdMs: keyUpMs,
-                returnEpoch: audio.wasInterrupted ? nil : returnEpoch)
+                returnEpoch: audio.wasInterrupted ? nil : returnEpoch, releasedAt: releasedAt, releaseFocus: releaseFocus)
         } catch {
             await failJob(session, error)
         }
@@ -712,16 +746,21 @@ final class DictationController {
 
     private func captureForProcessing(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> AudioFeatures {
         let captured = await pipeline.recordCaptureAndArchive(audio, session: session, keyUpMs: keyUpMs)
-        if !captured.durable { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
+        // A paused take is never archived, so it has no saved audio to point at and nothing to preserve at quit.
+        if !session.historyPaused {
+            if captured.durable { archivedTakes.insert(session.id) } else { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
+        }
         return captured.features
     }
 
     /// Everything after the audio is on disk, shared by a normal release, an Undo and a saved recording.
     /// `holdMs` is how long the key was held; only a take that has one can raise the silent-mic card.
     /// `returnEpoch` is set only for a normal, uninterrupted take, and only counts while no newer recording has started: Undo, a saved recording and any salvaged capture never press Return after inserting.
+    /// `releasedAt` and `releaseFocus` are the key-up time and where the take was meant to go. A take with a `releaseFocus` is
+    /// checked against the focus right before paste, whatever it waited on in between.
     private func transcribeAndDeliver(
         _ audio: CapturedAudio, features: AudioFeatures, session: DictationSession, holdMs: Int? = nil,
-        returnEpoch: Int? = nil
+        returnEpoch: Int? = nil, releasedAt: UInt64? = nil, releaseFocus: FocusSnapshot? = nil
     ) async throws {
         defer {
             releasePrewarm(session)
@@ -729,6 +768,7 @@ final class DictationController {
         }
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
+        try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
         guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
@@ -742,13 +782,14 @@ final class DictationController {
         try Task.checkCancellation()
         let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
-        let clipboard = inputs.needsClipboard ? inserter.clipboardText() : nil
+        let clipboard = inputs.needsClipboard ? (session.clipboardCaptured ? session.startClipboard : inserter.clipboardText()) : nil
         let hintNames = await session.editorHints?.value.map(\.text) ?? []
         let destination = S1MiniControls.destination(forBundleID: session.startFocus?.bundleID)
-        let cleaned = await pipeline.clean(
+        var cleaned = await pipeline.clean(
             transcribed, inputs: inputs, context: context, clipboard: clipboard, destination: destination,
             appName: session.startFocus?.appName, codingTarget: session.codingTarget,
             hintNames: hintNames)
+        if cleaned.cleanup.ms != nil { cleaned.cleanup.doneMs = pipeline.elapsedMs(since: session) }
         releasePrewarm(session)
         guard !cleaned.text.isEmpty else {
             await pipeline.finishEmpty(cleaned, session: session)
@@ -761,11 +802,22 @@ final class DictationController {
         // Quit may have begun while the wait was suspended.
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
+        let result: DeliveryResult
+        if let releaseFocus, releaseFocus.hasChanged(to: inserter.snapshotFocus()) {
+            // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
+            inserter.remember(cleaned.text)
+            result = DeliveryResult(
+                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil,
+                finalText: cleaned.text)
+        } else {
+            result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
+        }
+        inserter.noteTake(id: session.id, startedAt: session.startedAt, text: cleaned.text)
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
-        if result.method == .paste, result.outcome == .unknown {
+        // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
+        if result.method == .paste, result.outcome == .unknown, !session.historyPaused {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
         let card = DeliveryCard.forDelivery(result, transcript: cleaned.text)
@@ -786,6 +838,36 @@ final class DictationController {
             await inserter.pressReturnAfterInsert(for: result)
         }
     }
+
+    /// A take recorded while the speech model was still loading waits here for it, until `engineLoadWait` after key-up. It
+    /// throws when the load fails or runs past that deadline; the audio is already archived, so the take ends as a saved
+    /// recording. Silence skips the wait: the pipeline finishes it as empty without the engine.
+    private func awaitEngine(for audio: CapturedAudio, session: DictationSession, releasedAt: UInt64?) async throws {
+        guard engine.readiness == .loading, SilenceTrimmer.voicedRange(audio.samples) != nil else { return }
+        // A take whose own engine is already loaded reads on it while a newer selection loads.
+        guard !engine.hasPreparedEngine(for: session.languageRequest ?? pipeline.languageRequest()) else { return }
+        if phase != .recording {
+            pill.showCancellableMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1)
+        }
+        // The deadline runs from key-up, so time spent queued behind an earlier take counts against it.
+        let deadline = (releasedAt ?? clock.nowNanos()) &+ UInt64(engineLoadWait * 1_000_000_000)
+        while engine.readiness == .loading {
+            guard clock.nowNanos() < deadline else { throw EngineWaitError.timedOut }
+            try await clock.sleep(forSeconds: Self.engineLoadPoll)
+        }
+        if engine.readiness == .failed { throw EngineWaitError.failed }
+        guard clock.nowNanos() <= deadline else { throw EngineWaitError.timedOut }
+        showProcessing()
+    }
+
+    /// How long a take recorded during a model load waits for it before it is kept as a saved recording.
+    @ObservationIgnored var engineLoadWait: TimeInterval = 60
+    private static let engineLoadPoll: TimeInterval = 0.1
+
+    static let engineLoadingMessage = PillMessage("Loading model", detail: "Your words will be typed when it's ready")
+
+    /// With History paused nothing is kept to fall back on, so a take isn't recorded until the model is loaded.
+    static let engineLoadingPausedMessage = PillMessage("Loading model", detail: "History is paused. Try again in a moment")
 
     /// The take heard nothing: say which microphone was listening and offer the Sound pane. The card's detail line keeps
     /// the pill up under it, like any card that carries one.
@@ -914,9 +996,14 @@ final class DictationController {
         pending.timer.cancel()
         undo = nil
         captureFinalizations += 1
+        insertingIDs.insert(pending.session.id)
         enqueue { [self] previous in
             // Like process(): the audio is reopened and archived before waiting on the earlier take, so Quit behind a
             // long one finds it already saved.
+            defer {
+                archivedTakes.remove(pending.session.id)
+                insertingIDs.remove(pending.session.id)
+            }
             await pipeline.reopen(pending.session)
             showProcessing()
             let keyUpMs = clock.milliseconds(from: pending.session.keyDownAt, to: pending.cancelledAt)
@@ -987,11 +1074,44 @@ final class DictationController {
         finished()
     }
 
+    /// History was cleared: a kept Undo recording, a microphone-disconnect recording and a deferred verdict card all hold
+    /// cleared content, so none of them can run or be shown afterward.
+    func discardHistoryState() {
+        discardPendingUndo()
+        dropInterruption()
+        deferredVerdictCard = nil
+    }
+
+    /// Whether this take's kept audio is being inserted right now. Deleting its row then would leave the paste with no take.
+    func isInserting(_ id: String) -> Bool { insertingIDs.contains(id) }
+
+    /// The take is being deleted from History: its kept audio and the card offering to insert or undo it go with it, so
+    /// the audio in memory can't be typed after the row and the file are gone.
+    func discardPending(for id: String) {
+        if interrupted?.session.id == id {
+            dropInterruption()
+            unsavedQueuedAudio[id] = nil
+            cards.dismiss()
+        }
+        if undo?.session.id == id { discardPendingUndo() }
+    }
+
+    /// The pending interruption goes without a retry job to end its archive mark.
+    private func dropInterruption() {
+        if let pending = interrupted { archivedTakes.remove(pending.session.id) }
+        interrupted = nil
+    }
+
     /// The card's Insert: runs the saved recording like any other and delivers wherever focus is now.
     func insertInterrupted() async {
         guard !shuttingDown, canStartRecording(), let pending = interrupted else { return }
         interrupted = nil
+        insertingIDs.insert(pending.session.id)
         enqueue { [self] previous in
+            defer {
+                archivedTakes.remove(pending.session.id)
+                insertingIDs.remove(pending.session.id)
+            }
             await previous?.value
             showProcessing()
             do {
@@ -1008,6 +1128,7 @@ final class DictationController {
         guard let pending = interrupted else { return }
         interrupted = nil
         unsavedQueuedAudio[pending.session.id] = nil
+        archivedTakes.remove(pending.session.id)
         await pipeline.finish(pending.session, .cancelled)
     }
 
@@ -1046,7 +1167,9 @@ final class DictationController {
         releasePrewarm(session)
         await pipeline.finish(session, .failed, errorMessage: String(describing: error))
         sounds.playError()
-        if phase != .recording { pill.showMessage(Self.pillMessage(for: error), duration: 3) }
+        if phase != .recording {
+            pill.showMessage(Self.pillMessage(for: error, audio: savedAudio(for: session)), duration: 3)
+        }
     }
 
     static let microphoneAccessMessage = PillMessage(
@@ -1055,9 +1178,37 @@ final class DictationController {
 
     static let busyMessage = PillMessage("Mouthtype is busy", detail: "Try again in a moment")
 
-    static func pillMessage(for error: Error) -> PillMessage {
+    /// Why a take recorded during a model load couldn't be transcribed.
+    enum EngineWaitError: Error { case timedOut, failed }
+
+    /// Where a failed take's audio ended up.
+    enum SavedAudio { case none, listed, unlisted }
+
+    /// Saved Recordings lists a failed row that isn't secure. A take whose row never opened has its WAV in the archive only.
+    private func savedAudio(for session: DictationSession) -> SavedAudio {
+        guard archivedTakes.contains(session.id) else { return .none }
+        return session.rowOpen && session.startFocus?.isSecure != true ? .listed : .unlisted
+    }
+
+    /// A failed take whose audio was archived says where it is instead of asking for a retry.
+    static func pillMessage(for error: Error, audio: SavedAudio = .none) -> PillMessage {
+        if let error = error as? EngineWaitError {
+            let detail =
+                switch audio {
+                case .none: "Try again"
+                case .listed: "Audio saved. Recover it from Saved Recordings"
+                case .unlisted: "Audio saved on this Mac"
+                }
+            return PillMessage(error == .failed ? "Speech engine unavailable" : "Speech model still loading", detail: detail, isError: true)
+        }
         guard let error = error as? CaptureError else {
-            return PillMessage("Transcription failed", detail: "Try again", isError: true)
+            let detail =
+                switch audio {
+                case .none: "Try again"
+                case .listed: "Audio saved. Recover it from Saved Recordings"
+                case .unlisted: "Audio saved on this Mac"
+                }
+            return PillMessage("Transcription failed", detail: detail, isError: true)
         }
         switch error {
         case .microphoneDenied, .microphonePending: return microphoneAccessMessage

@@ -4,6 +4,11 @@ import SwiftUI
 /// complete: Stats shows the redesigned page (Records is its High scores card), Dictionary the Saved spellings editor, Transforms the Phrases editor, Style the cleanup
 /// level and the Writing groups, Appearance the Appearance groups. Each hosted page gets the redesign header from `DesignPage`.
 extension SettingsView {
+    /// The Home page as the window builds it, so its Fix button goes to Health.
+    var homePage: HomePage {
+        HomePage(model: model.home, attention: actions.diagnostics?.attentionText, fix: { model.openSettings(.health) })
+    }
+
     @ViewBuilder var pageContent: some View {
         let page = model.page
         switch page {
@@ -13,7 +18,10 @@ extension SettingsView {
                 trailing: {
                     Button("Transcribe a file…") { model.open(.transcribeFile) }
                         .buttonStyle(.designSecondary).fixedSize().accessibilityIdentifier("home-transcribe")
-                }, content: { HomePage(model: model.home) })
+                },
+                content: {
+                    homePage
+                })
         case .stats:
             DesignPage(title: page.headline, summary: page.summary) {
                 StatsHostPage(model: model.stats)

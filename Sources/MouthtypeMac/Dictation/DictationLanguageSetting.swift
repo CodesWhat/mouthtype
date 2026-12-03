@@ -23,14 +23,47 @@ enum DictationLanguageSetting: Equatable, Sendable {
         }
     }
 
+    static let autoDetectKey = "autoDetectLanguages"
+
+    /// The in-app Auto-detect list, as saved. Nil when none has been saved, so the Mac's list applies.
+    static func savedAutoDetectLanguages(_ defaults: UserDefaults = .standard) -> [DictationLanguage]? {
+        guard let codes = defaults.stringArray(forKey: autoDetectKey) else { return nil }
+        var seen = Set<DictationLanguage>()
+        let languages = codes.compactMap(DictationLanguage.init(code:)).filter { seen.insert($0).inserted }
+        return languages.isEmpty ? nil : languages
+    }
+
+    /// Saves the in-app list in the order given. An empty list is ignored: Auto-detect always keeps one language, so
+    /// there is no cleared state for a relaunch to re-seed over.
+    static func setAutoDetectLanguages(_ languages: [DictationLanguage], in defaults: UserDefaults = .standard) {
+        guard !languages.isEmpty else { return }
+        defaults.set(languages.map(\.code), forKey: autoDetectKey)
+    }
+
+    /// One-time migration: an upgrading user's list starts as their Mac's candidates, so Auto-detect behaves as before.
+    /// Does nothing once a list is saved.
+    static func seedAutoDetectLanguages(
+        _ defaults: UserDefaults = .standard, preferredLanguages: [String] = Locale.preferredLanguages
+    ) {
+        guard defaults.object(forKey: autoDetectKey) == nil else { return }
+        setAutoDetectLanguages(macCandidates(preferredLanguages: preferredLanguages), in: defaults)
+    }
+
     /// The Mac's preferred languages the engine supports, in order and without repeats. English is added last when the
     /// Mac doesn't list it, so a Mac that doesn't prefer English still recognizes it. The first entry is the primary
     /// language, the fallback for a take that can't be told apart. English-only Macs get `[.english]`.
-    static func candidates(preferredLanguages: [String] = Locale.preferredLanguages) -> [DictationLanguage] {
+    static func macCandidates(preferredLanguages: [String] = Locale.preferredLanguages) -> [DictationLanguage] {
         var seen = Set<DictationLanguage>()
         var result = preferredLanguages.compactMap(DictationLanguage.init(code:)).filter { seen.insert($0).inserted }
         if !seen.contains(.english) { result.append(.english) }
         return result
+    }
+
+    /// What Auto-detect chooses among: the in-app list when one is saved, the Mac's list otherwise.
+    static func candidates(
+        preferredLanguages: [String] = Locale.preferredLanguages, defaults: UserDefaults = .standard
+    ) -> [DictationLanguage] {
+        savedAutoDetectLanguages(defaults) ?? macCandidates(preferredLanguages: preferredLanguages)
     }
 
     /// The setting's value as the picker stores it: "auto" or a language code.
@@ -70,7 +103,14 @@ enum DictationLanguageSetting: Equatable, Sendable {
 
     var usesWhisper: Bool { request().speechEngineID == WhisperEngine.turboID }
 
-    var detailText: String {
+    /// `usesWhisper` for a given Auto-detect list, so Settings can derive it from observable state.
+    func usesWhisper(candidates: [DictationLanguage]) -> Bool {
+        request(candidates: candidates).speechEngineID == WhisperEngine.turboID
+    }
+
+    var detailText: String { detailText(usesWhisper: usesWhisper) }
+
+    func detailText(usesWhisper: Bool) -> String {
         let base = self == .auto ? Self.autoDetail : Self.detail
         return usesWhisper ? base + " Uses Whisper Turbo (about 1.6 GB to download). Live words aren’t available." : base
     }
@@ -81,16 +121,22 @@ enum DictationLanguageSetting: Equatable, Sendable {
     static let detail = "Some cleanup steps are English only."
     /// The per-language breakdown behind the info button on the Language row.
     static let infoText =
-        "Auto-detect picks the language from what you said, among English and your Mac\u{2019}s preferred languages.\n\n"
+        "Auto-detect picks the language from what you said, among the languages in your Auto-detect list (English and your Mac\u{2019}s preferred languages until you change it).\n\n"
         + "English runs every cleanup rule. Other languages get punctuation, capitalization, your dictionary and snippets. Thorough runs in supported languages. "
         + "Fast, spoken commands, number formatting and filler removal are English only for now.\n\n"
         + "Japanese, Hindi and Tamil are in Beta. They use Whisper Turbo, a separate on-device speech model of about 1.6 GB. "
         + "Live words aren’t available with this model. These three languages use Basic cleanup."
 
     /// What the engine and pipeline are told for a take.
-    func request(preferredLanguages: [String] = Locale.preferredLanguages) -> DictationLanguageRequest {
+    func request(
+        preferredLanguages: [String] = Locale.preferredLanguages, defaults: UserDefaults = .standard
+    ) -> DictationLanguageRequest {
+        request(candidates: Self.candidates(preferredLanguages: preferredLanguages, defaults: defaults))
+    }
+
+    func request(candidates: [DictationLanguage]) -> DictationLanguageRequest {
         switch self {
-        case .auto: .auto(candidates: Self.candidates(preferredLanguages: preferredLanguages))
+        case .auto: .auto(candidates: candidates)
         case let .explicit(language): .explicit(language)
         }
     }

@@ -114,3 +114,7 @@ In a terminal, code editor or agent app, saying "slash" or "forward slash" and a
 > Counted lists still miss or misread a few cases. Bare letters ("a, b, c") aren't markers without the word "option". Prose that happens to count ("First, thanks. Second, I'm late.") reads as a list. A list item that really contains "next" as prose can be split.
 
 Turn the switch off in Settings → Advanced if a command word keeps getting in your way.
+
+## Emoji
+
+Off by default. Turn on **Settings → Advanced → Say an emoji by name** and "thumbs up emoji" types 👍. Only the explicit "<name> emoji" form works, for a fixed list of names (thumbs up, thumbs down, smiley face, heart, fire, party popper, rocket, check mark and a few dozen more), and it is English only. Mouthtype never adds an emoji you did not ask for, and Thorough cleanup keeps the ones it is given. A name right after "this", "that", "which", "what" or "the" ("the fire emoji") is left as words.

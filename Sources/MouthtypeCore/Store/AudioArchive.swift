@@ -67,6 +67,41 @@ public struct AudioArchive: Sendable {
         discardPartial(id: id)
     }
 
+    /// Like `remove(id:)`, but a file that exists and can't be removed throws, and a missing one is fine. `extra` are other
+    /// files the caller knows belong to this take.
+    public func removeStrict(id: String, also extra: [URL] = []) throws {
+        let manager = FileManager.default
+        var firstError: Error?
+        for url in [url(for: id), partialURL(for: id)] + extra {
+            do {
+                try manager.removeItem(at: url)
+            } catch {
+                if manager.fileExists(atPath: url.path) { firstError = firstError ?? error }
+            }
+        }
+        if let firstError { throw firstError }
+    }
+
+    /// Removes every WAV in the archive, finished or in progress, with or without a row, plus `extra` files the caller knows
+    /// belong to takes. A file that exists and can't be removed throws after the rest have been tried, and so does an
+    /// archive directory that exists but can't be listed. A missing directory is an empty archive.
+    public func removeAll(also extra: [URL] = []) throws {
+        let manager = FileManager.default
+        var listed: [URL] = []
+        if manager.fileExists(atPath: directory.path) {
+            listed = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        }
+        var firstError: Error?
+        for url in listed.filter({ $0.pathExtension == "wav" }) + extra {
+            do {
+                try manager.removeItem(at: url)
+            } catch {
+                if manager.fileExists(atPath: url.path) { firstError = firstError ?? error }
+            }
+        }
+        if let firstError { throw firstError }
+    }
+
     public func discardPartial(id: String) {
         try? FileManager.default.removeItem(at: partialURL(for: id))
     }

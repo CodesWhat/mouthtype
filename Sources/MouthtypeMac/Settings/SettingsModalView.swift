@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The Settings modal: a 760x540 sheet on the Mouthtype window with a mini-nav (General, Mac, Health, and Advanced while its footer
+/// The Settings modal: a 760x584 sheet on the Mouthtype window with a mini-nav (General, Mac, Health, and Advanced while its footer
 /// switch is on). Esc and the close button dismiss it. Nested editors (the shortcut recorder, Add application) open as another
 /// sheet on top of this one, see `SettingsWindow.topmostWindow`.
 struct SettingsModalView: View {
-    static let size = CGSize(width: 760, height: 540)
+    static let size = CGSize(width: 760, height: 584)
     static let navWidth: CGFloat = 200
 
     @Bindable var model: SettingsModel

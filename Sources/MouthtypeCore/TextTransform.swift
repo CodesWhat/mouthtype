@@ -1,7 +1,7 @@
 import Foundation
 
 /// A small fixed set of explicit edits the user can run on selected text. Each one is a single instruction to the
-/// local cleanup model; there is no free-form prompt.
+/// local cleanup model. Instructions the user writes are `CustomTransform`, a separate path.
 public enum TextTransform: String, CaseIterable, Sendable, Equatable, Hashable {
     case fixGrammar
     case shorter

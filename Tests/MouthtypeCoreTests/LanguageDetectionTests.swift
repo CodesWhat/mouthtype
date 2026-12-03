@@ -18,6 +18,14 @@ import Testing
         LanguageResolver(detector: Stub(answer: answer))
     }
 
+    @Test func textWithoutSpacesCountsItsSegmentedWords() {
+        let japanese = "設定を変更するには「new line」を入力してください。"
+        #expect(TextMetrics.wordCount(japanese) < 3)
+        #expect(TextMetrics.segmentedWordCount(japanese) >= 3)
+        #expect(resolver([(.japanese, 0.9)]).detect(japanese, candidates: [.english, .japanese]) == .japanese)
+        #expect(TextMetrics.segmentedWordCount("um hello") == 2)
+    }
+
     @Test func aConfidentCandidateWins() {
         #expect(resolver([(.german, 0.9)]).detect(sentence, candidates: [.english, .german]) == .german)
     }

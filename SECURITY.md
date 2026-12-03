@@ -4,7 +4,8 @@
 
 | Version | Security fixes |
 | --- | --- |
-| 0.12.x | Supported. Use the current published 0.12.x release |
+| 0.13.x | Supported. Use the current published 0.13.x release |
+| 0.12.x | Unsupported. Upgrade to the current published release |
 | 0.11.x | Unsupported. Upgrade to the current published release |
 | 0.10.x | Unsupported. Upgrade to the current published release |
 | 0.9.x | Unsupported. Upgrade to the current published release |

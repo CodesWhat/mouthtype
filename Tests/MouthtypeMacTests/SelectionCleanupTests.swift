@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import Synchronization
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -51,7 +52,90 @@ import MouthtypeCore
     }
 }
 
+/// Names a fixed language for any text, standing in for the system recognizer.
+private struct FixedLanguageDetector: LanguageDetector {
+    var language: DictationLanguage
+    var confidence = 0.9
+    func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+        [(language, confidence)]
+    }
+}
+
+@MainActor private final class BasicOnlyTransformer: SelectionTransforming {
+    var transformUnavailableReason: String? { nil }
+    func transform(_ transform: TextTransform, text: String) async throws -> String { "Rewritten by the model" }
+}
+
+/// Counts how often the language was asked for, so a test can see detection ran once per capture.
+private final class CountingLanguageDetector: LanguageDetector {
+    private let seen = Mutex(0)
+    let language: DictationLanguage
+    init(language: DictationLanguage) { self.language = language }
+    var calls: Int { seen.withLock { $0 } }
+    func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+        seen.withLock { $0 += 1 }
+        return [(language, 0.9)]
+    }
+}
+
 @MainActor @Suite struct SelectionCleanupTests {
+    private static let german = "Um das zu schaffen, muss er es versuchen"
+
+    private func model(
+        text: String, detects: DictationLanguage, primary: DictationLanguage = .english, transformer: (any SelectionTransforming)? = nil
+    ) -> SelectionCleanupModel {
+        let editor = SelectionFixture()
+        editor.selected = SelectedText(pid: 123, element: nil, range: NSRange(location: 0, length: text.utf16.count), text: text)
+        return SelectionCleanupModel(
+            editor: editor, transformer: transformer,
+            languageResolver: LanguageResolver(detector: FixedLanguageDetector(language: detects)), primaryLanguage: { primary })
+    }
+
+    @Test func aGermanSelectionKeepsUmAndErThroughBasicOnPrepareAndChooseBasic() async {
+        let words = { (text: String) in text.split(separator: " ").map { $0.trimmingCharacters(in: .punctuationCharacters) } }
+        let plain = model(text: Self.german, detects: .german, transformer: BasicOnlyTransformer())
+        await plain.prepare()
+        let basic = plain.result
+        #expect(words(basic).contains("Um") && words(basic).contains("er"))
+
+        let detector = CountingLanguageDetector(language: .german)
+        let editor = SelectionFixture()
+        editor.selected = SelectedText(pid: 123, element: nil, range: NSRange(location: 0, length: Self.german.utf16.count), text: Self.german)
+        let transformed = SelectionCleanupModel(
+            editor: editor, transformer: BasicOnlyTransformer(),
+            languageResolver: LanguageResolver(detector: detector), primaryLanguage: { .english })
+        await transformed.prepare(transform: .fixGrammar)
+        await pollUntil { !transformed.isTransforming }
+        #expect(transformed.result == "Rewritten by the model")
+        transformed.chooseBasic()
+        #expect(transformed.result == basic)
+        #expect(detector.calls == 1)
+    }
+
+    @Test func aJapaneseSelectionWithAnEmbeddedEnglishCommandIsDetectedNotTreatedAsEnglish() async {
+        let text = "設定を変更するには「new line」を入力してください。"
+        let model = model(text: text, detects: .japanese)
+        await model.prepare()
+        #expect(model.result.contains("new line"))
+        #expect(!model.result.contains("\n"))
+    }
+
+    @Test func anEnglishSelectionStillLosesFillers() async {
+        let model = model(text: "um hello there my friend", detects: .english)
+        await model.prepare()
+        #expect(model.result == "Hello there my friend")
+    }
+
+    @Test func aTwoWordSelectionUsesThePrimaryLanguage() async {
+        // The detector would say German, but two words is under the minimum, so the primary language (English) decides.
+        let english = model(text: "um hello", detects: .german, primary: .english)
+        await english.prepare()
+        #expect(english.result == "Hello")
+        let german = model(text: "um hello", detects: .english, primary: .german)
+        await german.prepare()
+        #expect(german.result.lowercased().contains("um"))
+    }
+
     @Test func websiteToneOverridesTheBrowserToneForSelectedText() async throws {
         let editor = SelectionFixture()
         editor.selected = SelectedText(

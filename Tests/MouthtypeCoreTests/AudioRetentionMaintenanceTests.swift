@@ -178,6 +178,48 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: archive.partialURL(for: "gone").path))
     }
 
+    @Test func deletingATakeAlsoRemovesItsStoredAudioOutsideTheArchive() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-retention-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("store.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let moved = AudioArchive(supportDirectory: dir.appendingPathComponent("old"))
+        try store.begin(DictationStart(id: "gone"))
+        let audio = try moved.write(samples: [0.1], id: "gone")
+        try store.recordCapture("gone", CaptureRecord(audioPath: audio.url.path))
+        try store.delete("gone", archive: archive)
+        #expect(!FileManager.default.fileExists(atPath: audio.url.path))
+        #expect(try store.dictationIDs().isEmpty)
+    }
+
+    @Test func aDeleteThatCantRemoveTheAudioThrowsAndKeepsTheRow() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-retention-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.appendingPathComponent("audio").path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("store.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        try store.begin(DictationStart(id: "stuck"))
+        try archive.write(samples: [0.1], id: "stuck")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: archive.directory.path)
+        #expect(throws: (any Error).self) { try store.delete("stuck", archive: archive) }
+        #expect(try store.dictationIDs() == ["stuck"])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: archive.directory.path)
+        try store.delete("stuck", archive: archive)
+        #expect(try store.dictationIDs().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: "stuck").path))
+    }
+
+    @Test func deletingATakeWithNoAudioOnDiskSucceeds() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-retention-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("store.sqlite"))
+        try store.begin(DictationStart(id: "bare"))
+        try store.delete("bare", archive: AudioArchive(supportDirectory: dir))
+        #expect(try store.dictationIDs().isEmpty)
+    }
+
     @Test func prunePutsStalePartialsThroughTheRetentionPolicy() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-retention-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

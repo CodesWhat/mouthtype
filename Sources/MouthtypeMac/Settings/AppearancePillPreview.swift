@@ -127,6 +127,13 @@ enum PreviewFit {
         return min(1, availableWidth / canvas.width)
     }
 
+    /// The line under the preview of the Notch style, which has no size of its own.
+    static func notchCaption(scale: CGFloat) -> String {
+        var text = "Hangs from the top centre of the screen at the size of your notch. Pill size and position don\u{2019}t apply."
+        if scale < 0.995 { text += " Shown at \(Int((scale * 100).rounded()))% to fit." }
+        return text
+    }
+
     /// The line under the preview: the size shown, and a note when it is scaled down to fit.
     static func caption(size: PillSize, scale: CGFloat) -> String {
         var text: String
@@ -489,7 +496,7 @@ struct PillPreviewStageView: NSViewRepresentable {
 
     func updateNSView(_ stage: PillPreviewStage, context: Context) {
         stage.onStatusChange = onStatus
-        stage.configure(kind: kind, scale: size.resolved(visibleWidth: 0), readout: readout, wallpaper: wallpaper)
+        stage.configure(kind: kind, scale: kind.scale(for: size, visibleWidth: 0), readout: readout, wallpaper: wallpaper)
         if let status = stage.status { onStatus(status) }
         stage.pageVisible = true
     }

@@ -35,6 +35,10 @@ final class DeliveryCardController: CardSurface {
         var scale: PillScale = .standard
         /// The tallest a card folded into the pill may be and still fit above it on the screen; nil is no limit.
         var maxFaceHeight: CGFloat?
+        /// Where the pill sits on its screen. A top pill's card goes below it, from `bottom` down.
+        var position: PillPosition = .bottom
+        /// The pill's bottom edge, which a card under a top pill hangs from.
+        var bottom: CGFloat = 0
         /// The Hi-Fi readout colour, which the Hi-Fi card's text and bar wear.
         var readout: PillReadoutColour = .default
         weak var merger: (any CardMerging)?
@@ -189,12 +193,14 @@ final class DeliveryCardController: CardSurface {
         }
         let isNew = current?.card != state.card || !shown
         current = state
+        view.maxFaceHeight = anchor?.position == .top ? anchor?.maxFaceHeight : nil
         view.configure(style: style, scale: scale, embedded: false, readout: readoutOverride ?? anchor?.readout ?? .default)
         let size = view.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state.card))
         if let anchor {
             panel.setFrame(
                 CardLayout.panelFrame(
-                    face: view.faceSize, pillMidX: anchor.midX, pillTop: anchor.top, visible: anchor.visible, scale: scale.factor
+                    face: view.faceSize, pillMidX: anchor.midX, pillTop: anchor.top, visible: anchor.visible, scale: scale.factor,
+                    edge: anchor.position == .top ? .below : .above, pillBottom: anchor.bottom
                 ), display: true
             )
         } else {
@@ -207,8 +213,15 @@ final class DeliveryCardController: CardSurface {
             shown = true
             view.refreshBackdrop()
         }
-        animateIn()
+        animateIn(from: anchor?.position ?? .bottom)
         startTicker(for: state.card)
+    }
+
+    /// The pill has changed under a card hung from it (its message grew the capsule downward), so the card is laid out
+    /// again against where the pill ends now.
+    func reposition() {
+        guard shown, !isMerged, let state = current, anchor()?.position == .top else { return }
+        render(state)
     }
 
     private func hide() {
@@ -241,8 +254,9 @@ final class DeliveryCardController: CardSurface {
         CATransaction.commit()
     }
 
-    /// 200 ms: opacity over 180 ms, rising 10 pt with a slight overshoot. Opacity only under Reduce Motion.
-    private func animateIn() {
+    /// 200 ms: opacity over 180 ms, rising 10 pt with a slight overshoot (dropping, under a top pill). Opacity only under
+    /// Reduce Motion.
+    private func animateIn(from position: PillPosition = .bottom) {
         guard let layer = view.layer else { return }
         layer.removeAllAnimations()
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -255,7 +269,7 @@ final class DeliveryCardController: CardSurface {
         layer.add(fade, forKey: "fade")
         guard !reduce else { return }
         let rise = CABasicAnimation(keyPath: "transform.translation.y")
-        rise.fromValue = -10
+        rise.fromValue = position == .bottom ? -10 : 10
         rise.toValue = 0
         rise.duration = 0.2
         rise.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.15)

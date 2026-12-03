@@ -52,23 +52,30 @@ final class GlassPillView: NSView, PillSkinView {
 
     /// The pill body at its held width in `bounds`, which is where the wallpaper is sampled: the panel is far larger
     /// than the capsule, and a message's width and height would not be known until after the decision.
-    static func heldBodyRegion(bounds: CGSize, size: PillScale, backing: CGFloat) -> CGRect {
+    static func heldBodyRegion(bounds: CGSize, size: PillScale, backing: CGFloat, anchor: PillAnchor = .bottom) -> CGRect {
         let metrics = ClassicPillLayout.Metrics(size)
         return ClassicPillLayout.capsuleFrame(
             width: ClassicPillLayout.holdWidth(scale: backing, metrics: metrics), height: metrics.height, bounds: bounds,
-            bottomMargin: PillGeometry.verticalMargin, scale: backing
+            bottomMargin: PillGeometry.verticalMargin, scale: backing, anchor: anchor
         )
     }
 
     /// The held pill body in this view's coordinates.
     var sampleRegion: CGRect {
-        Self.heldBodyRegion(bounds: bounds.size, size: classic.pillScale, backing: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        Self.heldBodyRegion(
+            bounds: bounds.size, size: classic.pillScale, backing: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2,
+            anchor: anchor
+        )
     }
 
     /// Replaces the system Reduce Motion setting for the body's own motion; tests set it.
     var reduceMotionOverride: Bool? {
         get { classic.reduceMotionOverride }
         set { classic.reduceMotionOverride = newValue }
+    }
+    var anchor: PillAnchor {
+        get { classic.anchor }
+        set { classic.anchor = newValue }
     }
     var pillScale: PillScale { classic.pillScale }
     var capsuleWidth: CGFloat { classic.capsuleWidth }
@@ -169,7 +176,7 @@ final class GlassPillView: NSView, PillSkinView {
         guard let layer = glass.layer else { return NSValue(caTransform3D: CATransform3DIdentity) }
         let size = layer.bounds.size
         let dx = (1 - s) * (0.5 - layer.anchorPoint.x) * size.width
-        let dy = (1 - s) * (0.5 - layer.anchorPoint.y) * size.height - drop
+        let dy = (1 - s) * (0.5 - layer.anchorPoint.y) * size.height - drop * anchor.travelSign
         return NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0), s, s, 1))
     }
 
