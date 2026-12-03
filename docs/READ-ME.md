@@ -1,4 +1,4 @@
-# Mouthtype 0.12.5
+# Mouthtype 0.13.0
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,16 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.0
+
+- New: Pill position (Bottom or Top) and a Notch pill style under Appearance.
+- New: dictate while the speech model is still loading. The text is typed once it's ready, or waits on a Copy card if you moved to another field.
+- New: Auto-detect languages list, a Language item in the menu bar, Say an emoji by name, and up to 20 custom transforms of your own.
+- New: delete a single take, export history to Markdown, Keep text for, Clear History and Pause History.
+- New: Transcribe Audio File accepts MP3, CAF and FLAC and a dropped file, and saves Text, SRT or WebVTT. A Test microphone row and median timings in Health.
+- Changed: the speech engine you aren't using is released after 10 minutes, and the first take after a break waits up to 2 seconds for cleanup. {clipboard} in a phrase is the clipboard from before you started talking.
+- Fixed: a take held while a model loads no longer lands in a different field, the microphone is released after a Settings test take, and saved spellings with number words are left alone.
 
 ## What changed in 0.12.5
 
