@@ -90,6 +90,10 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var archive: AudioArchive?
     /// Whether the take with this id is mid-recovery, or has a recovery offer waiting. Delete is refused then.
     @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
+    /// Whether the take's kept audio is being inserted right now. Delete is refused then.
+    @ObservationIgnored var isInserting: @MainActor (String) -> Bool = { _ in false }
+    /// Runs when a delete starts, before the row goes, so a waiting card can't act on the take's audio any more.
+    @ObservationIgnored var beforeDelete: @MainActor (String) -> Void = { _ in }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
@@ -118,7 +122,7 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private(set) var reloadTask: Task<Void, Never>?
     /// The off-main read behind `loadText()`. Replaceable so a test can make it slow.
     @ObservationIgnored var fetchRecent: @Sendable (TranscriptStore, Int) throws -> [TakeRecord] = { store, limit in
-        try store.recentTakes(limit: limit)
+        try store.recentTakes(limit: limit, includingAudioOnly: true)
     }
     private(set) var takes: [HomeTake] = []
     private(set) var error: String?
@@ -239,7 +243,7 @@ struct HomeTake: Identifiable, Equatable {
         do {
             let records = try await OffPool.run {
                 try query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? fetch(store, limit) : store.recentTakes(limit: limit, query: query)
+                    ? fetch(store, limit) : store.recentTakes(limit: limit, query: query, includingAudioOnly: true)
             }
             guard generation == lifecycleGeneration, epoch == fetchEpoch, !Task.isCancelled else { return }
             apply(records, failure: nil)
@@ -256,7 +260,7 @@ struct HomeTake: Identifiable, Equatable {
         let generation = observationGeneration
         guard let store else { return }
         observation = store.observeRecentTakes(
-            limit: visibleLimit + 1, query: query,
+            limit: visibleLimit + 1, query: query, includingAudioOnly: true,
             onError: { [weak self] error in
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
                 MainActor.assumeIsolated {
@@ -298,17 +302,22 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
-    /// Newest first. Secure rows and blank transcripts are dropped.
+    /// Newest first. Secure rows are dropped, and so are blank transcripts unless the take still has audio: text retention
+    /// clears the text of a take whose recording is kept, and that row stays as an audio-only take.
     static func takes(from records: [TakeRecord]) -> [HomeTake] {
         records
-            .filter { $0.isSecure != true && !($0.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .filter { $0.isSecure != true && (hasText($0) || $0.audioPath != nil) }
             .sorted { $0.startedAt > $1.startedAt }
             .map { record in
                 HomeTake(
-                    id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt), text: record.finalText,
-                    appName: record.appName,
+                    id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
+                    text: hasText(record) ? record.finalText : nil, appName: record.appName,
                     rawText: rawText(of: record))
             }
+    }
+
+    private static func hasText(_ record: TakeRecord) -> Bool {
+        !(record.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// What the engine heard, when it differs from the final text.
@@ -325,10 +334,11 @@ struct HomeTake: Identifiable, Equatable {
 
     private func rebuild() {
         var byID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var merged = textTakes.map { take -> HomeTake in
+        // An audio-only take whose recording is gone has nothing to show, so it waits for its audio to attach.
+        var merged = textTakes.compactMap { take -> HomeTake? in
             var take = take
             take.recoverable = byID.removeValue(forKey: take.id)
-            return take
+            return take.text == nil && take.recoverable == nil ? nil : take
         }
         for recording in byID.values where query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             merged.append(
@@ -445,8 +455,13 @@ struct HomeTake: Identifiable, Equatable {
             deleteError = "This take is being recovered. Try again when it finishes."
             return false
         }
+        guard !isInserting(id) else {
+            deleteError = "This take is being inserted. Try again when it finishes."
+            return false
+        }
         guard deletingIDs.insert(id).inserted else { return false }
         defer { deletingIDs.remove(id) }
+        beforeDelete(id)
         if playingID == id { stopPlayback() }
         let archive = archive
         do {
@@ -512,8 +527,7 @@ struct HomeTake: Identifiable, Equatable {
     /// Reads the whole store rather than the page's visible rows, and off the main thread.
     func exportMarkdown() async throws -> String {
         guard let store else { throw CocoaError(.fileNoSuchFile) }
-        let takes = try await OffPool.run { try store.exportableTakes() }
-        return HistoryExport.markdown(takes)
+        return try await OffPool.run { HistoryExport.markdown(try store.exportableTakes()) }
     }
 
     /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.
@@ -524,8 +538,11 @@ struct HomeTake: Identifiable, Equatable {
         isExporting = true
         defer { isExporting = false }
         do {
-            let text = try await exportMarkdown()
-            try await OffPool.run { try Data(text.utf8).write(to: url, options: .atomic) }
+            // Read, format and write in one off-main step, so a long history never builds its Markdown on the main actor.
+            guard let store else { throw CocoaError(.fileNoSuchFile) }
+            try await OffPool.run {
+                try Data(HistoryExport.markdown(try store.exportableTakes()).utf8).write(to: url, options: .atomic)
+            }
             return true
         } catch {
             exportError = "Couldn’t export history: \(error.localizedDescription)"

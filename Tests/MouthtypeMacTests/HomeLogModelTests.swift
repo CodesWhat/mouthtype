@@ -364,6 +364,32 @@ import Testing
         #expect(model.takes.isEmpty)
     }
 
+    @Test func deleteIsRefusedWhileThatTakesAudioIsBeingInsertedAndOtherwiseDropsItsPendingCardFirst() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let busy = try dictate(store, minutes: 1, text: "being inserted")
+        let idle = try dictate(store, minutes: 2, text: "waiting on a card")
+        let model = HomeLogModel(store: store, observing: false)
+        var dropped: [String] = []
+        model.isInserting = { $0 == busy }
+        model.beforeDelete = { id in
+            dropped.append(id)
+            // The row is still there when the card is invalidated, so nothing can insert in between.
+            #expect((try? store.recentTakes(limit: 10).map(\.id))?.contains(id) == true)
+        }
+        await model.reload()
+
+        #expect(await model.delete(busy) == false)
+        #expect(model.deleteError == "This take is being inserted. Try again when it finishes.")
+        #expect(dropped.isEmpty)
+        #expect(try store.recentTakes(limit: 10).map(\.id).contains(busy))
+
+        #expect(await model.delete(idle))
+        #expect(dropped == [idle])
+        #expect(model.deleteError == nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [busy])
+    }
+
     @Test func aReadStartedBeforeALoadOlderCantReplaceTheLongerList() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -775,6 +801,36 @@ import Testing
         model.completedAudio = { rows in rows.contains { $0.id == id } ? [audio] : [] }
         await model.reload()
         #expect(model.takes.first?.recoverable == audio)
+    }
+
+    @Test func aTakeWhoseTextWasPrunedStaysAsAnAudioOnlyRowWithPlayAndRecover() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kept = try dictate(store, minutes: 1, text: "old words")
+        let gone = try dictate(store, minutes: 2, text: "old words too")
+        let recent = try dictate(store, minutes: 10, text: "still has text")
+        for id in [kept, gone, recent] {
+            try store.recordCapture(id, CaptureRecord(audioMs: 1000, audioPath: "/tmp/\(id).wav"))
+            try store.recordInsertion(id, InsertionRecord(finalText: id == recent ? "still has text" : "old words"))
+        }
+        try store.pruneText(olderThan: base.addingTimeInterval(5 * 60))
+        let audio = recording(kept, minutes: 1)
+        let model = HomeLogModel(store: store, observing: false)
+        model.completedAudio = { rows in rows.filter { $0.id == kept }.map { _ in audio } }
+
+        await model.reload()
+        // The pruned take whose file is still there is listed with its audio and no text. The one whose file is gone has nothing to show.
+        #expect(model.takes.map(\.id) == [recent, kept])
+        let audioOnly = try #require(model.takes.last)
+        #expect(audioOnly.text == nil && audioOnly.rawText == nil && audioOnly.recoverable == audio)
+
+        // Searching only finds rows that still have text.
+        model.query = "words"
+        await model.reload()
+        #expect(model.takes.isEmpty)
+        model.query = "still"
+        await model.reload()
+        #expect(model.takes.map(\.id) == [recent])
     }
 
     @Test func completedAudioFollowsEachRowsPathAndIgnoresTheStampedExpiry() throws {

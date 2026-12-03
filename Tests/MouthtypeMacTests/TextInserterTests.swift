@@ -671,6 +671,56 @@ private struct Rig {
         #expect(blocked.finalText == "third" && rig.poster.posts == 2)
     }
 
+    @Test func aPasteLastWaitingOnTheLeaseDropsSilentlyWhenHistoryIsClearedMeanwhile() async {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        _ = await rig.inserter.deliver("secret take", startFocus: nil)
+        var cleared = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !cleared {
+                cleared = true
+                // Clear History lands while Paste Last waits, and the lease then runs out unread, which used to end in a Copy card.
+                rig.inserter.forgetLast(from: nil)
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let result = await rig.inserter.pasteLast()
+        let dropped = try? #require(result)
+        #expect(cleared)
+        #expect(dropped?.method == DeliveryResult.Method.none && dropped?.finalText == "")
+        #expect(dropped.flatMap { DeliveryCard.forDelivery($0, transcript: "") } == nil)
+        #expect(dropped?.transcriptStaysOnClipboard == false)
+        #expect(rig.poster.posts == 1 && rig.pasteboard.writes.count == 1)
+        #expect(rig.pasteboard.publishedText == "original")
+        #expect(rig.inserter.lastDelivered == nil)
+    }
+
+    @Test func aPasteLastWaitingOnTheLeaseStillPastesWhenNothingWasForgotten() async {
+        let rig = Rig(chunks: true)
+        defer { rig.poster.onPost = nil; rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        var consumed = 0
+        rig.poster.onPost = {
+            if rig.poster.posts == 2 {
+                while consumed < 2 {
+                    consumed += 1
+                    rig.pasteboard.read()
+                }
+            }
+        }
+        _ = await rig.inserter.deliver("kept take", startFocus: nil)
+        rig.pauses.observe = { delay in
+            if delay == 0.02, consumed == 0 {
+                consumed += 1
+                rig.pasteboard.read()
+            }
+        }
+        let result = await rig.inserter.pasteLast()
+        #expect(result?.method == .paste)
+        #expect(rig.poster.posts == 2)
+        #expect(rig.inserter.lastDelivered == "kept take")
+    }
+
     @Test func anExpiredUnreadLeaseDoesNotAdmitTheWaitingPaste() async {
         let rig = Rig(chunks: true)
         defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
