@@ -253,14 +253,20 @@ final class TextInserter {
     /// Automatic pastes wait for the preceding clipboard lease; long pastes also wait between parts.
     /// The read-back runs after this returns and never posts a paste again.
     func deliver(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, droppedIfForgotten: false)
+    }
+
+    /// With `droppedIfForgotten`, text that Clear History, a delete or text retention forgot while this waited for the
+    /// clipboard lease is dropped without a paste, a clipboard write or a card: the result is empty, like an empty delivery.
+    private func deliver(_ text: String, startFocus: FocusSnapshot?, droppedIfForgotten: Bool) async -> DeliveryResult {
         let epoch = forgetEpoch
-        var result = await performDelivery(text, startFocus: startFocus)
+        var result = await performDelivery(text, startFocus: startFocus, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
         if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { adopt(forgotten.fallback) }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }
 
-    private func performDelivery(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult {
+    private func performDelivery(_ text: String, startFocus: FocusSnapshot?, forgetEpochToHonor: Int? = nil) async -> DeliveryResult {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
         }
@@ -294,6 +300,11 @@ final class TextInserter {
             clipboard.holdsPaste(previous)
         {
             let settled = await waitForPreviousPaste(previous)
+            // The history was cleared (or this take deleted or pruned) while waiting: nothing may paste, be written to the
+            // clipboard, or reach a card, and the last transcript stays what the forget left it as.
+            if let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+                return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
+            }
             if Task.isCancelled {
                 lastText = text
                 return DeliveryResult(
@@ -632,7 +643,7 @@ final class TextInserter {
     /// Pastes the last delivered transcript again, at the current focus. Nil when nothing was delivered yet.
     func pasteLast() async -> DeliveryResult? {
         guard let lastText else { return nil }
-        return await deliver(lastText, startFocus: nil)
+        return await deliver(lastText, startFocus: nil, droppedIfForgotten: true)
     }
 
     /// Queues a Return for the app `result` was just pasted into, when the user opted that app in. It goes out only

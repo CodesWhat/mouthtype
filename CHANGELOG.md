@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saved spellings that contain number words are no longer touched by number formatting.
 - Cleanup counts selection words by Unicode segmentation, and Basic cleanup detects the selection's language first.
 - Setup's Names model row shows a model that's already cached, is hidden when Whisper is the speech engine, and lets you cancel a download by switching it Off. The model downloads even when no words are saved yet.
+- Home keeps a completed take's saved audio in the list after Keep text for clears its text, so the recording can still be played and recovered. Search only matches takes that still have text.
+- Deleting a take on Home while its microphone-disconnect Insert or Discard card is showing dismisses the card, so that audio can't be inserted afterwards. Delete is refused while that take is being inserted.
+- Paste Last no longer pastes, or shows a card for, text you cleared with Clear History while it was waiting for the clipboard.
 
 ## [0.12.5] - 2026-11-30
 

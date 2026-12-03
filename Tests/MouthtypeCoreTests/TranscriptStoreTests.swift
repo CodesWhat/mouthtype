@@ -960,6 +960,28 @@ import Testing
         #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(3_600)) == 0)
     }
 
+    @Test func aPrunedTakeWhoseAudioIsKeptStaysListedAsAudioOnlyButNeverMatchesASearch() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let archive = AudioArchive(supportDirectory: dir)
+        let ids = try filledHistory(store, archive: archive)
+        #expect(try store.pruneText(olderThan: Self.noon.addingTimeInterval(3_600)) == 3)
+
+        // The menu and suggestions never see a take with no text.
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        // Home keeps the three completed takes for their audio; the failed, cancelled and secure rows are not among them.
+        let audioOnly = try store.recentTakes(limit: 10, includingAudioOnly: true)
+        #expect(Set(audioOnly.map(\.id)) == Set(ids))
+        #expect(audioOnly.allSatisfy { $0.audioPath != nil && $0.finalText == nil && $0.rawText == nil })
+        #expect(try store.recentTakes(limit: 2, includingAudioOnly: true).count == 2)
+        // Searching only matches rows that still have text.
+        #expect(try store.recentTakes(limit: 10, query: "words", includingAudioOnly: true).isEmpty)
+
+        // Once the audio is purged the row has nothing left to show.
+        try store.clearAudio(ids: ids)
+        #expect(try store.recentTakes(limit: 10, includingAudioOnly: true).isEmpty)
+    }
+
     @Test func pruningTextOnAnEmptyStoreDoesNothing() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

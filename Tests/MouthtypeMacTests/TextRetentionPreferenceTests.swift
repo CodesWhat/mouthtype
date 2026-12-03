@@ -26,4 +26,23 @@ import Testing
             #expect(TextRetentionPreference.load(defaults) == age)
         }
     }
+
+    @Test func pruningReturnsTheCutoffOnlyWhenATakeLostItsTextAndForeverNeverPrunes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-retention-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let old = try store.begin(DictationStart(startedAt: now.addingTimeInterval(-100 * 86_400)))
+        try store.recordInsertion(old, InsertionRecord(finalText: "old words"))
+        let recent = try store.begin(DictationStart(startedAt: now.addingTimeInterval(-86_400)))
+        try store.recordInsertion(recent, InsertionRecord(finalText: "recent words"))
+
+        #expect(try TextRetentionPreference.prune(store, age: .forever, now: now) == nil)
+        #expect(try store.recentTakes(limit: 10).count == 2)
+
+        #expect(try TextRetentionPreference.prune(store, age: .days90, now: now) == now.addingTimeInterval(-90 * 86_400))
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [recent])
+        // A second sweep has nothing left to clear, so the cached transcript isn't re-checked for nothing.
+        #expect(try TextRetentionPreference.prune(store, age: .days90, now: now) == nil)
+    }
 }

@@ -543,15 +543,25 @@ public final class TranscriptStore: Sendable {
     }
 
     /// The newest takes with usable text, secure-field rows excluded, filtered in SQL so the limit is the row count.
-    public func recentTakes(limit: Int, query: String = "") throws -> [TakeRecord] {
-        try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query) }
+    /// With `includingAudioOnly` and no search, a completed take whose text was pruned but whose audio is still kept is
+    /// listed too, so its recording stays reachable. A search only matches rows that still have text.
+    public func recentTakes(limit: Int, query: String = "", includingAudioOnly: Bool = false) throws -> [TakeRecord] {
+        try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
     }
 
-    private static func fetchRecentTakes(_ db: Database, limit: Int, query: String = "") throws -> [TakeRecord] {
+    private static func fetchRecentTakes(
+        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false
+    ) throws -> [TakeRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var search = ""
+        var usable = "(final_text IS NOT NULL AND TRIM(final_text) != '')"
         var arguments: StatementArguments = []
-        if !trimmed.isEmpty {
+        if trimmed.isEmpty {
+            if includingAudioOnly {
+                usable = "(\(usable) OR (status = ? AND audio_path IS NOT NULL))"
+                arguments += [DictationStatus.inserted]
+            }
+        } else {
             guard let pattern = FTS5Pattern(matchingAllPrefixesIn: trimmed) else { return [] }
             search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
             arguments += [pattern.rawPattern]
@@ -561,7 +571,7 @@ public final class TranscriptStore: Sendable {
             db,
             sql: """
                 SELECT \(TakeRecord.columns) FROM dictation
-                WHERE final_text IS NOT NULL AND TRIM(final_text) != '' AND COALESCE(is_secure, 0) = 0
+                WHERE \(usable) AND COALESCE(is_secure, 0) = 0
                 \(search)
                 ORDER BY started_at DESC, id DESC LIMIT ?
                 """, arguments: arguments)
@@ -570,10 +580,12 @@ public final class TranscriptStore: Sendable {
     /// Calls `onChange` on the main queue now and again whenever the dictation table changes: a new take, a status
     /// change, or audio saved, expired or purged. Reads happen off the main thread.
     public func observeRecentTakes(
-        limit: Int, query: String = "", onError: @escaping @Sendable (Error) -> Void,
+        limit: Int, query: String = "", includingAudioOnly: Bool = false, onError: @escaping @Sendable (Error) -> Void,
         onChange: @escaping @Sendable ([TakeRecord]) -> Void
     ) -> TakesObservation {
-        let observation = ValueObservation.tracking { db in try Self.fetchRecentTakes(db, limit: limit, query: query) }
+        let observation = ValueObservation.tracking { db in
+            try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly)
+        }
         let cancellable = observation.start(in: pool, scheduling: .async(onQueue: .main), onError: onError, onChange: onChange)
         return TakesObservation(cancellable)
     }
