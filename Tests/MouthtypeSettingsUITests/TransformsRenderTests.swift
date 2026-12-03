@@ -48,6 +48,29 @@ import MouthtypeCore
     }
 
     @Test(arguments: [false, true])
+    func customTransformsCardAndSheetRender(dark: Bool) throws {
+        FontRegistry.registerBundledFonts()
+        let (_, phrases, dir) = try model(phrases: Self.sample)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CustomTransformStore(url: dir.appendingPathComponent("custom-transforms.json"))
+        try store.save(name: "Bullet list", instruction: "Turn this into a bullet list.")
+        let custom = CustomTransformEditor(store: store)
+        #expect(custom.items.count == 1)
+        let suite = "TransformsRenderCustom-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let settings = SettingsModel(defaults: defaults, phrases: phrases, customTransforms: custom)
+        settings.page = .transforms
+        let bitmap = try SettingsRender.render(model: settings, actions: SettingsActions(), dark: dark)
+        try SettingsRender.save(bitmap, name: "transforms-custom-\(dark ? "dark" : "light")")
+        custom.select(custom.items[0])
+        let size = NSSize(width: 520, height: 400)
+        let sheet = try SettingsRender.render(CustomTransformSheet(editor: custom) {}, dark: dark, size: size)
+        #expect(sheet.pixelsWide >= Int(size.width))
+        try SettingsRender.save(sheet, name: "transforms-custom-sheet-\(dark ? "dark" : "light")")
+    }
+
+    @Test(arguments: [false, true])
     func phraseSheetRenders(dark: Bool) throws {
         FontRegistry.registerBundledFonts()
         let (_, editor, dir) = try model(phrases: Self.sample)

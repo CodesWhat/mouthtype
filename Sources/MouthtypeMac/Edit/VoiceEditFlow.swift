@@ -79,7 +79,7 @@ enum VoiceEditEnd: Equatable {
 
     var isFailure: Bool { self != .accepted }
 
-    private static func message(for refusal: VoiceEditRefusal) -> String {
+    static func message(for refusal: VoiceEditRefusal) -> String {
         switch refusal {
         case .emptySelection: "Select some text in an accessible text field first."
         case .emptyInstruction: "Didn’t hear an instruction. Try again."

@@ -53,7 +53,7 @@ Both are in the menu too, and **Recent Takes** lists earlier ones. If your dicta
 
 ## Choose a microphone
 
-**Settings → General → Microphone** follows System Default unless you pick a specific microphone, which only changes what Mouthtype uses, not your Mac's input. A saved microphone that's unplugged stays selected. Mouthtype won't quietly record from another one. Reconnect it or pick a different input.
+**Settings → Microphone** follows System Default unless you pick a specific microphone, which only changes what Mouthtype uses, not your Mac's input. A saved microphone that's unplugged stays selected. Mouthtype won't quietly record from another one. Reconnect it or pick a different input.
 
 There's also an opt-in **Priority list**. Order your microphones and Mouthtype picks the first connected one at the start of each take. System Default fallback is a separate switch. Built-in microphones are the tested path. Bluetooth and USB microphones haven't been verified on a device yet.
 
@@ -92,6 +92,6 @@ Mouthtype keeps your text when delivery goes wrong.
 | The microphone disconnects mid-take | What was captured is saved. **Insert** or **Discard** it. Dismissing the card releases the microphone and leaves the take in Saved Recordings |
 | "Recover your last dictation?" after a crash or force-quit | Accept the offer on the next launch |
 | Older interrupted or failed recordings | Open **Saved Recordings** in the menu. Recovery pauses new recordings until it finishes. Audio with no history entry is listed too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Recover and Discard stay done |
-| You need an earlier take's text | Home lists your recent takes. **Copy** puts a take's text on the clipboard, and **Recover** reruns one whose audio is still saved |
+| You need an earlier take's text | Home lists your recent takes. **Copy** puts a take's text on the clipboard, **Original** copies it from before cleanup, and **Recover** reruns one whose audio is still saved |
 
 More fixes are in [Troubleshooting](../TROUBLESHOOTING.md).

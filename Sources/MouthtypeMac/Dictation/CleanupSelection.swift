@@ -140,6 +140,21 @@ extension CleanupSelection: SelectionTransforming {
         thorough.levelChanged()
         return try await thorough.transform(transform, text: text, waitingUpTo: .seconds(60))
     }
+
+    /// A custom transform is a voice edit whose instruction was typed and saved: the same prompt, engine and guard, so the
+    /// selection stays data and the model's reply is judged before it can become a preview. A refusal reaches the panel as
+    /// the reason it can show, since the panel has no preview to fall back to.
+    func transform(custom: CustomTransform, text: String) async throws -> String {
+        if let reason = transformUnavailableReason { throw CleanerError.unavailable(reason: reason) }
+        switch await run(custom.request(for: text)) {
+        case let .preview(replacement, _): return replacement
+        case let .refused(refusal): throw CleanerError.unavailable(reason: VoiceEditEnd.message(for: refusal))
+        case .cancelled: throw CancellationError()
+        case .timedOut: throw CleanerError.unavailable(reason: VoiceEditEnd.timedOut.message)
+        case .modelUnavailable: throw CleanerError.unavailable(reason: VoiceEditEnd.modelUnavailable.message)
+        case .modelFailed: throw CleanerError.failed(VoiceEditEnd.modelFailed.message)
+        }
+    }
 }
 
 /// Explicit voice edits run on the Thorough model, like the transforms.

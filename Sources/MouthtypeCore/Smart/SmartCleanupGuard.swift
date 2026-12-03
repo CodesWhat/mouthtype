@@ -228,6 +228,7 @@ enum SmartCleanupGuard {
 
         if english, let reason = changedIntent(input: input, output: trimmed) { return reason }
         if let literal = missingLiteral(input: input, output: trimmed) { return "literal \"\(literal)\" changed" }
+        if let changed = changedEmoji(input: input, output: trimmed) { return "emoji \(changed) added, missing or reordered" }
         let comparableInput = english ? writtenForm(input) : input
         let comparableOutput = english ? writtenForm(trimmed) : trimmed
         let outputSpellings = Set(comparableOutput.split(whereSeparator: \.isWhitespace).map { stripped($0).lowercased() })
@@ -862,6 +863,21 @@ enum SmartCleanupGuard {
             swap(&previous, &current)
         }
         return previous.last?.firstName
+    }
+
+    /// The emoji in the text sent to the model must come back as the same ordered sequence: none added, dropped,
+    /// duplicated away or reordered.
+    private static func changedEmoji(input: String, output: String) -> String? {
+        func emoji(_ text: String) -> [Character] {
+            text.filter { c in
+                c.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value >= 0x203C) }
+            }
+        }
+        let before = emoji(input)
+        let after = emoji(output)
+        if before == after { return nil }
+        let index = zip(before, after).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(before.count, after.count)
+        return String(index < after.count ? after[index] : before[index])
     }
 
     private static func missingLiteral(input: String, output: String) -> String? {

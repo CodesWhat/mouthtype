@@ -6,6 +6,14 @@ import QuartzCore
 final class PillPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// True while the notch pill is up: its panel sits flush with the top of the screen, in the menu bar band, and AppKit
+    /// must not push it below the menu bar.
+    var allowsTopFlush = false
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        allowsTopFlush ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
 }
 
 /// The floating pill, in whichever skin is selected: a level meter while recording (with the cancel and stop
@@ -29,9 +37,17 @@ final class PillController {
     let host: PillHostView
     private(set) var skinKind: PillSkinKind
     private(set) var skin: any PillSkinView
+    /// Where the pill sits on its screen, as of the last time it was down. A change waits for the next show, like size.
+    private(set) var position: PillPosition
     /// What the size setting resolved to for the pill on screen or about to be.
     private(set) var pillScale: PillScale
-    var panelSize: CGSize { PillGeometry.panelSize(for: pillScale) }
+    var panelSize: CGSize { PillGeometry.panelSize(for: skinKind, scale: pillScale) }
+    /// Where the pill really sits: the notch pill is always at the top, whatever the position setting says.
+    var effectivePosition: PillPosition { Self.effectivePosition(skinKind, position) }
+
+    static func effectivePosition(_ kind: PillSkinKind, _ position: PillPosition) -> PillPosition {
+        kind == .notch ? .top : position
+    }
 
     /// Read once per frame while recording. `PillDemo` swaps it for a synthetic curve.
     var levelSource: @MainActor () -> LevelReading
@@ -42,9 +58,13 @@ final class PillController {
 
     /// The screens and the pointer the pill is placed by. Tests replace them.
     var screensSource: @MainActor () -> [PillPlacement.Screen] = {
-        NSScreen.screens.map { PillPlacement.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        NSScreen.screens.map { PillPlacement.Screen($0) }
     }
     var pointerSource: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+    /// The display the pill on screen was placed on, so a pointer that wanders off doesn't take the card elsewhere.
+    private var placedScreenID: UInt32?
+    /// The system menu bar's height, for a notchless screen whose visible frame doesn't show it.
+    var statusBarThickness: @MainActor () -> CGFloat = { NSStatusBar.system.thickness }
 
     private let defaults: UserDefaults
     private var pillSize: PillSize
@@ -55,6 +75,8 @@ final class PillController {
     private var lastTimestamp: CFTimeInterval?
     private var processingStart: CFTimeInterval = 0
     private var processingCancellable = false
+    /// The message on screen takes a click that cancels the take (the model-loading line).
+    private var messageCancellable = false
     /// When the current recording began; nil outside a recording and its notices.
     private var recordingStart: CFTimeInterval?
     private var messageStart: CFTimeInterval = 0
@@ -65,6 +87,8 @@ final class PillController {
     var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     /// True while the message on screen is the one held under a card, which stays until the card goes.
     private(set) var cardHeld = false
+    /// Where error messages are spoken for VoiceOver. A card's line is not announced here; the card announces its header.
+    var announcer: any Announcer = SystemAnnouncer()
     /// The delivery card folded into the pill (Matrix and Minimal), nil while the pill is a plain pill.
     private(set) var cardView: DeliveryCardView?
     private var cardReadout: CardReadout?
@@ -79,13 +103,15 @@ final class PillController {
         levelSource = level
         skinKind = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
+        position = PillPositionPreference.current(defaults)
         readout = PillReadoutPreference.current(defaults)
-        let scale = pillSize.resolved(visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
+        let scale = skinKind.scale(for: pillSize, visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
         pillScale = scale
         skin = Self.makeSkin(skinKind, scale: scale, readout: readout)
-        let panelSize = PillGeometry.panelSize(for: scale)
+        let panelSize = PillGeometry.panelSize(for: skinKind, scale: scale)
         host = PillHostView(frame: NSRect(origin: .zero, size: panelSize))
-        previewView = PillPreviewView(frame: Self.previewFrame(panelSize: panelSize, scale: scale))
+        previewView = PillPreviewView(
+            frame: Self.previewFrame(panelSize: panelSize, scale: scale, position: Self.effectivePosition(skinKind, position)))
         panel = PillPanel(
             contentRect: NSRect(origin: .zero, size: panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -118,19 +144,35 @@ final class PillController {
                 self?.previewView.applyTypography(Typography.current())
             }
         }
+        // A display change (a monitor plugged in, a resolution or arrangement change, wake) can move the notch under a pill
+        // that is up, so it is placed again.
+        _ = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
     }
 
-    /// The live preview readout sits centred over the pill, one pill height higher at the large size.
-    private static func previewFrame(panelSize: CGSize, scale: PillScale) -> NSRect {
+    /// Places a pill that is up again for the screens as they are now. A pill that is down is placed when it next shows.
+    func screensChanged() {
+        guard isShown, !isGrown else { return }
+        place(keepingScreen: true)
+    }
+
+    /// The live preview readout sits centred over the pill, one pill height higher at the large size. A pill at the top of
+    /// the screen has it the same distance under instead.
+    static func previewFrame(panelSize: CGSize, scale: PillScale, position: PillPosition = .bottom) -> NSRect {
         let width = ClassicPillLayout.messageCap * scale.factor
+        let height: CGFloat = 100
+        let rise = 94 + ClassicPillLayout.height * (scale.factor - 1)
         return NSRect(
-            x: ((panelSize.width - width) / 2).rounded(.down), y: 94 + ClassicPillLayout.height * (scale.factor - 1),
-            width: width, height: 100
+            x: ((panelSize.width - width) / 2).rounded(.down), y: position == .bottom ? rise : panelSize.height - rise - height,
+            width: width, height: height
         )
     }
 
     private static func pointerScreen() -> PillPlacement.Screen? {
-        let screens = NSScreen.screens.map { PillPlacement.Screen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        let screens = NSScreen.screens.map { PillPlacement.Screen($0) }
         return PillPlacement.screen(pointer: NSEvent.mouseLocation, screens: screens)
     }
 
@@ -142,7 +184,7 @@ final class PillController {
             try PillSkinFactory.make($0, frame: $1, scale: $2, readout: $3)
         }
     ) -> any PillSkinView {
-        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: kind, scale: scale))
         do {
             return try factory(kind, frame, scale, readout)
         } catch {
@@ -159,6 +201,7 @@ final class PillController {
     private func install(_ new: any PillSkinView) {
         skin.removeFromSuperview()
         skin = new
+        new.anchor = effectivePosition.anchor
         new.frame = host.bounds
         new.autoresizingMask = [.width, .height]
         new.applyTypography(Typography.current())
@@ -179,14 +222,23 @@ final class PillController {
         let kind = pendingSkin ?? skinKind
         pendingSkin = nil
         pillSize = PillSizePreference.current(defaults)
-        let scale = pillSize.resolved(visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
+        let scale = kind.scale(for: pillSize, visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
         let colour = PillReadoutPreference.current(defaults)
-        guard kind != skinKind || scale != pillScale || (kind == .hifi && colour != readout) else { return }
+        let nextPosition = PillPositionPreference.current(defaults)
+        let moved = nextPosition != position
+        position = nextPosition
+        guard kind != skinKind || scale != pillScale || (kind == .hifi && colour != readout) else {
+            if moved {
+                skin.anchor = effectivePosition.anchor
+                previewView.frame = Self.previewFrame(panelSize: panelSize, scale: pillScale, position: effectivePosition)
+            }
+            return
+        }
         readout = colour
         skinKind = kind
         pillScale = scale
         panel.setContentSize(panelSize)
-        previewView.frame = Self.previewFrame(panelSize: panelSize, scale: scale)
+        previewView.frame = Self.previewFrame(panelSize: panelSize, scale: scale, position: effectivePosition)
         install(Self.makeSkin(kind, scale: scale, readout: colour))
     }
 
@@ -233,9 +285,19 @@ final class PillController {
     }
 
     func showMessage(_ message: PillMessage, duration: TimeInterval = 2.5) {
+        if message.isError { announcer.announce(message.spokenText) }
         enter(.message(message))
         recordingStart = nil
         presentMessage(message, overRecording: false, duration: duration) { [weak self] in self?.hide() }
+    }
+
+    /// A message over a take that is still processing: the same click-to-cancel target and tooltip as the processing pill.
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
+        showMessage(message, duration: duration)
+        messageCancellable = true
+        host.toolTip = Self.processingHelp
+        startLink()
+        updateInteractivity(pointer: NSEvent.mouseLocation)
     }
 
     /// The line under a delivery card: the message stays up, click-through, until `hideCardMessage` or another state
@@ -269,6 +331,7 @@ final class PillController {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
             generation += 1
             cardHeld = false
+            messageCancellable = false
             state = .hidden
             recordingStart = nil
             skin.showCardReadout(cardReadout)
@@ -280,6 +343,7 @@ final class PillController {
         guard state != .hidden else { return }
         generation += 1
         cardHeld = false
+        messageCancellable = false
         state = .hidden
         recordingStart = nil
         stopLink()
@@ -333,6 +397,7 @@ final class PillController {
     private func enter(_ next: State) {
         generation += 1
         cardHeld = false
+        messageCancellable = false
         let wasShown = isShown
         state = next
         if next != .recording && next != .handsFree { previewView.update("") }
@@ -344,11 +409,30 @@ final class PillController {
         skin.appear(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
-    private func place() {
+    /// `keepingScreen` places the pill on the display it began on, if that display is still there; a fresh show follows the
+    /// pointer.
+    private func place(keepingScreen: Bool = false) {
         let screens = screensSource()
+        let preferred = keepingScreen ? placedScreenID : nil
+        placedScreenID = PillPlacement.screen(pointer: pointerSource(), screens: screens, preferring: preferred)?.id
+        panel.allowsTopFlush = skinKind == .notch
+        if skinKind == .notch {
+            // The notch pill hangs from the very top of the screen, and grows out of the notch of the screen it lands on.
+            guard
+                let placed = PillPlacement.notchOrigin(
+                    pointer: pointerSource(), screens: screens, panelSize: panelSize, statusBarThickness: statusBarThickness(),
+                    preferring: preferred)
+            else { return }
+            (skin as? NotchPillView)?.notch = placed.notch
+            panel.setFrame(
+                NSRect(origin: CGPoint(x: placed.origin.x.rounded(.down), y: placed.origin.y.rounded(.down)), size: panelSize),
+                display: false)
+            return
+        }
         guard
             let origin = PillPlacement.origin(
-                pointer: pointerSource(), screens: screens, panelSize: panelSize, pillPadding: Self.pillPadding
+                pointer: pointerSource(), screens: screens, panelSize: panelSize, pillPadding: Self.pillPadding, position: position,
+                preferring: preferred
             )
         else { return }
         panel.setFrame(
@@ -362,29 +446,58 @@ final class PillController {
         if !isShown { applyPendingSkin() }
         let pointer = pointerSource()
         let placements = screensSource()
-        guard let screen = PillPlacement.screen(pointer: pointer, screens: placements) else { return nil }
+        // A pill that is up stays on the display it began on, whatever the pointer does.
+        let preferred = isShown ? placedScreenID : nil
+        guard let screen = PillPlacement.screen(pointer: pointer, screens: placements, preferring: preferred) else { return nil }
         // A pill that is down shows at the size this screen resolves to, which is what the card has to clear. One that
         // is up, or holds a card, keeps the scale its skin was built at.
         let scale =
             !isShown
-            ? PillSizePreference.current(defaults).resolved(visibleWidth: screen.visibleFrame.width) : pillScale
-        let size = PillGeometry.panelSize(for: scale)
-        guard
-            let origin = PillPlacement.origin(
-                pointer: pointer, screens: placements, panelSize: size, pillPadding: Self.pillPadding
-            )
-        else { return nil }
+            ? skinKind.scale(for: PillSizePreference.current(defaults), visibleWidth: screen.visibleFrame.width) : pillScale
+        let size = PillGeometry.panelSize(for: skinKind, scale: scale)
+        let origin: CGPoint
+        let topPadding: CGFloat
         // A message with a detail line (or wrapped onto more) makes the capsule taller than its resting height, and the
         // card has to clear that.
-        var pillHeight = skinKind.pillHeight * scale.factor
+        var pillHeight: CGFloat
+        if skinKind == .notch {
+            // The tab is flush with the top of its panel and as tall as the notch it hangs from.
+            guard
+                let placed = PillPlacement.notchOrigin(
+                    pointer: pointer, screens: placements, panelSize: size, statusBarThickness: statusBarThickness(),
+                    preferring: preferred)
+            else { return nil }
+            origin = placed.origin
+            topPadding = 0
+            pillHeight = NotchPillLayout.restingHeight(placed.notch)
+        } else {
+            guard
+                let placed = PillPlacement.origin(
+                    pointer: pointer, screens: placements, panelSize: size, pillPadding: Self.pillPadding, position: position,
+                    preferring: preferred
+                )
+            else { return nil }
+            origin = placed
+            topPadding = Self.pillPadding
+            pillHeight = skinKind.pillHeight * scale.factor
+        }
         if isShown, !isGrown, case .message = state { pillHeight = max(pillHeight, skin.messageSize.height) }
+        let originY = origin.y.rounded(.down)
         let maxFace =
-            screen.visibleFrame.maxY - origin.y.rounded(.down) - Self.pillPadding - Self.cardRowHeight * scale.factor
+            screen.visibleFrame.maxY - originY - Self.pillPadding - Self.cardRowHeight * scale.factor
             - CardLayout.shadowMargin * scale.factor
+        // Under a top pill the card goes below it in a panel of its own: nothing folds into a pill that hangs from an edge
+        // it can't grow away from, so there is no merger.
+        let atBottom = effectivePosition == .bottom
+        let midX: CGFloat = origin.x.rounded(.down) + size.width / 2
+        let top: CGFloat = originY + Self.pillPadding + pillHeight
+        let bottom: CGFloat = originY + size.height - topPadding - pillHeight
+        // Under a top pill the card has the room between the pill's bottom and the screen's, and shrinks into it.
+        let maxFaceBelow = bottom - (CardLayout.pillGap + CardLayout.shadowMargin) * scale.factor - screen.visibleFrame.minY
         return .init(
-            midX: origin.x.rounded(.down) + size.width / 2,
-            top: origin.y.rounded(.down) + Self.pillPadding + pillHeight,
-            visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale, maxFaceHeight: maxFace, readout: readout, merger: self
+            midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale,
+            maxFaceHeight: atBottom ? maxFace : maxFaceBelow, position: effectivePosition, bottom: bottom, readout: readout,
+            merger: atBottom ? self : nil
         )
     }
 
@@ -555,7 +668,7 @@ final class PillController {
             skin.setHovered(pressedControl == nil ? control : nil)
             return
         }
-        if state == .processing {
+        if state == .processing || messageCancellable {
             panel.ignoresMouseEvents = control(at: local) == nil && pressedControl == nil
             return
         }
@@ -571,8 +684,8 @@ final class PillController {
 
     /// The control under `point`: cancel or stop on a locked pill, the whole pill while a take is processing.
     private func control(at point: CGPoint) -> PillControl? {
-        if state == .processing {
-            guard processingCancellable else { return nil }
+        if state == .processing || messageCancellable {
+            guard processingCancellable || messageCancellable else { return nil }
             return PillHit.target(for: skin.bodyFrame).contains(point) ? .pill : nil
         }
         return PillHit.control(at: point, frames: skin.controlFrames)
@@ -634,8 +747,8 @@ final class PillController {
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, reduceMotion: reduce)) }
             updateChrome(now: now)
-            if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) }
-            if recordingStart == nil, !isGrown, distance == 0 || elapsed > Marquee.duration(distance: distance, reduceMotion: reduce) { stopLink() }
+            if isGrown || messageCancellable { updateInteractivity(pointer: NSEvent.mouseLocation) }
+            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, reduceMotion: reduce) { stopLink() }
         case .hidden:
             if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) } else { stopLink() }
         }
@@ -652,5 +765,16 @@ private final class LinkTarget: NSObject {
 
     @MainActor @objc func tick(_ link: CADisplayLink) {
         owner?.tick(link)
+    }
+}
+
+extension PillPlacement.Screen {
+    /// A screen as the placement maths sees it, with the notch numbers the system reports for it.
+    @MainActor
+    init(_ screen: NSScreen) {
+        self.init(
+            frame: screen.frame, visibleFrame: screen.visibleFrame, safeAreaTop: screen.safeAreaInsets.top,
+            auxLeftWidth: screen.auxiliaryTopLeftArea?.width, auxRightWidth: screen.auxiliaryTopRightArea?.width,
+            id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value)
     }
 }

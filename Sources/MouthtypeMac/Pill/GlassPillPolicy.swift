@@ -249,27 +249,34 @@ extension GlassBackdropCache {
         let defaults = defaults ?? settings
         guard PillSkinPreference.current(defaults) == .glass else { return }
         let size = PillSizePreference.current(defaults)
+        let position = PillPositionPreference.current(defaults)
         for screen in NSScreen.screens {
             guard let file = Self.usableWallpaper(for: screen) else { continue }
-            let region = Self.heldRegion(frame: screen.frame, visibleFrame: screen.visibleFrame, backing: screen.backingScaleFactor, size: size)
+            let region = Self.heldRegion(
+                frame: screen.frame, visibleFrame: screen.visibleFrame, backing: screen.backingScaleFactor, size: size,
+                position: position
+            )
             prewarm(screen: Self.screenID(screen), file: file, screenFrame: screen.frame, region: region)
         }
     }
 
-    /// Where the held pill body sits on a screen, in screen coordinates: centred, at the bottom of the visible frame, at
-    /// the size the pill resolves to there. The pill and the Appearance preview both measure this region.
-    static func heldRegion(frame: CGRect, visibleFrame: CGRect, backing: CGFloat, size: PillSize) -> CGRect {
+    /// Where the held pill body sits on a screen, in screen coordinates: centred, at the bottom (or top) of the visible
+    /// frame, at the size the pill resolves to there. The pill and the Appearance preview both measure this region.
+    static func heldRegion(
+        frame: CGRect, visibleFrame: CGRect, backing: CGFloat, size: PillSize, position: PillPosition = .bottom
+    ) -> CGRect {
         let scale = size.resolved(visibleWidth: visibleFrame.width)
         let panel = PillGeometry.panelSize(for: scale)
         let origin =
             PillPlacement.origin(
                 pointer: CGPoint(x: frame.midX, y: frame.midY),
                 screens: [PillPlacement.Screen(frame: frame, visibleFrame: visibleFrame)],
-                panelSize: panel, pillPadding: PillGeometry.verticalMargin
+                panelSize: panel, pillPadding: PillGeometry.verticalMargin, position: position
             ) ?? frame.origin
         // The pill's panel is placed on whole points (rounded down), so the region has to be too, or the key never matches.
         let placed = CGPoint(x: origin.x.rounded(.down), y: origin.y.rounded(.down))
-        return GlassPillView.heldBodyRegion(bounds: panel, size: scale, backing: backing).offsetBy(dx: placed.x, dy: placed.y)
+        return GlassPillView.heldBodyRegion(bounds: panel, size: scale, backing: backing, anchor: position.anchor)
+            .offsetBy(dx: placed.x, dy: placed.y)
     }
 
     /// Prewarms now and again whenever the desktop could have changed: a Space switch (each Space can have its own
@@ -278,13 +285,17 @@ extension GlassBackdropCache {
     struct Look: Equatable {
         var skin: PillSkinKind
         var size: PillSize
+        var position: PillPosition = .bottom
     }
 
     /// Any write to the defaults posts the change notification, so only a changed look is worth measuring for. Returns
     /// whether the look changed and a prewarm was started.
     @discardableResult
     func defaultsDidChange() -> Bool {
-        let look = Look(skin: PillSkinPreference.current(settings), size: PillSizePreference.current(settings))
+        let look = Look(
+            skin: PillSkinPreference.current(settings), size: PillSizePreference.current(settings),
+            position: PillPositionPreference.current(settings)
+        )
         guard look != lastLook else { return false }
         lastLook = look
         prewarmAll()
@@ -311,7 +322,10 @@ extension GlassBackdropCache {
             forName: Notification.Name("com.apple.desktop"), object: nil, queue: .main, using: refresh
         )
         // A look or size change in Settings moves the region the next press samples, so measure it before that press.
-        lastLook = Look(skin: PillSkinPreference.current(defaults), size: PillSizePreference.current(defaults))
+        lastLook = Look(
+            skin: PillSkinPreference.current(defaults), size: PillSizePreference.current(defaults),
+            position: PillPositionPreference.current(defaults)
+        )
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.defaultsDidChange() }
         }

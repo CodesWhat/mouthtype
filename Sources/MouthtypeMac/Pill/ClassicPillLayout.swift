@@ -222,11 +222,16 @@ enum ClassicPillLayout {
         return m.height
     }
 
-    /// The capsule inside a view of `bounds`: centred across, `bottomMargin` up from the bottom.
+    /// The capsule inside a view of `bounds`: centred across, `bottomMargin` in from the bottom edge, or from the top edge
+    /// for a `.top` anchor, so a taller capsule grows downward from it.
     static func capsuleFrame(
-        width: CGFloat, height: CGFloat = ClassicPillLayout.height, bounds: CGSize, bottomMargin: CGFloat, scale: CGFloat
+        width: CGFloat, height: CGFloat = ClassicPillLayout.height, bounds: CGSize, bottomMargin: CGFloat, scale: CGFloat,
+        anchor: PillAnchor = .bottom
     ) -> CGRect {
-        CGRect(x: snap((bounds.width - width) / 2, scale: scale), y: bottomMargin, width: width, height: height)
+        CGRect(
+            x: snap((bounds.width - width) / 2, scale: scale),
+            y: anchor.capsuleY(height: height, viewHeight: bounds.height, margin: bottomMargin), width: width, height: height
+        )
     }
 
     /// One frame per bar, centred on the capsule's middle.

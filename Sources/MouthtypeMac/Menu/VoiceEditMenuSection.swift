@@ -17,3 +17,13 @@ import AppKit
 
     @objc private func run() { open() }
 }
+
+/// The menu item and the shortcut both read and replace the selection through Accessibility, so without it they say why
+/// nothing opened instead of doing nothing.
+enum VoiceEditAccess {
+    static let deniedMessage = PillMessage("Accessibility access needed", detail: "Allow it in System Settings", isError: true)
+
+    @MainActor static func open(trusted: Bool, present: () -> Void, refuse: (PillMessage) -> Void) {
+        if trusted { present() } else { refuse(deniedMessage) }
+    }
+}

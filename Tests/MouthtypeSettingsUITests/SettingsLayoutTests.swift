@@ -222,8 +222,8 @@ import MouthtypeCore
         return problems
     }
 
-    @Test(arguments: [NSSize(width: 760, height: 540)])
-    func longMicrophoneNameKeepsMicrophonePageInsideTheModal(size: NSSize) throws {
+    @Test func longMicrophoneNameKeepsMicrophonePageInsideTheModal() throws {
+        let size = SettingsModalView.size
         let name = "SettingsLayoutLong-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
