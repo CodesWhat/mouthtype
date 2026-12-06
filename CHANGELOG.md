@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Recovering a take recorded with Auto-detect and several languages now reads it with the same language list instead of the default.
+
 ## [0.13.0] - 2026-12-02
 
 ### Added

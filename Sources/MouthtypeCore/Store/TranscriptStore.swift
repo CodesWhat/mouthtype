@@ -199,6 +199,10 @@ public final class TranscriptStore: Sendable {
                     WHERE words_final > 0 AND COALESCE(is_secure, 0) = 0;
                     """)
         }
+        migrator.registerMigration("v7-language-candidates") { db in
+            // An Auto take with several candidate languages has no resolved language, so recovery needs the list itself.
+            try db.execute(sql: "ALTER TABLE dictation ADD COLUMN language_candidates TEXT")
+        }
         return migrator
     }
 
@@ -246,6 +250,9 @@ public final class TranscriptStore: Sendable {
             ("rms_db", capture.rmsDb), ("peak_db", capture.peakDb), ("noise_floor_db", capture.noiseFloorDb),
         ]
         if let language = capture.language { columns.append(("language", language)) }
+        if let candidates = capture.languageCandidates, !candidates.isEmpty {
+            columns.append(("language_candidates", candidates.joined(separator: ",")))
+        }
         try update(id, columns)
     }
 
