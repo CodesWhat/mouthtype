@@ -154,6 +154,22 @@ private final class SpySmart: SmartCleaning, @unchecked Sendable {
     func releasePrewarm(for take: String) { lock.withLock { _released.append(take) } }
 }
 
+/// A cleanup model that is still reloading: `readiness` holds until the test opens the gate, then reports it isn't usable.
+private final class GatedSmart: SmartCleaning, @unchecked Sendable {
+    let gate = StartGate()
+    @MainActor private(set) var waiting = false
+    @MainActor private func hold() async {
+        waiting = true
+        await gate.wait()
+    }
+    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
+        await hold()
+        return nil
+    }
+    func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult { fatalError("not used") }
+    func recordingStarted() {}
+}
+
 private final class FakeStore: DictationStoring, @unchecked Sendable {
     let log: CallLog
     private let lock = NSLock()
@@ -268,8 +284,11 @@ private final class FakeInserter: DictationInserting {
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
+    /// Runs inside the detailed focus read, to stand in for something that changes while it stalls.
+    var duringSnapshotFocus: (@MainActor () -> Void)?
     func snapshotFocus() -> FocusSnapshot {
         log.add("inserter.snapshot")
+        duringSnapshotFocus?()
         return focus
     }
 
@@ -282,6 +301,10 @@ private final class FakeInserter: DictationInserting {
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
     var deliverGate: StartGate?
+    private(set) var remembered: [String] = []
+    func remember(_ text: String) { remembered.append(text) }
+    private(set) var notedTakes: [(id: String, text: String)] = []
+    func noteTake(id: String, startedAt: Date, text: String) { notedTakes.append((id, text)) }
     private(set) var pendingReturnCancels = 0
     func cancelPendingReturn() { pendingReturnCancels += 1 }
 
@@ -346,6 +369,11 @@ private final class FakePill: DictationPill {
         processingCancellable.append(cancellable)
         log.add("pill.processing")
         onShowProcessing?()
+    }
+    private(set) var cancellableMessages: [PillMessage] = []
+    func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
+        cancellableMessages.append(message)
+        showMessage(message, duration: duration)
     }
     func showMessage(_ message: PillMessage, duration: TimeInterval) {
         cardMessage = nil
@@ -555,7 +583,7 @@ private struct Rig {
         quietAudio: Bool = false, appStyles: @escaping @Sendable () -> AppCleanupStyles = { AppCleanupStyles() }, previewEnabled: Bool = false,
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
-        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil
+        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -577,6 +605,7 @@ private struct Rig {
         pipeline.vocabulary = vocabulary
         pipeline.textPipeline = textPipeline
         pipeline.audioRetention = { audioRetention }
+        pipeline.historyPaused = { historyPaused }
         let opened = soundSettingsOpened
         let prepared = preparedTargets
         let log = log
@@ -992,6 +1021,74 @@ private struct Rig {
         #expect(rig.inserter.delivered == ["Link: https://example.com"])
     }
 
+    @Test func theClipboardPhraseGetsWhatWasCopiedWhenTheTakeStarted() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.inserter.clipboardReads == 1)
+        rig.inserter.clipboard = "https://later.example.com"
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+        #expect(rig.inserter.clipboardReads == 1)
+    }
+
+    @Test func theClipboardIsSnapshotBeforeTheDetailedFocusRead() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.inserter.duringSnapshotFocus = { [inserter = rig.inserter] in inserter.clipboard = "https://stalled.example.com" }
+        rig.engine.result.text = "paste it"
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+    }
+
+    @Test func aWebsiteRuleThatTurnsCleanupOnStillGetsTheStartClipboard() async throws {
+        var styles = AppCleanupStyles()
+        try styles.setWebsite(domain: "slack.com", style: nil, level: .light)
+        let configured = styles
+        var settings = CleanupSettings()
+        settings.level = .off
+        let rig = Rig(
+            settings: settings, vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]),
+            appStyles: { configured })
+        rig.inserter.focus.bundleID = "com.google.Chrome"
+        rig.inserter.website = "work.slack.com"
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.clipboard = "https://later.example.com"
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+        #expect(rig.inserter.clipboardReads == 1)
+    }
+
+    @Test func aWebsiteRuleThatTurnsCleanupOffNeverReadsTheClipboardAfterStart() async throws {
+        var styles = AppCleanupStyles()
+        try styles.setWebsite(domain: "slack.com", style: nil, level: .off)
+        let configured = styles
+        let rig = Rig(
+            vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]),
+            appStyles: { configured })
+        rig.inserter.focus.bundleID = "com.google.Chrome"
+        rig.inserter.website = "work.slack.com"
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.dictate()
+        #expect(rig.inserter.clipboardReads == 1)
+        #expect(!rig.inserter.delivered.contains { $0.contains("example.com") })
+    }
+
+    @Test func aTakeWithoutAClipboardPhraseNeverReadsTheClipboardAtStart() async {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.inserter.clipboardReads == 0)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.clipboardReads == 0)
+    }
+
     @Test func theDictionaryComesFromTheVocabularySeam() async {
         let rig = Rig(vocabulary: FakeVocabulary(rules: [DictionaryRule(heard: "mouth type", written: "Mouthtype")]))
         rig.engine.result.text = "send it to mouth type"
@@ -1273,6 +1370,68 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(corrections.pastes.isEmpty && corrections.starts == 2)
     }
 
+    // MARK: Pause history
+
+    private func pausedResult() -> DeliveryResult {
+        DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false,
+            target: FocusSnapshot(pid: 42, bundleID: "com.apple.Notes", appName: "Notes", windowTitle: "Secret plans"),
+            finalText: "Hello world.")
+    }
+
+    @Test func aTakeMadeWhilePausedKeepsItsCountsAndNothingItSaid() async throws {
+        let rig = Rig(partials: true, historyPaused: true)
+        rig.inserter.focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Notes", appName: "Notes", windowTitle: "Secret plans", role: "AXTextArea")
+        rig.inserter.result = pausedResult()
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(!rig.log.contains("archive.write") && !rig.log.all.contains { $0.hasPrefix("archive.partial") })
+        #expect(rig.store.capture?.audioPath == nil && rig.store.capture?.audioExpiresAt == nil)
+        #expect(rig.store.capture?.audioMs != nil)
+        let transcription = try #require(rig.store.transcription)
+        #expect(!transcription.keepsText && transcription.rawText.isEmpty == false)
+        let insertion = try #require(rig.store.insertion)
+        #expect(!insertion.keepsText && insertion.finalText == "Hello world.")
+        #expect(rig.store.start?.target.windowTitle == nil && rig.store.start?.target.urlDomain == nil)
+        #expect(rig.store.start?.target.appName == "Notes")
+        #expect(insertion.target?.windowTitle == nil && insertion.target?.appName == "Notes")
+        #expect(rig.store.finishes.isEmpty)
+    }
+
+    @Test func aTakeMadeWhilePausedIsNotWatchedForCorrections() async {
+        let rig = Rig(historyPaused: true)
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        rig.inserter.result = pausedResult()
+        await rig.dictate()
+        #expect(corrections.pastes.isEmpty && corrections.starts == 1)
+    }
+
+    @Test func aPausedTakeNeverHoldsUpQuitForAudioItDoesNotKeep() async {
+        let log = CallLog()
+        let archive = RetryArchive()
+        archive.setFailing(true)
+        let pipeline = DictationPipeline(store: nil, archive: archive, engine: FakeEngine(log: log), clock: FakeClock(start: keyUp))
+        var session = DictationSession(id: "t", startedAt: Date(), keyDownAt: keyDown)
+        #expect(await pipeline.preserveForTermination(capturedTone(), session: session, keyUpMs: 100) == false)
+        session.historyPaused = true
+        let attempts = archive.attempts
+        #expect(await pipeline.preserveForTermination(capturedTone(), session: session, keyUpMs: 100))
+        #expect(archive.attempts == attempts)
+    }
+
+    @Test func aTakeNotPausedStillKeepsItsTextAudioAndPageDetails() async throws {
+        let rig = Rig(partials: true)
+        rig.inserter.focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Notes", appName: "Notes", windowTitle: "Secret plans", role: "AXTextArea")
+        rig.inserter.result = pausedResult()
+        await rig.dictate()
+        #expect(rig.log.contains("archive.write"))
+        #expect(rig.store.capture?.audioPath != nil)
+        #expect(rig.store.transcription?.keepsText == true && rig.store.insertion?.keepsText == true)
+        #expect(rig.store.start?.target.windowTitle == "Secret plans")
+        #expect(rig.store.insertion?.target?.windowTitle == "Secret plans")
+    }
+
     @Test func happyPathRunsTheCollaboratorsInOrder() async throws {
         let rig = Rig()
         await rig.dictate()
@@ -1280,9 +1439,9 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(
             rig.log.all == [
                 "card.dismiss", "inserter.application", "capture.start", "inserter.snapshot", "sound.start", "pill.recording", "store.begin",
-                "pill.processing", "capture.stop", "sound.stop",
+                "pill.processing", "inserter.snapshot", "capture.stop", "sound.stop",
                 "archive.write", "store.recordCapture", "engine.transcribe", "store.recordTranscription",
-                "inserter.deliver", "store.recordInsertion", "pill.hide",
+                "inserter.snapshot", "inserter.deliver", "store.recordInsertion", "pill.hide",
             ])
         #expect(rig.controller.phase == .idle)
         #expect(rig.finishedAttempts.count == 1)
@@ -1529,16 +1688,213 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.store.finishes.map(\.0) == [.cancelled])
     }
 
-    @Test func pressWhileTheEngineLoadsOnlyShowsAMessage() async {
+    @Test func pressWhileTheEngineLoadsRecordsAndDeliversOnceItIsReady() async {
         let rig = Rig()
         rig.engine.readiness = .loading
         await rig.controller.handle(.pressed(at: keyDown))
-        #expect(rig.log.all == ["pill.message:Loading model"])
-        #expect(rig.pill.messages == [PillMessage("Loading model", detail: "Try again in a moment")])
-        #expect(rig.controller.phase == .idle)
+        #expect(rig.controller.phase == .recording)
+        #expect(rig.log.contains("capture.start"))
 
         await rig.controller.handle(.released(at: keyUp))
-        #expect(rig.log.all.count == 1)
+        await rig.until { rig.clock.sleeperCount == 1 }
+        #expect(rig.pill.messages == [DictationController.engineLoadingMessage])
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(!rig.log.contains("engine.transcribe"))
+
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.store.insertion != nil)
+        // Paste Last learns which take it holds, so deleting another one leaves it alone.
+        #expect(rig.inserter.notedTakes.map(\.text) == ["Hello world."])
+        #expect(rig.inserter.notedTakes.first?.id == rig.store.start?.id)
+    }
+
+    @Test func aTakeRecordedDuringALoadThatFailsEndsAsASavedRecording() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+
+        rig.engine.readiness = .failed
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(!rig.log.contains("engine.transcribe"))
+        #expect(rig.store.finishes.map(\.0) == [.failed])
+        let last = rig.pill.messages.last
+        #expect(last?.headline == "Speech engine unavailable")
+        #expect(last?.detail?.hasPrefix("Audio saved") == true)
+    }
+
+    @Test func aPressWhileTheEngineLoadsWithHistoryPausedIsRefusedInsteadOfRecordingAudioThatCouldBeLost() async {
+        let rig = Rig(historyPaused: true)
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .idle)
+        #expect(!rig.log.contains("capture.start"))
+        #expect(rig.pill.messages == [DictationController.engineLoadingPausedMessage])
+        #expect(rig.store.finishes.isEmpty)
+
+        // Once the model is up the same press records and delivers as usual.
+        rig.engine.readiness = .ready
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aTakeStillWaitingPastTheCapIsKeptAsASavedRecording() async {
+        let rig = Rig()
+        rig.controller.engineLoadWait = 0.2
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        // The deadline runs on the host clock, which moves 100 ms on every read.
+        for _ in 0..<10 where rig.controller.phase == .processing {
+            rig.clock.advance(by: 0.1)
+            for _ in 0..<20 { await Task.yield() }
+        }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.map(\.0) == [.failed])
+        let last = rig.pill.messages.last
+        #expect(last?.headline == "Speech model still loading")
+        #expect(last?.detail?.hasPrefix("Audio saved") == true)
+    }
+
+    @Test func aTakeWaitingForTheModelCanBeCancelled() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.controller.cancelProcessing()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.map(\.0) == [.cancelled])
+    }
+
+    @Test func aTakeHeldForTheModelIsNotTypedIntoAFieldTheUserMovedTo() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.inserter.focus = FocusSnapshot(pid: 9, bundleID: "org.example.chat", appName: "Chat", role: "AXTextArea")
+
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.map(\.kind) == [.pasteFailed])
+        #expect(rig.store.insertion?.focusMoved == true)
+        // Paste Last must offer this take, not the one before it.
+        #expect(rig.inserter.remembered == ["Hello world."])
+    }
+
+    @Test func aTakeHeldForTheModelStillTypesWhereItWasMeantToGo() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aTakeWhoseModelIsReadyBeforeItReachesTheWaitIsStillNotTypedIntoAFieldTheUserMovedTo() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        // The model finishes and the user moves on before the job gets to look at the engine, so it never waits.
+        rig.engine.readiness = .ready
+        rig.inserter.focus = FocusSnapshot(pid: 9, bundleID: "org.example.chat", appName: "Chat", role: "AXTextArea")
+        await rig.controller.waitForProcessing()
+        #expect(rig.clock.sleeperCount == 0)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.map(\.kind) == [.pasteFailed])
+        #expect(rig.inserter.remembered == ["Hello world."])
+    }
+
+    @Test func aTakeDelayedByTheCleanupModelReloadIsNotTypedIntoAFieldTheUserMovedTo() async {
+        var settings = CleanupSettings()
+        settings.level = .medium
+        let smart = GatedSmart()
+        let rig = Rig(settings: settings, smart: smart)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { smart.waiting }
+        rig.inserter.focus = FocusSnapshot(pid: 9, bundleID: "org.example.chat", appName: "Chat", role: "AXTextArea")
+        smart.gate.open()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.map(\.kind) == [.pasteFailed])
+        #expect(rig.store.insertion?.focusMoved == true)
+        #expect(rig.inserter.remembered == ["Hello world."])
+    }
+
+    @Test func aTakeDelayedByTheCleanupModelReloadStillTypesWhereItWasMeantToGo() async {
+        var settings = CleanupSettings()
+        settings.level = .medium
+        let smart = GatedSmart()
+        let rig = Rig(settings: settings, smart: smart)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { smart.waiting }
+        smart.gate.open()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.cards.presented.isEmpty)
+    }
+
+    @Test func theLoadingLineIsACancellablePill() async {
+        let rig = Rig()
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        #expect(rig.pill.cancellableMessages == [DictationController.engineLoadingMessage])
+        rig.controller.cancelProcessing()
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test func aLateTakeCountsTheTimeItSpentQueuedBehindAnEarlierOne() async {
+        let rig = Rig()
+        rig.controller.engineLoadWait = 0.5
+        rig.engine.readiness = .loading
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        // The model comes up after the deadline, with the poll not yet having seen it.
+        for _ in 0..<8 { _ = rig.clock.nowNanos() }
+        rig.engine.readiness = .ready
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.map(\.0) == [.failed])
+    }
+
+    @Test func aTakeRecordedInAnExplicitLanguageKeepsItOnItsRow() async {
+        let rig = Rig(languageRequest: { .explicit(.english) })
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.capture?.language == DictationLanguage.english.code)
+    }
+
+    @Test func aFailedEngineStillRefusesThePress() async {
+        let rig = Rig()
+        rig.engine.readiness = .failed
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.log.all == ["pill.message:Speech engine unavailable"])
+        #expect(rig.controller.phase == .idle)
     }
 
     @Test func recordingStartPreparesTheSendTargetOnceWithTheStartFocus() async {
@@ -1833,13 +2189,59 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.dictate()
 
         #expect(rig.store.finishes.map(\.0) == [.failed])
-        #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
+        #expect(rig.pill.messages == [Self.audioSavedMessage])
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.controller.phase == .idle)
 
         rig.engine.error = nil
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    private static let audioSavedMessage = PillMessage(
+        "Transcription failed", detail: "Audio saved. Recover it from Saved Recordings", isError: true)
+
+    @Test func aFailureWithNoArchivedAudioStillSaysTryAgain() async {
+        let archive = RetryArchive()
+        archive.setFailing(true)
+        let rig = Rig(archive: archive)
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
+    }
+
+    private static let audioKeptMessage = PillMessage("Transcription failed", detail: "Audio saved on this Mac", isError: true)
+
+    @Test func aFailureWhoseRowNeverOpenedDoesNotPointAtTheMenu() async {
+        let rig = Rig()
+        rig.store.failing = ["begin"]
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.pill.messages == [Self.audioKeptMessage])
+    }
+
+    @Test func aFailureInASecureFieldDoesNotPointAtTheMenu() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.pill.messages == [Self.audioKeptMessage])
+    }
+
+    @Test func aQueuedFailureWithArchivedAudioPointsAtSavedRecordings() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        rig.engine.error = Boom()
+        for index in 0..<2 {
+            await rig.controller.handle(.pressed(at: keyDown + UInt64(index) * 10))
+            await rig.controller.handle(.released(at: keyUp + UInt64(index) * 10))
+            if index == 0 { await rig.engine.waitForHeld() }
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.finishes.map(\.0) == [.failed, .failed])
+        #expect(rig.pill.messages == [Self.audioSavedMessage, Self.audioSavedMessage])
+        #expect(!rig.pill.messages.contains(PillMessage("Transcription failed", detail: "Try again", isError: true)))
     }
 
     @Test func storeFailureNeverStopsDelivery() async {
@@ -2588,17 +2990,12 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(told.count == 1 && rig.controller.isHandsFree)
     }
 
-    @Test func automationStartIsRefusedWhenBusyLoadingOrFailed() async {
+    @Test func automationStartIsRefusedWhenBusyOrFailed() async {
         let busy = Rig()
         busy.controller.canStartRecording = { false }
         await busy.controller.startHandsFree()
         #expect(busy.controller.phase == .idle && !busy.log.contains("capture.start"))
         #expect(busy.pill.messages.map(\.headline) == ["Mouthtype is busy"])
-
-        let loading = Rig()
-        loading.engine.readiness = .loading
-        await loading.controller.startHandsFree()
-        #expect(loading.controller.phase == .idle && !loading.log.contains("capture.start"))
 
         let failed = Rig()
         failed.engine.readiness = .failed
@@ -2649,7 +3046,7 @@ private final class FakeCorrections: CorrectionObserving {
 
     @Test func aLockWithNoRecordingIsRefusedAndTheHotkeySideTold() async {
         let rig = Rig()
-        rig.engine.readiness = .loading
+        rig.engine.readiness = .failed
         await rig.controller.handle(.pressed(at: keyDown))
         await rig.controller.handle(.locked(at: keyDown + 1, trigger: .doubleTap))
         #expect(!rig.controller.isHandsFree)
@@ -2888,6 +3285,57 @@ private final class SlowCapture: DictationCapturing {
         gate.count = 1
         await rig.controller.insertInterrupted()
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func deletingATakeDropsItsMicDisconnectCardSoItsAudioCannotBeInsertedAfterwards() async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        let id = try #require(rig.store.start?.id)
+        #expect(rig.cards.presented.last?.kind == .micDisconnected)
+        let dismissals = { rig.log.all.filter { $0 == "card.dismiss" }.count }
+        let before = dismissals()
+
+        // Another take's delete leaves the card alone.
+        rig.controller.discardPending(for: "someone-else")
+        #expect(dismissals() == before)
+
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before + 1)
+        await rig.controller.insertInterrupted()
+        await rig.controller.discardInterrupted()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(!rig.log.contains("engine.transcribe"))
+    }
+
+    @Test func deletingACancelledTakeDropsItsUndoAudio() async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        await rig.controller.undoCancel()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(!rig.log.contains("engine.transcribe"))
+    }
+
+    @Test func aTakeIsMarkedInsertingFromTheCardsInsertUntilItsJobEnds() async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        let id = try #require(rig.store.start?.id)
+        #expect(!rig.controller.isInserting(id))
+        let gate = StartGate()
+        rig.inserter.deliverGate = gate
+        let inserting = Task { await rig.controller.insertInterrupted() }
+        await rig.until { rig.controller.isInserting(id) && rig.inserter.delivered.count == 1 }
+        #expect(rig.controller.isInserting(id))
+        #expect(!rig.controller.isInserting("someone-else"))
+        gate.open()
+        await inserting.value
+        #expect(!rig.controller.isInserting(id))
     }
 
     // MARK: Microphone lost

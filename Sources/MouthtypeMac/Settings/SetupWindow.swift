@@ -117,7 +117,7 @@ import SwiftUI
     func windowWillClose(_ notification: Notification) {
         stopPolling()
         stopObservingTransparency()
-        if let testTake = model.testTake { Task { await testTake.cancel() } }
+        if let testTake = model.testTake { Task { await testTake.cancel(owner: .setup) } }
     }
 
     private func startPolling() {

@@ -180,7 +180,11 @@ private func tapCallback(
 ) -> Unmanaged<CGEvent>? {
     guard let userInfo else { return Unmanaged.passUnretained(event) }
     let context = Unmanaged<TapContext>.fromOpaque(userInfo).takeUnretainedValue()
+    return handleTapEvent(type: type, event: event, context: context)
+}
 
+/// The callback's body, kept apart from the C entry point so tests can drive it with synthesized events.
+func handleTapEvent(type: CGEventType, event: CGEvent, context: TapContext) -> Unmanaged<CGEvent>? {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         context.sink.yield(.disabled(context.role))
         return Unmanaged.passUnretained(event)

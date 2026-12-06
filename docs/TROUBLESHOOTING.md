@@ -53,7 +53,7 @@ If you start a take and the focus lands in a secure field before it ends, the te
 
 ## The speech model won't load, or a download stalls
 
-Likely cause: the download needs internet access, or the model is still loading. Dictating right after launch can find the speech model still loading, so wait for the status to read ready.
+Likely cause: the download needs internet access, or the model is still loading. You can dictate while the speech model is still loading: the take is recorded, the pill reads Loading model, and the text is typed once the model is ready. Click the pill to cancel. If you've moved to another field by then, the text isn't pasted; it waits on a Copy card. If the model fails to load, or takes longer than a minute after you let go, the audio is kept in Saved Recordings so you can insert it later.
 
 - Speech model status is in **Settings → Health** under Local models. If it failed, click **Retry model**. The menu has **Retry Speech Model** too. Downloads need internet access.
 - The optional cleanup models (Fast, about 1.4 GB; Thorough, about 5.2 GB) download only when you ask. On the Style page (Cleanup tab) or in Settings > Health, choose **Download…**, confirm, and watch the percentage. **Cancel download** stops it.

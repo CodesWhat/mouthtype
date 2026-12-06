@@ -7,6 +7,12 @@ import Testing
 
 @MainActor @Observable final class RecoverGate { var open = true }
 
+@MainActor private final class CountingPlayer: HistoryAudioPlaying {
+    var played = 0
+    func play(_ url: URL, finished: @escaping @MainActor (Bool) -> Void) throws { played += 1 }
+    func stop() {}
+}
+
 @MainActor @Suite struct HomeLogModelTests {
     @Test func searchReachesBeyondRecentTakesAndDoesNotAttachUnrelatedAudio() async throws {
         let (store, dir) = try makeStore()
@@ -168,6 +174,419 @@ import Testing
         allowed.value = false
         model.recover(withAudio)
         #expect(recovered == ["a", "c"])
+    }
+
+    @Test func deleteRemovesTheRowAndItsAudioAndPasteLastForgetsIt() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let keep = try dictate(store, minutes: 1, text: "keep this")
+        let gone = try dictate(store, minutes: 2, text: "delete this")
+        let archive = AudioArchive(supportDirectory: dir)
+        try archive.write(samples: [0.1, 0.2], id: gone)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: gone).path))
+        let inserter = TextInserter(syntheticStamp: 0, inputGeneration: { nil })
+        try inserter.restoreLast(from: store)
+        #expect(inserter.lastDelivered == "delete this")
+        let model = HomeLogModel(store: store, copy: { _ in }, observing: false)
+        model.archive = archive
+        model.afterDelete = { id in inserter.forgetLast(from: store, deleted: id) }
+        await model.reload()
+        model.copy(try #require(model.takes.first))
+        #expect(model.lastCopiedID == gone)
+        let removed = await model.delete(gone)
+        #expect(removed)
+        #expect(model.takes.map(\.id) == [keep])
+        #expect(model.lastCopiedID == nil)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: gone).path))
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [keep])
+        #expect(inserter.lastDelivered == "keep this")
+        inserter.forgetLast(from: nil)
+        #expect(inserter.lastDelivered == nil)
+    }
+
+    @Test func clearHistoryEmptiesTheListRemovesAudioKeepsStatsAndForgetsPasteLast() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try dictate(store, minutes: 1, text: "one two three")
+        let second = try dictate(store, minutes: 2, text: "four five")
+        let archive = AudioArchive(supportDirectory: dir)
+        try archive.write(samples: [0.1], id: first)
+        try archive.write(samples: [0.2], id: second)
+        let statsBefore = try store.stats(now: base, timeZone: TimeZone(identifier: "UTC")!)
+        let inserter = TextInserter(syntheticStamp: 0, inputGeneration: { nil })
+        try inserter.restoreLast(from: store)
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        var cleared = 0
+        model.afterClear = {
+            cleared += 1
+            inserter.forgetLast(from: store)
+        }
+        await model.reload()
+        #expect(model.takes.count == 2)
+        #expect(await model.clearHistory())
+        #expect(model.takes.isEmpty && model.clearError == nil && cleared == 1)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: first).path))
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: second).path))
+        #expect(try store.stats(now: base, timeZone: TimeZone(identifier: "UTC")!) == statsBefore)
+        #expect(inserter.lastDelivered == nil)
+    }
+
+    @Test func clearHistoryReportsItsWholeSpanSoNothingStartsInTheGap() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "one two")
+        let model = HomeLogModel(store: store, observing: false)
+        var states: [Bool] = []
+        model.clearingChanged = { states.append($0) }
+        await model.reload()
+        #expect(await model.clearHistory())
+        #expect(states == [true, false])
+        model.canClear = { false }
+        #expect(await model.clearHistory() == false)
+        #expect(states == [true, false])
+    }
+
+    @Test func clearHistoryIsRefusedWhileADictationIsRunning() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "keep me")
+        let model = HomeLogModel(store: store, observing: false)
+        model.canClear = { false }
+        await model.reload()
+        #expect(await model.clearHistory() == false)
+        #expect(model.clearError != nil)
+        #expect(model.takes.count == 1)
+        #expect(try store.recentTakes(limit: 10).count == 1)
+    }
+
+    private func exportableStore() throws -> (TranscriptStore, URL, secure: String) {
+        let (store, dir) = try makeStore()
+        let utc = TimeZone(identifier: "UTC")!
+        func take(_ minutes: Double, raw: String, final: String, app: String?) throws -> String {
+            let id = try store.begin(
+                DictationStart(startedAt: base.addingTimeInterval(minutes * 60), timeZone: utc, target: DictationTarget(appName: app)))
+            try store.recordTranscription(
+                id, TranscriptionRecord(transcription: Transcription(text: raw, processingSeconds: 0.1, engineID: "test"), rawText: raw))
+            try store.recordInsertion(id, InsertionRecord(finalText: final))
+            return id
+        }
+        try take(0, raw: "um hello there", final: "Hello there.", app: "Notes")
+        try take(1, raw: "same words", final: "same words", app: nil)
+        try take(24 * 60 + 5, raw: "next day raw", final: "Next day.", app: "Mail")
+        let secure = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120), timeZone: utc))
+        try store.finishSecureTake(secure, InsertionRecord(finalText: "", target: DictationTarget(isSecure: true)))
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(180), timeZone: utc))
+        try store.finish(failed, status: .failed, errorMessage: "engine not ready")
+        return (store, dir, secure)
+    }
+
+    @Test func exportIsMarkdownByDayWithBeforeCleanupTextAndNoSecureOrEmptyTakes() async throws {
+        let (store, dir, _) = try exportableStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        let markdown = try await model.exportMarkdown()
+        #expect(
+            markdown == """
+                # Mouthtype history
+
+                ## 2026-10-13
+
+                ### 12:05 · Mail
+
+                ```
+                Next day.
+                ```
+
+                Before cleanup:
+
+                ```
+                next day raw
+                ```
+
+                ## 2026-10-12
+
+                ### 12:01
+
+                ```
+                same words
+                ```
+
+                ### 12:00 · Notes
+
+                ```
+                Hello there.
+                ```
+
+                Before cleanup:
+
+                ```
+                um hello there
+                ```
+
+                """)
+    }
+
+    @Test func exportWritesTheFileAndSkipsClearedHistory() async throws {
+        let (store, dir, _) = try exportableStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        let file = dir.appendingPathComponent("export.md")
+        #expect(await model.exportHistory(to: file))
+        let written = try String(contentsOf: file, encoding: .utf8)
+        #expect(written.contains("Hello there.") && written.contains("um hello there") && model.exportError == nil)
+        #expect(await model.clearHistory())
+        #expect(try await model.exportMarkdown() == "# Mouthtype history\n\nNo takes.\n")
+        let missing = dir.appendingPathComponent("no/such/folder/export.md")
+        #expect(await model.exportHistory(to: missing) == false)
+        #expect(model.exportError != nil)
+    }
+
+    @Test func aTakeBeingDeletedRefusesPlayAndRecoverUntilTheDeleteSettles() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "going away")
+        var recovered: [String] = []
+        let model = HomeLogModel(store: store, recover: { recovered.append($0.id) }, observing: false)
+        let player = CountingPlayer()
+        model.audioPlayer = player
+        await model.reload()
+        let take = HomeTake(id: id, startedAt: base, text: "going away", appName: nil, recoverable: recording(id, minutes: 1))
+        let deleting = Task { @MainActor in await model.delete(id) }
+        // The delete has started and is waiting on the store; nothing below can see it finish first.
+        await Task.yield()
+        model.togglePlayback(take)
+        model.recover(take)
+        #expect(player.played == 0 && model.playingID == nil)
+        #expect(recovered.isEmpty)
+        #expect(await deleting.value)
+        #expect(model.takes.isEmpty)
+    }
+
+    @Test func deleteIsRefusedWhileThatTakesAudioIsBeingInsertedAndOtherwiseDropsItsPendingCardFirst() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let busy = try dictate(store, minutes: 1, text: "being inserted")
+        let idle = try dictate(store, minutes: 2, text: "waiting on a card")
+        let model = HomeLogModel(store: store, observing: false)
+        var dropped: [String] = []
+        model.isInserting = { $0 == busy }
+        model.beforeDelete = { id in
+            dropped.append(id)
+            // The row is still there when the card is invalidated, so nothing can insert in between.
+            #expect((try? store.recentTakes(limit: 10).map(\.id))?.contains(id) == true)
+        }
+        await model.reload()
+
+        #expect(await model.delete(busy) == false)
+        #expect(model.deleteError == "This take is being inserted. Try again when it finishes.")
+        #expect(dropped.isEmpty)
+        #expect(try store.recentTakes(limit: 10).map(\.id).contains(busy))
+
+        #expect(await model.delete(idle))
+        #expect(dropped == [idle])
+        #expect(model.deleteError == nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [busy])
+    }
+
+    @Test func aReadStartedBeforeALoadOlderCantReplaceTheLongerList() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for index in 0..<120 { try dictate(store, minutes: Double(index), text: "take \(index)") }
+        let model = HomeLogModel(store: store, observing: false)
+        await model.loadText()
+        #expect(model.takes.count == 50 && model.hasMore)
+        let stale = FetchProbe()
+        defer { stale.release() }
+        model.fetchRecent = { store, limit in
+            let rows = try store.recentTakes(limit: limit)
+            if limit == 51 { stale.hold() }
+            return rows
+        }
+        let reading = Task { @MainActor in await model.loadText() }
+        await pollUntil { stale.started }
+        try #require(stale.started, "the read never started")
+        model.loadOlder()
+        await model.loadText()
+        #expect(model.takes.count == 100 && model.hasMore)
+        stale.release()
+        await reading.value
+        #expect(model.takes.count == 100 && model.hasMore)
+    }
+
+    @Test func aSavedRecordingKeepsItsStoredTextFromBeforeCleanup() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: base, target: DictationTarget()))
+        try store.recordTranscription(
+            id, TranscriptionRecord(transcription: Transcription(text: "um raw words", processingSeconds: 0.1, engineID: "test"), rawText: "um raw words"))
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+        var saved = recording(id, minutes: 0)
+        saved.rawText = try #require(try store.savedRecordingCandidates(from: .distantPast, before: Date()).first?.rawText)
+        model.attach([saved])
+        let take = try #require(model.takes.first)
+        #expect(take.id == id && take.text == nil && take.rawText == "um raw words")
+    }
+
+    @Test func noMatchTextWaitsForTheSearchToFinish() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "planning agenda")
+        let model = HomeLogModel(store: store, observing: false)
+        model.query = "agenda"
+        #expect(model.emptyMessage == "Searching…")
+        await model.reload()
+        #expect(model.takes.count == 1)
+        model.query = "zebra"
+        #expect(model.emptyMessage == "Searching…")
+        await model.reload()
+        #expect(model.emptyMessage == "No takes match \"zebra\".")
+    }
+
+    @Test func deleteIsRefusedWhileThatTakeIsBeingRecovered() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let busy = try dictate(store, minutes: 1, text: "recovering")
+        let model = HomeLogModel(store: store, observing: false)
+        model.isRecovering = { $0 == busy }
+        await model.reload()
+        let removed = await model.delete(busy)
+        #expect(!removed)
+        #expect(model.deleteError != nil)
+        #expect(model.takes.map(\.id) == [busy])
+        #expect(try store.recentTakes(limit: 10).count == 1)
+    }
+
+    @Test func deleteNeedsASecondClickWithinTheWindow() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "twice")
+        let model = HomeLogModel(store: store, observing: false)
+        let release = TestCell(false)
+        model.delay = { _ in while !release.value, !Task.isCancelled { await Task.yield() } }
+        await model.reload()
+        let take = try #require(model.takes.first)
+        model.requestDelete(take)
+        #expect(model.confirmingDeleteID == id)
+        release.value = true
+        await waitUntil { model.confirmingDeleteID == nil }
+        #expect(try store.recentTakes(limit: 10).count == 1)
+        release.value = false
+        model.requestDelete(take)
+        model.requestDelete(take)
+        await waitUntil { model.takes.isEmpty }
+        #expect(model.takes.isEmpty)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+    }
+
+    @Test func olderTakesLoadInPagesAndANewTakeKeepsTheGrownLimit() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for index in 0..<120 { try dictate(store, minutes: Double(index), text: "take \(index)") }
+        let model = HomeLogModel(store: store)
+        await waitUntil { !model.takes.isEmpty }
+        #expect(model.takes.count == 50 && model.hasMore)
+        model.loadOlder()
+        await waitUntil { model.takes.count == 100 }
+        #expect(model.takes.count == 100 && model.hasMore)
+        model.loadOlder()
+        await waitUntil { model.takes.count == 120 }
+        #expect(model.takes.count == 120 && !model.hasMore)
+        try dictate(store, minutes: 500, text: "brand new")
+        await waitUntil { model.takes.first?.text == "brand new" }
+        #expect(model.takes.count == 121 && !model.hasMore)
+        model.deactivate()
+        #expect(model.visibleLimit == 50)
+    }
+
+    @Test func exactlyOnePageHasNoOlderTakes() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for index in 0..<50 { try dictate(store, minutes: Double(index), text: "take \(index)") }
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+        #expect(model.takes.count == 50 && !model.hasMore)
+    }
+
+    @Test func copyBeforeCleanupUsesTheRawTextOnlyWhenItDiffers() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let changed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120), target: DictationTarget()))
+        try store.recordTranscription(
+            changed,
+            TranscriptionRecord(transcription: Transcription(text: "um so basically ship it", processingSeconds: 0.1, engineID: "test"), rawText: "um so basically ship it"))
+        try store.recordInsertion(changed, InsertionRecord(finalText: "Ship it."))
+        let same = try store.begin(DictationStart(startedAt: base.addingTimeInterval(60), target: DictationTarget()))
+        try store.recordTranscription(
+            same, TranscriptionRecord(transcription: Transcription(text: "already clean", processingSeconds: 0.1, engineID: "test"), rawText: "already clean"))
+        try store.recordInsertion(same, InsertionRecord(finalText: "already clean"))
+        let bare = try dictate(store, minutes: 0, text: "no raw stored")
+        var copied: [String] = []
+        let model = HomeLogModel(store: store, copy: { copied.append($0) }, observing: false)
+        await model.reload()
+        let byID = Dictionary(uniqueKeysWithValues: model.takes.map { ($0.id, $0) })
+        #expect(byID[changed]?.rawText == "um so basically ship it")
+        #expect(byID[same]?.rawText == nil)
+        #expect(byID[bare]?.rawText == nil)
+        model.copyRaw(try #require(byID[changed]))
+        #expect(copied == ["um so basically ship it"] && model.lastCopiedID == changed)
+        model.copyRaw(try #require(byID[same]))
+        #expect(copied.count == 1)
+    }
+
+    @Test func copiedStateClearsAfterTheDelayOnATestClock() async throws {
+        let gate = TestCell(false)
+        let waited = TestCell<[Duration]>([])
+        let model = HomeLogModel(copy: { _ in })
+        model.delay = { duration in
+            waited.value.append(duration)
+            while !gate.value { await Task.yield() }
+        }
+        let take = HomeTake(id: "a", startedAt: base, text: "hello", appName: nil)
+        model.copy(take)
+        #expect(model.lastCopiedID == "a")
+        await waitUntil { !waited.value.isEmpty }
+        #expect(waited.value == [.seconds(2)])
+        #expect(model.lastCopiedID == "a")
+        gate.value = true
+        await waitUntil { model.lastCopiedID == nil }
+        #expect(model.lastCopiedID == nil)
+    }
+
+    @Test func aNewCopyIsNotClearedByTheOlderTimer() async throws {
+        let started = TestCell(0)
+        let open = TestCell<[Int]>([])
+        let model = HomeLogModel(copy: { _ in })
+        model.delay = { _ in
+            started.value += 1
+            let number = started.value
+            while !open.value.contains(number), !Task.isCancelled { await Task.yield() }
+        }
+        let take = HomeTake(id: "a", startedAt: base, text: "one", appName: nil)
+        model.copy(take)
+        await waitUntil { started.value == 1 }
+        model.copy(take)
+        await waitUntil { started.value == 2 }
+        open.value = [1]
+        for _ in 0..<20 { await Task.yield() }
+        #expect(model.lastCopiedID == "a")
+        open.value = [1, 2]
+        await waitUntil { model.lastCopiedID == nil }
+        #expect(model.lastCopiedID == nil)
+    }
+
+    @Test func emptyMessageNamesTheQueryOnlyWhenSearching() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+        #expect(model.emptyMessage == "No takes yet. Hold your shortcut and talk, and they land here.")
+        model.query = "zebra"
+        await model.reload()
+        #expect(model.takes.isEmpty)
+        #expect(model.emptyMessage == "No takes match \"zebra\".")
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
@@ -382,6 +801,36 @@ import Testing
         model.completedAudio = { rows in rows.contains { $0.id == id } ? [audio] : [] }
         await model.reload()
         #expect(model.takes.first?.recoverable == audio)
+    }
+
+    @Test func aTakeWhoseTextWasPrunedStaysAsAnAudioOnlyRowWithPlayAndRecover() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let kept = try dictate(store, minutes: 1, text: "old words")
+        let gone = try dictate(store, minutes: 2, text: "old words too")
+        let recent = try dictate(store, minutes: 10, text: "still has text")
+        for id in [kept, gone, recent] {
+            try store.recordCapture(id, CaptureRecord(audioMs: 1000, audioPath: "/tmp/\(id).wav"))
+            try store.recordInsertion(id, InsertionRecord(finalText: id == recent ? "still has text" : "old words"))
+        }
+        try store.pruneText(olderThan: base.addingTimeInterval(5 * 60))
+        let audio = recording(kept, minutes: 1)
+        let model = HomeLogModel(store: store, observing: false)
+        model.completedAudio = { rows in rows.filter { $0.id == kept }.map { _ in audio } }
+
+        await model.reload()
+        // The pruned take whose file is still there is listed with its audio and no text. The one whose file is gone has nothing to show.
+        #expect(model.takes.map(\.id) == [recent, kept])
+        let audioOnly = try #require(model.takes.last)
+        #expect(audioOnly.text == nil && audioOnly.rawText == nil && audioOnly.recoverable == audio)
+
+        // Searching only finds rows that still have text.
+        model.query = "words"
+        await model.reload()
+        #expect(model.takes.isEmpty)
+        model.query = "still"
+        await model.reload()
+        #expect(model.takes.map(\.id) == [recent])
     }
 
     @Test func completedAudioFollowsEachRowsPathAndIgnoresTheStampedExpiry() throws {

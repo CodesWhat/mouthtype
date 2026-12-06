@@ -26,6 +26,8 @@ import UniformTypeIdentifiers
     let spellings: SpellingEditor?
     let spellingSuggestions: SpellingSuggestionsModel?
     let phrases: PhraseEditor?
+    /// The editor behind the Your transforms card on the Transforms page. Nil where a model is built without one.
+    let customTransforms: CustomTransformEditor?
     /// Opens or focuses the Transcribe Audio File window, which is separate from this one. Set by the app.
     @ObservationIgnored let openTranscribeWindow: @MainActor () -> Void
     /// Asks whether to throw away an unsaved draft. Injectable so tests can answer without a modal alert.
@@ -44,12 +46,14 @@ import UniformTypeIdentifiers
     private(set) var dockIconMode = DockIconMode.fallback
     private(set) var voiceEditShortcut = VoiceEditShortcut.off
     private(set) var audioRetention = AudioRetentionPolicy()
+    private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
     private(set) var quietOtherAudio = true
     private(set) var skin: PillSkinKind
     private(set) var pillSize: PillSize
+    private(set) var pillPosition: PillPosition
     private(set) var readoutColour: PillReadoutColour
     private(set) var fontOverrides: TextFontOverrides
     private(set) var fontFamilies: [String] = []
@@ -67,6 +71,7 @@ import UniformTypeIdentifiers
     private(set) var boostSavedWords = false
     private(set) var editorHints = false
     private(set) var contextNames = true
+    private(set) var historyPaused = false
     private(set) var boostStatus = VocabularyBoostStatusCenter.current
     private(set) var chunkedTerminals: Set<String> = []
     /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
@@ -94,6 +99,7 @@ import UniformTypeIdentifiers
         home: HomeLogModel = HomeLogModel(observing: false),
         stats: StatsModel = StatsModel(observing: false),
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
+        customTransforms: CustomTransformEditor? = nil,
         openTranscribeWindow: @escaping @MainActor () -> Void = {}
     ) {
         self.openTranscribeWindow = openTranscribeWindow
@@ -104,6 +110,7 @@ import UniformTypeIdentifiers
         self.spellings = spellings
         self.spellingSuggestions = spellingSuggestions
         self.phrases = phrases
+        self.customTransforms = customTransforms
         if let spellings, let spellingSuggestions {
             spellingSuggestions.onRulesChanged = { [weak spellings] in spellings?.reload() }
             spellings.onLibraryChanged = { [weak spellingSuggestions] in spellingSuggestions?.libraryChanged() }
@@ -132,11 +139,13 @@ import UniformTypeIdentifiers
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
         dictationLanguage = DictationLanguageSetting.load(defaults)
+        autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
+        pillPosition = PillPositionPreference.current(defaults)
         readoutColour = PillReadoutPreference.current(defaults)
         font = TextFontPreference.current(defaults)
         fontOverrides = TextFontOverrides.load(defaults)
@@ -147,13 +156,14 @@ import UniformTypeIdentifiers
     }
 
     enum DraftExit { case leaving, closing, quitting }
-    enum DraftKind { case spelling, phrase }
+    enum DraftKind { case spelling, phrase, customTransform }
 
     /// The draft on the current page that has unsaved edits, if any.
     var unsavedDraft: DraftKind? {
         switch page {
         case .dictionary: spellings?.isDirty == true ? .spelling : nil
-        case .transforms: phrases?.isDirty == true ? .phrase : nil
+        case .transforms:
+            if phrases?.isDirty == true { .phrase } else if customTransforms?.isDirty == true { .customTransform } else { nil }
         default: nil
         }
     }
@@ -188,6 +198,12 @@ import UniformTypeIdentifiers
         settingsOpen = true
     }
 
+    /// Turns the Advanced switch on and opens the Settings modal on it, for hints that point there.
+    func revealAdvanced() {
+        setAdvancedOptions(true)
+        openSettings(.advanced)
+    }
+
     func closeSettings() { settingsOpen = false }
 
     func selectModal(_ target: SettingsModalPage) {
@@ -219,12 +235,19 @@ import UniformTypeIdentifiers
         switch kind {
         case .spelling: spellings?.cancel()
         case .phrase: phrases?.cancel()
+        case .customTransform: customTransforms?.cancel()
         }
+        // A page can hold two drafts; dropping one must not leave the other to be lost silently on the next exit.
+        if let rest = unsavedDraft, rest != kind { discardDraft(rest) }
     }
 
     static func askToDiscard(_ exit: DraftExit, _ kind: DraftKind) -> Bool {
         let alert = NSAlert()
-        alert.messageText = kind == .spelling ? "Discard this unsaved spelling?" : "Discard this unsaved phrase?"
+        switch kind {
+        case .spelling: alert.messageText = "Discard this unsaved spelling?"
+        case .phrase: alert.messageText = "Discard this unsaved phrase?"
+        case .customTransform: alert.messageText = "Discard this unsaved transform?"
+        }
         switch exit {
         case .closing: alert.informativeText = "Save it before closing, or discard the draft."
         case .quitting: alert.informativeText = "Save it before quitting, or discard the draft."
@@ -243,7 +266,10 @@ import UniformTypeIdentifiers
         } else {
             spellingSuggestions?.deactivate()
         }
-        if page == .transforms { phrases?.reload() }
+        if page == .transforms {
+            phrases?.reload()
+            customTransforms?.reload()
+        }
     }
 
     func deactivateWords() { spellingSuggestions?.deactivate() }
@@ -288,6 +314,7 @@ import UniformTypeIdentifiers
         microphone.refresh()
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         audioRetention = AudioRetentionPreference.load(defaults)
+        textRetention = TextRetentionPreference.load(defaults)
         livePreview = LivePreviewPreference.isEnabled(defaults)
         dockIconMode = DockIconMode.current(defaults)
         voiceEditShortcut = VoiceEditShortcut.current(defaults)
@@ -296,6 +323,7 @@ import UniformTypeIdentifiers
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
+        pillPosition = PillPositionPreference.current(defaults)
         readoutColour = PillReadoutPreference.current(defaults)
         font = TextFontPreference.current(defaults)
         recordingMode = RecordingModePreference.current(defaults)
@@ -317,6 +345,7 @@ import UniformTypeIdentifiers
         boostSavedWords = VocabularyBoostSetting.isEnabled(defaults)
         editorHints = EditorHintsSetting.isEnabled(defaults)
         contextNames = ContextNamesSetting.isEnabled(defaults)
+        historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
         sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
@@ -479,6 +508,27 @@ import UniformTypeIdentifiers
         learnCorrections = enabled
     }
 
+    /// The languages Auto-detect chooses among.
+    private(set) var autoDetectLanguages: [DictationLanguage]
+
+    /// Saves the Auto-detect list. An empty list is ignored; the list can't be empty.
+    func setAutoDetectLanguages(_ languages: [DictationLanguage]) {
+        guard !languages.isEmpty, languages != autoDetectLanguages else { return }
+        DictationLanguageSetting.setAutoDetectLanguages(languages, in: defaults)
+        autoDetectLanguages = languages
+        onDictationLanguageChanged(dictationLanguage)
+    }
+
+    /// Whether the current language setting runs on Whisper Turbo, including the Auto-detect list.
+    var usesWhisper: Bool { dictationLanguage.usesWhisper(candidates: autoDetectLanguages) }
+
+    var dictationLanguageDetail: String { dictationLanguage.detailText(usesWhisper: usesWhisper) }
+
+    /// Menu label for the Auto-detect list: the language itself when there is one, otherwise a count.
+    var autoDetectSummary: String {
+        autoDetectLanguages.count == 1 ? autoDetectLanguages[0].englishName : "\(autoDetectLanguages.count) languages"
+    }
+
     func setDictationLanguage(_ value: DictationLanguageSetting) {
         guard value != dictationLanguage else { return }
         DictationLanguageSetting.set(value, in: defaults)
@@ -500,6 +550,11 @@ import UniformTypeIdentifiers
         editorHints = enabled
     }
 
+    func setHistoryPaused(_ paused: Bool) {
+        HistoryPauseSetting.set(paused, in: defaults)
+        historyPaused = paused
+    }
+
     func setContextNames(_ enabled: Bool) {
         ContextNamesSetting.set(enabled, in: defaults)
         contextNames = enabled
@@ -508,6 +563,11 @@ import UniformTypeIdentifiers
     func setAudioRetentionAge(_ value: AudioRetentionAge) {
         AudioRetentionPreference.setAge(value, in: defaults)
         audioRetention = AudioRetentionPreference.load(defaults)
+    }
+
+    func setTextRetention(_ value: TextRetentionAge) {
+        TextRetentionPreference.set(value, in: defaults)
+        textRetention = TextRetentionPreference.load(defaults)
     }
 
     func setAudioRetentionSize(_ value: AudioRetentionSize) {
@@ -563,6 +623,7 @@ import UniformTypeIdentifiers
     func setSpokenCommands(_ value: Bool) { update { $0.spokenCommands = value } }
     func setNumbers(_ value: Bool) { update { $0.numbers = value } }
     func setSlashCommands(_ value: Bool) { update { $0.slashCommands = value } }
+    func setSpokenEmoji(_ value: Bool) { update { $0.spokenEmoji = value } }
     func setQuietOtherAudio(_ value: Bool) {
         QuietAudioPreference.set(value, in: defaults)
         quietOtherAudio = value
@@ -578,6 +639,11 @@ import UniformTypeIdentifiers
     func setPillSize(_ value: PillSize) {
         PillSizePreference.set(value, in: defaults)
         pillSize = value
+        onSkinChanged(skin)
+    }
+    func setPillPosition(_ value: PillPosition) {
+        PillPositionPreference.set(value, in: defaults)
+        pillPosition = value
         onSkinChanged(skin)
     }
     func setReadoutColour(_ value: PillReadoutColour) {

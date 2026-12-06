@@ -3,7 +3,7 @@ import Foundation
 import MouthtypeCore
 
 struct MacAudioFileDecoder: AudioFileDecoding {
-    static let extensions = ["wav", "wave", "aif", "aiff", "m4a"]
+    static let extensions = ["wav", "wave", "aif", "aiff", "m4a", "mp3", "caf", "flac"]
     private static let chunkFrames: AVAudioFrameCount = 4_096
 
     func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {

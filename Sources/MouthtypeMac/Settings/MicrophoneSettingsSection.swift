@@ -25,6 +25,50 @@ struct MicrophoneSettingsSection: View {
                     .accessibilityIdentifier("settings-microphone-refresh")
             }
             if let error = model.error { ModalCardNote(text: error, tone: .red) }
+            if let take = model.testTake { MicrophoneTestRows(take: take) }
+        }
+    }
+}
+
+/// Microphone page: records a few seconds with the same test take Setup uses, with a live level bar, then shows what was heard.
+/// Nothing is pasted or saved.
+struct MicrophoneTestRows: View {
+    var take: SetupTestTake
+
+    var body: some View {
+        Group {
+            DesignRow(title: "Test microphone", detail: "Say something and see what Mouthtype hears. Nothing is pasted or saved.") {
+                switch take.state {
+                case .recording:
+                    SetupProgressBar(fraction: take.level).frame(width: 120).accessibilityHidden(true)
+                    Button("Stop", action: take.stop).buttonStyle(.designSecondary).fixedSize()
+                        .accessibilityIdentifier("settings-microphone-test-stop")
+                case .transcribing:
+                    ProgressView().controlSize(.small).accessibilityLabel("Transcribing the test take")
+                case .idle:
+                    Button("Test microphone") { take.start(owner: .settings) }.buttonStyle(.designSecondary).fixedSize()
+                        .accessibilityIdentifier("settings-microphone-test")
+                case .finished, .failed:
+                    Button("Test again") { take.start(owner: .settings) }.buttonStyle(.designSecondary).fixedSize()
+                        .accessibilityIdentifier("settings-microphone-test")
+                }
+            }
+            switch take.state {
+            case let .finished(outcome):
+                let mic = outcome.micName.flatMap { $0.isEmpty ? nil : $0 } ?? "your microphone"
+                if outcome.heardSpeech {
+                    ModalCardNote(text: "\u{201C}\(outcome.transcript)\u{201D} (input peak \(Int(outcome.peakDb.rounded())) dB from \(mic))")
+                        .textSelection(.enabled).accessibilityIdentifier("settings-microphone-test-result")
+                } else {
+                    ModalCardNote(
+                        text: outcome.kind == .noSignal ? "Nothing came in from \(mic)." : "\(mic) picked up sound but no speech.", tone: .red
+                    ).accessibilityIdentifier("settings-microphone-test-result")
+                }
+            case let .failed(message):
+                ModalCardNote(text: message, tone: .red).accessibilityIdentifier("settings-microphone-test-result")
+            default:
+                EmptyView()
+            }
         }
     }
 }

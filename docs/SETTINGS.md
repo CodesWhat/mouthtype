@@ -32,9 +32,12 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | --- | --- |
 | Open Mouthtype | Opens Home |
 | Settings… | Opens the Settings modal on General |
+| Language | Switches the dictation language: Auto-detect, the languages in your Auto-detect list, or the current choice. More Languages… opens Settings on General. Disabled while a take is recording or processing |
 | Paste Last Take, Copy Last Take | Act on the latest take, with their global shortcuts |
 | Recent Takes | Lists recent takes (shown when there are takes). Stats live inside it |
-| Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, Edit Transforms… |
+| Pause History | Checked while new takes keep no text or audio. Stats still count them. Stays on until you turn it off |
+| Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, then any custom transforms you saved, then Edit Transforms… |
+| Edit Selection by Voice | Records one spoken instruction for the selected text and shows the replacement to accept or cancel. Needs the Thorough model and Accessibility. See [transforms](guides/transforms.md#edit-selection-by-voice) |
 | Transcribe Audio File… | Opens the Transcribe Audio File window |
 | Saved Recordings | Interrupted or failed recordings |
 | Check for Updates… | Checks for a new version |
@@ -47,10 +50,15 @@ A few items only appear when they apply:
 - Stop and Cancel appear during hands-free recording.
 - Healthy model and permission lines stay out of the menu. An attention message opens Settings > Health when something needs repair.
 - Recent items copy their full text and exclude secure fields.
+- When a take fails after its audio was saved, the pill message says where it went: "Audio saved. Recover it from Saved Recordings" when the take is listed there, or "Audio saved on this Mac" when it isn't. With no audio saved it says "Try again".
+
+While the Mouthtype window is in front, the menu bar at the top of the screen also has File, Edit (Undo, Redo, Cut, Copy, Paste, Select All, Delete), Window (Minimize, Zoom, Bring All to Front) and Help (Mouthtype Help) menus.
+
+VoiceOver reads the menu bar icon's state ("Mouthtype", "recording", "processing" or "needs attention"), announces pill error messages and reads the header of a delivery card when it appears. None of this has been checked with VoiceOver on a Mac (see [known limits](KNOWN-LIMITS.md)).
 
 ### Transcribe Audio File
 
-**Transcribe Audio File…** in the menu opens the Transcribe Audio File window. Home also has a Transcribe a file button. Choose one WAV, AIFF or M4A file, then explicitly Copy or Save Text.
+**Transcribe Audio File…** in the menu opens the Transcribe Audio File window. Home also has a Transcribe a file button. Choose or drop one WAV, AIFF, M4A, MP3, CAF or FLAC file, then explicitly Copy or Save (Text, SRT or WebVTT).
 
 > [!NOTE]
 > Closing the Transcribe Audio File window cancels a running transcription. The Mouthtype window can close without affecting it.
@@ -59,11 +67,16 @@ See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation beha
 
 ## Home
 
-Home lists your recent dictations grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off).
+Home lists your recent dictations grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off). It shows the newest 50 takes, and **Show older takes** at the bottom adds 50 more each time. The page goes back to 50 when you close the window. **Search saved takes** filters across your whole retained history by words in the text or the app name.
 
-- **Copy** puts a take's text on the clipboard.
+When something needs repair, a line at the top says what, with a **Fix** button that opens Settings on Health. The reasons are the same ones Health shows: microphone or Accessibility access, the speech or cleanup model, the dictation input, saved spellings or phrases, and history that can't be opened, isn't saving or was reset after damage.
+
+- **Copy** puts a take's text on the clipboard and reads **Copied** for a moment.
+- **Original** (also **Copy before cleanup** in the right-click menu) copies what the speech model heard before cleanup. It shows only on takes that kept that text.
+- **Delete** removes one take. Click it, then click **Click again to delete** within three seconds. See [privacy and data](guides/privacy-and-data.md#deleting-a-take).
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
-- Copy and Recover show on hover and on keyboard focus, and always on a saved recording with no transcript, which appears as its own row.
+- **Export…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
+- The row buttons (Copy, Original, Play, Recover, Delete) show on hover and on keyboard focus. A saved recording with no transcript appears as its own row, reads "No transcript. The audio is saved." and keeps its buttons showing.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
 
@@ -82,7 +95,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language and Mouse button, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 
@@ -114,6 +127,8 @@ Choose **Hold to talk** or **Press to toggle** under Recording behavior beside t
 ### Microphone
 
 Find this under Settings > Microphone. Choose **System Default** to follow macOS, or select a microphone for Mouthtype only. The explicit choice is remembered by its persistent device identity, so reconnecting it under a new runtime ID keeps the choice. This does not change the Mac's system input. Use Refresh inputs after connecting a device.
+
+**Test microphone** records a few seconds with a live level bar, then shows what Mouthtype heard, or why it could not. It uses the same test take as Setup, is refused while a dictation is running or another feature holds the microphone, and pastes and saves nothing.
 
 An unavailable saved microphone stays selected and visible. Reconnect it or explicitly select another input; Mouthtype does not silently record from a different microphone. An unreadable saved choice is retained until you explicitly choose a replacement.
 
@@ -248,10 +263,12 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 **Advanced** holds the set-once options:
 
 - Boost saved words, Learn from my corrections, Code names from your editor and Names on screen.
-- Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Format numbers, Lowercase sentence starts and Drop the final full stop.
+- Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final full stop.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - Press Return after inserting, a list of apps that get one Return after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype presses Return only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never presses Return in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
-- Keep finished audio for, Dictionary file, and Remap Fn.
+- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days or 30 days; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
+- **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
+- **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. See [privacy and data](guides/privacy-and-data.md#clearing-history).
 
 ### Boost saved words
 
@@ -311,7 +328,7 @@ Nothing is stored: the names live in memory for that one dictation, aren't logge
 
 ## Appearance
 
-**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix or Minimal), Pill size, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
+**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card. Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
 
@@ -324,14 +341,35 @@ Pill size is Automatic, Standard or Large and applies to every style.
 - Sizes are in points, so Automatic only adjusts proportion on large screens.
 - A size change applies the next time the live pill appears, and the preview shows Automatic as Standard.
 
+### Pill position
+
+Pill position is Bottom (the default) or Top and applies to every style.
+
+- Bottom is the bottom centre of the screen the pointer is on, just above the Dock.
+- Top is the top centre of that screen, just under the menu bar and the notch area. A message grows downward from it, and a delivery card opens below the pill.
+- A top pill never folds the delivery card into itself, so Matrix and Minimal show the card in a separate panel under the pill, as Classic does.
+- A position change applies the next time the live pill appears. The Appearance preview always draws the pill at the bottom.
+
+### Notch style
+
+Notch is a black tab that sits flush with the top of the screen and grows out of the notch.
+
+- The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
+- While Mouthtype transcribes, a short run of bars travels along the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card.
+- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centred on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
+- Pill size and Pill position don't apply. Both rows are greyed out while Notch is selected, and the pill is always at the top at the Standard size.
+- The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.
+- The Appearance preview draws the tab inside the preview frame rather than flush with a screen edge.
+
 ### Controls by style
 
 Only the controls that apply to the selected style show:
 
 | Style | Controls |
 | --- | --- |
-| Classic, Glass, Matrix, Minimal | Pill size, Text font and Override individual fonts |
-| Hi-Fi | Pill size and Readout colour |
+| Classic, Glass, Matrix, Minimal | Pill size, Pill position, Text font and Override individual fonts |
+| Hi-Fi | Pill size, Pill position and Readout colour |
+| Notch | Text font and Override individual fonts. Pill size and Pill position are greyed out |
 
 The text-font sample shows the selected font; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
 
@@ -362,6 +400,7 @@ Role sizes, weights and tabular figures are retained. These choices affect the C
 - Cleanup download/cancel and fallback state.
 - Microphone and Accessibility status with System Settings links.
 - Shortcut-listener health.
+- Speed: median speech, cleanup and insert times over your last 50 completed takes, once there are at least five. Takes from secure fields are left out, and only timings are read.
 - The Globe conflict (Remap Fn is under Advanced). Custom shortcuts leave Fn behavior alone.
 
 Secure Input is explained without bypassing it. File errors retain access to their raw files. Status refreshes when the menu opens, Settings activates or Refresh status is clicked; model progress and listener health update through the existing observable services.
@@ -429,6 +468,10 @@ With nothing to offer it shows one line saying so. Each suggestion shows what it
 ## Transforms
 
 **Transforms** (phrases) is a page in this window, with the same save, cancel and draft protection as Dictionary. See the Dictionary section for the unsaved-draft prompt. For the Transform Selection panel, see [writing tools](WRITING-TOOLS.md).
+
+**Edit by voice shortcut** on the Transforms page sets an optional global shortcut for Edit Selection by Voice: Off (the default), ⌃⌥E or ⌃⌥⌘E. The same command is in the menu. It records an instruction up to 20 seconds, works on up to 8,000 selected characters and uses the Thorough model. See [transforms](guides/transforms.md#edit-selection-by-voice).
+
+**Your transforms** is a card on the Transforms page for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the card and never overwritten. The four built-in transforms can't be edited or removed.
 
 ## First-run setup
 

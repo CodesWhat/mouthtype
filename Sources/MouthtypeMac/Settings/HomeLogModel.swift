@@ -9,6 +9,8 @@ struct HomeTake: Identifiable, Equatable {
     var text: String?
     var appName: String?
     var recoverable: RecoverableDictation?
+    /// What the speech engine heard, before cleanup. Nil when it's missing or the same as `text`.
+    var rawText: String?
 }
 
 /// The data behind the Home page: recent takes from the transcript store, newest first, plus the saved audio
@@ -18,6 +20,7 @@ struct HomeTake: Identifiable, Equatable {
 /// purged audio updates the page without a reopen. Closing the window stops the observation; reopening starts it fresh.
 /// Reads run off the main thread and only `limit` rows are ever fetched.
 @MainActor @Observable final class HomeLogModel {
+    /// How many takes show at first, and how many each "Show older takes" adds.
     static let limit = 50
     var query = "" {
         didSet {
@@ -27,6 +30,7 @@ struct HomeTake: Identifiable, Equatable {
             savedGeneration += 1
             reloadTask?.cancel()
             savedTask?.cancel()
+            isResolved = false
             records = []
             textTakes = []
             recordings = []
@@ -57,6 +61,16 @@ struct HomeTake: Identifiable, Equatable {
     }
     @ObservationIgnored var searchDebounce: Duration = .milliseconds(200)
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    /// How many takes the page shows. Grows by `limit` per `loadOlder()`, back to `limit` when the window closes.
+    @ObservationIgnored private(set) var visibleLimit = HomeLogModel.limit
+    /// Whether the current query has had an answer, an empty one or an error included. The no-match text waits for it.
+    @ObservationIgnored private var isResolved = false
+    /// Bumped when the visible limit changes or a delete lands, so a read that started before can't apply its older rows.
+    @ObservationIgnored private var fetchEpoch = 0
+    /// Takes with a delete in flight. They refuse Play and Recover until it settles.
+    @ObservationIgnored private var deletingIDs: Set<String> = []
+    /// Whether the store holds takes past `visibleLimit`. Known from fetching one extra row.
+    private(set) var hasMore = false
 
     @ObservationIgnored var store: TranscriptStore? {
         didSet { if store !== oldValue, isActive { observe() } }
@@ -72,6 +86,26 @@ struct HomeTake: Identifiable, Equatable {
     /// Kept audio behind finished takes, from each row's own audio path. Runs off the main thread.
     @ObservationIgnored var completedAudio: @MainActor ([TakeRecord]) async -> [RecoverableDictation] = { _ in [] }
     @ObservationIgnored var recoverTake: @MainActor (RecoverableDictation) -> Void
+    /// Where a deleted take's audio lives. Nil leaves audio alone.
+    @ObservationIgnored var archive: AudioArchive?
+    /// Whether the take with this id is mid-recovery, or has a recovery offer waiting. Delete is refused then.
+    @ObservationIgnored var isRecovering: @MainActor (String) -> Bool = { _ in false }
+    /// Whether the take's kept audio is being inserted right now. Delete is refused then.
+    @ObservationIgnored var isInserting: @MainActor (String) -> Bool = { _ in false }
+    /// Runs when a delete starts, before the row goes, so a waiting card can't act on the take's audio any more.
+    @ObservationIgnored var beforeDelete: @MainActor (String) -> Void = { _ in }
+    /// Runs after a take is deleted, so Paste Last can't bring its text back.
+    @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
+    /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
+    @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
+    /// Runs after history is cleared, so Paste Last and a waiting recovery offer can't bring its text back.
+    @ObservationIgnored var afterClear: @MainActor () -> Void = {}
+    /// Called with true for the whole of a clear and false when it ends, so dictation and recovery can't start in the gap.
+    @ObservationIgnored var clearingChanged: @MainActor (Bool) -> Void = { _ in }
+    /// How long the confirm and Copied states last. Replaceable so a test doesn't wait.
+    @ObservationIgnored var delay: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    @ObservationIgnored private var confirmTask: Task<Void, Never>?
+    @ObservationIgnored private var copiedTask: Task<Void, Never>?
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private var records: [TakeRecord] = []
     @ObservationIgnored private var savedGeneration = 0
@@ -88,13 +122,20 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private(set) var reloadTask: Task<Void, Never>?
     /// The off-main read behind `loadText()`. Replaceable so a test can make it slow.
     @ObservationIgnored var fetchRecent: @Sendable (TranscriptStore, Int) throws -> [TakeRecord] = { store, limit in
-        try store.recentTakes(limit: limit)
+        try store.recentTakes(limit: limit, includingAudioOnly: true)
     }
     private(set) var takes: [HomeTake] = []
     private(set) var error: String?
     private(set) var lastCopiedID: String?
     private(set) var playingID: String?
     private(set) var playbackError: String?
+    private(set) var deleteError: String?
+    private(set) var clearError: String?
+    private(set) var isClearing = false
+    private(set) var exportError: String?
+    private(set) var isExporting = false
+    /// The take whose Delete awaits its second click.
+    private(set) var confirmingDeleteID: String?
     @ObservationIgnored var audioPlayer: (any HistoryAudioPlaying)?
     @ObservationIgnored private var playbackGeneration = 0
     private(set) var playbackEnabled = true
@@ -147,6 +188,7 @@ struct HomeTake: Identifiable, Equatable {
         stopPlayback()
         guard isActive else { return }
         isActive = false
+        visibleLimit = Self.limit
         observation?.cancel()
         observation = nil
         savedTask?.cancel()
@@ -193,19 +235,20 @@ struct HomeTake: Identifiable, Equatable {
     /// Fetches the newest takes off the main thread.
     func loadText() async {
         guard let store else { apply(nil, failure: "Recent takes are unavailable."); return }
-        let limit = Self.limit
+        let limit = visibleLimit + 1
         let fetch = fetchRecent
         let query = query
         let generation = lifecycleGeneration
+        let epoch = fetchEpoch
         do {
             let records = try await OffPool.run {
                 try query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? fetch(store, limit) : store.recentTakes(limit: limit, query: query)
+                    ? fetch(store, limit) : store.recentTakes(limit: limit, query: query, includingAudioOnly: true)
             }
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            guard generation == lifecycleGeneration, epoch == fetchEpoch, !Task.isCancelled else { return }
             apply(records, failure: nil)
         } catch {
-            guard generation == lifecycleGeneration, !Task.isCancelled else { return }
+            guard generation == lifecycleGeneration, epoch == fetchEpoch, !Task.isCancelled else { return }
             apply(nil, failure: error.localizedDescription)
         }
     }
@@ -217,9 +260,13 @@ struct HomeTake: Identifiable, Equatable {
         let generation = observationGeneration
         guard let store else { return }
         observation = store.observeRecentTakes(
-            limit: Self.limit, query: query,
-            onError: { error in
+            limit: visibleLimit + 1, query: query, includingAudioOnly: true,
+            onError: { [weak self] error in
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
+                MainActor.assumeIsolated {
+                    guard let self, self.isActive, generation == self.observationGeneration else { return }
+                    self.apply(nil, failure: error.localizedDescription)
+                }
             },
             onChange: { [weak self] records in
                 MainActor.assumeIsolated {
@@ -234,6 +281,7 @@ struct HomeTake: Identifiable, Equatable {
     private func apply(_ records: [TakeRecord]?, failure: String?) {
         self.records = records ?? []
         textTakes = records.map(Self.takes(from:)) ?? []
+        isResolved = true
         error = failure
         rebuild()
         refreshRecoverability()
@@ -254,12 +302,27 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
-    /// Newest first. Secure rows and blank transcripts are dropped.
+    /// Newest first. Secure rows are dropped, and so are blank transcripts unless the take still has audio: text retention
+    /// clears the text of a take whose recording is kept, and that row stays as an audio-only take.
     static func takes(from records: [TakeRecord]) -> [HomeTake] {
         records
-            .filter { $0.isSecure != true && !($0.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .filter { $0.isSecure != true && (hasText($0) || $0.audioPath != nil) }
             .sorted { $0.startedAt > $1.startedAt }
-            .map { HomeTake(id: $0.id, startedAt: Date(timeIntervalSince1970: $0.startedAt), text: $0.finalText, appName: $0.appName) }
+            .map { record in
+                HomeTake(
+                    id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
+                    text: hasText(record) ? record.finalText : nil, appName: record.appName,
+                    rawText: rawText(of: record))
+            }
+    }
+
+    private static func hasText(_ record: TakeRecord) -> Bool {
+        !(record.finalText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// What the engine heard, when it differs from the final text.
+    private static func rawText(of record: TakeRecord) -> String? {
+        record.rawText.flatMap { $0.isEmpty || $0 == record.finalText ? nil : $0 }
     }
 
     /// Saved audio joins its take by id. A saved recording with no transcript becomes its own take, in date order.
@@ -271,27 +334,70 @@ struct HomeTake: Identifiable, Equatable {
 
     private func rebuild() {
         var byID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var merged = textTakes.map { take -> HomeTake in
+        // An audio-only take whose recording is gone has nothing to show, so it waits for its audio to attach.
+        var merged = textTakes.compactMap { take -> HomeTake? in
             var take = take
             take.recoverable = byID.removeValue(forKey: take.id)
-            return take
+            return take.text == nil && take.recoverable == nil ? nil : take
         }
         for recording in byID.values where query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            merged.append(HomeTake(id: recording.id, startedAt: recording.startedAt, text: nil, appName: nil, recoverable: recording))
+            merged.append(
+                HomeTake(
+                    id: recording.id, startedAt: recording.startedAt, text: nil, appName: nil, recoverable: recording,
+                    rawText: recording.rawText))
         }
-        let next = Array(merged.sorted { $0.startedAt > $1.startedAt }.prefix(Self.limit))
+        let sorted = merged.sorted { $0.startedAt > $1.startedAt }
+        let more = sorted.count > visibleLimit
+        if hasMore != more { hasMore = more }
+        let next = Array(sorted.prefix(visibleLimit))
         if next != takes { takes = next }
         if let playingID, !next.contains(where: { $0.id == playingID && $0.recoverable != nil }) { stopPlayback() }
+    }
+
+    /// Shows another page of older takes. While active the observation restarts at the new limit and delivers at once.
+    func loadOlder() {
+        guard hasMore else { return }
+        visibleLimit += Self.limit
+        fetchEpoch += 1
+        if isActive { observe() }
     }
 
     func copy(_ take: HomeTake) {
         guard let text = take.text else { return }
         copyText(text)
-        lastCopiedID = take.id
+        markCopied(take.id)
+    }
+
+    /// Shows the Copied state, then clears it two seconds later unless another copy has replaced it.
+    private func markCopied(_ id: String) {
+        lastCopiedID = id
+        copiedTask?.cancel()
+        copiedTask = Task { @MainActor [weak self] in
+            guard let wait = self?.delay else { return }
+            await wait(.seconds(2))
+            guard !Task.isCancelled, let self, self.lastCopiedID == id else { return }
+            self.lastCopiedID = nil
+        }
+    }
+
+    /// What the page says when there are no takes to list.
+    var emptyMessage: String {
+        if let error { return error }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "No takes yet. Hold your shortcut and talk, and they land here." }
+        if !isResolved { return "Searching…" }
+        return "No takes match \"\(trimmed)\"."
+    }
+
+    /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
+    func copyRaw(_ take: HomeTake) {
+        guard let raw = take.rawText else { return }
+        copyText(raw)
+        markCopied(take.id)
     }
 
     func recover(_ take: HomeTake) {
-        guard let recording = take.recoverable, canRecover() else { return }
+        guard let recording = take.recoverable, canRecover(), !deletingIDs.contains(take.id) else { return }
         stopPlayback()
         recoverTake(recording)
     }
@@ -299,7 +405,7 @@ struct HomeTake: Identifiable, Equatable {
     func togglePlayback(_ take: HomeTake) {
         if playingID == take.id { stopPlayback(); return }
         stopPlayback()
-        guard canPlay(), let recording = take.recoverable else { return }
+        guard canPlay(), !deletingIDs.contains(take.id), let recording = take.recoverable else { return }
         playbackError = nil
         if audioPlayer == nil { audioPlayer = HistoryAudioPlayer() }
         let generation = playbackGeneration
@@ -313,6 +419,134 @@ struct HomeTake: Identifiable, Equatable {
         } catch {
             stopPlayback()
             playbackError = "Couldn’t play this recording. Its audio may have expired or become unavailable."
+        }
+    }
+
+    /// First click arms the confirm, a second click on the same take within three seconds deletes it.
+    func requestDelete(_ take: HomeTake) {
+        let id = take.id
+        if confirmingDeleteID == id {
+            cancelConfirm()
+            Task { @MainActor [weak self] in _ = await self?.delete(id) }
+            return
+        }
+        cancelConfirm()
+        confirmingDeleteID = id
+        confirmTask = Task { @MainActor [weak self] in
+            guard let wait = self?.delay else { return }
+            await wait(.seconds(3))
+            guard !Task.isCancelled, let self, self.confirmingDeleteID == id else { return }
+            self.confirmingDeleteID = nil
+        }
+    }
+
+    private func cancelConfirm() {
+        confirmTask?.cancel()
+        confirmTask = nil
+        confirmingDeleteID = nil
+    }
+
+    /// Hard delete: the row, its text, its audio. Returns whether it went. Refused while that take is being recovered.
+    @discardableResult
+    func delete(_ id: String) async -> Bool {
+        guard let store else { return false }
+        deleteError = nil
+        guard !isRecovering(id) else {
+            deleteError = "This take is being recovered. Try again when it finishes."
+            return false
+        }
+        guard !isInserting(id) else {
+            deleteError = "This take is being inserted. Try again when it finishes."
+            return false
+        }
+        guard deletingIDs.insert(id).inserted else { return false }
+        defer { deletingIDs.remove(id) }
+        beforeDelete(id)
+        if playingID == id { stopPlayback() }
+        let archive = archive
+        do {
+            try await OffPool.run { try store.delete(id, archive: archive) }
+        } catch {
+            deleteError = "Couldn’t delete this take: \(error.localizedDescription)"
+            return false
+        }
+        if lastCopiedID == id { lastCopiedID = nil }
+        // Anything read or scanned before the delete still has the take in it.
+        fetchEpoch += 1
+        savedGeneration += 1
+        savedTask?.cancel()
+        records.removeAll { $0.id == id }
+        textTakes.removeAll { $0.id == id }
+        recordings.removeAll { $0.id == id }
+        rebuild()
+        refreshRecoverability()
+        afterDelete(id)
+        return true
+    }
+
+    /// Wipes every take's text and archived audio. Stats, streaks and trophies keep their totals (see
+    /// `TranscriptStore.clearHistory`). Refused while a dictation or recovery is running. Returns whether it went.
+    @discardableResult
+    func clearHistory() async -> Bool {
+        guard let store, !isClearing else { return false }
+        clearError = nil
+        guard canClear() else {
+            clearError = "Mouthtype is busy. Try again when the current dictation finishes."
+            return false
+        }
+        isClearing = true
+        clearingChanged(true)
+        defer {
+            isClearing = false
+            clearingChanged(false)
+        }
+        stopPlayback()
+        cancelConfirm()
+        let archive = archive
+        do {
+            try await OffPool.run { try store.clearHistory(archive: archive) }
+        } catch {
+            clearError = "Couldn’t clear history: \(error.localizedDescription)"
+            return false
+        }
+        lastCopiedID = nil
+        // Anything read or scanned before the clear still has the takes in it.
+        fetchEpoch += 1
+        savedGeneration += 1
+        savedTask?.cancel()
+        records = []
+        textTakes = []
+        recordings = []
+        rebuild()
+        refreshRecoverability()
+        afterClear()
+        return true
+    }
+
+    /// Every non-secure take with text as Markdown grouped by day, newest first, with the before-cleanup text where it differs.
+    /// Reads the whole store rather than the page's visible rows, and off the main thread.
+    func exportMarkdown() async throws -> String {
+        guard let store else { throw CocoaError(.fileNoSuchFile) }
+        return try await OffPool.run { HistoryExport.markdown(try store.exportableTakes()) }
+    }
+
+    /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.
+    @discardableResult
+    func exportHistory(to url: URL) async -> Bool {
+        guard store != nil, !isExporting else { return false }
+        exportError = nil
+        isExporting = true
+        defer { isExporting = false }
+        do {
+            // Read, format and write in one off-main step, so a long history never builds its Markdown on the main actor.
+            guard let store else { throw CocoaError(.fileNoSuchFile) }
+            try await OffPool.run {
+                try Data(HistoryExport.markdown(try store.exportableTakes()).utf8).write(to: url, options: .atomic)
+            }
+            return true
+        } catch {
+            exportError = "Couldn’t export history: \(error.localizedDescription)"
+            return false
         }
     }
 

@@ -35,8 +35,9 @@ private final class WordsEngine: DictationEngine {
         return Rig(directory: directory, store: store, archive: archive, pipeline: pipeline, session: session)
     }
 
-    private func run(_ rig: Rig, secureTarget: Bool, result: DeliveryResult) async throws -> CleanedDictation {
+    private func run(_ rig: Rig, secureTarget: Bool, result: DeliveryResult, textExpired: Bool = false) async throws -> CleanedDictation {
         var session = rig.session
+        session.textExpired = textExpired
         session.rowOpen = await rig.pipeline.begin(session, target: DictationTarget(appName: "Safari", isSecure: secureTarget ? true : nil))
         #expect(session.rowOpen)
         let samples = (0..<16_000).map { Float(0.3 * sin(Double($0) * 0.05)) }
@@ -74,6 +75,28 @@ private final class WordsEngine: DictationEngine {
         // The pointer waits for the sweep, which clears it once the file is confirmed gone.
         _ = try AudioRetentionMaintenance.prune(archive: rig.archive, store: rig.store, policy: .init(), now: Date())
         #expect(try rig.store.dictation(id: rig.session.id)?.audioPath == nil)
+    }
+
+    @Test func aSecureTakeKeepsNoWindowTitleWhenTheSessionScrubsText() async throws {
+        let rig = try rig()
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        let focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Safari", appName: "Safari", windowTitle: "Secret plans", role: "AXTextField", isSecure: true)
+        let result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: focus, finalText: "")
+        _ = try await run(rig, secureTarget: true, result: result, textExpired: true)
+        let row = try #require(try rig.store.dictation(id: rig.session.id))
+        #expect(row.windowTitle == nil && row.urlDomain == nil && row.isSecure == true)
+    }
+
+    @Test func aRecoveredTakePastItsTextRetentionKeepsCountsAndNoWords() async throws {
+        let rig = try rig()
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        let result = DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "Hunter two secret.")
+        _ = try await run(rig, secureTarget: false, result: result, textExpired: true)
+        let row = try #require(try rig.store.dictation(id: rig.session.id))
+        #expect(row.rawText == nil && row.detText == nil && row.finalText == nil && row.wordTimingsJson == nil)
+        #expect((row.wordsFinal ?? 0) > 0)
+        #expect(try rig.store.editOps(id: rig.session.id).allSatisfy { $0.fromText == nil && $0.toText == nil })
+        #expect(try rig.store.recentTakes(limit: 10).isEmpty)
     }
 
     @Test func theSecureRefusalAndScrubLandInOneWrite() throws {

@@ -146,6 +146,9 @@ final class HotkeyService {
                 throw StartError.tapCreateFailed
             }
             slots[.keys] = Slot(tap: keyTap)
+        } else if processing, let keyTap = makeTap(.keys) {
+            // A restart mid-take: stop() left `processing` set, so Esc still needs its tap. Refusal here isn't fatal.
+            slots[.keys] = Slot(tap: keyTap)
         }
         // Same Accessibility grant as the other taps, so no new permission. It consumes only the chosen button.
         if options.mouseTrigger != .none {

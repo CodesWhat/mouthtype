@@ -22,6 +22,17 @@ import MouthtypeCore
         #expect(settings.pipelineOptions == TextPipelineOptions())
     }
 
+    @Test func spokenEmojiIsOffWhenTheKeyIsAbsentAndRoundTrips() {
+        let d = defaults()
+        #expect(!CleanupSettings.load(d).spokenEmoji)
+        #expect(!CleanupSettings().pipelineOptions.emoji)
+        var settings = CleanupSettings()
+        settings.spokenEmoji = true
+        settings.save(to: d)
+        #expect(CleanupSettings.load(d).spokenEmoji)
+        #expect(settings.pipelineOptions.emoji)
+    }
+
     @Test func slashCommandsAreOnWhenTheKeyIsAbsentAndRoundTrip() {
         let d = defaults()
         #expect(d.object(forKey: CleanupSettings.Key.slashCommands) == nil)

@@ -61,12 +61,14 @@ struct SettingsDiagnosticsView: View {
                 }
                 if state.canRemapFn, !state.remapChecked, let globe = state.globe, globe.hasConflict {
                     row("Globe key", (globe.menuText ?? "Keyboard action conflicts with Fn.") + " Remap Fn, under Advanced options, hides the emoji picker instead.") {
+                        Button("Open Advanced", action: model.revealAdvanced).buttonStyle(.designSecondary).fixedSize()
+                            .accessibilityIdentifier("health-open-advanced")
                         Button("Keyboard Settings…", action: actions.openKeyboardSettings).buttonStyle(.designSecondary).fixedSize()
                     }
                 }
             }
             if state.dictionaryError != nil || state.phrasesError != nil || state.historyError != nil
-                || state.historyOpenFailure != nil || state.historyNotice != nil
+                || state.historyOpenFailure != nil || state.historyNotice != nil || state.historyWriteFailure
             {
                 DesignSection(eyebrow: "LOCAL LIBRARIES") {
                     if let error = state.dictionaryError {
@@ -78,8 +80,16 @@ struct SettingsDiagnosticsView: View {
                     if let failure = state.historyOpenFailure {
                         ModalCardNote(text: failure + ". Dictation still works, but takes aren't saved this session.")
                     }
+                    if state.historyWriteFailure {
+                        ModalCardNote(text: "History isn't saving: the last take couldn't be written. Dictation still works, but takes may be missing from history and stats.")
+                    }
                     if let notice = state.historyNotice { ModalCardNote(text: notice) }
                     if let error = state.historyError, state.historyOpenFailure == nil { ModalCardNote(text: "Recent takes: " + error) }
+                }
+            }
+            if let readout = state.latencyReadout {
+                DesignSection(eyebrow: "SPEED") {
+                    row("Speed", readout) { EmptyView() }
                 }
             }
             DesignSection(eyebrow: "STATUS") {

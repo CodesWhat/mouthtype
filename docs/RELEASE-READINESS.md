@@ -1,7 +1,8 @@
-# Mac 0.12.5 release readiness
+# Mac 0.13.0 release readiness
 
 What each stable release added:
 
+- Stable 0.13.0 (build 33) adds Pill position and the Notch pill style, dictating while the speech model loads, an Auto-detect language list and a menu bar Language item, emoji by name, custom transforms, per-take delete, history export, Keep text for, Clear History and Pause History, more Transcribe Audio File formats with drop and Save, a Test microphone row and Health timings, and VoiceOver and menu bar improvements. It also fixes held takes landing in another field, microphone release after a Settings test take, number formatting inside saved spellings and the Names model row in Setup.
 - Stable 0.12.5 (build 32) fixes editor hints in a linked git worktree whose .git file holds a relative gitdir path, and checks the .git pointer as a path under the real git directory's worktrees or modules folder.
 - Stable 0.12.4 (build 31) adds click-to-cancel on the processing pill, and fixes Esc during processing, paste read-back across the next take, cleanup length and negation handling, Edit Selection by Voice guard bypasses, recovery of audio without a history row, a crash-muted output, a history database from a newer version and a cancelled file transcription, confines the .git pointer read to the project, and updates FluidAudio to 0.18.4.
 - Stable 0.12.3 (build 30) keeps no transcript, timings, edits, search entry or audio for a take dictated into a secure field and scrubs existing secure takes on upgrade, pins and verifies the Whisper tokenizer, stops fetching favicons for built-in Style sites, tightens Press Return after inserting, and fixes dictation staying blocked after a cancelled update quit, a locked hands-free recording blocking its stop shortcut, microphone ownership between setup and dictation, and the audio converter tail on a mid-take format change.
@@ -21,7 +22,7 @@ What each stable release added:
 - Stable 0.2.0 (build 16) added selected-text transforms, optional saved-word boosting during recognition, cleanup levels in app and website rules, the Formal swearing change, Settings keyboard access and the Appearance preview change.
 - Stable 0.1.0 (build 15) was cut from the rc.4 tree plus the quit-recovery fix and a docs correction.
 
-Not verified on a device for stable 0.12.5:
+Not verified on a device for stable 0.13.0:
 
 - Fresh install on a Mac that has never run Mouthtype.
 - VoiceOver.
@@ -30,6 +31,9 @@ Not verified on a device for stable 0.12.5:
 - Press Return after inserting, which was checked with unit tests and offscreen renders and never in a live app.
 - The Japanese, Hindi and Tamil Beta paths and their 1.6 GB model download, which were checked with synthetic speech and renders only.
 - The new Setup, Microphone and Style screens, which were checked by renders and no one has used them on a Mac yet.
+- The Notch pill style on a notched Mac and on external displays, which was checked with stubbed screen metrics only.
+- The Test microphone row on a real microphone.
+- Dropping a file on Transcribe Audio File, which was checked with unit tests only.
 
 Phase3 froze the beta.1 feature set. The rc.1/build11 candidate was followed by rc.2/build12, which adds the visual refresh and default-on update checks, rc.3/build13, which fixes the rc.2 review findings, and rc.4/build14, which fixes the rc.3 review findings, before stable0.1.0. The new interface has automated and offscreen rendering coverage only; it adds no physical acceptance. The earlier candidates were not a declaration that every stable gate had passed, and this stable release doesn't claim the unverified items above. The repository remains private; published app/source/feed assets are verified independently.
 

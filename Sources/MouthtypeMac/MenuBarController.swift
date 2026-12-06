@@ -160,8 +160,14 @@ extension MenuSection {
     private var reduceMotion = false
     private nonisolated(unsafe) var accessibilityObserver: NSObjectProtocol?
     private let images: [String: NSImage] = Dictionary(
-        uniqueKeysWithValues: (StatusIcon.allCases.filter { $0 != .recording }.map(\.glyphName) + StatusIcon.recordingFiles)
-            .compactMap { name in StatusIcon.loadImage(named: name).map { (name, $0) } })
+        uniqueKeysWithValues: StatusIcon.allCases.flatMap { icon in
+            (icon == .recording ? StatusIcon.recordingFiles : [icon.glyphName]).compactMap { name in
+                StatusIcon.loadImage(named: name, description: icon.accessibilityDescription).map { (name, $0) }
+            }
+        })
+
+    /// The status item's VoiceOver label.
+    var statusAccessibilityLabel: String? { statusItem.button?.accessibilityLabel() }
 
     /// `--status-icon recording` pins a static recording glyph for screenshots, so the level doesn't animate it.
     var isPinned = false
@@ -189,6 +195,7 @@ extension MenuSection {
             let image = images[file]
         else { return }
         statusItem.button?.image = image
+        statusItem.button?.setAccessibilityLabel(icon.accessibilityDescription)
     }
     func setHandsFree(_ active: Bool) { daily.setHandsFree(active) }
     public func refresh() { daily.refresh() }
