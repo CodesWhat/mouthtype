@@ -84,6 +84,17 @@ private final class FakeEngine: DictationEngine {
     )
     var previewCalls = 0
     var languages: [DictationLanguageRequest] = []
+    /// When set, the answer to `hasPreparedEngine`; otherwise the engine is prepared once it is ready.
+    var preparedOverride: Bool?
+    var ensurePreparedCalls = 0
+    var ensurePreparedError: Error?
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { preparedOverride ?? (readiness == .ready) }
+    func ensurePrepared(for language: DictationLanguageRequest) async throws {
+        ensurePreparedCalls += 1
+        if let ensurePreparedError { throw ensurePreparedError }
+        readiness = .ready
+        preparedOverride = nil
+    }
     func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
         languages.append(language)
         return try await transcribe(samples: samples)
@@ -1744,6 +1755,32 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.controller.handle(.released(at: keyUp))
         await rig.controller.waitForProcessing()
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aPausedTakeWhoseEngineStartsLoadingMidRecordingLoadsItsOwnEngineInsteadOfWaitingBlind() async {
+        let rig = Rig(historyPaused: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording)
+        // The language changes during the take: the engine reload begins and the take's own engine is released.
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = false
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.engine.ensurePreparedCalls == 1)
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aPausedTakeWhoseEngineCannotLoadEndsWithTryAgainNotAHang() async {
+        let rig = Rig(historyPaused: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = false
+        rig.engine.ensurePreparedError = DictationController.EngineWaitError.timedOut
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.pill.messages.last?.headline == "Speech engine unavailable")
+        #expect(rig.pill.messages.last?.detail == "Try again")
     }
 
     @Test func aTakeStillWaitingPastTheCapIsKeptAsASavedRecording() async {

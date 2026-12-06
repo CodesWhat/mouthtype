@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Recovering a take recorded with Auto-detect and several languages now reads it with the same language list instead of the default.
 - Transform Selection in the menu bar says "Accessibility access needed" when Accessibility is off, instead of just greying out its items.
+- A take made while History is paused no longer gets stuck waiting on a speech model that started loading mid-recording, for example after the language changed. It loads its own model and delivers, and says "Try again" if that fails.
 
 ## [0.13.0] - 2026-12-02
 

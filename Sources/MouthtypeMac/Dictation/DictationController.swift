@@ -845,7 +845,22 @@ final class DictationController {
     private func awaitEngine(for audio: CapturedAudio, session: DictationSession, releasedAt: UInt64?) async throws {
         guard engine.readiness == .loading, SilenceTrimmer.voicedRange(audio.samples) != nil else { return }
         // A take whose own engine is already loaded reads on it while a newer selection loads.
-        guard !engine.hasPreparedEngine(for: session.languageRequest ?? pipeline.languageRequest()) else { return }
+        let language = session.languageRequest ?? pipeline.languageRequest()
+        guard !engine.hasPreparedEngine(for: language) else { return }
+        // A paused take keeps no audio, so a wait that times out or fails would lose it. A load that began mid-recording
+        // (the language changed during the take) is joined, or the take's own engine loaded, with no deadline to miss.
+        if session.historyPaused {
+            if phase != .recording { pill.showCancellableMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1) }
+            do {
+                try await engine.ensurePrepared(for: language)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw EngineWaitError.failed
+            }
+            showProcessing()
+            return
+        }
         if phase != .recording {
             pill.showCancellableMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1)
         }
