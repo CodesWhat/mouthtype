@@ -847,20 +847,9 @@ final class DictationController {
         // A take whose own engine is already loaded reads on it while a newer selection loads.
         let language = session.languageRequest ?? pipeline.languageRequest()
         guard !engine.hasPreparedEngine(for: language) else { return }
-        // A paused take keeps no audio, so a wait that times out or fails would lose it. A load that began mid-recording
-        // (the language changed during the take) is joined, or the take's own engine loaded, with no deadline to miss.
-        if session.historyPaused {
-            if phase != .recording { pill.showCancellableMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1) }
-            do {
-                try await engine.ensurePrepared(for: language)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw EngineWaitError.failed
-            }
-            showProcessing()
-            return
-        }
+        // A paused take keeps no audio. It waits only on the load the selection is already running for its own engine. Any
+        // other engine would need a second load, which a live take never starts, so it ends here with nothing to wait on.
+        if session.historyPaused, !engine.selectionIsLoadingEngine(for: language) { throw EngineWaitError.failed }
         if phase != .recording {
             pill.showCancellableMessage(Self.engineLoadingMessage, duration: engineLoadWait + 1)
         }

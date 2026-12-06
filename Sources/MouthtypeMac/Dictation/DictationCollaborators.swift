@@ -47,6 +47,9 @@ protocol DictationEngine: AnyObject, Sendable {
     func ensurePrepared(for language: DictationLanguageRequest) async throws
     /// Whether the engine a take in `language` reads with is loaded, so it can be transcribed even while a newer selection loads.
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool
+    /// Whether the load in progress is the selection loading the engine a take in `language` reads with, so a take can
+    /// wait for it instead of starting a second load.
+    func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool
 }
 
 extension DictationEngine {
@@ -64,6 +67,7 @@ extension DictationEngine {
     }
     func ensurePrepared(for language: DictationLanguageRequest) async throws {}
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { readiness == .ready }
+    func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool { readiness == .loading }
 }
 
 /// Every write is async so a real store keeps its blocking database calls off the main actor.
@@ -352,6 +356,10 @@ final class HostEngine: DictationEngine {
 
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
         host.hasLoadedEngine(for: language)
+    }
+
+    func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool {
+        host.isSelecting(language.speechEngineID)
     }
 
     func prefetchVocabularyModel() async {
