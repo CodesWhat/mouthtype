@@ -15,11 +15,11 @@
     "test:unit": "node --test unit/*.test.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
-    "vite": "8.3.8"
+    "@playwright/test": "1.65.2",
+    "vite": "8.4.1"
   },
   "dependencies": {
-    "posthog-js": "1.455.2",
+    "posthog-js": "1.457.5",
     "web-vitals": "6.2.3"
   }
 }
