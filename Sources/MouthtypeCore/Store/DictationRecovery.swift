@@ -16,6 +16,9 @@ public struct RecoverableDictation: Sendable, Equatable {
     public var isOrphan: Bool = false
     /// BCP 47 code the take was transcribed in, when its row recorded one. Recovery uses it instead of today's setting.
     public var language: String?
+    /// The Auto-detect candidates the take was recorded with when no single language was settled. Recovery transcribes
+    /// with the same list; `language` wins when both are set.
+    public var languageCandidates: [String] = []
     /// What the engine heard before cleanup, when the row stored it. Kept so a take that never finished can still be copied.
     public var rawText: String?
 }
@@ -43,6 +46,7 @@ public enum DictationRecovery {
                 return RecoverableDictation(
                     id: row.id, startedAt: Date(timeIntervalSince1970: row.startedAt), audioURL: audio.url,
                     seconds: audio.seconds, isPartial: audio.url == archive.partialURL(for: row.id), language: row.language,
+                    languageCandidates: splitCandidates(row.languageCandidates),
                     rawText: row.rawText.flatMap { $0.isEmpty ? nil : $0 }
                 )
             }
@@ -91,7 +95,7 @@ public enum DictationRecovery {
                 return RecoverableDictation(
                     id: row.id, startedAt: Date(timeIntervalSince1970: row.startedAt), audioURL: url,
                     seconds: Double(size - 44) / Double(AudioArchive.sampleRate * 2), isPartial: false, isCompleted: true,
-                    language: row.language
+                    language: row.language, languageCandidates: splitCandidates(row.languageCandidates)
                 )
             }
             return nil
@@ -126,12 +130,17 @@ public enum DictationRecovery {
             recoverable.append(
                 RecoverableDictation(
                     id: row.id, startedAt: Date(timeIntervalSince1970: row.startedAt), audioURL: audio.url,
-                    seconds: audio.seconds, isPartial: audio.url == archive.partialURL(for: row.id), language: row.language
+                    seconds: audio.seconds, isPartial: audio.url == archive.partialURL(for: row.id), language: row.language,
+                    languageCandidates: splitCandidates(row.languageCandidates)
                 ))
         }
         var newest = recoverable.first
         if let latestTerminalStart, let candidate = newest, latestTerminalStart > candidate.startedAt { newest = nil }
         return RecoveryScan(newest: newest, olderCount: recoverable.count - (newest == nil ? 0 : 1), lostCount: lost)
+    }
+
+    private static func splitCandidates(_ stored: String?) -> [String] {
+        stored.map { $0.split(separator: ",").map(String.init) } ?? []
     }
 
     private static func audio(for row: DictationRecord, archive: AudioArchive) -> (url: URL, seconds: Double)? {

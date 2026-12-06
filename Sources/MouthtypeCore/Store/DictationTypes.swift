@@ -93,15 +93,19 @@ public struct CaptureRecord: Sendable {
     /// The language the take was recorded in when the request settles it, kept so a take that never reaches the engine
     /// is recovered in that language. The transcription's own language replaces it.
     public var language: String?
+    /// The Auto-detect candidates when the request has several and no resolved language, so a recovered take is
+    /// transcribed with the same list.
+    public var languageCandidates: [String]?
 
     public init(
         captureStartMs: Int? = nil, firstSampleMs: Int? = nil, firstNonzeroMs: Int? = nil, speechOnsetMs: Int? = nil,
         keyUpMs: Int? = nil, audioMs: Int? = nil, voicedMs: Int? = nil, audioPath: String? = nil,
         audioExpiresAt: Date? = nil, inputDeviceUID: String? = nil, inputDeviceName: String? = nil,
         inputTransport: String? = nil, sampleRateHz: Int? = nil, rmsDb: Double? = nil, peakDb: Double? = nil,
-        noiseFloorDb: Double? = nil, language: String? = nil
+        noiseFloorDb: Double? = nil, language: String? = nil, languageCandidates: [String]? = nil
     ) {
         self.language = language
+        self.languageCandidates = languageCandidates
         self.captureStartMs = captureStartMs
         self.firstSampleMs = firstSampleMs
         self.firstNonzeroMs = firstNonzeroMs
@@ -275,6 +279,8 @@ public struct DictationRecord: Codable, FetchableRecord, Sendable, Equatable {
     public var asrMs: Int?
     public var asrConfidence: Double?
     public var language: String?
+    /// Comma-separated Auto-detect candidate codes saved for a take whose language was still undecided.
+    public var languageCandidates: String?
     /// Rows saved before the language was stored, or with a code v3 doesn't cover, read as English.
     public var dictationLanguage: DictationLanguage { language.flatMap { DictationLanguage(code: $0) } ?? .english }
     public var wordTimingsJson: String?
@@ -322,7 +328,7 @@ public struct DictationRecord: Codable, FetchableRecord, Sendable, Equatable {
 /// `word_timings_json`. `TranscriptStore.dictation(id:)` still returns the full `DictationRecord`.
 public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
-    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language"
+    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates"
 
     public var id: String
     public var startedAt: Double
@@ -334,6 +340,8 @@ public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public var isSecure: Bool?
     /// BCP 47 code the take was transcribed in. Nil for rows saved before it was stored, which read as English.
     public var language: String?
+    /// Comma-separated Auto-detect candidate codes saved for a take whose language was still undecided.
+    public var languageCandidates: String?
 }
 
 public struct StatsSummary: Equatable, Sendable {

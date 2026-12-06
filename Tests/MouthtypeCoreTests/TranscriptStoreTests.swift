@@ -209,7 +209,7 @@ import Testing
         }
         #expect(tables.contains("dictation") && tables.contains("edit_op"))
         #expect(indexes.contains("dictation_local_day") && indexes.contains("dictation_started_at") && indexes.contains("dictation_status"))
-        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index"])
+        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"])
         #expect(indexes.contains("dictation_stats"))
         #expect(tables.contains("correction"))
         for column in [
@@ -220,6 +220,28 @@ import Testing
         }
         #expect(!columns.contains { $0.contains("field") && $0.contains("text") })
         _ = store
+    }
+
+    @Test func v7AddsLanguageCandidatesWithoutLosingOlderRows() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("mouthtype.sqlite")
+        let pool = try DatabasePool(path: url.path)
+        try TranscriptStore.migrator.migrate(pool, upTo: "v6-achievement-covering-index")
+        try pool.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO dictation (id, started_at, utc_offset_s, local_day, mode, trigger, status, final_text, language)
+                    VALUES ('old', 1, 0, '2026-10-12', 'hold', 'fn', 'inserted', 'text', 'es')
+                    """)
+            #expect(try !db.columns(in: "dictation").map(\.name).contains("language_candidates"))
+        }
+        try pool.close()
+
+        let store = try TranscriptStore(url: url)
+        let old = try #require(try store.dictation(id: "old"))
+        #expect(old.finalText == "text" && old.language == "es" && old.languageCandidates == nil)
     }
 
     @Test func v2AddsTheCorrectionTableWithoutLosingV1Rows() throws {
@@ -297,7 +319,7 @@ import Testing
         let reopened = try TranscriptStore(url: dir.appendingPathComponent("nested/mouthtype.sqlite"))
         #expect(try reopened.dictation(id: id) == before)
         let migrations = try reopened.pool.read { try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations") }
-        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index"])
+        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"])
     }
 
     @Test func stagedLifecycleRoundTrips() throws {
