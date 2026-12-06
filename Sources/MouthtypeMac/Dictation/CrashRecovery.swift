@@ -146,7 +146,6 @@ final class CrashRecovery {
         return await Task.detached { DictationRecovery.completed(rows: rows, archive: archive) }.value
     }
 
-    /// Drops the offer for a take that was deleted, so the card's Recover has nothing left to act on.
     /// The language the take was recorded in, or the Auto-detect list it was recorded with when none was settled.
     static func languageRequest(for item: RecoverableDictation) -> DictationLanguageRequest? {
         if let language = item.language.flatMap({ DictationLanguage(code: $0) }) { return .explicit(language) }
@@ -154,6 +153,7 @@ final class CrashRecovery {
         return candidates.isEmpty ? nil : .auto(candidates: candidates)
     }
 
+    /// Drops the offer for a take that was deleted, so the card's Recover has nothing left to act on.
     func forgetOffer(id: String) {
         if offered?.id == id { offered = nil }
     }
