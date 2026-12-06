@@ -1,4 +1,8 @@
-Mouthtype 0.13.0
+Mouthtype 0.13.1
+
+Fixes: a take made while History is paused no longer gets stuck waiting on a speech model that started loading mid-recording, for example after you changed the language. It waits for that load up to the usual limit, and says Try again if the model isn't ready or the language moved to another model. A take recorded with Auto-detect and several languages keeps its language list when it's recovered after a crash, instead of being read with the default. Transform Selection in the menu bar says Accessibility access needed when Accessibility is off, instead of just greying out its items.
+
+Earlier in 0.13.0:
 
 Appearance has two new choices. Pill position puts the pill at the bottom (the default) or under the menu bar of the screen the pointer is on, with messages growing downward. The Notch pill style is a black tab flush with the top of the screen that grows out of the notch, with the timer on the left, the level meter on the right, and Cancel and Stop in the wings during a locked recording. A screen without a notch gets the same tab hanging from its menu bar. The Notch style ignores Pill size and Pill position.
 
