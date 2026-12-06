@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Recovering a take recorded with Auto-detect and several languages now reads it with the same language list instead of the default.
+- Transform Selection in the menu bar says "Accessibility access needed" when Accessibility is off, instead of just greying out its items.
 
 ## [0.13.0] - 2026-12-02
 

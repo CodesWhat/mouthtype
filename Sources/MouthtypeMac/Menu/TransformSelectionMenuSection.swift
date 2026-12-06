@@ -5,7 +5,7 @@ import os
 /// The Transform Selection submenu: the five transforms the panel offers as chips, the user's own saved transforms, then a way
 /// into the Transforms page.
 /// Each transform opens the panel with that choice made. They need a readable selection, so they disable when there is
-/// none, and the AI ones also disable while the Thorough model is missing.
+/// none or Accessibility is off (a note at the top says so), and the AI ones also disable while the Thorough model is missing.
 @MainActor final class TransformSelectionMenuSection: NSObject, MenuSection, NSMenuDelegate {
     static let title = "Transform Selection"
     private let open: (TextTransform?) -> Void
@@ -79,7 +79,7 @@ import os
 
     /// Updates the open submenu in place when only enablement changed, so items don't get torn out from under the pointer.
     private func apply(_ state: MenuCapture) {
-        guard (state == .timedOut) == showsNote else { return rebuild(state) }
+        guard Self.note(for: state) == shownNote else { return rebuild(state) }
         let enabled = state == .ready
         let reason = aiUnavailableReason()
         for item in submenu.items where !item.isSeparatorItem {
@@ -90,15 +90,24 @@ import os
         }
     }
 
-    private var showsNote = false
+    private var shownNote: String?
+
+    private static func note(for state: MenuCapture) -> String? {
+        switch state {
+        case .timedOut: "Couldn’t read the selection"
+        case .accessDenied: VoiceEditAccess.deniedMessage.headline
+        case .reading, .ready, .unavailable: nil
+        }
+    }
 
     private func rebuild(_ state: MenuCapture) {
         let enabled = state == .ready
-        showsNote = state == .timedOut
+        shownNote = Self.note(for: state)
         submenu.removeAllItems()
-        if state == .timedOut {
-            let note = NSMenuItem(title: "Couldn’t read the selection", action: nil, keyEquivalent: "")
+        if let text = shownNote {
+            let note = NSMenuItem(title: text, action: nil, keyEquivalent: "")
             note.isEnabled = false
+            note.toolTip = state == .accessDenied ? VoiceEditAccess.deniedMessage.detail : nil
             submenu.addItem(note)
             submenu.addItem(.separator())
         }
