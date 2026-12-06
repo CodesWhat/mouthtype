@@ -29,4 +29,29 @@ import Testing
         _ = (item.target as? NSObject)?.perform(action)
         #expect(opened == 1)
     }
+
+    @Test func transformSelectionExplainsWhyItIsDisabledWithoutAccessibility() async throws {
+        let section = TransformSelectionMenuSection(open: { _ in }, editTransforms: {}, capture: { .accessDenied })
+        let menu = try #require(section.items.first?.submenu)
+        section.prepareForMenuOpen()
+        await section.pendingCapture?.value
+        let note = try #require(menu.items.first)
+        #expect(note.title == VoiceEditAccess.deniedMessage.headline)
+        #expect(note.toolTip == VoiceEditAccess.deniedMessage.detail)
+        #expect(!note.isEnabled)
+        #expect(menu.items.filter { !$0.isSeparatorItem && $0.isEnabled }.map(\.title) == ["Edit Transforms…"])
+    }
+
+    @Test func theAccessibilityNoteGoesAwayOnceTheSelectionReads() async throws {
+        let state = TestCell(MenuCapture.accessDenied)
+        let section = TransformSelectionMenuSection(open: { _ in }, editTransforms: {}, capture: { state.value })
+        let menu = try #require(section.items.first?.submenu)
+        section.prepareForMenuOpen()
+        await section.pendingCapture?.value
+        state.value = .ready
+        section.prepareForMenuOpen()
+        await section.pendingCapture?.value
+        #expect(menu.items.first?.title == "Clean up")
+        #expect(menu.items.filter { !$0.isSeparatorItem && $0.isEnabled }.count == menu.items.filter { !$0.isSeparatorItem }.count)
+    }
 }

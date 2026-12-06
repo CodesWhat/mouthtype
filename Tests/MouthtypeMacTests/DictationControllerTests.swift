@@ -84,6 +84,15 @@ private final class FakeEngine: DictationEngine {
     )
     var previewCalls = 0
     var languages: [DictationLanguageRequest] = []
+    /// When set, the answer to `hasPreparedEngine`; otherwise the engine is prepared once it is ready.
+    var preparedOverride: Bool?
+    /// When set, the answer to `selectionIsLoadingEngine`; otherwise the selection loads whatever engine a take reads with.
+    var selectionLoadsOverride: Bool?
+    /// A live take never starts a load of its own, so a test expects this to stay zero.
+    var ensurePreparedCalls = 0
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { preparedOverride ?? (readiness == .ready) }
+    func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool { selectionLoadsOverride ?? (readiness == .loading) }
+    func ensurePrepared(for language: DictationLanguageRequest) async throws { ensurePreparedCalls += 1 }
     func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
         languages.append(language)
         return try await transcribe(samples: samples)
@@ -1743,6 +1752,88 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.controller.handle(.pressed(at: keyDown))
         await rig.controller.handle(.released(at: keyUp))
         await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aPausedTakeWaitsForTheLoadOfItsOwnEngineThatStartedMidRecording() async {
+        let rig = Rig(historyPaused: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording)
+        // The selection starts loading the take's own engine during the take.
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = false
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        #expect(rig.inserter.delivered.isEmpty)
+
+        rig.engine.readiness = .ready
+        rig.engine.preparedOverride = nil
+        rig.clock.advance(by: 0.1)
+        await rig.controller.waitForProcessing()
+        #expect(rig.engine.ensurePreparedCalls == 0)
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aPausedTakeWhoseEngineNeverFinishesLoadingEndsWithTryAgainAtTheDeadline() async {
+        let rig = Rig(historyPaused: true)
+        rig.controller.engineLoadWait = 0.2
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = false
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        // The deadline runs on the host clock, which moves 100 ms on every read.
+        for _ in 0..<10 where rig.controller.phase == .processing {
+            rig.clock.advance(by: 0.1)
+            for _ in 0..<20 { await Task.yield() }
+        }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.engine.ensurePreparedCalls == 0)
+        #expect(rig.pill.messages.last?.headline == "Speech model still loading")
+        #expect(rig.pill.messages.last?.detail == "Try again")
+    }
+
+    @Test func aPausedTakeWaitingForItsEnginesLoadCanBeCancelled() async {
+        let rig = Rig(historyPaused: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = false
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.controller.cancelProcessing()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.controller.phase == .idle)
+        #expect(rig.clock.sleeperCount == 0)
+    }
+
+    @Test func aPausedTakeWhoseLanguageChangedMidRecordingNeverStartsASecondEngineLoad() async {
+        let rig = Rig(historyPaused: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        // The selection moved to another engine and the take's own engine was released.
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = false
+        rig.engine.selectionLoadsOverride = false
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.engine.ensurePreparedCalls == 0)
+        #expect(!rig.log.contains("engine.transcribe"))
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.clock.sleeperCount == 0)
+        #expect(rig.pill.messages.last?.headline == "Speech engine unavailable")
+        #expect(rig.pill.messages.last?.detail == "Try again")
+    }
+
+    @Test func aPausedTakeWhoseOwnEngineIsStillLoadedReadsOnItWhileANewSelectionLoads() async {
+        let rig = Rig(historyPaused: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.engine.readiness = .loading
+        rig.engine.preparedOverride = true
+        rig.engine.selectionLoadsOverride = false
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.engine.ensurePreparedCalls == 0)
         #expect(rig.inserter.delivered == ["Hello world."])
     }
 

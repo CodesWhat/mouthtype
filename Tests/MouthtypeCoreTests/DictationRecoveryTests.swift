@@ -40,6 +40,17 @@ import Testing
         #expect(saved.first { $0.id == id }?.language == "es")
     }
 
+    @Test func recoverableTakesCarryTheAutoCandidatesTheyWereRecordedWith() throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let id = try rig.row(.recorded, ago: 600, now: now, audioSeconds: 1)
+        try rig.store.recordCapture(id, CaptureRecord(language: nil, languageCandidates: ["es", "en"]))
+        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now)
+        let found = try #require(saved.first { $0.id == id })
+        #expect(found.language == nil && found.languageCandidates == ["es", "en"])
+        #expect(try rig.store.dictation(id: id)?.languageCandidates == "es,en")
+    }
+
     @Test func savedRecordingsRemainReachableAfterTheLaunchScanAndFailedAttempts() throws {
         let rig = try Rig()
         defer { rig.cleanUp() }

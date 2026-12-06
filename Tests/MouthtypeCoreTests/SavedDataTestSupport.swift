@@ -12,6 +12,9 @@ enum SavedData {
     }
 
     /// `excludingSecure` leaves out secure-field rows and what hangs off them: the store scrubs those on open.
+    /// Columns that later migrations add. Older snapshots gain them as NULL, so they stay out of the value digests.
+    private static let addedAfterFixtures: Set<String> = ["language_candidates"]
+
     static func state(_ url: URL, excludingSecure: Bool = false) throws -> State {
         return try DatabaseQueue(path: url.path).read { db in
             let schema = try String.fetchAll(db, sql: "SELECT type || ':' || name || ':' || COALESCE(sql, '') FROM sqlite_master ORDER BY type, name")
@@ -26,7 +29,7 @@ enum SavedData {
                 let cursor = try Row.fetchCursor(db, sql: "SELECT * FROM \(table) \(filter) ORDER BY id")
                 while let row = try cursor.next() {
                     count += 1
-                    for value in row.databaseValues {
+                    for (name, value) in zip(row.columnNames, row.databaseValues) where !addedAfterFixtures.contains(name) {
                         let type: String
                         let data: Data
                         switch value.storage {

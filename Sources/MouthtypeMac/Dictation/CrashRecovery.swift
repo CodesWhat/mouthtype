@@ -83,7 +83,7 @@ final class CrashRecovery {
         var session = DictationSession(id: item.id, startedAt: item.startedAt, keyDownAt: clock.nowNanos(), rowOpen: rowOpen(for: item))
         // The take is read in the language it was recorded in, not whatever the setting says today.
         if let cutoff = TextRetentionPreference.load().cutoff(at: clock.now()), item.startedAt < cutoff { session.textExpired = true }
-        session.languageRequest = item.language.flatMap { DictationLanguage(code: $0) }.map { .explicit($0) }
+        session.languageRequest = Self.languageRequest(for: item)
         pill.showProcessing(cancellable: false)
         do {
             let url = item.audioURL
@@ -144,6 +144,13 @@ final class CrashRecovery {
     func loadCompletedRecordings(for rows: [TakeRecord]) async -> [RecoverableDictation] {
         let archive = archive
         return await Task.detached { DictationRecovery.completed(rows: rows, archive: archive) }.value
+    }
+
+    /// The language the take was recorded in, or the Auto-detect list it was recorded with when none was settled.
+    static func languageRequest(for item: RecoverableDictation) -> DictationLanguageRequest? {
+        if let language = item.language.flatMap({ DictationLanguage(code: $0) }) { return .explicit(language) }
+        let candidates = item.languageCandidates.compactMap { DictationLanguage(code: $0) }
+        return candidates.isEmpty ? nil : .auto(candidates: candidates)
     }
 
     /// Drops the offer for a take that was deleted, so the card's Recover has nothing left to act on.

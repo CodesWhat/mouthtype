@@ -306,10 +306,17 @@ struct DictationPipeline: Sendable {
                     audioExpiresAt: audioPath == nil ? nil : audioRetention().expiration(from: clock.now()),
                     inputDeviceUID: audio.deviceUID, inputDeviceName: audio.deviceName, inputTransport: audio.deviceTransport,
                     sampleRateHz: Int(audio.sampleRate), rmsDb: features.rmsDb, peakDb: features.peakDb,
-                    noiseFloorDb: features.noiseFloorDb, language: session.languageRequest?.resolved?.code
+                    noiseFloorDb: features.noiseFloorDb, language: session.languageRequest?.resolved?.code,
+                    languageCandidates: Self.unresolvedCandidates(session.languageRequest)
                 ))
         }
         return (features, audioPath != nil && (recorded || store == nil || !session.rowOpen))
+    }
+
+    /// The candidate codes of an Auto request that still has to choose among several languages. Nil otherwise.
+    private static func unresolvedCandidates(_ request: DictationLanguageRequest?) -> [String]? {
+        guard let request, request.resolved == nil, case .auto = request else { return nil }
+        return request.possibleLanguages.map(\.code)
     }
 
     /// Edits as stored: while History is paused the stage, kind and word delta stay for the counts and the words go.
