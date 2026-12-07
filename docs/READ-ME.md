@@ -1,4 +1,4 @@
-# Mouthtype 0.13.0
+# Mouthtype 0.13.1
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,12 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.1
+
+- Fixed: a take made while History is paused waits for a speech model that started loading mid-recording, up to the usual limit, and says Try again otherwise.
+- Fixed: a take recorded with Auto-detect and several languages keeps its language list when it's recovered, as long as the recording had finished before Mouthtype quit.
+- Fixed: Transform Selection in the menu bar says Accessibility access needed when Accessibility is off.
 
 ## What changed in 0.13.0
 

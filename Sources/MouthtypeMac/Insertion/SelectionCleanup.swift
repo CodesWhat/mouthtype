@@ -32,6 +32,8 @@ enum MenuCapture: Equatable {
     /// The read is still running. The menu shows its items disabled until it lands.
     case reading
     case ready, unavailable, timedOut
+    /// Accessibility isn't granted, so nothing can be read. The menu says so instead of just going grey.
+    case accessDenied
 }
 
 /// The Accessibility reads behind the menu-open capture, free of main-actor state so they can run on a background queue.

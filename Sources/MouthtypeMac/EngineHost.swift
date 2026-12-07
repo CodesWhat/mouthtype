@@ -122,6 +122,11 @@ public final class EngineHost {
         return !released.contains(id) && prepared[WhisperEngine.turboID] != nil
     }
 
+    /// Whether the selection is still loading engine `id`, the one a take reads with.
+    func isSelecting(_ id: String) -> Bool {
+        state == .loading && engineID == id
+    }
+
     /// The engine a take in `language` reads with. One released after sitting idle is loaded again from disk, so a take
     /// recorded on it still gets its own engine. `reloaded` says that happened, so the caller can reapply what a fresh
     /// instance doesn't have.

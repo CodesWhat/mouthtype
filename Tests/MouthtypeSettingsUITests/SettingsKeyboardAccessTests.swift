@@ -257,14 +257,20 @@ import Testing
         #expect(scroll.contentView.bounds.origin == before)
     }
 
-    private func press(_ key: UInt32, keyCode: UInt16, in window: NSWindow) async throws {
+    /// Sends one real key event. With `expecting` it waits on that condition instead of a fixed pause, so a slow SwiftUI update can't
+    /// make the assertion that follows read stale state; without it the event is pumped through a few run loop turns.
+    private func press(_ key: UInt32, keyCode: UInt16, in window: NSWindow, expecting condition: (@MainActor () -> Bool)? = nil) async throws {
         let characters = String(UnicodeScalar(key)!)
         let event = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
         window.sendEvent(event)
-        await pump()
+        if let condition {
+            #expect(await awaitCondition(condition), "key \(keyCode) never produced the expected state")
+        } else {
+            await pump()
+        }
     }
 
     /// The window's initial first responder comes from AppKit's real keyboard UI mode, which the injected flag can't reach: with the machine's
@@ -278,6 +284,7 @@ import Testing
         let rowHeight = try #require(sidebar.map { $0.bounds.height }.min())
         let list = try #require(sidebar.first { $0.bounds.height > rowHeight * 2 }, "no sidebar list proxy in the key view chain")
         #expect(window.makeFirstResponder(list))
+        #expect(await awaitCondition { window.firstResponder === list }, "sidebar list never became first responder")
         await pump()
     }
 
@@ -287,17 +294,17 @@ import Testing
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: false)
         defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
         try await focusSidebarList(in: window)
-        try await press(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window)
+        try await press(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window, expecting: { controller.model.page == .appearance })
         #expect(controller.model.page == .appearance)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
+        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .style })
         #expect(controller.model.page == .style)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
+        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .transforms })
         #expect(controller.model.page == .transforms)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
+        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .dictionary })
         #expect(controller.model.page == .dictionary)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
+        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .stats })
         #expect(controller.model.page == .stats)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
+        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .home })
         #expect(controller.model.page == .home)
         try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
         #expect(controller.model.page == .home)

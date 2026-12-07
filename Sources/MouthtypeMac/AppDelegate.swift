@@ -610,7 +610,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 editTransforms: { [weak self] in self?.settingsWindow.present(page: .transforms) },
                 aiUnavailableReason: { [weak self] in self?.selectionCleanupModel.transformUnavailableReason },
                 capture: { [weak self] in
-                    guard let self, AXIsProcessTrusted() else { return .unavailable }
+                    guard let self else { return .unavailable }
+                    guard AXIsProcessTrusted() else { return .accessDenied }
                     return await self.selectionCleanupModel.captureForMenuOffMain()
                 },
                 customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] },

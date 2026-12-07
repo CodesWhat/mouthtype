@@ -157,6 +157,18 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
         #expect(rig.engine.languages.last == .english)
     }
 
+    @Test func recoveryKeepsTheAutoCandidatesWhenNoLanguageWasSettled() async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let id = try rig.seed(ago: 60)
+        try rig.store.recordCapture(id, CaptureRecord(languageCandidates: ["es", "en"]))
+        let item = try #require(try await rig.recovery.loadSavedRecordings().first { $0.id == id })
+        #expect(item.languageCandidates == ["es", "en"])
+        rig.recovery.offerSaved(item)
+        await rig.recovery.recover()
+        #expect(rig.engine.languages == [.auto(candidates: [.spanish, .english])])
+    }
+
     @Test func audioWithNoRowGetsOneSoRecoverAndDiscardEndItAndItLeavesSavedRecordings() async throws {
         let rig = try Rig()
         defer { rig.cleanUp() }

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-06
+
+### Fixed
+
+- Recovering a take recorded with Auto-detect and several languages now reads it with the same language list instead of the default, when the recording had finished before the app quit.
+- Transform Selection in the menu bar says "Accessibility access needed" when Accessibility is off, instead of just greying out its items.
+- A take made while History is paused no longer gets stuck waiting on a speech model that started loading mid-recording, for example after the language changed. It waits for that load up to the usual limit and says "Try again" if the model isn't ready or the language moved to another model.
+
 ## [0.13.0] - 2026-12-02
 
 ### Added
@@ -372,7 +380,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/CodesWhat/mouthtype/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/CodesWhat/mouthtype/compare/v0.12.5...v0.13.0
 [0.12.5]: https://github.com/CodesWhat/mouthtype/compare/v0.12.4...v0.12.5
 [0.12.4]: https://github.com/CodesWhat/mouthtype/compare/v0.12.3...v0.12.4
