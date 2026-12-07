@@ -191,7 +191,9 @@ struct DictationPipeline: Sendable {
         let start = DictationStart(
             id: session.id, startedAt: session.startedAt, mode: .hold, trigger: .fn, target: session.storedTarget(target),
             appVersion: AppInfo.version,
-            osVersion: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+            osVersion: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
+            language: session.languageRequest?.resolved?.code,
+            languageCandidates: Self.unresolvedCandidates(session.languageRequest)
         )
         guard let store else { return false }
         do {

@@ -218,8 +218,8 @@ public final class TranscriptStore: Sendable {
                 sql: """
                     INSERT INTO dictation (id, started_at, utc_offset_s, local_day, mode, trigger, status,
                         app_bundle_id, app_name, url_domain, window_title, category, field_role, is_secure,
-                        retry_of, app_version, os_version)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        retry_of, app_version, os_version, language, language_candidates)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     start.id, start.startedAt.timeIntervalSince1970, offset,
@@ -227,7 +227,8 @@ public final class TranscriptStore: Sendable {
                     start.mode.rawValue, start.trigger.rawValue, DictationStatus.started,
                     target.bundleID, target.appName, target.urlDomain, target.windowTitle,
                     target.category, target.fieldRole, target.isSecure,
-                    start.retryOf, start.appVersion, start.osVersion,
+                    start.retryOf, start.appVersion, start.osVersion, start.language,
+                    start.languageCandidates.flatMap { $0.isEmpty ? nil : $0.joined(separator: ",") },
                 ])
         }
         return start.id

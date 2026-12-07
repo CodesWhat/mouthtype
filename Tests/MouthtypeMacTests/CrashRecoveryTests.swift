@@ -94,9 +94,9 @@ private struct Rig {
 
     /// A row `ago` seconds old whose audio is a second of tone, archived or only in progress.
     @discardableResult
-    func seed(ago: TimeInterval, partial: Bool = false, audio: Bool = true) throws -> String {
+    func seed(ago: TimeInterval, partial: Bool = false, audio: Bool = true, language: String? = nil, candidates: [String]? = nil) throws -> String {
         let id = UUID().uuidString
-        try store.begin(DictationStart(id: id, startedAt: now.addingTimeInterval(-ago)))
+        try store.begin(DictationStart(id: id, startedAt: now.addingTimeInterval(-ago), language: language, languageCandidates: candidates))
         guard audio else { return id }
         let tone = (0..<16_000).map { 0.3 * sin(Float($0) * 0.2) }
         if partial {
@@ -167,6 +167,24 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
         rig.recovery.offerSaved(item)
         await rig.recovery.recover()
         #expect(rig.engine.languages == [.auto(candidates: [.spanish, .english])])
+    }
+
+    @Test func aPartialTakeIsRecoveredInTheLanguageItStartedWith() async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let spanish = try rig.seed(ago: 60, partial: true, language: "es")
+        let item = try #require(try await rig.recovery.loadSavedRecordings().first { $0.id == spanish })
+        #expect(item.isPartial)
+        rig.recovery.offerSaved(item)
+        await rig.recovery.recover()
+        #expect(rig.engine.languages == [.explicit(try #require(DictationLanguage(code: "es")))])
+
+        let detected = try rig.seed(ago: 30, partial: true, candidates: ["es", "en"])
+        let auto = try #require(try await rig.recovery.loadSavedRecordings().first { $0.id == detected })
+        #expect(auto.isPartial)
+        rig.recovery.offerSaved(auto)
+        await rig.recovery.recover()
+        #expect(rig.engine.languages.last == .auto(candidates: [.spanish, .english]))
     }
 
     @Test func audioWithNoRowGetsOneSoRecoverAndDiscardEndItAndItLeavesSavedRecordings() async throws {

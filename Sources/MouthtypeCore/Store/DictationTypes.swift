@@ -54,12 +54,20 @@ public struct DictationStart: Sendable {
     public var retryOf: String?
     public var appVersion: String?
     public var osVersion: String?
+    /// The language the take is recorded in when the request settles it, saved at key-down so a take that crashes
+    /// mid-recording is recovered in that language. `recordCapture` writes the same values again at key-up.
+    public var language: String?
+    /// The Auto-detect candidates when the request has several and no resolved language.
+    public var languageCandidates: [String]?
 
     public init(
         id: String = UUID().uuidString, startedAt: Date = Date(), timeZone: TimeZone = .current,
         mode: DictationMode = .hold, trigger: DictationTrigger = .fn, target: DictationTarget = DictationTarget(),
-        retryOf: String? = nil, appVersion: String? = nil, osVersion: String? = nil
+        retryOf: String? = nil, appVersion: String? = nil, osVersion: String? = nil,
+        language: String? = nil, languageCandidates: [String]? = nil
     ) {
+        self.language = language
+        self.languageCandidates = languageCandidates
         self.id = id
         self.startedAt = startedAt
         self.timeZone = timeZone
