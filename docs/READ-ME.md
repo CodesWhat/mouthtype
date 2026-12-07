@@ -19,7 +19,7 @@ The app’s Resources folder contains these notes and its license. Corresponding
 ## What changed in 0.13.1
 
 - Fixed: a take made while History is paused waits for a speech model that started loading mid-recording, up to the usual limit, and says Try again otherwise.
-- Fixed: a take recorded with Auto-detect and several languages keeps its language list when it's recovered after a crash.
+- Fixed: a take recorded with Auto-detect and several languages keeps its language list when it's recovered, as long as the recording had finished before Mouthtype quit.
 - Fixed: Transform Selection in the menu bar says Accessibility access needed when Accessibility is off.
 
 ## What changed in 0.13.0

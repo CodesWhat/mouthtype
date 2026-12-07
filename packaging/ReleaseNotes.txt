@@ -1,6 +1,6 @@
 Mouthtype 0.13.1
 
-Fixes: a take made while History is paused no longer gets stuck waiting on a speech model that started loading mid-recording, for example after you changed the language. It waits for that load up to the usual limit, and says Try again if the model isn't ready or the language moved to another model. A take recorded with Auto-detect and several languages keeps its language list when it's recovered after a crash, instead of being read with the default. Transform Selection in the menu bar says Accessibility access needed when Accessibility is off, instead of just greying out its items.
+Fixes: a take made while History is paused no longer gets stuck waiting on a speech model that started loading mid-recording, for example after you changed the language. It waits for that load up to the usual limit, and says Try again if the model isn't ready or the language moved to another model. A take recorded with Auto-detect and several languages keeps its language list when it's recovered, instead of being read with the default, as long as the recording had finished before Mouthtype quit. Transform Selection in the menu bar says Accessibility access needed when Accessibility is off, instead of just greying out its items.
 
 Earlier in 0.13.0:
 
