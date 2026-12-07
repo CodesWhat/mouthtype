@@ -4,6 +4,23 @@ import Testing
 @testable import MouthtypeCore
 
 @Suite struct TranscriptStoreTests {
+    @Test func beginSavesTheLanguageAndAutoCandidatesAndCaptureKeepsThem() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let explicit = try store.begin(DictationStart(startedAt: Self.noon, language: "es"))
+        let auto = try store.begin(DictationStart(startedAt: Self.noon, languageCandidates: ["es", "en"]))
+        let plain = try store.begin(DictationStart(startedAt: Self.noon, languageCandidates: []))
+        #expect(try store.dictation(id: explicit)?.language == "es")
+        #expect(try store.dictation(id: explicit)?.languageCandidates == nil)
+        #expect(try store.dictation(id: auto)?.language == nil)
+        #expect(try store.dictation(id: auto)?.languageCandidates == "es,en")
+        #expect(try store.dictation(id: plain)?.languageCandidates == nil)
+        try store.recordCapture(auto, CaptureRecord(languageCandidates: ["es", "en"]))
+        try store.recordCapture(explicit, CaptureRecord(language: "es"))
+        #expect(try store.dictation(id: auto)?.languageCandidates == "es,en")
+        #expect(try store.dictation(id: explicit)?.language == "es")
+    }
+
     @Test func historySearchIncludesRawTextAndTracksRawOnlyChanges() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A take recovered after Mouthtype quit mid-recording now also keeps its language or Auto-detect list, instead of reading it with the current language setting.
+
 ## [0.13.1] - 2026-12-06
 
 ### Fixed

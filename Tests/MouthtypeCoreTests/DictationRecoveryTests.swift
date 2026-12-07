@@ -51,6 +51,23 @@ import Testing
         #expect(try rig.store.dictation(id: id)?.languageCandidates == "es,en")
     }
 
+    @Test func aTakeThatCrashedMidRecordingKeepsTheLanguageItStartedWith() throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let spanish = "crashed-es"
+        let auto = "crashed-auto"
+        try rig.store.begin(DictationStart(id: spanish, startedAt: now.addingTimeInterval(-600), language: "es"))
+        try rig.store.begin(DictationStart(id: auto, startedAt: now.addingTimeInterval(-500), languageCandidates: ["es", "en"]))
+        for id in [spanish, auto] {
+            try rig.archive.appendPartial(samples: [Float](repeating: 0.1, count: 16_000), id: id)
+        }
+        let saved = try DictationRecovery.saved(store: rig.store, archive: rig.archive, launchedAt: now)
+        let es = try #require(saved.first { $0.id == spanish })
+        #expect(es.isPartial && es.language == "es" && es.languageCandidates.isEmpty)
+        let detected = try #require(saved.first { $0.id == auto })
+        #expect(detected.isPartial && detected.language == nil && detected.languageCandidates == ["es", "en"])
+    }
+
     @Test func savedRecordingsRemainReachableAfterTheLaunchScanAndFailedAttempts() throws {
         let rig = try Rig()
         defer { rig.cleanUp() }
