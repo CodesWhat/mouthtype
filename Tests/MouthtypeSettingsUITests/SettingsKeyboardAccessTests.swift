@@ -34,8 +34,10 @@ import Testing
     // MARK: Hosted key view loop
 
     /// Orders the real window front and lets AppKit process events without nesting its run loop. SwiftUI builds its key view proxies once the window is on screen; whether macOS
-    /// lets a test process become the active app depends on the desktop session, so the window is not required to be key.
-    private func keyWindow(page: SettingsPage, fullKeyboardAccess: Bool, home: HomeLogModel = HomeLogModel()) async throws -> (SettingsWindow, SettingsNSWindow) {
+    /// lets a test process become the active app depends on the desktop session, so the window is only required to be key when `requireKey`
+    /// is set (tests that send real key events). Gaining key status is quick when it is possible at all, so the wait is short and a
+    /// headless or unfocused run fails fast with a clear message instead of running on with no key window.
+    private func keyWindow(page: SettingsPage, fullKeyboardAccess: Bool, requireKey: Bool = false, home: HomeLogModel = HomeLogModel()) async throws -> (SettingsWindow, SettingsNSWindow) {
         _ = NSApplication.shared
         Self.installSystemFullKeyboardAccessOverride
         Self.forcedSystemFullKeyboardAccess = fullKeyboardAccess
@@ -46,9 +48,12 @@ import Testing
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.makeKey()
-        await awaitCondition {
+        let isKey = await awaitCondition(timeout: .seconds(2)) {
             if !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
             return window.isKeyWindow
+        }
+        if requireKey {
+            try #require(isKey, "Settings window never became key (headless or unfocused desktop session); this test needs real key events")
         }
         window.contentView?.layoutSubtreeIfNeeded()
         return (controller, window)
@@ -260,54 +265,58 @@ import Testing
     /// Sends one real key event. With `expecting` it waits on that condition instead of a fixed pause, so a slow SwiftUI update can't
     /// make the assertion that follows read stale state; without it the event is pumped through a few run loop turns.
     private func press(_ key: UInt32, keyCode: UInt16, in window: NSWindow, expecting condition: (@MainActor () -> Bool)? = nil) async throws {
+        try sendKey(key, keyCode: keyCode, in: window)
+        if let condition {
+            try #require(await awaitCondition(condition), "key \(keyCode) never produced the expected state")
+        } else {
+            await pump()
+        }
+    }
+
+    private func sendKey(_ key: UInt32, keyCode: UInt16, in window: NSWindow) throws {
         let characters = String(UnicodeScalar(key)!)
         let event = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0,
                 windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
         window.sendEvent(event)
-        if let condition {
-            #expect(await awaitCondition(condition), "key \(keyCode) never produced the expected state")
-        } else {
-            await pump()
-        }
     }
 
     /// The window's initial first responder comes from AppKit's real keyboard UI mode, which the injected flag can't reach: with the machine's
     /// Keyboard navigation on it is the first sidebar row, not the list. Focus the list proxy (the sidebar proxy taller than a single row)
-    /// so the test starts from the same place whatever the system setting is. The event pump lets SwiftUI settle the focus change before
-    /// the first arrow, otherwise that arrow is spent moving focus.
-    private func focusSidebarList(in window: NSWindow) async throws {
+    /// so the test starts from the same place whatever the system setting is. `makeFirstResponder` succeeds at once, but SwiftUI applies
+    /// the focus later and until then an arrow is spent moving focus. So readiness is proven by a probe: Down from Style must reach
+    /// Appearance, then Up returns to Style. The probe is re-sent only when its first effect never shows, and each wait is on state, not time.
+    /// The model is left on `start` with focus on the list.
+    private func focusSidebarList(in window: NSWindow, model: SettingsModel, from start: SettingsPage, probe next: SettingsPage) async throws {
         let sidebar = try keyViewChain(window).filter {
             String(describing: type(of: $0)) == "KeyViewProxy" && $0.convert($0.bounds, to: nil).minX < SettingsTheme.sidebarWidth
         }
         let rowHeight = try #require(sidebar.map { $0.bounds.height }.min())
         let list = try #require(sidebar.first { $0.bounds.height > rowHeight * 2 }, "no sidebar list proxy in the key view chain")
-        #expect(window.makeFirstResponder(list))
-        #expect(await awaitCondition { window.firstResponder === list }, "sidebar list never became first responder")
-        await pump()
+        try #require(window.makeFirstResponder(list), "sidebar list refused first responder")
+        var ready = false
+        for _ in 0..<5 where !ready {
+            try sendKey(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window)
+            ready = await awaitCondition(timeout: .seconds(1)) { model.page == next }
+        }
+        try #require(ready, "sidebar list never reacted to an arrow key after taking focus")
+        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { model.page == start })
     }
 
     /// With Keyboard navigation off the list is the focus target and the arrow handlers drive selection. Real key events go through the
     /// window, so deleting `onKeyPress` (or the list's focus) leaves the page where it was and fails this.
     @Test func arrowKeysMoveSidebarSelectionWithKeyboardNavigationOff() async throws {
-        let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: false)
+        let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: false, requireKey: true)
         defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
-        try await focusSidebarList(in: window)
-        try await press(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window, expecting: { controller.model.page == .appearance })
-        #expect(controller.model.page == .appearance)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .style })
-        #expect(controller.model.page == .style)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .transforms })
-        #expect(controller.model.page == .transforms)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .dictionary })
-        #expect(controller.model.page == .dictionary)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .stats })
-        #expect(controller.model.page == .stats)
-        try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { controller.model.page == .home })
-        #expect(controller.model.page == .home)
+        let model = controller.model
+        try await focusSidebarList(in: window, model: model, from: .style, probe: .appearance)
+        try await press(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window, expecting: { model.page == .appearance })
+        for page in [SettingsPage.style, .transforms, .dictionary, .stats, .home] {
+            try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window, expecting: { model.page == page })
+        }
         try await press(UInt32(NSUpArrowFunctionKey), keyCode: 126, in: window)
-        #expect(controller.model.page == .home)
+        #expect(model.page == .home)
     }
 
     /// Warm open: the window already exists with the ring on one row, and a URL or menu route reopens it on another page. No row may keep the ring.
