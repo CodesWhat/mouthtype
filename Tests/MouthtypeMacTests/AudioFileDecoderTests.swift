@@ -147,8 +147,10 @@ import MouthtypeCore
         let bytes = Data("not audio".utf8)
         try bytes.write(to: source)
         await #expect(throws: AudioFileError.self) { try await MacAudioFileDecoder().decode(source, limits: .standard) }
-        let task = Task { try await MacAudioFileDecoder().decode(source, limits: .standard) }
-        task.cancel()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await MacAudioFileDecoder().decode(source, limits: .standard)
+        }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try Data(contentsOf: source) == bytes)
     }
