@@ -43,7 +43,8 @@ actor AudioCapture {
 
     init() {
         input = HALInput(keepsPrepared: true)
-        resolveInput = { try CaptureInputSelection.current() }
+        let selections = CaptureInputSelectionCache()
+        resolveInput = { try selections.current() }
         authorization = { MicrophoneAccess.status }
         requestPermission = { Task { await MicrophoneAccess.requestIfUndetermined() } }
     }
