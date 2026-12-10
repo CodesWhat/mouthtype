@@ -50,26 +50,69 @@ public final class TranscriptStore: Sendable {
             .appendingPathComponent("mouthtype.sqlite")
     }
 
-    public init(url: URL = TranscriptStore.defaultURL()) throws {
+    /// Rebuilds the search index. Replaceable so a test can make the rebuild fail.
+    let rebuild: @Sendable (Database) throws -> Void
+
+    public convenience init(url: URL = TranscriptStore.defaultURL()) throws {
+        try self.init(url: url, rebuild: Self.rebuildSearchIndex)
+    }
+
+    init(url: URL, rebuild: @escaping @Sendable (Database) throws -> Void) throws {
+        self.rebuild = rebuild
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         pool = try DatabasePool(path: url.path)
         let migrator = Self.migrator
         guard try !pool.read({ try migrator.hasBeenSuperseded($0) }) else { throw TranscriptStoreError.newerSchema }
         try migrator.migrate(pool)
+    }
+
+    /// Whether `error` is SQLite reporting a damaged database file, the signal that the search index needs rebuilding.
+    public static func isCorrupt(_ error: Error) -> Bool {
+        (error as? DatabaseError)?.resultCode == .SQLITE_CORRUPT
+    }
+
+    /// Drops the search index and rebuilds it from the dictation rows, leaving secure and empty takes out.
+    static func rebuildSearchIndex(_ db: Database) throws {
+        try db.execute(
+            sql: """
+                DROP TABLE take_search;
+                CREATE VIRTUAL TABLE take_search USING fts5(raw_text, final_text, app_name);
+                INSERT INTO take_search(rowid, raw_text, final_text, app_name)
+                    SELECT rowid, raw_text, final_text, app_name FROM dictation
+                    WHERE final_text IS NOT NULL AND TRIM(final_text) != '' AND COALESCE(is_secure, 0) = 0;
+                """)
+    }
+
+    /// Checks the whole search index and rebuilds it if it is damaged. This used to run on every open and cost up to a few
+    /// hundred milliseconds at a large history, so it now belongs to idle maintenance after launch. Damage that shows up
+    /// before it runs is repaired by the first search or write that hits it.
+    public func verifySearchIndex() throws {
+        // Not `writing`: a rebuild that fails throws once to the caller instead of being retried.
         try pool.write { db in
             do {
                 try db.execute(sql: "INSERT INTO take_search(take_search) VALUES ('integrity-check')")
-            } catch let error as DatabaseError where error.resultCode == .SQLITE_CORRUPT {
-                try db.execute(
-                    sql: """
-                        DROP TABLE take_search;
-                        CREATE VIRTUAL TABLE take_search USING fts5(raw_text, final_text, app_name);
-                        INSERT INTO take_search(rowid, raw_text, final_text, app_name)
-                            SELECT rowid, raw_text, final_text, app_name FROM dictation
-                            WHERE final_text IS NOT NULL AND TRIM(final_text) != '' AND COALESCE(is_secure, 0) = 0;
-                        """)
+            } catch  where Self.isCorrupt(error) {
+                try rebuild(db)
                 try db.execute(sql: "INSERT INTO take_search(take_search) VALUES ('integrity-check')")
             }
+        }
+    }
+
+    /// Rebuilds the search index in its own transaction, for a read or write that found it damaged. A rebuild that fails
+    /// (damage outside the index) throws once and is not retried.
+    public func repairSearchIndex() throws {
+        let rebuild = rebuild
+        try pool.write { db in try rebuild(db) }
+    }
+
+    /// `pool.write`, except a write that runs into a damaged search index (its triggers touch it) rebuilds the index and
+    /// runs once more. The failed attempt rolled back, so the retry starts clean.
+    func writing<T>(_ updates: (Database) throws -> T) throws -> T {
+        do {
+            return try pool.write(updates)
+        } catch  where Self.isCorrupt(error) {
+            try repairSearchIndex()
+            return try pool.write(updates)
         }
     }
 
@@ -213,7 +256,7 @@ public final class TranscriptStore: Sendable {
     public func begin(_ start: DictationStart) throws -> String {
         let offset = start.timeZone.secondsFromGMT(for: start.startedAt)
         let target = start.target
-        try pool.write { db in
+        try writing { db in
             try db.execute(
                 sql: """
                     INSERT INTO dictation (id, started_at, utc_offset_s, local_day, mode, trigger, status,
@@ -323,7 +366,7 @@ public final class TranscriptStore: Sendable {
     /// Puts a cancelled dictation back to `started`, for an Undo that runs it after all. Only a cancelled row can be
     /// reopened; the staged writes then carry on from the capture.
     public func reopen(_ id: String) throws {
-        try pool.write { db in
+        try writing { db in
             guard
                 let status = try DictationStatus.fetchOne(
                     db, sql: "SELECT status FROM dictation WHERE id = ?", arguments: [id]
@@ -338,7 +381,7 @@ public final class TranscriptStore: Sendable {
     }
 
     public func appendEdits(_ id: String, _ edits: [EditOp]) throws {
-        try pool.write { db in
+        try writing { db in
             guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM dictation WHERE id = ?)", arguments: [id]) == true else {
                 throw TranscriptStoreError.unknownDictation(id)
             }
@@ -358,7 +401,7 @@ public final class TranscriptStore: Sendable {
     public func recordCorrectionOffer(
         dictationID: String, kind: CorrectionKind = .remember, heard: String, corrected: String, at date: Date = Date()
     ) throws -> Int64 {
-        try pool.write { db in
+        try writing { db in
             try db.execute(
                 sql: """
                     INSERT INTO correction (dictation_id, kind, heard, corrected, accepted, created_at)
@@ -370,7 +413,7 @@ public final class TranscriptStore: Sendable {
 
     /// `true` when the user accepted, `false` when they declined, `nil` for no answer (the card timed out or was replaced).
     public func recordCorrectionOutcome(_ id: Int64, accepted: Bool?) throws {
-        try pool.write { db in
+        try writing { db in
             try db.execute(sql: "UPDATE correction SET accepted = ? WHERE id = ?", arguments: [accepted, id])
         }
         inputsChanged(notify: true)
@@ -398,7 +441,7 @@ public final class TranscriptStore: Sendable {
             let extra = [stored.map { URL(fileURLWithPath: $0) }].compactMap { $0 }.filter { $0.lastPathComponent == "\(id).wav" }
             try archive.removeStrict(id: id, also: extra)
         }
-        try pool.write { db in try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id]) }
+        try writing { db in try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id]) }
         inputsChanged(notify: true)
     }
 
@@ -408,7 +451,7 @@ public final class TranscriptStore: Sendable {
     public func finishSecureTake(_ id: String, _ record: InsertionRecord) throws {
         var columns = Self.insertionColumns(record)
         columns += [("is_secure", true)]
-        try pool.write { db in
+        try writing { db in
             let assignments = columns.map { "\($0.0) = ?" }.joined(separator: ", ")
             var arguments = StatementArguments(columns.map { $0.1 })
             arguments += [id]
@@ -424,7 +467,7 @@ public final class TranscriptStore: Sendable {
     /// secure, so the counts that leave secure rows out read the same. The audio pointer stays; retention removes the
     /// files and then clears it.
     public func scrubSecureTake(_ id: String) throws {
-        try pool.write { db in try Self.scrub(db, id) }
+        try writing { db in try Self.scrub(db, id) }
         inputsChanged(notify: true)
     }
 
@@ -452,6 +495,23 @@ public final class TranscriptStore: Sendable {
         try pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM dictation")) }
     }
 
+    /// The ids among `ids` that have a row. Looks up only what it is given, so a scan that found a few files in the archive
+    /// doesn't read every id in the history.
+    public func dictationIDs(among ids: [String]) throws -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        return try pool.read { db in
+            var found = Set<String>()
+            // Well under SQLite's variable limit.
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = Array(ids[start..<min(start + 500, ids.count)])
+                let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                found.formUnion(
+                    try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE id IN (\(marks))", arguments: StatementArguments(chunk)))
+            }
+            return found
+        }
+    }
+
     /// Failed and never-finished takes. Their audio is kept for recovery until the recovery grace passes.
     public func recoveryAudioIDs() throws -> Set<String> {
         try pool.read { db in
@@ -471,7 +531,7 @@ public final class TranscriptStore: Sendable {
 
     /// Clears `audio_path` and `audio_expires_at` for rows whose audio was purged.
     public func clearAudio(ids: [String]) throws {
-        try pool.write { db in
+        try writing { db in
             for id in ids {
                 try db.execute(sql: "UPDATE dictation SET audio_path = NULL, audio_expires_at = NULL WHERE id = ?", arguments: [id])
             }
@@ -554,7 +614,12 @@ public final class TranscriptStore: Sendable {
     /// With `includingAudioOnly` and no search, a completed take whose text was pruned but whose audio is still kept is
     /// listed too, so its recording stays reachable. A search only matches rows that still have text.
     public func recentTakes(limit: Int, query: String = "", includingAudioOnly: Bool = false) throws -> [TakeRecord] {
-        try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+        do {
+            return try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+        } catch  where Self.isCorrupt(error) && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try repairSearchIndex()
+            return try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+        }
     }
 
     private static func fetchRecentTakes(
@@ -635,6 +700,36 @@ public final class TranscriptStore: Sendable {
         }
     }
 
+    /// Calls `onChange` on the main queue now and whenever the rows `savedRecordingCandidates` would list change: a take that
+    /// failed, a leftover one that was recovered, discarded, deleted or lost its audio. A take that is only in progress this
+    /// session, or that finishes normally, never matches, so a successful take stays silent. Reads happen off the main thread.
+    public func observeSavedRecordings(
+        before launch: Date, onError: @escaping @Sendable (Error) -> Void, onChange: @escaping @Sendable () -> Void
+    ) -> TakesObservation {
+        let observation = ValueObservation.tracking { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, status, audio_path FROM dictation WHERE COALESCE(is_secure, 0) = 0
+                        AND (status = ? OR (status IN (?, ?, ?) AND started_at < ?))
+                    ORDER BY id
+                    """,
+                arguments: [
+                    DictationStatus.failed, DictationStatus.started, DictationStatus.recorded, DictationStatus.transcribed,
+                    launch.timeIntervalSince1970,
+                ]
+            ).map { SavedRowSignature(id: $0["id"], status: $0["status"], audioPath: $0["audio_path"]) }
+        }.removeDuplicates()
+        let cancellable = observation.start(in: pool, scheduling: .async(onQueue: .main), onError: onError, onChange: { _ in onChange() })
+        return TakesObservation(cancellable)
+    }
+
+    private struct SavedRowSignature: Equatable, Sendable {
+        var id: String
+        var status: String
+        var audioPath: String?
+    }
+
     /// `now` and `timeZone` are injected; nothing in here reads the clock.
     public func stats(now: Date, timeZone: TimeZone = .current) throws -> StatsSummary {
         let today = Streaks.localDay(for: now, in: timeZone)
@@ -679,7 +774,7 @@ public final class TranscriptStore: Sendable {
         let assignments = columns.map { "\($0.0) = ?" }.joined(separator: ", ")
         var arguments = StatementArguments(columns.map { $0.1 })
         arguments += [id]
-        try pool.write { db in
+        try writing { db in
             try db.execute(sql: "UPDATE dictation SET \(assignments) WHERE id = ?", arguments: arguments)
             if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
         }

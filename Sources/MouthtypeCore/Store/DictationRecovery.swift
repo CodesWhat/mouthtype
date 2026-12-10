@@ -58,12 +58,16 @@ public enum DictationRecovery {
     /// file's modification time stands in for the start time. A finished WAV wins over its in-progress copy.
     public static func orphans(store: TranscriptStore, archive: AudioArchive, before launchedAt: Date) throws -> [RecoverableDictation] {
         guard let names = archive.listedFileNames(), !names.isEmpty else { return [] }
-        let known = try store.dictationIDs()
-        var found: [RecoverableDictation] = []
-        var seen = Set<String>()
+        var ids: [String] = []
         for name in names.sorted() where name.hasSuffix(".wav") {
             let isPartial = name.hasSuffix(".partial.wav")
-            let id = String(name.dropLast(isPartial ? ".partial.wav".count : ".wav".count))
+            ids.append(String(name.dropLast(isPartial ? ".partial.wav".count : ".wav".count)))
+        }
+        // Only the ids the archive holds are looked up, not every id in the history.
+        let known = try store.dictationIDs(among: ids)
+        var found: [RecoverableDictation] = []
+        var seen = Set<String>()
+        for id in ids {
             guard !known.contains(id), !seen.contains(id) else { continue }
             let url = archive.url(for: id)
             let chosen = FileManager.default.fileExists(atPath: url.path) ? url : archive.partialURL(for: id)

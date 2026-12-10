@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GRDB
 import Observation
 import Testing
 @testable import MouthtypeCore
@@ -790,6 +791,104 @@ import Testing
         // The reload has applied or dropped its stale rows once its own task completes.
         await reload?.value
         #expect(model.takes.map(\.text) == ["new", "old"])
+    }
+
+    private func watchSaved(_ model: HomeLogModel, store: TranscriptStore) {
+        model.observeSaved = { [base] onChange, onError in
+            store.observeSavedRecordings(
+                before: base, onError: { error in MainActor.assumeIsolated { onError(error) } },
+                onChange: { MainActor.assumeIsolated { onChange() } })
+        }
+    }
+
+    @Test func anOrdinaryTakeScansForSavedRecordingsOnceAndAFailedOneScansAgain() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let scans = TestCell(0)
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                scans.value += 1; return []
+            }, observing: false)
+        watchSaved(model, store: store)
+        model.activate()
+        await waitUntil { scans.value == 1 && model.savedObservationSettled }
+        #expect(scans.value == 1)
+
+        // A take's commits (start, capture, transcription, insertion) add up to one scan, for the row that appeared.
+        let id = try store.begin(DictationStart(startedAt: base.addingTimeInterval(60)))
+        try store.recordCapture(id, CaptureRecord(audioMs: 1000))
+        try store.recordInsertion(id, InsertionRecord(finalText: "spoken"))
+        await waitUntil { scans.value == 2 && model.takes.count == 1 }
+        #expect(scans.value == 2)
+
+        // A take that fails has no text row, so only its own invalidation reaches the page.
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120)))
+        try store.finish(failed, status: .failed, errorMessage: "boom")
+        await waitUntil { scans.value == 3 }
+        #expect(scans.value == 3)
+        model.deactivate()
+    }
+
+    @Test func aFailedTakeAndAPurgeStillUpdateHome() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120)))
+        let listed = TestCell<[RecoverableDictation]>([])
+        let model = HomeLogModel(store: store, saved: { listed.value }, observing: false)
+        watchSaved(model, store: store)
+        model.activate()
+        await waitUntil { model.savedObservationSettled }
+        listed.value = [recording(failed, minutes: 2)]
+        try store.finish(failed, status: .failed, errorMessage: "boom")
+        await waitUntil { model.takes.map(\.id) == [failed] }
+        #expect(model.takes.map(\.id) == [failed])
+
+        // A purge removes files without touching a row the page can see.
+        listed.value = []
+        NotificationCenter.default.post(name: .savedRecordingsMayHaveChanged, object: nil)
+        await waitUntil { model.takes.isEmpty }
+        #expect(model.takes.isEmpty)
+
+        // Deleting the row also drops it from the scan's rows.
+        listed.value = [recording(failed, minutes: 2)]
+        model.attach(listed.value)
+        try store.delete(failed)
+        listed.value = []
+        await waitUntil { model.takes.isEmpty }
+        #expect(model.takes.isEmpty)
+        model.deactivate()
+    }
+
+    @Test func aSearchThatHitsADamagedIndexRepairsItAndShowsResults() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("mouthtype.sqlite")
+        var segment = Data()
+        do {
+            let id = try store.begin(DictationStart(startedAt: base))
+            try store.recordInsertion(id, InsertionRecord(finalText: "spoken words"))
+            segment =
+                try await store.pool.read { db in
+                    try Data.fetchOne(db, sql: "SELECT block FROM take_search_data WHERE id > 10 ORDER BY id LIMIT 1") ?? Data()
+                }
+            try #require(!segment.isEmpty)
+        }
+        // The store above stays open, so damage a copy at a new path and open that one.
+        let damagedURL = dir.appendingPathComponent("damaged.sqlite")
+        _ = try await store.pool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+        var bytes = try Data(contentsOf: url)
+        let range = try #require(bytes.range(of: segment))
+        bytes.replaceSubrange(range, with: Data(repeating: 0, count: segment.count))
+        try bytes.write(to: damagedURL)
+        let damaged = try TranscriptStore(url: damagedURL)
+        let model = HomeLogModel(store: damaged, observing: false)
+        model.query = "spoken"
+        model.activate()
+        await waitUntil { model.takes.map(\.text) == ["spoken words"] }
+        #expect(model.takes.map(\.text) == ["spoken words"])
+        #expect(model.error == nil)
+        model.deactivate()
     }
 
     @Test func finishedTakesGetRecoverFromTheirOwnAudio() async throws {

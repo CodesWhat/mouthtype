@@ -843,6 +843,16 @@ import Testing
         #expect(offers.count == 1 && offers[0].accepted == true && offers[0].heard.isEmpty && offers[0].corrected.isEmpty)
     }
 
+    @Test func dictationIDsAmongReturnsOnlyTheRowsThatExistAcrossChunks() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ids = try (0..<3).map { _ in try start(store) }
+        let strangers = (0..<1_100).map { "no-row-\($0)" }
+        #expect(try store.dictationIDs(among: strangers + ids) == Set(ids))
+        #expect(try store.dictationIDs(among: []).isEmpty)
+        #expect(try store.dictationIDs(among: strangers).isEmpty)
+    }
+
     @Test func clearHistoryDropsRowsThatCountTowardNothing() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
