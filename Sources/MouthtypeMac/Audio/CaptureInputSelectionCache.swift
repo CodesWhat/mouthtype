@@ -35,9 +35,11 @@ final class CaptureInputSelectionCache: Sendable {
         self.init(
             loadPreferences: Self.standardPreferences,
             scan: {
-                let devices = try InputDevice.availableMicrophones()
-                observer.watch(devices.map(\.input.id))
-                return Scan(devices: devices, defaultInput: InputDevice.defaultInputID())
+                // Every device is watched, usable or not, and before any is read: an aggregate edited into a valid input,
+                // or a format change during the scan, then still invalidates.
+                let ids = try InputDevice.allDeviceIDs()
+                observer.watch(ids)
+                return Scan(devices: InputDevice.microphones(in: ids), defaultInput: InputDevice.defaultInputID())
             },
             observer: observer)
         box.attach(self)
@@ -96,7 +98,7 @@ private final class InvalidationBox: Sendable {
 }
 
 /// Core Audio listeners behind the selection cache: the system device list and default input for good, plus the
-/// rate and input channels of whichever devices the last scan found.
+/// rate and input channels of every device the last scan saw.
 final class DeviceListObserver: Sendable {
     private struct Registration: @unchecked Sendable {
         var object: AudioObjectID

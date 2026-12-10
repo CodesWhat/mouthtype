@@ -23,6 +23,29 @@ import Testing
         #expect(driver.state.withLock { $0.stops } == 1)
     }
 
+    @Test func aFailedStartDropsTheCachedSelectionSoTheNextStartRescans() async throws {
+        let driver = SelectionInputDriver()
+        let scans = Mutex(0)
+        let cache = CaptureInputSelectionCache(
+            loadPreferences: { .init() },
+            scan: {
+                scans.withLock { $0 += 1 }
+                return .init(devices: [.init(uid: "mic", name: "Mic", input: .init(sampleRate: 48_000, channels: 1, id: 7))], defaultInput: 7)
+            })
+        let capture = AudioCapture(input: driver, resolveInput: { try cache.current() }, invalidateInput: { cache.invalidate() })
+        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        await capture.cancel(lease)
+        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        await capture.cancel(lease)
+        #expect(scans.withLock { $0 } == 1)
+        driver.state.withLock { $0.failStarts = true }
+        await #expect(throws: CaptureError.self) { try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease) }
+        driver.state.withLock { $0.failStarts = false }
+        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        await capture.cancel(lease)
+        #expect(scans.withLock { $0 } == 2)
+    }
+
     @Test func changesDuringRecordingWaitForTheNextTake() async throws {
         let driver = SelectionInputDriver()
         let choice = Mutex(selected(99))
@@ -63,6 +86,7 @@ private final class SelectionInputDriver: CaptureInputDriving {
         var prepared: [CaptureInputSelection] = []
         var started: [CaptureInputSelection] = []
         var stops = 0
+        var failStarts = false
     }
     let state = Mutex(State())
     func prepare(device: InputDevice, followsDefault: Bool) throws {
@@ -70,6 +94,7 @@ private final class SelectionInputDriver: CaptureInputDriving {
     }
     func start(device: InputDevice, followsDefault: Bool, sink: InputSink) throws -> InputDevice {
         state.withLock { $0.started.append(.init(device: device, followsDefault: followsDefault)) }
+        if state.withLock({ $0.failStarts }) { throw CaptureError.noInputDevice }
         return device
     }
     func stop() { state.withLock { $0.stops += 1 } }

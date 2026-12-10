@@ -41,15 +41,18 @@ final class CaptureBuffer: @unchecked Sendable {
     /// Clears everything for a new recording that started at `startedAt`
     /// (`HostClock` nanoseconds).
     func reset(startedAt: UInt64) {
+        // Reserved here, on the caller's thread and outside the lock the render callback takes, so `append` never
+        // reallocates the take and never waits on this allocation.
+        var fresh: [Float] = []
+        fresh.reserveCapacity(Self.reservedSamples)
         lock.lock()
-        defer { lock.unlock() }
-        samples.removeAll(keepingCapacity: true)
-        // Reserved here, on the caller's thread, so `append` on the render callback never reallocates the take.
-        samples.reserveCapacity(Self.reservedSamples)
+        swap(&samples, &fresh)
         stats = Stats()
         routeChanged = false
         self.startedAt = startedAt
         isOpen = true
+        lock.unlock()
+        // `fresh` now holds the old storage and is released here, off the lock.
     }
 
     /// True while a recording is open. A buffer arriving outside one is
