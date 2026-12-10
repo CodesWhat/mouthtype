@@ -118,6 +118,9 @@ protocol DictationInserting: AnyObject {
     /// See `FocusReading.websiteHostReader`. The returned closure blocks, so it is run off the main actor.
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)?
     func deliver(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult
+    /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
+    /// differs from `releaseFocus`, what had focus when the key came up.
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
     /// The clipboard's text, for snippets that use `{clipboard}`.
@@ -139,6 +142,14 @@ protocol DictationInserting: AnyObject {
 
 extension DictationInserting {
     func snapshotApplication() -> FocusSnapshot { snapshotFocus() }
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult {
+        if let releaseFocus, releaseFocus.hasChanged(to: snapshotFocus()) {
+            remember(text)
+            return DeliveryResult(
+                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil, finalText: text)
+        }
+        return await deliver(text, startFocus: startFocus)
+    }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}

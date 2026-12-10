@@ -286,6 +286,15 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(reading.isComplete)
     }
 
+    @Test func probeAsksForNoRoleOwnerOrWindowTitle() {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
+        let probe = reader.probe()
+        #expect(probe.pid == 1000 && probe.element == FocusedElement(FakeAccessibility.element(field)) && !probe.isSecure)
+        #expect(fake.requests(kAXRoleAttribute) == 0 && fake.requests(kAXWindowAttribute) == 0 && fake.requests(kAXTitleAttribute) == 0)
+    }
+
     @Test func aSmallFieldIsReadWholeWithOneValueRequest() {
         let (fake, reader) = make()
         fake.set(field, kAXValueAttribute, "hello world" as CFString)

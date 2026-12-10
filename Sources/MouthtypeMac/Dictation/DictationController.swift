@@ -802,16 +802,9 @@ final class DictationController {
         // Quit may have begun while the wait was suspended.
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        let result: DeliveryResult
-        if let releaseFocus, releaseFocus.hasChanged(to: inserter.snapshotFocus()) {
-            // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
-            inserter.remember(cleaned.text)
-            result = DeliveryResult(
-                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil,
-                finalText: cleaned.text)
-        } else {
-            result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
-        }
+        // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
+        // elsewhere is pasted nowhere and waits on a Copy card.
+        let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus)
         inserter.noteTake(id: session.id, startedAt: session.startedAt, text: cleaned.text)
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }

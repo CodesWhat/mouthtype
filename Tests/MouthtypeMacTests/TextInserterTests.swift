@@ -150,6 +150,13 @@ private final class FakeFocus: FocusReading {
 
     func recheck() -> FocusSnapshot { rechecks += 1; return recheckResult ?? current }
 
+    /// The read-back's cheap check: no role, ownership or window title, so not a snapshot.
+    var probes = 0
+    func probe() -> FocusProbe {
+        probes += 1
+        return FocusProbe(pid: current.pid, element: current.element, isSecure: current.isSecure)
+    }
+
     /// The frontmost app alone, which takes no Accessibility call and so isn't a snapshot.
     var applicationReads = 0
     func snapshotApplication() -> FocusSnapshot {
@@ -3487,6 +3494,62 @@ extension TextInserterTests {
         let ax = LargeFieldAX(text: "Hello", selection: NSRange(location: 5, length: 0), reportsCount: true)
         let (verdicts, _) = await readBack(ax, lands: true)
         #expect(verdicts == [.confirmed])
+    }
+
+    @Test func theReadBackAsksOnlyForTheAppElementAndSecureFlagAndJudgesAFirstReadOnce() async {
+        let rig = Rig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: "com.example.app", role: "AXTextArea", element: element(100))
+        rig.focus.readings = [Self.before, FieldReading(value: "Hello world", length: 11, selection: NSRange(location: 11, length: 0))]
+        var seen: [PasteVerification] = []
+        rig.inserter.observeVerification { seen.append($0) }
+        _ = await rig.inserter.deliver("world", startFocus: nil)
+        await rig.inserter.waitForVerification()
+        #expect(seen.map(\.verdict) == [.confirmed])
+        // The baseline and the one read that confirmed; the later reads never happen.
+        #expect(rig.focus.reads == 2 && rig.focus.probes == 1)
+        #expect(rig.focus.snapshots == 1)
+    }
+
+    @Test func theReadBackOfALargeFieldAsksNothingButTheAppElementAndSecureFlag() async {
+        let ax = bigField(reportsCount: true)
+        let (verdicts, atChord) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+        // One full read of the field's role and window before the chord, none after it.
+        #expect(atChord.filter { $0 == "2000:AXRole" }.count == 1)
+        #expect(ax.count("2000:AXRole") == 1 && ax.count("2000:AXWindow") == 1 && ax.count("3000:AXTitle") == 1)
+    }
+
+    // MARK: Key-up focus
+
+    @Test func aSteadyDeliveryComparedWithTheKeyUpFocusReadsTheFocusFullyOnceBeforeTheChord() async {
+        let rig = Rig()
+        primed(rig)
+        var snapshotsAtChord = -1
+        rig.poster.onPost = { snapshotsAtChord = rig.focus.snapshots }
+        let keyUp = FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(100))
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && result.finalText == " world")
+        #expect(snapshotsAtChord == 1)
+    }
+
+    @Test(arguments: ["app", "element"]) func aTakeTypedAfterTheUserMovedOnIsHeldForTheCopyCardWithoutTouchingTheClipboard(change: String) async {
+        let rig = Rig()
+        primed(rig)
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        let original = rig.pasteboard.contents
+        let keyUp =
+            change == "app"
+            ? FocusSnapshot(pid: 101, bundleID: "com.example.other", element: element(101))
+            : FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(101))
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp)
+        #expect(result.method == .none && result.focusMoved)
+        #expect(result.outcome == .failed("Focus changed before the text was typed"))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.snapshots == 0)
+        #expect(rig.pasteboard.contents == original)
+        #expect(rig.focus.snapshots == 1)
+        #expect(rig.inserter.lastDelivered == "world")
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
     }
 
     // MARK: Saving the user's clipboard

@@ -254,24 +254,40 @@ final class TextInserter {
     /// Automatic pastes wait for the preceding clipboard lease; long pastes also wait between parts.
     /// The read-back runs after this returns and never posts a paste again.
     func deliver(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult {
-        await deliver(text, startFocus: startFocus, droppedIfForgotten: false)
+        await deliver(text, startFocus: startFocus, releaseFocus: nil)
+    }
+
+    /// With `releaseFocus`, what had focus when the key came up: delivery's own first read is compared against it, and a
+    /// take typed after the user went elsewhere is held back for a Copy card without a second full read of the focus.
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, droppedIfForgotten: false)
     }
 
     /// With `droppedIfForgotten`, text that Clear History, a delete or text retention forgot while this waited for the
     /// clipboard lease is dropped without a paste, a clipboard write or a card: the result is empty, like an empty delivery.
-    private func deliver(_ text: String, startFocus: FocusSnapshot?, droppedIfForgotten: Bool) async -> DeliveryResult {
+    private func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, droppedIfForgotten: Bool) async -> DeliveryResult {
         let epoch = forgetEpoch
-        var result = await performDelivery(text, startFocus: startFocus, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
+        var result = await performDelivery(
+            text, startFocus: startFocus, releaseFocus: releaseFocus, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
         if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { adopt(forgotten.fallback) }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }
 
-    private func performDelivery(_ text: String, startFocus: FocusSnapshot?, forgetEpochToHonor: Int? = nil) async -> DeliveryResult {
+    private func performDelivery(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, forgetEpochToHonor: Int? = nil
+    ) async -> DeliveryResult {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
         }
         var now = focus.snapshot()
+        if let releaseFocus, releaseFocus.hasChanged(to: now) {
+            // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
+            lastText = text
+            return DeliveryResult(
+                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil,
+                finalText: text)
+        }
         var secureInput = focus.isSecureInputEnabled
         let moved = startFocus?.hasChanged(to: now) ?? false
         if DeliveryDecision.decide(now: now, secureInput: secureInput) == .discardSecure {
@@ -654,8 +670,9 @@ final class TextInserter {
     }
 
     private func observe(_ target: FocusSnapshot, baseline: PasteVerifier.Baseline, pasted: String) -> PasteVerifier.Observation {
-        let snapshot = focus.snapshot()
-        guard let element = target.element, snapshot.pid == target.pid, snapshot.element == element, !snapshot.isSecure else {
+        // The app, the element and the secure flag are all the read needs: no role, ownership or window title.
+        let probe = focus.probe()
+        guard let element = target.element, probe.pid == target.pid, probe.element == element, !probe.isSecure else {
             return PasteVerifier.Observation(reading: nil, focusSame: false, input: inputGeneration())
         }
         // The input count goes last, so a key pressed during the read counts.
@@ -680,7 +697,7 @@ final class TextInserter {
     /// Pastes the last delivered transcript again, at the current focus. Nil when nothing was delivered yet.
     func pasteLast() async -> DeliveryResult? {
         guard let lastText else { return nil }
-        return await deliver(lastText, startFocus: nil, droppedIfForgotten: true)
+        return await deliver(lastText, startFocus: nil, releaseFocus: nil, droppedIfForgotten: true)
     }
 
     /// Queues a Return for the app `result` was just pasted into, when the user opted that app in. It goes out only

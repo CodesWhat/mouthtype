@@ -125,6 +125,8 @@ protocol FocusReading: AnyObject {
     func readField(of element: FocusedElement) -> FieldReading
     /// Like `readField(of:)`, bounded by `plan` so a large field is never copied whole. Never call on a secure field.
     func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading
+    /// The frontmost app, its focused element and whether that is secure, without role, ownership or window title.
+    func probe() -> FocusProbe
     var isSecureInputEnabled: Bool { get }
     /// The cheap read right before the paste: only what the focus guards compare (app, element, owner, secure).
     /// Skips role, settable and window title, which the guards never look at.
@@ -142,6 +144,10 @@ extension FocusReading {
     func insertionContext(of element: FocusedElement) -> InsertionContext? { nil }
     func readField(of element: FocusedElement) -> FieldReading { FieldReading() }
     func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading { readField(of: element) }
+    func probe() -> FocusProbe {
+        let current = snapshot()
+        return FocusProbe(pid: current.pid, element: current.element, isSecure: current.isSecure)
+    }
 }
 
 @MainActor

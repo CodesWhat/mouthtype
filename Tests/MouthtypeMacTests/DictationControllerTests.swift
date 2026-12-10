@@ -293,6 +293,18 @@ private final class FakeInserter: DictationInserting {
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
+    /// What each delivery was told the focus was when the key came up.
+    private(set) var releaseFocuses: [FocusSnapshot?] = []
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult {
+        releaseFocuses.append(releaseFocus)
+        if let releaseFocus, releaseFocus.hasChanged(to: snapshotFocus()) {
+            remember(text)
+            return DeliveryResult(
+                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil, finalText: text)
+        }
+        return await deliver(text, startFocus: startFocus)
+    }
+
     /// Runs inside the detailed focus read, to stand in for something that changes while it stalls.
     var duringSnapshotFocus: (@MainActor () -> Void)?
     func snapshotFocus() -> FocusSnapshot {
@@ -683,6 +695,14 @@ private struct Rig {
         let ax = try #require(rig.log.index(of: "inserter.snapshot"))
         #expect(app < capture && capture < ax)
         #expect(rig.inserter.startFocusSeen?.role == "AXTextArea")
+    }
+
+    @Test func deliveryIsToldWhereTheKeyCameUp() async throws {
+        let rig = Rig()
+        await rig.dictate()
+        let release = try #require(rig.inserter.releaseFocuses.first ?? nil)
+        #expect(rig.inserter.releaseFocuses.count == 1 && release.pid == 7)
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func movingAppsDuringCaptureStartCannotAttributeTheNewFieldsToTheSource() async {
