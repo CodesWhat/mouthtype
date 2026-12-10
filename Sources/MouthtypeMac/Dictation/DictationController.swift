@@ -387,10 +387,18 @@ final class DictationController {
             // Role, field ownership and window title are read off the main actor under a budget. The app seen at key-down is
             // still the identity check: detail that came from another app is dropped. A read that misses its budget leaves
             // the app alone, flagged as unread.
-            let detailedFocus: FocusSnapshot?
+            // The detailed read starts from the app seen at key-down, so its own pid says nothing about whose element it
+            // read. After the await, the frontmost app is checked again: if it is no longer the key-down app, the user
+            // switched while the read ran and the detail may belong to the other one.
+            var detailedFocus: FocusSnapshot?
             if let read = inserter.detailedFocusReader(for: startFocus, budget: startFocusBudget) {
                 detailedFocus = await BoundedBackgroundRead.run(budget: startFocusBudget, timedOut: nil) { _ in read() }
-                if detailedFocus == nil { startFocus.readsFailed = true }
+                if detailedFocus == nil {
+                    startFocus.readsFailed = true
+                } else {
+                    let frontmost = inserter.snapshotApplication()
+                    if frontmost.pid != startFocus.pid || frontmost.bundleID != startFocus.bundleID { detailedFocus = nil }
+                }
             } else {
                 detailedFocus = inserter.snapshotFocus()
             }

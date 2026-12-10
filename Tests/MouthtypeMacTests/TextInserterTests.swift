@@ -3668,6 +3668,26 @@ extension TextInserterTests {
         #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
     }
 
+    @Test func aPasteLastWhoseTakeIsForgottenWhileTheClipboardIsBeingSavedPastesNothing() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        _ = await rig.inserter.deliver("secret take", startFocus: nil)
+        rig.pending.runAll()
+        let before = rig.poster.posts, writes = rig.pasteboard.writes.count
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let again = Task { await rig.inserter.pasteLast() }
+        await pollUntil { gate.parked }
+        // Clear History lands while the clipboard is being saved.
+        rig.inserter.forgetLast(from: nil)
+        gate.open()
+        let result = await again.value
+        #expect(result?.method == DeliveryResult.Method.none && result?.finalText == "")
+        #expect(result.flatMap { DeliveryCard.forDelivery($0, transcript: "") } == nil)
+        #expect(rig.poster.posts == before && rig.pasteboard.writes.count == writes)
+        #expect(rig.inserter.lastDelivered == nil)
+    }
+
     @Test func aDeliveryCancelledWhileTheClipboardWasBeingSavedPastesNothing() async {
         let rig = Rig()
         let original = PasteboardSnapshot(items: [[text("original clipboard")]])

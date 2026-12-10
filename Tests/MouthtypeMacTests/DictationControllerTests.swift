@@ -302,13 +302,22 @@ private final class FakeInserter: DictationInserting {
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
     var detailGate: DispatchSemaphore?
+    /// Makes the detailed read return the key-down app's identity with the current focus's detail, as the real reader does.
+    var detailKeepsBaseApp = false
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
         guard let gate = detailGate else { return nil }
-        let detailed = focus, log = log
+        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp
         return {
             log.add("inserter.detail")
             _ = gate.wait(timeout: .now() + 30)
-            return detailed
+            guard keepsBaseApp else { return detailed }
+            // What the real reader does: the app is the key-down one, the element and what is read from it are whatever
+            // had focus when it looked.
+            var read = base
+            read.role = detailed.role
+            read.isSecure = detailed.isSecure
+            read.windowTitle = detailed.windowTitle
+            return read
         }
     }
 
@@ -758,6 +767,22 @@ private struct Rig {
         await rig.dictate()
         #expect(rig.inserter.startFocusSeen?.bundleID == "com.apple.Notes")
         #expect(rig.inserter.startFocusSeen?.role == nil)
+    }
+
+    @Test func anAppSwitchDuringTheDetailedReadDiscardsItsDetail() async {
+        let rig = Rig()
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = gate
+        rig.inserter.detailKeepsBaseApp = true
+        rig.capture.duringStart = {
+            rig.inserter.focus = FocusSnapshot(
+                pid: 9, bundleID: "org.example.other", appName: "Other", windowTitle: "Other window", role: "AXSecureTextField", isSecure: true)
+        }
+        gate.signal()
+        await rig.dictate()
+        let seen = rig.inserter.startFocusSeen
+        #expect(seen?.pid == 7 && seen?.bundleID == "com.apple.Notes")
+        #expect(seen?.role == nil && seen?.isSecure == false && seen?.windowTitle == nil)
     }
 
     @Test func deliveryIsToldWhereTheKeyCameUp() async throws {

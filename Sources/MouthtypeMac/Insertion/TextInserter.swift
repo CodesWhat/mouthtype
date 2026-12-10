@@ -392,6 +392,11 @@ final class TextInserter {
             // size budget, before anything below. Nothing has been written yet: a clipboard that can't be saved in time or
             // whole is left exactly as it is, and the transcript goes to the Copy card.
             let prepared = await clipboard.prepareForPaste()
+            // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
+            // be written to the clipboard, or reach a card.
+            if prepared != .ready, let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+                return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
+            }
             if case let .unavailable(reason) = prepared {
                 Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
                 lastText = text
