@@ -587,21 +587,30 @@ final class TextInserter {
         let generation = batchGeneration
         // The injected clock, so a stalled main thread in a test can't spend the budget.
         let deadline = now() + .seconds(8)
-        func mayContinue() -> Bool {
+        /// What every wait loop checks, none of it over Accessibility: the take, the clock, the user's input, secure input and
+        /// the frontmost app. Polling for a receipt every 20 ms must not cost a focus read each time.
+        func mayWait() -> Bool {
+            !Task.isCancelled && generation == batchGeneration && now() < deadline
+                && input != nil && inputGeneration() == input && !focus.isSecureInputEnabled
+                && focus.snapshotApplication().pid == target.pid
+        }
+        /// The full, window-aware read, which runs before each chord and nowhere else. The cheap guards come first, and
+        /// the ones an Accessibility read can outlast are checked again after it.
+        func mayPost() -> Bool {
+            guard mayWait() else { return false }
             let current = focus.snapshot()
-            return !Task.isCancelled && generation == batchGeneration && now() < deadline
-                && input != nil && inputGeneration() == input && !focus.isSecureInputEnabled && !current.isSecure
-                && !current.focusOwnerDiffersFromFrontmost
+            return !Task.isCancelled && now() < deadline && inputGeneration() == input && !focus.isSecureInputEnabled
+                && !current.isSecure && !current.focusOwnerDiffersFromFrontmost
                 && current.pid == target.pid && current.bundleID == target.bundleID
                 && current.windowTitle == target.windowTitle && current.element == target.element
         }
         for part in parts {
-            guard mayContinue(), clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else { return false }
+            guard mayPost(), clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else { return false }
             let lease = clipboard.pasteGeneration
             // A receipt only permits advancing the clipboard. It never proves the text was inserted.
             var read = false
             for _ in 0..<50 {
-                guard mayContinue(), clipboard.holdsPaste(lease) else { return false }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return false }
                 if clipboard.firstReceiptMs != nil { read = true; break }
                 do { try await sleep(0.02) } catch { return false }
             }
@@ -610,7 +619,7 @@ final class TextInserter {
             for _ in 0..<40 {
                 let reads = clipboard.readCount
                 do { try await sleep(PasteboardSession.receiptSettle) } catch { return false }
-                guard mayContinue(), clipboard.holdsPaste(lease) else { return false }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return false }
                 if clipboard.readCount == reads { settled = true; break }
             }
             guard settled else { return false }

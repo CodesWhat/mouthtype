@@ -3552,6 +3552,31 @@ extension TextInserterTests {
         #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
     }
 
+    // MARK: Chunked paste polling
+
+    @Test func fiftyMissedReceiptPollsPostOneChordWithoutFiftyFullSnapshots() async {
+        let rig = Rig(chunks: true)
+        let result = await rig.inserter.deliver(String(repeating: "word ", count: 600), startFocus: nil)
+        #expect(rig.poster.posts == 1 && result.outcome == .partialPaste)
+        // Delivery's own read and the one full check before the chord; every poll after it was the cheap one.
+        #expect(rig.focus.snapshots == 2)
+        #expect(rig.focus.applicationReads >= 50)
+    }
+
+    @Test func changingOnlyTheWindowTitleStopsTheNextChordAfterItsOwnFullCheck() async {
+        let rig = Rig(chunks: true)
+        rig.poster.onPost = {
+            Task { @MainActor in
+                rig.pasteboard.read()
+                rig.focus.current.windowTitle = "Another tab"
+            }
+        }
+        let result = await rig.inserter.deliver(String(repeating: "word ", count: 600), startFocus: nil)
+        #expect(rig.poster.posts == 1 && result.outcome == .partialPaste)
+        // Delivery, the first chord's check, and the second chord's check that refused it.
+        #expect(rig.focus.snapshots == 3)
+    }
+
     // MARK: Saving the user's clipboard
 
     private func parked(_ rig: Rig, text: String = "keep this") -> (SnapshotGate, Task<DeliveryResult, Never>) {
