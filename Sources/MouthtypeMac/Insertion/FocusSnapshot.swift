@@ -99,6 +99,15 @@ struct FocusProbe: Sendable {
     var isSecure: Bool
 }
 
+/// How a paste's read-back reads the field. A small field is read whole; a large one, or one that won't say how long it is,
+/// only by UTF-16 range around the paste, so no read ever copies the whole text.
+struct FieldReadPlan: Sendable {
+    /// The length of the pasted text in UTF-16 units: how far past the paste site the window has to reach.
+    var pasteUnits: Int
+    /// The reading taken before the paste. Nil for that first reading itself.
+    var baseline: FieldReading?
+}
+
 /// The Accessibility and secure-input reads delivery needs. The system in the app, a fake in tests.
 @MainActor
 protocol FocusReading: AnyObject {
@@ -114,6 +123,8 @@ protocol FocusReading: AnyObject {
     func insertionContext(of element: FocusedElement) -> InsertionContext?
     /// The value, length and selection a paste is verified against. Never call on a secure field.
     func readField(of element: FocusedElement) -> FieldReading
+    /// Like `readField(of:)`, bounded by `plan` so a large field is never copied whole. Never call on a secure field.
+    func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading
     var isSecureInputEnabled: Bool { get }
     /// The cheap read right before the paste: only what the focus guards compare (app, element, owner, secure).
     /// Skips role, settable and window title, which the guards never look at.
@@ -130,6 +141,7 @@ extension FocusReading {
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func insertionContext(of element: FocusedElement) -> InsertionContext? { nil }
     func readField(of element: FocusedElement) -> FieldReading { FieldReading() }
+    func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading { readField(of: element) }
 }
 
 @MainActor
@@ -345,6 +357,52 @@ final class AccessibilityFocusReader: FocusReading {
         return FieldReading(value: stringValue(ref, kAXValueAttribute), length: characterCount(ref), selection: Self.selectedRange(ref, backend: backend))
     }
 
+    /// A field this long or shorter is read whole by the read-back; a longer one only by range.
+    static let wholeFieldLimit = 4096
+    /// How much text a window keeps either side of the paste site.
+    static let windowContext = 200
+    /// A selection longer than this, being replaced by the paste, leaves no window worth reading.
+    static let windowSelectionLimit = 2048
+
+    /// The read-back's field read. The count comes from `AXNumberOfCharacters` alone: copying the value to measure it is
+    /// the whole-text read this exists to avoid. A field of known, small length is read whole; a long one or one of
+    /// unknown length only by `AXStringForRange` around the paste, and when that can't be had the reading carries no text.
+    func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading {
+        let ref = bounded(element.ref)
+        let selection = Self.selectedRange(ref, backend: backend)
+        let count = reportedCharacterCount(ref)
+        let windowed: Bool
+        if let baseline = plan.baseline {
+            windowed = baseline.windowed
+        } else {
+            windowed = count.map { $0 > Self.wholeFieldLimit } ?? true
+        }
+        guard windowed else {
+            let value = stringValue(ref, kAXValueAttribute)
+            return FieldReading(value: value, length: count ?? value?.utf16.count, selection: selection)
+        }
+        var reading = FieldReading(value: nil, length: count, selection: selection, windowed: true)
+        if let baseline = plan.baseline {
+            reading.origin = baseline.origin
+            guard let was = baseline.selection, was.location != NSNotFound, let before = baseline.value else { return reading }
+            let units = (before as NSString).length
+            let length = max(0, units - was.length + plan.pasteUnits)
+            let range = NSRange(location: baseline.origin, length: length)
+            // Short of the end of the field a read that reaches past it fails; without a count the tail is given up.
+            let fallback = NSRange(location: baseline.origin, length: max(0, was.location - baseline.origin + plan.pasteUnits))
+            reading.value = window(of: ref, range, within: count, fallback: fallback)
+            return reading
+        }
+        guard let selection, selection.location != NSNotFound, selection.length <= Self.windowSelectionLimit else { return reading }
+        let start = max(0, selection.location - Self.windowContext)
+        let end = selection.location + selection.length + Self.windowContext
+        reading.origin = start
+        reading.value = window(
+            of: ref, NSRange(location: start, length: end - start), within: count,
+            fallback: NSRange(location: start, length: selection.location + selection.length - start))
+        return reading
+    }
+
     /// The frontmost app, its focused element and whether that is secure: the few reads a correction watch repeats.
     func probe() -> FocusProbe {
         let pid = backend.frontmostApplication?.pid
@@ -359,6 +417,26 @@ final class AccessibilityFocusReader: FocusReading {
     /// The element's whole text, or nil when the app doesn't give it as a string. Never call on a secure field.
     func fieldValue(of element: FocusedElement) -> String? {
         stringValue(bounded(element.ref), kAXValueAttribute)
+    }
+
+    /// A slice by UTF-16 range from `AXStringForRange` alone, never the whole value. `range` is cut to the field's length
+    /// when that is known; when it isn't, a read that fails is tried again as `fallback`.
+    private func window(of element: AXUIElement, _ range: NSRange, within count: Int?, fallback: NSRange) -> String? {
+        var wanted = range
+        if let count { wanted.length = max(0, min(range.length, count - range.location)) }
+        if let string = rangedText(of: element, wanted) { return string }
+        guard count == nil, fallback != wanted else { return nil }
+        return rangedText(of: element, fallback)
+    }
+
+    private func rangedText(of element: AXUIElement, _ range: NSRange) -> String? {
+        guard range.location >= 0, range.length >= 0 else { return nil }
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let query = AXValueCreate(.cfRange, &cfRange),
+            case let (status, text) = backend.copyParameterized(element, kAXStringForRangeParameterizedAttribute, query),
+            status == .success
+        else { return nil }
+        return text as? String
     }
 
     /// A slice by UTF-16 range, from `AXStringForRange` or else the whole value.
@@ -443,13 +521,17 @@ final class AccessibilityFocusReader: FocusReading {
         return answered ? false : nil
     }
 
+    /// The length `AXNumberOfCharacters` reports, in UTF-16 units; nil when the app doesn't.
+    private func reportedCharacterCount(_ element: AXUIElement) -> Int? {
+        guard case let (status, count) = backend.copyAttribute(element, kAXNumberOfCharactersAttribute), status == .success else {
+            return nil
+        }
+        return count as? Int
+    }
+
     /// The field's length in UTF-16 units, from `AXNumberOfCharacters` or else the value; nil when the app says neither.
     private func characterCount(_ element: AXUIElement) -> Int? {
-        if case let (status, count) = backend.copyAttribute(element, kAXNumberOfCharactersAttribute), status == .success,
-            let count = count as? Int
-        {
-            return count
-        }
+        if let count = reportedCharacterCount(element) { return count }
         if case let (status, value) = backend.copyAttribute(element, kAXValueAttribute), status == .success,
             let value = value as? String
         {

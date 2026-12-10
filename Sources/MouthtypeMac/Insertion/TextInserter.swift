@@ -380,7 +380,9 @@ final class TextInserter {
             // The baseline only feeds the read-back, so it is read only when someone is listening for the verdict.
             let fieldBefore =
                 onVerified != nil && PasteTargetPolicy.supportsReadBack(bundleID: now.bundleID)
-                ? now.element.map { element in focus.prePaste { focus.readField(of: element) } } : nil
+                ? now.element.map { element in
+                    focus.prePaste { focus.readField(of: element, plan: FieldReadPlan(pasteUnits: spaced.utf16.count, baseline: nil)) }
+                } : nil
             axReads = axReads || fieldBefore != nil
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
@@ -467,7 +469,7 @@ final class TextInserter {
                 baseline: fieldBefore.map {
                     PasteVerifier.Baseline(
                         reading: $0, input: afterInput,
-                        unchangedProvesFailure: reliableReadBack && !split)
+                        unchangedProvesFailure: reliableReadBack && !split && !$0.windowed)
                 }
             )
             return DeliveryResult(
@@ -581,6 +583,7 @@ final class TextInserter {
         verification = Task { [weak self] in
             var observations: [PasteVerifier.Observation] = []
             var missedChecks = false
+            var confirmed = false
             for offset in offsets {
                 guard let current = self?.now() else { return }
                 let remaining = current.duration(to: startedAt + .seconds(offset))
@@ -597,15 +600,20 @@ final class TextInserter {
                 // Without a trustworthy field baseline there is nothing to compare with; wait the last read out
                 // so the receipt is in.
                 guard let baseline else { continue }
-                let observation = self.observe(target)
+                let observation = self.observe(target, baseline: baseline, pasted: pasted)
                 observations.append(observation)
                 if PasteVerifier.confirms(observation, baseline: baseline, pasted: pasted) {
+                    confirmed = true
                     self.clipboard.fieldShowedPaste(generation: lease)
                     break
                 }
             }
             guard let self, !Task.isCancelled, self.deliveryGeneration == generation else { return }
-            let judged = PasteVerifier.judge(baseline: baseline, pasted: pasted, observations: observations, expected: offsets.count)
+            // Each read was checked as it arrived, so the verdict doesn't check them again.
+            let judged =
+                confirmed
+                ? PasteVerdict.confirmed
+                : PasteVerifier.settle(baseline: baseline, observations: observations, expected: offsets.count)
             let verdict = missedChecks && judged == .notLanded ? .unknown : judged
             Log.app.info("paste read-back: \(verdict.storeOutcome, privacy: .public)")
             let verification = PasteVerification(id: generation, verdict: verdict, receiptMs: self.clipboard.firstReceiptMs)
@@ -616,13 +624,13 @@ final class TextInserter {
         }
     }
 
-    private func observe(_ target: FocusSnapshot) -> PasteVerifier.Observation {
+    private func observe(_ target: FocusSnapshot, baseline: PasteVerifier.Baseline, pasted: String) -> PasteVerifier.Observation {
         let snapshot = focus.snapshot()
         guard let element = target.element, snapshot.pid == target.pid, snapshot.element == element, !snapshot.isSecure else {
             return PasteVerifier.Observation(reading: nil, focusSame: false, input: inputGeneration())
         }
         // The input count goes last, so a key pressed during the read counts.
-        let reading = focus.readField(of: element)
+        let reading = focus.readField(of: element, plan: FieldReadPlan(pasteUnits: pasted.utf16.count, baseline: baseline.reading))
         return PasteVerifier.Observation(reading: reading, focusSame: true, input: inputGeneration())
     }
 

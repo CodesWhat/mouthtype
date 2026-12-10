@@ -2,12 +2,26 @@ import Foundation
 
 /// What a field looked like at one read.
 struct FieldReading: Equatable, Sendable {
+    /// The field's text, or only a window of it when `windowed`.
     var value: String?
     var length: Int?
+    /// The selection in the field's own coordinates, whatever `value` covers.
     var selection: NSRange?
+    /// `value` is a window of a large (or unmeasured) field, read by UTF-16 range, not the whole text.
+    var windowed = false
+    /// Where `value` starts in the field, in UTF-16 units. Zero for a whole reading.
+    var origin = 0
 
     /// All three can be compared.
     var isComplete: Bool { value != nil && length != nil && selection != nil }
+
+    /// The selection in the coordinates of `value`, which the text comparisons use. Nil when it falls before the window.
+    var valueSelection: NSRange? {
+        guard let selection else { return nil }
+        guard origin != 0, selection.location != NSNotFound else { return selection }
+        guard selection.location >= origin else { return nil }
+        return NSRange(location: selection.location - origin, length: selection.length)
+    }
 }
 
 enum PasteVerdict: Equatable, Sendable {
@@ -46,10 +60,21 @@ struct PasteVerification: Equatable, Sendable {
 /// spaces into no-break spaces, a code editor indents), so the comparison ignores whitespace altogether.
 enum PasteVerifier {
     struct Baseline: Equatable, Sendable {
-        var reading: FieldReading
+        var reading: FieldReading {
+            didSet { compactValue = reading.value.map(PasteVerifier.compact) }
+        }
         /// How many real key presses and clicks had happened right after the paste; nil when unknown.
         var input: UInt64?
         var unchangedProvesFailure = true
+        /// `reading.value` with whitespace removed, kept so each observation doesn't redo it.
+        private(set) var compactValue: String?
+
+        init(reading: FieldReading, input: UInt64?, unchangedProvesFailure: Bool = true) {
+            self.reading = reading
+            self.input = input
+            self.unchangedProvesFailure = unchangedProvesFailure
+            compactValue = reading.value.map(PasteVerifier.compact)
+        }
     }
 
     struct Observation: Equatable, Sendable {
@@ -64,6 +89,14 @@ enum PasteVerifier {
         guard observation.focusSame, let now = observation.reading else { return false }
         let before = baseline.reading
         let quiet = observation.input != nil && observation.input == baseline.input
+        // A window of a large field can't show that nothing else changed, so the field itself has to say the paste
+        // landed: the caret right after it, the length up by what it added, and no key or click since.
+        if before.windowed || now.windowed {
+            guard before.windowed == now.windowed, before.origin == now.origin, quiet,
+                landedInWindow(before: before, now: now, pastedUnits: pasted.utf16.count)
+            else { return false }
+        }
+        let beforeSelection = before.valueSelection, nowSelection = now.valueSelection
         guard let beforeValue = before.value else {
             // Without text to compare, a quiet change needs a collapsed caret to show the paste finished.
             if let value = now.value, compact(value).contains(compact(pasted)) { return true }
@@ -73,8 +106,10 @@ enum PasteVerifier {
         }
         guard let value = now.value else { return false }
         let key = compact(pasted)
-        if !key.isEmpty, occurrences(of: key, in: compact(value)) > occurrences(of: key, in: compact(beforeValue)),
-            gainMatches(key: key, before: beforeValue, now: value, selection: before.selection)
+        let compactNow = compact(value)
+        let compactBefore = baseline.compactValue ?? compact(beforeValue)
+        if !key.isEmpty, occurrences(of: key, in: compactNow) > occurrences(of: key, in: compactBefore),
+            gainMatches(key: key, before: beforeValue, compactBefore: compactBefore, compactNow: compactNow, selection: beforeSelection)
         {
             return true
         }
@@ -83,28 +118,52 @@ enum PasteVerifier {
         guard value != beforeValue else { return false }
         // Pasting over a selection that already held the text gains nothing; the field reading exactly as the paste
         // would leave it is the evidence then.
-        if let expected = replacing(before.selection, in: beforeValue, with: pasted) {
-            if key.isEmpty ? expected == value : compact(expected) == compact(value) {
+        if let expected = replacing(beforeSelection, in: beforeValue, with: pasted) {
+            if key.isEmpty ? expected == value : compact(expected) == compactNow {
                 // When the paste changes only whitespace, the text alone says little. The caret has to show it
                 // happened too: collapsed at the end of what replaced the selection, moved from where the selection
                 // was, with no input. The end comes from the field's own text, since a field may drop or rewrite
                 // whitespace.
-                let unchanged = key.isEmpty ? expected == beforeValue : compact(expected) == compact(beforeValue)
+                let unchanged = key.isEmpty ? expected == beforeValue : compact(expected) == compactBefore
                 guard unchanged else { return true }
-                guard quiet, let was = before.selection, let caret = now.selection, caret != was else { return false }
+                guard quiet, let was = beforeSelection, let caret = nowSelection, caret != was else { return false }
                 let replaced = (value as NSString).length - ((beforeValue as NSString).length - was.length)
                 return caret.length == 0 && caret.location == was.location + replaced
             }
         }
         // A field that rewrites characters (quotes, dashes) still took the text if what it gained is nearly the text.
-        guard quiet, let gained = inserted(before: beforeValue, now: value, selection: before.selection) else { return false }
+        guard quiet, let gained = inserted(before: beforeValue, now: value, selection: beforeSelection) else { return false }
         return nearlyEqual(compact(gained), key)
+    }
+
+    /// The caret sits right after what was pasted and the field grew by what it added. A tail the window gained or lost
+    /// is no evidence by itself, so a paste the target ignored can't pass for one that landed.
+    private static func landedInWindow(before: FieldReading, now: FieldReading, pastedUnits: Int) -> Bool {
+        guard let was = before.selection, was.location != NSNotFound, let caret = now.selection, caret.location != NSNotFound,
+            caret.length == 0
+        else { return false }
+        // A field may drop or rewrite some whitespace; short text gets no slack.
+        let slack = pastedUnits / 10
+        guard abs(caret.location - (was.location + pastedUnits)) <= slack else { return false }
+        if let was = before.length, let isNow = now.length {
+            let growth = isNow - was
+            let expected = pastedUnits - (before.selection?.length ?? 0)
+            guard abs(growth - expected) <= slack else { return false }
+        }
+        return true
     }
 
     /// The verdict once every read is in. `expected` is how many reads were planned.
     static func judge(baseline: Baseline?, pasted: String, observations: [Observation], expected: Int) -> PasteVerdict {
         guard let baseline else { return .unknown }
         if observations.contains(where: { confirms($0, baseline: baseline, pasted: pasted) }) { return .confirmed }
+        return settle(baseline: baseline, observations: observations, expected: expected)
+    }
+
+    /// The verdict for reads that were each already checked with `confirms` and none confirmed: the read-back loop
+    /// checks every observation as it arrives, so judging them again would repeat that work.
+    static func settle(baseline: Baseline?, observations: [Observation], expected: Int) -> PasteVerdict {
+        guard let baseline else { return .unknown }
         guard baseline.unchangedProvesFailure, observations.count == expected,
             baseline.reading.isComplete, let input = baseline.input
         else { return .unknown }
@@ -176,14 +235,14 @@ enum PasteVerifier {
 
     /// The field grew by about what was pasted (less the selection it replaced). A short transcript that sits inside a
     /// wrongly pasted, longer previous clipboard raises the count too, but grows the field by far more.
-    private static func gainMatches(key: String, before: String, now: String, selection: NSRange?) -> Bool {
+    private static func gainMatches(key: String, before: String, compactBefore: String, compactNow: String, selection: NSRange?) -> Bool {
         var replaced = 0
         if let selection, selection.location != NSNotFound, selection.length > 0,
             selection.location + selection.length <= (before as NSString).length
         {
             replaced = compact((before as NSString).substring(with: selection)).unicodeScalars.count
         }
-        let gain = compact(now).unicodeScalars.count - compact(before).unicodeScalars.count
+        let gain = compactNow.unicodeScalars.count - compactBefore.unicodeScalars.count
         let expected = key.unicodeScalars.count - replaced
         let tolerance = max(2, key.unicodeScalars.count / 5)
         return abs(gain - expected) <= tolerance

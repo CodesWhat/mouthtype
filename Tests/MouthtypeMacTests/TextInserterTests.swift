@@ -268,7 +268,8 @@ private struct Rig {
 
     init(
         restrictedToPID: pid_t? = nil, chunks: Bool = false, sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false }, gated: Bool = false,
-        observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { _ in }, advancesSleepClock: Bool = false
+        observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { _ in }, advancesSleepClock: Bool = false,
+        reader: (any FocusReading)? = nil
     ) {
         let pauses = pauses
         let gate = gate
@@ -278,7 +279,7 @@ private struct Rig {
         let clock = clock
         let input = input
         inserter = TextInserter(
-            focus: focus, pasteboard: pasteboard, poster: poster, keys: keys,
+            focus: reader ?? focus, pasteboard: pasteboard, poster: poster, keys: keys,
             schedule: { delay, work in
                 pending.add(delay, work)
             },
@@ -3292,4 +3293,159 @@ private struct Rig {
             #expect(!SendAfterInsertSettings(defaults: defaults).isEnabled(bundleID: "com.apple.Terminal"))
         }
     }
+}
+
+// MARK: - Cheaper reads around the paste
+
+/// Accessibility answers for one large field, recording every request so a test can see what was asked of the app.
+private final class LargeFieldAX: AccessibilityBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+    private var text: NSString
+    private var selection: NSRange
+    private let reportsCount: Bool
+    private let field: pid_t = 2000
+
+    init(text: String, selection: NSRange, reportsCount: Bool) {
+        self.text = text as NSString
+        self.selection = selection
+        self.reportsCount = reportsCount
+    }
+
+    var requests: [String] { lock.withLock { log } }
+    func count(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
+
+    /// The paste lands: the text goes in over the selection and the caret ends after it.
+    func applyPaste(_ pasted: String) {
+        lock.withLock {
+            text = text.replacingCharacters(in: selection, with: pasted) as NSString
+            selection = NSRange(location: selection.location + (pasted as NSString).length, length: 0)
+        }
+    }
+
+    var frontmostApplication: (pid: pid_t, bundleID: String?, name: String?)? { (100, "com.example.app", "Example") }
+    var isSecureInputEnabled: Bool { false }
+    func systemWide() -> AXUIElement { AXUIElementCreateApplication(1) }
+    func application(pid: pid_t) -> AXUIElement { AXUIElementCreateApplication(pid) }
+    func setTimeout(_ element: AXUIElement, _ seconds: Float) {}
+
+    private func pid(_ element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid
+    }
+
+    func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
+        let owner = pid(element)
+        lock.withLock { log.append("\(owner):\(attribute)") }
+        switch (owner, attribute) {
+        case (1, kAXFocusedUIElementAttribute): return (.success, AXUIElementCreateApplication(field))
+        case (field, kAXRoleAttribute): return (.success, "AXTextArea" as CFString)
+        case (field, kAXValueAttribute): return lock.withLock { (.success, text as CFString) }
+        case (field, kAXNumberOfCharactersAttribute):
+            return reportsCount ? lock.withLock { (.success, NSNumber(value: text.length)) } : (.attributeUnsupported, nil)
+        case (field, kAXSelectedTextRangeAttribute):
+            var range = lock.withLock { CFRange(location: selection.location, length: selection.length) }
+            return (.success, AXValueCreate(.cfRange, &range))
+        case (field, kAXWindowAttribute): return (.success, AXUIElementCreateApplication(3000))
+        case (3000, kAXTitleAttribute): return (.success, "Document" as CFString)
+        default: return (.noValue, nil)
+        }
+    }
+
+    /// A read that reaches past the end of the text fails, as it does in an app that doesn't clip.
+    func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?) {
+        var range = CFRange()
+        guard AXValueGetValue(parameter as! AXValue, .cfRange, &range) else { return (.illegalArgument, nil) }
+        lock.withLock { log.append("range:\(range.location),\(range.length)") }
+        return lock.withLock {
+            guard range.location >= 0, range.length >= 0, range.location + range.length <= text.length else { return (.illegalArgument, nil) }
+            return (.success, text.substring(with: NSRange(location: range.location, length: range.length)) as CFString)
+        }
+    }
+
+    func pid(of element: AXUIElement) -> (AXError, pid_t) {
+        let owner = pid(element)
+        return (.success, owner == field ? 100 : owner)
+    }
+
+    func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool) { (.attributeUnsupported, false) }
+}
+
+extension TextInserterTests {
+    private static let line = "lorem ipsum "
+
+    /// A field of a million characters with the caret right after an "m", so the spacing before " world" is known.
+    private func bigField(reportsCount: Bool, caretAtEnd: Bool = false) -> LargeFieldAX {
+        var body = String(repeating: Self.line, count: 83_333)
+        var caret = 12 * 40_000 + 11
+        if caretAtEnd {
+            body += "ipsum"
+            caret = (body as NSString).length
+        }
+        return LargeFieldAX(text: body, selection: NSRange(location: caret, length: 0), reportsCount: reportsCount)
+    }
+
+    private func readBack(_ ax: LargeFieldAX, lands: Bool) async -> (verdicts: [PasteVerdict], atChord: [String]) {
+        let rig = Rig(reader: AccessibilityFocusReader(backend: ax))
+        var verdicts: [PasteVerdict] = []
+        var atChord: [String] = []
+        rig.inserter.observeVerification { verdicts.append($0.verdict) }
+        rig.poster.onPost = {
+            atChord = ax.requests
+            if lands { ax.applyPaste(" world") }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.method == .paste && result.finalText == " world")
+        await rig.inserter.waitForVerification()
+        return (verdicts, atChord)
+    }
+
+    @Test(arguments: [true, false]) func aLargeFieldIsVerifiedByRangeWithoutAnyWholeValueRead(reportsCount: Bool) async {
+        let ax = bigField(reportsCount: reportsCount)
+        let (verdicts, _) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+        #expect(ax.count("2000:AXValue") == 0)
+        #expect(ax.requests.filter { $0.hasPrefix("range:") }.allSatisfy { Int($0.split(separator: ",")[1])! < 1000 })
+    }
+
+    @Test func aLargeFieldWithoutACountStillReadsOnlyByRangeWhenTheCaretIsAtTheEnd() async {
+        let ax = bigField(reportsCount: false, caretAtEnd: true)
+        let (verdicts, _) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+        #expect(ax.count("2000:AXValue") == 0)
+    }
+
+    @Test(arguments: [true, false]) func aPasteTheLargeFieldIgnoredIsNeitherConfirmedNorReportedLost(reportsCount: Bool) async {
+        let ax = bigField(reportsCount: reportsCount)
+        let (verdicts, _) = await readBack(ax, lands: false)
+        #expect(verdicts == [.unknown])
+        #expect(ax.count("2000:AXValue") == 0)
+    }
+
+    @Test func aFieldOfRepeatedTextThatIgnoredThePasteIsNotConfirmedFromWhatFollowsTheCaret() async {
+        // "ha ha ha ..." after the caret reads as the pasted "ha ha" in the window's tail; the caret never moved.
+        let body = String(repeating: "ha ", count: 400_000)
+        let ax = LargeFieldAX(text: body, selection: NSRange(location: 3 * 1000 + 2, length: 0), reportsCount: true)
+        let rig = Rig(reader: AccessibilityFocusReader(backend: ax))
+        var verdicts: [PasteVerdict] = []
+        rig.inserter.observeVerification { verdicts.append($0.verdict) }
+        _ = await rig.inserter.deliver("ha ha", startFocus: nil)
+        await rig.inserter.waitForVerification()
+        #expect(verdicts == [.unknown])
+    }
+
+    @Test func aSmallFieldIsStillReadWholeAndCanBeReportedLost() async {
+        let ax = LargeFieldAX(text: "Hello", selection: NSRange(location: 5, length: 0), reportsCount: true)
+        let (verdicts, _) = await readBack(ax, lands: false)
+        #expect(verdicts == [.notLanded])
+        #expect(ax.count("2000:AXValue") == 5)
+    }
+
+    @Test func aSmallFieldThatTookThePasteIsConfirmed() async {
+        let ax = LargeFieldAX(text: "Hello", selection: NSRange(location: 5, length: 0), reportsCount: true)
+        let (verdicts, _) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+    }
+
 }
