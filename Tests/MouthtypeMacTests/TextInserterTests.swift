@@ -29,6 +29,22 @@ private final class FakePasteboard: PasteboardAccess {
         return contents
     }
 
+    /// What the last bounded read was told it could spend.
+    var limitsSeen: PasteboardSnapshotLimits?
+    /// Parks the bounded read until the test opens it, as a source app that is slow to hand over its data would.
+    var snapshotGate: SnapshotGate?
+    /// Replaces what the bounded read reports, to stand in for a timeout.
+    var forcedOutcome: PasteboardSnapshotOutcome?
+
+    func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
+        limitsSeen = limits
+        // What the read saw is what was there when it started, however long the wait that follows.
+        let taken = snapshot()
+        await snapshotGate?.wait()
+        if let forcedOutcome { return forcedOutcome }
+        return taken.byteCount > limits.maxBytes ? .tooLarge : .snapshot(taken)
+    }
+
     func restore(_ snapshot: PasteboardSnapshot) {
         contents = snapshot
         changeCount += 1
@@ -51,6 +67,23 @@ private final class FakePasteboard: PasteboardAccess {
     func externalCopy(_ string: String) {
         contents = PasteboardSnapshot(items: [[text(string)]])
         changeCount += 1
+    }
+}
+
+/// Holds a read until the test lets it go.
+@MainActor
+private final class SnapshotGate {
+    private(set) var parked = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        parked = true
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        continuation?.resume()
+        continuation = nil
     }
 }
 
@@ -116,6 +149,13 @@ private final class FakeFocus: FocusReading {
     }
 
     func recheck() -> FocusSnapshot { rechecks += 1; return recheckResult ?? current }
+
+    /// The frontmost app alone, which takes no Accessibility call and so isn't a snapshot.
+    var applicationReads = 0
+    func snapshotApplication() -> FocusSnapshot {
+        applicationReads += 1
+        return FocusSnapshot(pid: current.pid, bundleID: current.bundleID, appName: current.appName)
+    }
 
     func insertionContext(of element: FocusedElement) -> InsertionContext? { contexts += 1; return context }
 
@@ -269,7 +309,7 @@ private struct Rig {
     init(
         restrictedToPID: pid_t? = nil, chunks: Bool = false, sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false }, gated: Bool = false,
         observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { _ in }, advancesSleepClock: Bool = false,
-        reader: (any FocusReading)? = nil
+        reader: (any FocusReading)? = nil, snapshotLimits: PasteboardSnapshotLimits = .standard
     ) {
         let pauses = pauses
         let gate = gate
@@ -288,7 +328,8 @@ private struct Rig {
                 if chunks { await pauses.pause(delay) }
                 if advancesSleepClock { await clock.advance(delay) }
             }, now: { clock.instant }, inputGeneration: { input.value },
-            restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, observeBoundary: observeBoundary)
+            restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, observeBoundary: observeBoundary,
+            snapshotLimits: snapshotLimits)
     }
 }
 
@@ -3448,4 +3489,107 @@ extension TextInserterTests {
         #expect(verdicts == [.confirmed])
     }
 
+    // MARK: Saving the user's clipboard
+
+    private func parked(_ rig: Rig, text: String = "keep this") -> (SnapshotGate, Task<DeliveryResult, Never>) {
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        return (gate, Task { await rig.inserter.deliver(text, startFocus: nil) })
+    }
+
+    private func untouched(_ rig: Rig, _ result: DeliveryResult, _ original: PasteboardSnapshot, changeCount: Int) {
+        #expect(result.method == .none)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.pasteboard.contents == original && rig.pasteboard.changeCount == changeCount)
+        #expect(!rig.inserter.isRestorePending)
+        #expect(rig.inserter.lastDelivered == "keep this")
+        #expect(DeliveryCard.forDelivery(result, transcript: "keep this")?.kind == .pasteFailed)
+    }
+
+    @Test func aStalledClipboardReadLeavesTheMainActorFreeAndTheClipboardUntouched() async {
+        let rig = Rig()
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        rig.pasteboard.forcedOutcome = .timedOut
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        // The main actor keeps running other work while the read is parked.
+        var ran = false
+        await Task { @MainActor in ran = true }.value
+        #expect(ran && rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        gate.open()
+        untouched(rig, await delivery.value, original, changeCount: 0)
+    }
+
+    @Test func aClipboardOverTheByteLimitIsLeftAlone() async {
+        let rig = Rig(snapshotLimits: PasteboardSnapshotLimits(budget: 1, maxBytes: 16))
+        let big = PasteboardSnapshot(items: [[PasteboardRepresentation(type: "public.tiff", data: Data(repeating: 7, count: 64))]])
+        rig.pasteboard.contents = big
+        let result = await rig.inserter.deliver("keep this", startFocus: nil)
+        untouched(rig, result, big, changeCount: 0)
+        #expect(rig.pasteboard.limitsSeen?.maxBytes == 16)
+    }
+
+    @Test func richClipboardItemsComeBackByteForByteAfterAPreparedPaste() async {
+        let rig = Rig()
+        let rich = PasteboardSnapshot(items: [
+            [text("styled"), PasteboardRepresentation(type: "public.rtf", data: Data("{\\rtf1 styled}".utf8))],
+            [PasteboardRepresentation(type: "app.mouthtype.bytes", data: Data([0, 1, 255, 0, 42]))],
+        ])
+        rig.pasteboard.contents = rich
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.method == .paste && rig.pasteboard.snapshots == 1)
+        #expect(rig.pasteboard.limitsSeen == .standard)
+        rig.pasteboard.read()
+        await pollUntil { rig.pending.delays.contains(PasteboardSession.receiptSettle) }
+        rig.pending.run(PasteboardSession.receiptSettle)
+        #expect(rig.pasteboard.contents == rich)
+    }
+
+    @Test func aCopyMadeWhileTheClipboardWasBeingSavedWinsAndNothingIsPasted() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        rig.pasteboard.externalCopy("a newer copy")
+        let newer = rig.pasteboard.contents, count = rig.pasteboard.changeCount
+        gate.open()
+        untouched(rig, await delivery.value, newer, changeCount: count)
+    }
+
+    @Test func aNewerCopyAfterAPreparedPasteStillWinsTheRestore() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        _ = await rig.inserter.deliver("hello", startFocus: nil)
+        rig.pasteboard.externalCopy("a newer copy")
+        rig.pending.runAll()
+        #expect(rig.pasteboard.contents.items == [[text("a newer copy")]])
+    }
+
+    @Test func focusThatMovedWhileTheClipboardWasBeingSavedStopsThePaste() async {
+        let rig = Rig()
+        primed(rig)
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        rig.focus.current.pid = 101
+        gate.open()
+        let result = await delivery.value
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
+    }
+
+    @Test func aDeliveryCancelledWhileTheClipboardWasBeingSavedPastesNothing() async {
+        let rig = Rig()
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        delivery.cancel()
+        gate.open()
+        let result = await delivery.value
+        #expect(result.outcome == .failed("Paste canceled"))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
+    }
 }
