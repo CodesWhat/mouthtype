@@ -32,6 +32,40 @@ func makePCM(sampleRate: Double, channels: AVAudioChannelCount, frames: AVAudioF
         #expect(throws: Never.self) { try InputDevice.validate(sampleRate: 44_100, channels: 1) }
     }
 
+    @Test func aTwentyMinuteTakeNeverGrowsTheStorageInsideAppend() throws {
+        let buffer = CaptureBuffer()
+        buffer.reset(startedAt: 0)
+        let reserved = buffer.sampleCapacity
+        #expect(reserved >= CaptureBuffer.reservedSamples)
+        let second = (0..<16_000).map { Float($0 % 1000) / 1000 }
+        for _ in 0..<(20 * 60) {
+            append(second, to: buffer)
+            #expect(buffer.sampleCapacity == reserved)
+        }
+        let all = try buffer.finish()
+        #expect(all.count == 20 * 60 * 16_000)
+        #expect(all.prefix(16_000).elementsEqual(second))
+        #expect(all.suffix(16_000).elementsEqual(second))
+    }
+
+    @Test func orderAndCountsSurviveEveryReadPath() throws {
+        let buffer = CaptureBuffer()
+        buffer.reset(startedAt: 0)
+        append((0..<10).map(Float.init), to: buffer)
+        append((10..<25).map(Float.init), to: buffer)
+        #expect(buffer.samples(from: 20) == (20..<25).map(Float.init))
+        let preview = buffer.previewSnapshot(maxSamples: 8)
+        #expect(preview.samples == (17..<25).map(Float.init))
+        #expect(preview.capturedSampleCount == 25)
+        buffer.markRouteChanged()
+        let salvaged = buffer.finishSalvaging()
+        #expect(salvaged.samples == (0..<25).map(Float.init))
+        #expect(salvaged.routeChanged)
+        buffer.reset(startedAt: 0)
+        append([1, 2, 3], to: buffer)
+        #expect(try buffer.finish() == [1, 2, 3])
+    }
+
     @Test func routeChangeDiscardsThePartialCapture() throws {
         let buffer = CaptureBuffer()
         buffer.reset(startedAt: 0)
