@@ -134,4 +134,41 @@ private func isWellFormed(_ runs: [VocabularyBooster.Run], _ old: [String], _ ne
         #expect(ContinuousClock.now - start < TextTestSupport.budget(.seconds(2)))
         #expect(runs.count == 12_000 - 1 + 1)
     }
+
+    /// Repeated words used to send everything after the first change through the full table.
+    @Test func repeatedWordTakeWithAnEarlySubstitutionUsesTheBandAndMatchesReference() throws {
+        let vocabulary = ["the", "and", "I", "said", "we", "went", "to", "a", "place"]
+        let old = (0..<3_000).map { vocabulary[($0 * 7 + $0 / 5) % vocabulary.count] }
+        var new = old
+        new[10] = "substituted"
+        #expect(VocabularyBooster.alignBandColumns == 33)
+        let banded = try #require(VocabularyBooster.alignBanded(old, 0..<old.count, new, 0..<new.count))
+        #expect(banded == referenceAlign(old, new))
+        #expect(VocabularyBooster.align(old, new) == referenceAlign(old, new))
+    }
+
+    @Test func bandedAlignmentMatchesReferenceOnRandomRepeatedWordEdits() {
+        var rng = SeededRNG(state: 7)
+        let words = ["the", "and", "I", "a", "to"]
+        for _ in 0..<300 {
+            let old = (0..<Int.random(in: 0...80, using: &rng)).map { _ in words.randomElement(using: &rng)! }
+            var new = old
+            for _ in 0..<Int.random(in: 0...6, using: &rng) {
+                switch Int.random(in: 0..<3, using: &rng) {
+                case 0 where !new.isEmpty: new.remove(at: Int.random(in: 0..<new.count, using: &rng))
+                case 1: new.insert(words.randomElement(using: &rng)!, at: Int.random(in: 0...new.count, using: &rng))
+                case 2 where !new.isEmpty: new[Int.random(in: 0..<new.count, using: &rng)] = "x"
+                default: break
+                }
+            }
+            #expect(VocabularyBooster.align(old, new) == referenceAlign(old, new), "old \(old) new \(new)")
+        }
+    }
+
+    @Test func bandedAlignmentDeclinesPastTheEditLimit() {
+        let old = (0..<200).map { $0 % 2 == 0 ? "the" : "and" }
+        let new = old.map { _ in "x" }
+        #expect(VocabularyBooster.alignBanded(old, 0..<old.count, new, 0..<new.count) == nil)
+        #expect(VocabularyBooster.align(old, new) == referenceAlign(old, new))
+    }
 }

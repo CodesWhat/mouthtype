@@ -309,13 +309,16 @@ extension VocabularyBooster {
     /// Longest-common-subsequence alignment of two word lists, as shared words and the changed stretches between them.
     /// The common prefix is matched directly. When no word repeats across the rest, the common suffix is matched too
     /// and the middle goes through a Myers diff, which is near linear when the rescorer changed a few words. Repeated
-    /// shared words make the tie-break between equal-length alignments matter, so those go through the full table
-    /// with its original forward traversal. A middle with too many edits also falls back to the full table.
+    /// shared words make the tie-break between equal-length alignments matter, so those go through a banded copy of
+    /// the full table with its original forward traversal. A middle with too many edits falls back to the full table.
     static func align(_ old: [String], _ new: [String]) -> [Run] {
         var head = 0
         while head < old.count, head < new.count, old[head] == new[head] { head += 1 }
         if hasRepeatedSharedWord(old[head...], new[head...]) {
-            return (0..<head).map { .same(old: $0, new: $0) } + alignTable(old, head..<old.count, new, head..<new.count)
+            let rest =
+                alignBanded(old, head..<old.count, new, head..<new.count)
+                ?? alignTable(old, head..<old.count, new, head..<new.count)
+            return (0..<head).map { .same(old: $0, new: $0) } + rest
         }
         var tail = 0
         while tail < old.count - head, tail < new.count - head,
@@ -395,6 +398,65 @@ extension VocabularyBooster {
             return runs
         }
         return alignTable(old, oldRange, new, newRange)
+    }
+
+    /// Most insertions plus deletions the banded alignment handles. A path that cheap never leaves 16 diagonals either side.
+    static let alignBandEdits = 16
+    /// Table columns kept per row by the banded alignment.
+    static var alignBandColumns: Int { 2 * alignBandEdits + 1 }
+
+    /// The full table's alignment, computed only on the diagonals within `alignBandEdits` of the start. Any alignment
+    /// of at most that many edits stays inside the band, so the table values on the traceback match the full table
+    /// and the same traversal gives identical runs. Returns nil when the band finds a longer distance.
+    static func alignBanded(_ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>) -> [Run]? {
+        let rows = oldRange.count, cols = newRange.count
+        guard rows > 0 || cols > 0 else { return [] }
+        guard abs(rows - cols) <= alignBandEdits else { return nil }
+        let (o, n) = (oldRange.lowerBound, newRange.lowerBound)
+        let half = alignBandEdits, width = alignBandColumns
+        let unreachable = Int.min / 2
+        var table = [Int](repeating: unreachable, count: (rows + 1) * width)
+        // Cell (r, c) lives at r * width + (c - r + half), and only exists while |c - r| <= half and c <= cols.
+        @inline(__always) func index(_ r: Int, _ c: Int) -> Int? {
+            let d = c - r
+            guard d >= -half, d <= half, c >= 0, c <= cols else { return nil }
+            return r * width + d + half
+        }
+        @inline(__always) func value(_ r: Int, _ c: Int) -> Int {
+            guard let i = index(r, c) else { return unreachable }
+            return table[i]
+        }
+        for r in stride(from: rows, through: 0, by: -1) {
+            for c in stride(from: min(cols, r + half), through: max(0, r - half), by: -1) {
+                let i = index(r, c)!
+                if r == rows || c == cols {
+                    table[i] = 0
+                } else if old[o + r] == new[n + c] {
+                    table[i] = value(r + 1, c + 1) + 1
+                } else {
+                    table[i] = max(value(r + 1, c), value(r, c + 1))
+                }
+            }
+        }
+        let lcs = value(0, 0)
+        guard lcs >= 0, rows + cols - 2 * lcs <= alignBandEdits else { return nil }
+        var runs: [Run] = []
+        var r = 0, c = 0
+        while r < rows || c < cols {
+            if r < rows, c < cols, old[o + r] == new[n + c] {
+                runs.append(.same(old: o + r, new: n + c))
+                r += 1
+                c += 1
+                continue
+            }
+            let (startOld, startNew) = (r, c)
+            while r < rows || c < cols {
+                if r < rows, c < cols, old[o + r] == new[n + c] { break }
+                if c >= cols || (r < rows && value(r + 1, c) >= value(r, c + 1)) { r += 1 } else { c += 1 }
+            }
+            runs.append(.changed(old: (o + startOld)..<(o + r), new: (n + startNew)..<(n + c)))
+        }
+        return runs
     }
 
     private static func alignTable(_ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>) -> [Run] {
