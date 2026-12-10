@@ -286,6 +286,17 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(reading.isComplete)
     }
 
+    @Test func identityReadsOnlyTheAppAndTheFocusedElement() {
+        let (fake, reader) = make()
+        focus(fake, subrole: kAXSecureTextFieldSubrole as String)
+        fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
+        fake.set(3000, kAXTitleAttribute, "Draft" as CFString)
+        let identity = reader.identitySnapshot()
+        #expect(identity.pid == 1000 && identity.element == FocusedElement(FakeAccessibility.element(field)))
+        #expect(identity.role == nil && identity.windowTitle == nil && identity.focusedOwnerPID == nil)
+        #expect(fake.requested == ["1:\(focused)"])
+    }
+
     @Test func probeAsksForNoRoleOwnerOrWindowTitle() {
         let (fake, reader) = make()
         focus(fake)
@@ -293,6 +304,29 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         let probe = reader.probe()
         #expect(probe.pid == 1000 && probe.element == FocusedElement(FakeAccessibility.element(field)) && !probe.isSecure)
         #expect(fake.requests(kAXRoleAttribute) == 0 && fake.requests(kAXWindowAttribute) == 0 && fake.requests(kAXTitleAttribute) == 0)
+    }
+
+    @Test func theDetailedReaderRunsOffTheMainActorAndReadsWhatSnapshotReads() async throws {
+        let (fake, reader) = make()
+        focus(fake, subrole: "AXSearchField")
+        fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
+        fake.set(3000, kAXTitleAttribute, "Draft" as CFString)
+        let expected = reader.snapshot()
+        let read = try #require(reader.detailedSnapshotReader(for: reader.snapshotApplication(), budget: 5))
+        let detailed = try #require(await Task.detached { read() }.value)
+        #expect(detailed.pid == expected.pid && detailed.element == expected.element)
+        #expect(detailed.role == "AXTextField" && detailed.subrole == "AXSearchField" && detailed.windowTitle == "Draft")
+        #expect(detailed.readsFailed == false && detailed.isSecure == false && detailed.focusedOwnerPID == expected.focusedOwnerPID)
+    }
+
+    @Test func theDetailedReaderIssuesNoCallOncePastItsBudget() async throws {
+        let (fake, reader) = make()
+        focus(fake)
+        let read = try #require(reader.detailedSnapshotReader(for: reader.snapshotApplication(), budget: 0))
+        let detailed = try #require(await Task.detached { read() }.value)
+        #expect(detailed.pid == 1000 && detailed.readsFailed)
+        #expect(detailed.role == nil && detailed.windowTitle == nil)
+        #expect(fake.requests(kAXRoleAttribute) == 0 && fake.requests(kAXSubroleAttribute) == 0 && fake.requests(kAXTitleAttribute) == 0)
     }
 
     @Test func aSmallFieldIsReadWholeWithOneValueRequest() {

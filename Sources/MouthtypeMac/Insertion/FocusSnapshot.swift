@@ -125,8 +125,13 @@ protocol FocusReading: AnyObject {
     func readField(of element: FocusedElement) -> FieldReading
     /// Like `readField(of:)`, bounded by `plan` so a large field is never copied whole. Never call on a secure field.
     func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading
+    /// The frontmost app and its focused element, nothing more: what a key-up compares against delivery's focus.
+    func identitySnapshot() -> FocusSnapshot
     /// The frontmost app, its focused element and whether that is secure, without role, ownership or window title.
     func probe() -> FocusProbe
+    /// The detailed read of `snapshot()` for the app `base` names, as a closure to run off the main actor, with no
+    /// Accessibility call started once `budget` seconds have passed. Nil when the reader can't read off the main actor.
+    func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)?
     var isSecureInputEnabled: Bool { get }
     /// The cheap read right before the paste: only what the focus guards compare (app, element, owner, secure).
     /// Skips role, settable and window title, which the guards never look at.
@@ -144,18 +149,49 @@ extension FocusReading {
     func insertionContext(of element: FocusedElement) -> InsertionContext? { nil }
     func readField(of element: FocusedElement) -> FieldReading { FieldReading() }
     func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading { readField(of: element) }
+    func identitySnapshot() -> FocusSnapshot { snapshot() }
     func probe() -> FocusProbe {
         let current = snapshot()
         return FocusProbe(pid: current.pid, element: current.element, isSecure: current.isSecure)
     }
+    func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? { nil }
 }
 
 @MainActor
 final class AccessibilityFocusReader: FocusReading {
     private let backend: any AccessibilityBackend
+    private let timeouts: Timeouts
+
+    /// Where each Accessibility call's timeout, and the end of a time-boxed read, come from. The main-actor reader follows
+    /// `deadline` and `cap`; a reader made for a read off the main actor carries its own, so it never touches them.
+    struct Timeouts: Sendable {
+        var call: @Sendable () -> Float
+        var expired: @Sendable () -> Bool
+
+        static let main = Timeouts(
+            call: { MainActor.assumeIsolated { AccessibilityFocusReader.callTimeout() } },
+            expired: { MainActor.assumeIsolated { AccessibilityFocusReader.deadlinePassed } })
+
+        static func offMain(until end: ContinuousClock.Instant, call: Float) -> Timeouts {
+            Timeouts(
+                call: { max(0.005, min(call, Float(Self.seconds(ContinuousClock.now.duration(to: end))))) },
+                expired: { ContinuousClock.now >= end })
+        }
+
+        private static func seconds(_ duration: Duration) -> Double {
+            let parts = duration.components
+            return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        }
+    }
 
     init(backend: any AccessibilityBackend = LiveAccessibilityBackend()) {
         self.backend = backend
+        self.timeouts = .main
+    }
+
+    private init(backend: any AccessibilityBackend, timeouts: Timeouts) {
+        self.backend = backend
+        self.timeouts = timeouts
     }
 
     /// Upper bound on each Accessibility call, so a hung app cannot stall the main thread (and with it the hotkey tap).
@@ -202,7 +238,30 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     func snapshot() -> FocusSnapshot {
+        detailedSnapshot(from: snapshotApplication())
+    }
+
+    /// The frontmost app and the focused element: one Accessibility read, not the role, ownership and window title the
+    /// paste path never compares.
+    func identitySnapshot() -> FocusSnapshot {
         var snapshot = snapshotApplication()
+        if let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) {
+            snapshot.element = FocusedElement(element)
+        }
+        return snapshot
+    }
+
+    func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
+        guard base.pid != nil else { return nil }
+        let end = ContinuousClock.now + .seconds(budget)
+        let reader = AccessibilityFocusReader(backend: backend, timeouts: .offMain(until: end, call: BrowserURLRead.callTimeout))
+        return { reader.detailedSnapshot(from: base) }
+    }
+
+    /// `snapshot()` for an already read frontmost app. Touches only the backend and the timeouts, so a reader made for it
+    /// can run it off the main actor.
+    nonisolated private func detailedSnapshot(from base: FocusSnapshot) -> FocusSnapshot {
+        var snapshot = base
 
         let systemWide = bounded(backend.systemWide())
         guard let element = elementValue(systemWide, kAXFocusedUIElementAttribute) else {
@@ -234,7 +293,7 @@ final class AccessibilityFocusReader: FocusReading {
         return fill(snapshot, with: element)
     }
 
-    private func fill(_ base: FocusSnapshot, with element: AXUIElement) -> FocusSnapshot {
+    nonisolated private func fill(_ base: FocusSnapshot, with element: AXUIElement) -> FocusSnapshot {
         var snapshot = base
         snapshot.element = FocusedElement(element)
         snapshot.focusedOwnerPID = ownerPID(of: FocusedElement(element))
@@ -244,19 +303,19 @@ final class AccessibilityFocusReader: FocusReading {
         // Each read below re-derives its timeout from what's left of the deadline, and none is issued once it has passed.
         // The caller sees the expired deadline and treats the whole capture as timed out.
         snapshot.readsFailed = true
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         let role = readString(bounded(element), kAXRoleAttribute)
         snapshot.role = role.value
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         let subrole = readString(bounded(element), kAXSubroleAttribute)
         snapshot.subrole = subrole.value
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         let secure = secureStatus(bounded(element), subrole: snapshot.subrole)
         snapshot.isSecure = secure.isSecure
         snapshot.readsFailed = !(role.ok && subrole.ok && secure.readable)
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         if snapshot.role == "AXStaticText" { snapshot.isTextSettable = isTextSettable(bounded(element)) }
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         snapshot.windowTitle = elementValue(bounded(element), kAXWindowAttribute).flatMap { title(of: bounded($0)) }
         return snapshot
     }
@@ -272,7 +331,7 @@ final class AccessibilityFocusReader: FocusReading {
 
     /// The pid of the application whose window holds `element`: its top-level window's parent when that is the
     /// application element, else the window itself. Nil when the ancestry can't be read.
-    func applicationPID(ofElement element: AXUIElement) -> pid_t? {
+    nonisolated func applicationPID(ofElement element: AXUIElement) -> pid_t? {
         guard
             let window = elementValue(bounded(element), kAXTopLevelUIElementAttribute)
                 ?? elementValue(bounded(element), kAXWindowAttribute)
@@ -287,7 +346,7 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     /// Diagnostic ownership only. Event delivery still uses the frontmost application.
-    func ownerPID(of element: FocusedElement) -> pid_t? {
+    nonisolated func ownerPID(of element: FocusedElement) -> pid_t? {
         let (status, pid) = backend.pid(of: bounded(element.ref))
         guard status == .success, pid > 0 else { return nil }
         return pid
@@ -466,12 +525,12 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     @discardableResult
-    private func bounded(_ element: AXUIElement) -> AXUIElement {
-        backend.setTimeout(element, Self.callTimeout())
+    nonisolated private func bounded(_ element: AXUIElement) -> AXUIElement {
+        backend.setTimeout(element, timeouts.call())
         return element
     }
 
-    private func elementValue(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    nonisolated private func elementValue(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         let (status, value) = backend.copyAttribute(element, attribute)
         guard status == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return bounded(value as! AXUIElement)
@@ -479,7 +538,7 @@ final class AccessibilityFocusReader: FocusReading {
 
     /// Like `stringValue`, but says whether the read worked. An app with no value or no such attribute answered; a timeout
     /// or any other error did not.
-    private func readString(_ element: AXUIElement, _ attribute: String) -> (value: String?, ok: Bool) {
+    nonisolated private func readString(_ element: AXUIElement, _ attribute: String) -> (value: String?, ok: Bool) {
         let (status, value) = backend.copyAttribute(element, attribute)
         switch status {
         case .success: return (value as? String, true)
@@ -488,13 +547,13 @@ final class AccessibilityFocusReader: FocusReading {
         }
     }
 
-    private func stringValue(_ element: AXUIElement, _ attribute: String) -> String? {
+    nonisolated private func stringValue(_ element: AXUIElement, _ attribute: String) -> String? {
         let (status, value) = backend.copyAttribute(element, attribute)
         guard status == .success else { return nil }
         return value as? String
     }
 
-    private func title(of window: AXUIElement) -> String? {
+    nonisolated private func title(of window: AXUIElement) -> String? {
         stringValue(window, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -505,7 +564,7 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     /// `readable` is false when the protected-content read failed rather than answering.
-    func secureStatus(_ element: AXUIElement, subrole: String?) -> (isSecure: Bool, readable: Bool) {
+    nonisolated func secureStatus(_ element: AXUIElement, subrole: String?) -> (isSecure: Bool, readable: Bool) {
         if subrole == kAXSecureTextFieldSubrole as String { return (true, true) }
         let (status, protected) = backend.copyAttribute(element, NSAccessibility.Attribute.containsProtectedContent.rawValue)
         switch status {
@@ -516,7 +575,7 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     /// Whether the element's value or selected text can be set, which static text never can unless it is a field.
-    private func isTextSettable(_ element: AXUIElement) -> Bool? {
+    nonisolated private func isTextSettable(_ element: AXUIElement) -> Bool? {
         var answered = false
         for attribute in [kAXValueAttribute, kAXSelectedTextAttribute] {
             let (status, settable) = backend.isSettable(element, attribute)

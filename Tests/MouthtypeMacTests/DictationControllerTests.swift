@@ -293,6 +293,25 @@ private final class FakeInserter: DictationInserting {
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
+    /// The key-up read: the app and element, with no role or window title.
+    func snapshotIdentity() -> FocusSnapshot {
+        log.add("inserter.identity")
+        return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, element: focus.element)
+    }
+
+    /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
+    /// Accessibility read would.
+    var detailGate: DispatchSemaphore?
+    func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
+        guard let gate = detailGate else { return nil }
+        let detailed = focus, log = log
+        return {
+            log.add("inserter.detail")
+            _ = gate.wait(timeout: .now() + 30)
+            return detailed
+        }
+    }
+
     /// What each delivery was told the focus was when the key came up.
     private(set) var releaseFocuses: [FocusSnapshot?] = []
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult {
@@ -697,12 +716,66 @@ private struct Rig {
         #expect(rig.inserter.startFocusSeen?.role == "AXTextArea")
     }
 
+    @Test func theCueAndPillAppearWhileTheDetailedFocusReadIsStalled() async throws {
+        let rig = Rig()
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = gate
+        rig.controller.startFocusBudget = 30
+        let press = Task { await rig.controller.handle(.pressed(at: keyDown)) }
+        await rig.until { rig.log.contains("inserter.detail") && rig.log.contains("pill.recording") }
+        // The read is still blocked: the cue and pill are up, and nothing that needs the focus detail has started.
+        #expect(rig.log.contains("sound.start"))
+        #expect(!rig.log.contains("store.begin"))
+        #expect(rig.inserter.startFocusSeen == nil)
+        gate.signal()
+        await press.value
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.startFocusSeen?.role == "AXTextArea")
+    }
+
+    @Test func aDetailedReadThatMissesItsBudgetLeavesTheAppAndFlagsTheFieldUnread() async {
+        let rig = Rig()
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = gate
+        rig.controller.startFocusBudget = 0.05
+        await rig.dictate()
+        gate.signal()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.startFocusSeen?.bundleID == "com.apple.Notes")
+        #expect(rig.inserter.startFocusSeen?.role == nil)
+        #expect(rig.inserter.startFocusSeen?.readsFailed == true)
+    }
+
+    @Test func detailFromAnotherAppIsDroppedAndTheSourceAppStays() async {
+        let rig = Rig()
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = gate
+        rig.capture.duringStart = {
+            rig.inserter.focus = FocusSnapshot(pid: 9, bundleID: "org.example.other", appName: "Other", role: "AXButton")
+        }
+        gate.signal()
+        await rig.dictate()
+        #expect(rig.inserter.startFocusSeen?.bundleID == "com.apple.Notes")
+        #expect(rig.inserter.startFocusSeen?.role == nil)
+    }
+
     @Test func deliveryIsToldWhereTheKeyCameUp() async throws {
         let rig = Rig()
         await rig.dictate()
         let release = try #require(rig.inserter.releaseFocuses.first ?? nil)
         #expect(rig.inserter.releaseFocuses.count == 1 && release.pid == 7)
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func keyUpRecordsOnlyTheAppAndElement() async throws {
+        let rig = Rig()
+        await rig.dictate()
+        let release = try #require(rig.inserter.releaseFocuses.first ?? nil)
+        #expect(release.pid == 7 && release.role == nil && release.windowTitle == nil)
+        let processing = try #require(rig.log.index(of: "pill.processing"))
+        let delivered = try #require(rig.log.index(of: "inserter.deliver"))
+        #expect(rig.log.all[processing..<delivered].contains("inserter.identity"))
     }
 
     @Test func movingAppsDuringCaptureStartCannotAttributeTheNewFieldsToTheSource() async {
@@ -1467,8 +1540,8 @@ private final class FakeCorrections: CorrectionObserving {
 
         #expect(
             rig.log.all == [
-                "card.dismiss", "inserter.application", "capture.start", "inserter.snapshot", "sound.start", "pill.recording", "store.begin",
-                "pill.processing", "inserter.snapshot", "capture.stop", "sound.stop",
+                "card.dismiss", "inserter.application", "capture.start", "sound.start", "pill.recording", "inserter.snapshot", "store.begin",
+                "pill.processing", "inserter.identity", "capture.stop", "sound.stop",
                 "archive.write", "store.recordCapture", "engine.transcribe", "store.recordTranscription",
                 "inserter.snapshot", "inserter.deliver", "store.recordInsertion", "pill.hide",
             ])
@@ -2742,7 +2815,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.controller.isHandsFree && rig.controller.phase == .recording)
         #expect(
             rig.log.all == [
-                "card.dismiss", "inserter.application", "capture.start", "inserter.snapshot", "sound.start", "pill.recording", "store.begin",
+                "card.dismiss", "inserter.application", "capture.start", "sound.start", "pill.recording", "inserter.snapshot", "store.begin",
                 "sound.lock", "pill.handsFree", "store.recordLock",
             ])
         let lock = try #require(rig.store.handsFreeLock)

@@ -217,6 +217,16 @@ final class TextInserter {
         focus.snapshot()
     }
 
+    /// The app and focused element only, for the key-up note of where the take was meant to go.
+    func snapshotIdentity() -> FocusSnapshot {
+        focus.identitySnapshot()
+    }
+
+    /// The detailed start read for `base`, to run off the main actor within `budget`. Nil when the reader can't.
+    func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
+        focus.detailedSnapshotReader(for: base, budget: budget)
+    }
+
     /// The text around the cursor in the focused field, for the cleanup pass. Nil for a secure field or when the app
     /// won't say. The text is used for one cleanup run and neither stored nor logged.
     func insertionContext() -> InsertionContext? {
