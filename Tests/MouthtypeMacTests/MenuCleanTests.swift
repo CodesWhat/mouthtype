@@ -89,7 +89,7 @@ import MouthtypeCore
         #expect(state.attentionText == "Dictation is paused by Secure Input…")
     }
 
-    @Test func repeatedRecentRefreshKeepsFullCopyAndExcludesSecureText() throws {
+    @Test func repeatedRecentRefreshKeepsFullCopyAndExcludesSecureText() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MenuRecent-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = try TranscriptStore(url: directory.appendingPathComponent("history.sqlite"))
@@ -101,7 +101,11 @@ import MouthtypeCore
         try store.recordInsertion(secure, InsertionRecord(finalText: "Private text", target: DictationTarget(isSecure: true)))
         var copied: String?
         let section = HistoryMenuSection(store: store, copy: { copied = $0 })
-        for _ in 0..<3 { section.refresh() }
+        for _ in 0..<3 {
+            section.prepareForMenuOpen()
+            await section.loadTask?.value
+            section.menuDidClose()
+        }
         let items = try #require(section.items.first?.submenu?.items)
         #expect(items.count == 2)
         let item = try #require(items.last)

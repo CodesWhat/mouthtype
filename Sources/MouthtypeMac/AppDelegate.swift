@@ -566,6 +566,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         pill.onLevel = { [weak menuBar] level in menuBar?.setLevel(level) }
         let history = HistoryMenuSection(store: store, onError: { [weak self] error in self?.diagnostics.historyError = error })
+        history.onItemsChanged = { [weak menuBar] in menuBar?.relayout() }
         settingsStore = store
         settingsArchive = archive
         let settingsSection = SettingsMenuSection(
