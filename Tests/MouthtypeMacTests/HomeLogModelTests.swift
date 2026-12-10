@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GRDB
 import Observation
 import Testing
 @testable import MouthtypeCore
@@ -856,6 +857,37 @@ import Testing
         listed.value = []
         await waitUntil { model.takes.isEmpty }
         #expect(model.takes.isEmpty)
+        model.deactivate()
+    }
+
+    @Test func aSearchThatHitsADamagedIndexRepairsItAndShowsResults() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("mouthtype.sqlite")
+        var segment = Data()
+        do {
+            let id = try store.begin(DictationStart(startedAt: base))
+            try store.recordInsertion(id, InsertionRecord(finalText: "spoken words"))
+            segment =
+                try await store.pool.read { db in
+                    try Data.fetchOne(db, sql: "SELECT block FROM take_search_data WHERE id > 10 ORDER BY id LIMIT 1") ?? Data()
+                }
+            try #require(!segment.isEmpty)
+        }
+        // The store above stays open, so damage a copy at a new path and open that one.
+        let damagedURL = dir.appendingPathComponent("damaged.sqlite")
+        _ = try await store.pool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+        var bytes = try Data(contentsOf: url)
+        let range = try #require(bytes.range(of: segment))
+        bytes.replaceSubrange(range, with: Data(repeating: 0, count: segment.count))
+        try bytes.write(to: damagedURL)
+        let damaged = try TranscriptStore(url: damagedURL)
+        let model = HomeLogModel(store: damaged, observing: false)
+        model.query = "spoken"
+        model.activate()
+        await waitUntil { model.takes.map(\.text) == ["spoken words"] }
+        #expect(model.takes.map(\.text) == ["spoken words"])
+        #expect(model.error == nil)
         model.deactivate()
     }
 

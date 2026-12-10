@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import GRDB
 import Testing
 @testable import MouthtypeCore
@@ -105,5 +106,38 @@ import Testing
         let store = try TranscriptStore(url: fixture.url)
         #expect(try store.recentTakes(limit: 5, query: "spoken").map(\.id) == [fixture.id])
         #expect(try store.recentTakes(limit: 5, query: "confidential").isEmpty)
+    }
+
+    private final class Attempts: Sendable {
+        private let value = Mutex(0)
+        var count: Int { value.withLock { $0 } }
+        func bump() { value.withLock { $0 += 1 } }
+    }
+
+    private func failingRebuild(_ attempts: Attempts) -> @Sendable (Database) throws -> Void {
+        { _ in
+            attempts.bump()
+            throw DatabaseError(resultCode: .SQLITE_CORRUPT, message: "damage outside the search index")
+        }
+    }
+
+    @Test func aWriteWhoseRebuildHitsCorruptionTriesOnceAndThrows() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-fts-recovery-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let attempts = Attempts()
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"), rebuild: failingRebuild(attempts))
+        #expect(throws: DatabaseError.self) {
+            try store.writing { _ in throw DatabaseError(resultCode: .SQLITE_CORRUPT) }
+        }
+        #expect(attempts.count == 1)
+    }
+
+    @Test func aFailedRebuildInTheIdleCheckThrowsOnceWithoutRecursing() throws {
+        let fixture = try makeDamagedFixture(damagesContent: true)
+        defer { try? FileManager.default.removeItem(at: fixture.dir) }
+        let attempts = Attempts()
+        let store = try TranscriptStore(url: fixture.url, rebuild: failingRebuild(attempts))
+        #expect(throws: DatabaseError.self) { try store.verifySearchIndex() }
+        #expect(attempts.count == 1)
     }
 }

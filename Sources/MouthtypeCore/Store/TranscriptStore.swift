@@ -50,7 +50,15 @@ public final class TranscriptStore: Sendable {
             .appendingPathComponent("mouthtype.sqlite")
     }
 
-    public init(url: URL = TranscriptStore.defaultURL()) throws {
+    /// Rebuilds the search index. Replaceable so a test can make the rebuild fail.
+    let rebuild: @Sendable (Database) throws -> Void
+
+    public convenience init(url: URL = TranscriptStore.defaultURL()) throws {
+        try self.init(url: url, rebuild: Self.rebuildSearchIndex)
+    }
+
+    init(url: URL, rebuild: @escaping @Sendable (Database) throws -> Void) throws {
+        self.rebuild = rebuild
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         pool = try DatabasePool(path: url.path)
         let migrator = Self.migrator
@@ -59,12 +67,12 @@ public final class TranscriptStore: Sendable {
     }
 
     /// Whether `error` is SQLite reporting a damaged database file, the signal that the search index needs rebuilding.
-    static func isCorrupt(_ error: Error) -> Bool {
+    public static func isCorrupt(_ error: Error) -> Bool {
         (error as? DatabaseError)?.resultCode == .SQLITE_CORRUPT
     }
 
     /// Drops the search index and rebuilds it from the dictation rows, leaving secure and empty takes out.
-    private static func rebuildSearchIndex(_ db: Database) throws {
+    static func rebuildSearchIndex(_ db: Database) throws {
         try db.execute(
             sql: """
                 DROP TABLE take_search;
@@ -79,19 +87,22 @@ public final class TranscriptStore: Sendable {
     /// hundred milliseconds at a large history, so it now belongs to idle maintenance after launch. Damage that shows up
     /// before it runs is repaired by the first search or write that hits it.
     public func verifySearchIndex() throws {
-        try writing { db in
+        // Not `writing`: a rebuild that fails throws once to the caller instead of being retried.
+        try pool.write { db in
             do {
                 try db.execute(sql: "INSERT INTO take_search(take_search) VALUES ('integrity-check')")
             } catch  where Self.isCorrupt(error) {
-                try Self.rebuildSearchIndex(db)
+                try rebuild(db)
                 try db.execute(sql: "INSERT INTO take_search(take_search) VALUES ('integrity-check')")
             }
         }
     }
 
-    /// Rebuilds the search index in its own transaction, for a read or write that found it damaged.
-    func repairSearchIndex() throws {
-        try writing { db in try Self.rebuildSearchIndex(db) }
+    /// Rebuilds the search index in its own transaction, for a read or write that found it damaged. A rebuild that fails
+    /// (damage outside the index) throws once and is not retried.
+    public func repairSearchIndex() throws {
+        let rebuild = rebuild
+        try pool.write { db in try rebuild(db) }
     }
 
     /// `pool.write`, except a write that runs into a damaged search index (its triggers touch it) rebuilds the index and

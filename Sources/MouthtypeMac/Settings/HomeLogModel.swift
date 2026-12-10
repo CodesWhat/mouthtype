@@ -25,6 +25,7 @@ struct HomeTake: Identifiable, Equatable {
     var query = "" {
         didSet {
             guard query != oldValue else { return }
+            searchRepairAttempted = false
             stopPlayback()
             lifecycleGeneration += 1
             savedGeneration += 1
@@ -135,6 +136,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var savedScanActive = false
     @ObservationIgnored private var savedScanPending = false
     @ObservationIgnored private var savedScanToken = 0
+    /// Whether the current query has already had its search index rebuilt, so a rebuild that doesn't help can't loop.
+    @ObservationIgnored private var searchRepairAttempted = false
     /// True once the saved-recordings observation has delivered its starting state.
     @ObservationIgnored private(set) var savedObservationSettled = false
 
@@ -223,6 +226,7 @@ struct HomeTake: Identifiable, Equatable {
         observation = nil
         stopSavedObservation()
         cancelSavedScan()
+        searchRepairAttempted = false
         savedGeneration += 1
         reloadTask?.cancel()
         reloadTask = nil
@@ -297,6 +301,7 @@ struct HomeTake: Identifiable, Equatable {
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
                 MainActor.assumeIsolated {
                     guard let self, self.isActive, generation == self.observationGeneration else { return }
+                    if self.repairDamagedSearchIndex(after: error, store: store) { return }
                     self.apply(nil, failure: error.localizedDescription)
                 }
             },
@@ -312,6 +317,22 @@ struct HomeTake: Identifiable, Equatable {
                 }
             })
         startSavedObservation(generation: generation)
+    }
+
+    /// A search that ran into a damaged search index rebuilds it off the main thread and observes again, once per query, so
+    /// Home doesn't sit on an error until the text changes. Returns whether a repair started.
+    private func repairDamagedSearchIndex(after error: Error, store: TranscriptStore) -> Bool {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, TranscriptStore.isCorrupt(error),
+            !searchRepairAttempted
+        else { return false }
+        searchRepairAttempted = true
+        let generation = observationGeneration
+        Task { @MainActor [weak self] in
+            _ = try? await OffPool.run { try store.repairSearchIndex() }
+            guard let self, self.isActive, generation == self.observationGeneration else { return }
+            self.observe()
+        }
+        return true
     }
 
     /// Watches the rows the saved-recordings scan lists, and archive purges, which change files without a row changing.
