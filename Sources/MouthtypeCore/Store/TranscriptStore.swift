@@ -484,6 +484,23 @@ public final class TranscriptStore: Sendable {
         try pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM dictation")) }
     }
 
+    /// The ids among `ids` that have a row. Looks up only what it is given, so a scan that found a few files in the archive
+    /// doesn't read every id in the history.
+    public func dictationIDs(among ids: [String]) throws -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        return try pool.read { db in
+            var found = Set<String>()
+            // Well under SQLite's variable limit.
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = Array(ids[start..<min(start + 500, ids.count)])
+                let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                found.formUnion(
+                    try String.fetchAll(db, sql: "SELECT id FROM dictation WHERE id IN (\(marks))", arguments: StatementArguments(chunk)))
+            }
+            return found
+        }
+    }
+
     /// Failed and never-finished takes. Their audio is kept for recovery until the recovery grace passes.
     public func recoveryAudioIDs() throws -> Set<String> {
         try pool.read { db in
@@ -670,6 +687,36 @@ public final class TranscriptStore: Sendable {
                     DictationStatus.started, DictationStatus.recorded, DictationStatus.transcribed, launch.timeIntervalSince1970,
                 ])
         }
+    }
+
+    /// Calls `onChange` on the main queue now and whenever the rows `savedRecordingCandidates` would list change: a take that
+    /// failed, a leftover one that was recovered, discarded, deleted or lost its audio. A take that is only in progress this
+    /// session, or that finishes normally, never matches, so a successful take stays silent. Reads happen off the main thread.
+    public func observeSavedRecordings(
+        before launch: Date, onError: @escaping @Sendable (Error) -> Void, onChange: @escaping @Sendable () -> Void
+    ) -> TakesObservation {
+        let observation = ValueObservation.tracking { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, status, audio_path FROM dictation WHERE COALESCE(is_secure, 0) = 0
+                        AND (status = ? OR (status IN (?, ?, ?) AND started_at < ?))
+                    ORDER BY id
+                    """,
+                arguments: [
+                    DictationStatus.failed, DictationStatus.started, DictationStatus.recorded, DictationStatus.transcribed,
+                    launch.timeIntervalSince1970,
+                ]
+            ).map { SavedRowSignature(id: $0["id"], status: $0["status"], audioPath: $0["audio_path"]) }
+        }.removeDuplicates()
+        let cancellable = observation.start(in: pool, scheduling: .async(onQueue: .main), onError: onError, onChange: { _ in onChange() })
+        return TakesObservation(cancellable)
+    }
+
+    private struct SavedRowSignature: Equatable, Sendable {
+        var id: String
+        var status: String
+        var audioPath: String?
     }
 
     /// `now` and `timeZone` are injected; nothing in here reads the clock.

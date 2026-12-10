@@ -29,7 +29,7 @@ struct HomeTake: Identifiable, Equatable {
             lifecycleGeneration += 1
             savedGeneration += 1
             reloadTask?.cancel()
-            savedTask?.cancel()
+            cancelSavedScan()
             isResolved = false
             records = []
             textTakes = []
@@ -76,6 +76,18 @@ struct HomeTake: Identifiable, Equatable {
         didSet { if store !== oldValue, isActive { observe() } }
     }
     @ObservationIgnored var saved: @MainActor () async throws -> [RecoverableDictation]
+    /// Starts watching what the saved-recordings scan lists, calling back when it changes without a take's text changing (a take
+    /// that failed, a leftover recovered or discarded). Nil means nothing outside the visible takes can change it.
+    @ObservationIgnored var observeSaved: @MainActor (_ onChange: @escaping @MainActor () -> Void, _ onError: @escaping @MainActor (Error) -> Void) -> TakesObservation? = {
+        _, _ in nil
+    }
+    {
+        didSet {
+            guard isActive, store != nil else { return }
+            stopSavedObservation()
+            startSavedObservation(generation: observationGeneration)
+        }
+    }
     /// Whether Recover may run right now. Read through `recoverEnabled`, which the page watches.
     @ObservationIgnored var canRecover: @MainActor () -> Bool {
         didSet { refreshRecoverability() }
@@ -114,6 +126,22 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var recordings: [RecoverableDictation] = []
     @ObservationIgnored private var observation: TakesObservation?
     @ObservationIgnored private var savedTask: Task<Void, Never>?
+    @ObservationIgnored private var savedObservation: TakesObservation?
+    @ObservationIgnored private var purgeObserver: NSObjectProtocol?
+    /// What the last scan was triggered for: each take's id and audio path. A change to the rows that doesn't touch these
+    /// (a take starting, being transcribed or inserted) leaves the audio scan alone.
+    @ObservationIgnored private var scannedAudioKey: [AudioKey]?
+    /// A scan is running or queued. Triggers that arrive meanwhile fold into one more scan.
+    @ObservationIgnored private var savedScanActive = false
+    @ObservationIgnored private var savedScanPending = false
+    @ObservationIgnored private var savedScanToken = 0
+    /// True once the saved-recordings observation has delivered its starting state.
+    @ObservationIgnored private(set) var savedObservationSettled = false
+
+    struct AudioKey: Equatable {
+        var id: String
+        var audioPath: String?
+    }
     @ObservationIgnored private var trackingGeneration = 0
     /// Bumped on every deactivate. A reload that started under an older value is dropped when it finishes.
     @ObservationIgnored private var lifecycleGeneration = 0
@@ -167,6 +195,8 @@ struct HomeTake: Identifiable, Equatable {
     isolated deinit {
         audioPlayer?.stop()
         observation?.cancel()
+        savedObservation?.cancel()
+        if let purgeObserver { NotificationCenter.default.removeObserver(purgeObserver) }
         savedTask?.cancel()
         reloadTask?.cancel()
     }
@@ -191,8 +221,8 @@ struct HomeTake: Identifiable, Equatable {
         visibleLimit = Self.limit
         observation?.cancel()
         observation = nil
-        savedTask?.cancel()
-        savedTask = nil
+        stopSavedObservation()
+        cancelSavedScan()
         savedGeneration += 1
         reloadTask?.cancel()
         reloadTask = nil
@@ -258,6 +288,8 @@ struct HomeTake: Identifiable, Equatable {
         observation = nil
         observationGeneration += 1
         let generation = observationGeneration
+        scannedAudioKey = nil
+        stopSavedObservation()
         guard let store else { return }
         observation = store.observeRecentTakes(
             limit: visibleLimit + 1, query: query, includingAudioOnly: true,
@@ -272,10 +304,69 @@ struct HomeTake: Identifiable, Equatable {
                 MainActor.assumeIsolated {
                     guard let self, self.isActive, generation == self.observationGeneration else { return }
                     self.apply(records, failure: nil)
-                    self.savedTask?.cancel()
-                    self.savedTask = Task { @MainActor [weak self] in await self?.refreshSaved() }
+                    // Most commits of a take change nothing the audio scan reads, so only a change to the takes' audio rescans.
+                    let key = records.map { AudioKey(id: $0.id, audioPath: $0.audioPath) }
+                    guard key != self.scannedAudioKey else { return }
+                    self.scannedAudioKey = key
+                    self.scheduleSavedScan()
                 }
             })
+        startSavedObservation(generation: generation)
+    }
+
+    /// Watches the rows the saved-recordings scan lists, and archive purges, which change files without a row changing.
+    private func startSavedObservation(generation: Int) {
+        savedObservationSettled = false
+        savedObservation = observeSaved(
+            { [weak self] in
+                guard let self, self.isActive, generation == self.observationGeneration else { return }
+                // The first delivery is the current state, which the page's own load already scans.
+                guard self.savedObservationSettled else { self.savedObservationSettled = true; return }
+                self.scheduleSavedScan()
+            },
+            { error in
+                Log.app.error("home saved recordings observation failed: \(error.localizedDescription, privacy: .public)")
+            })
+        purgeObserver = NotificationCenter.default.addObserver(
+            forName: .savedRecordingsMayHaveChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isActive, generation == self.observationGeneration else { return }
+                self.scheduleSavedScan()
+            }
+        }
+    }
+
+    private func stopSavedObservation() {
+        savedObservation?.cancel()
+        savedObservation = nil
+        if let purgeObserver { NotificationCenter.default.removeObserver(purgeObserver) }
+        purgeObserver = nil
+    }
+
+    /// One scan at a time. A trigger that arrives while one runs queues a single follow-up instead of starting another.
+    private func scheduleSavedScan() {
+        if savedScanActive { savedScanPending = true; return }
+        savedScanActive = true
+        savedScanToken += 1
+        let token = savedScanToken
+        savedTask = Task { @MainActor [weak self] in
+            while let self, self.savedScanToken == token, !Task.isCancelled {
+                self.savedScanPending = false
+                await self.refreshSaved()
+                guard self.savedScanToken == token, self.savedScanPending else { break }
+            }
+            if let self, self.savedScanToken == token { self.savedScanActive = false }
+        }
+    }
+
+    /// Drops the scan in flight and any queued follow-up, for a change the scan would not have seen.
+    private func cancelSavedScan() {
+        savedTask?.cancel()
+        savedTask = nil
+        savedScanActive = false
+        savedScanPending = false
+        savedScanToken += 1
     }
 
     private func apply(_ records: [TakeRecord]?, failure: String?) {
@@ -474,7 +565,7 @@ struct HomeTake: Identifiable, Equatable {
         // Anything read or scanned before the delete still has the take in it.
         fetchEpoch += 1
         savedGeneration += 1
-        savedTask?.cancel()
+        cancelSavedScan()
         records.removeAll { $0.id == id }
         textTakes.removeAll { $0.id == id }
         recordings.removeAll { $0.id == id }
@@ -513,7 +604,7 @@ struct HomeTake: Identifiable, Equatable {
         // Anything read or scanned before the clear still has the takes in it.
         fetchEpoch += 1
         savedGeneration += 1
-        savedTask?.cancel()
+        cancelSavedScan()
         records = []
         textTakes = []
         recordings = []
@@ -555,4 +646,9 @@ struct HomeTake: Identifiable, Equatable {
         audioPlayer?.stop()
         playingID = nil
     }
+}
+
+extension Notification.Name {
+    /// Posted after an audio purge removed files, which changes what Saved Recordings lists without necessarily changing a row.
+    static let savedRecordingsMayHaveChanged = Notification.Name("com.codeswhat.mouthtype.savedRecordingsMayHaveChanged")
 }

@@ -213,6 +213,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let home = model.home
             home.saved = { [weak recovery] in try await recovery?.loadSavedRecordings() ?? [] }
             home.completedAudio = { [weak recovery] rows in await recovery?.loadCompletedRecordings(for: rows) ?? [] }
+            home.observeSaved = { [weak recovery] onChange, onError in recovery?.observeSavedRecordings(onChange: onChange, onError: onError) }
             home.canRecover = recovery.canRecover
             home.isRecovering = { [weak recovery] id in recovery?.recoveringID == id }
             home.recoverTake = { [weak recovery] item in recovery?.offerSaved(item) }
@@ -891,6 +892,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)
                 Log.app.info("audio purge removed \(removed.count, privacy: .public) files")
+                if !removed.isEmpty {
+                    await MainActor.run { NotificationCenter.default.post(name: .savedRecordingsMayHaveChanged, object: nil) }
+                }
             } catch {
                 Log.app.error("audio purge failed: \(String(describing: error), privacy: .public)")
             }

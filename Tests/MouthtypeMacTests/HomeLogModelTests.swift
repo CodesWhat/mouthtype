@@ -792,6 +792,73 @@ import Testing
         #expect(model.takes.map(\.text) == ["new", "old"])
     }
 
+    private func watchSaved(_ model: HomeLogModel, store: TranscriptStore) {
+        model.observeSaved = { [base] onChange, onError in
+            store.observeSavedRecordings(
+                before: base, onError: { error in MainActor.assumeIsolated { onError(error) } },
+                onChange: { MainActor.assumeIsolated { onChange() } })
+        }
+    }
+
+    @Test func anOrdinaryTakeScansForSavedRecordingsOnceAndAFailedOneScansAgain() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let scans = TestCell(0)
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                scans.value += 1; return []
+            }, observing: false)
+        watchSaved(model, store: store)
+        model.activate()
+        await waitUntil { scans.value == 1 && model.savedObservationSettled }
+        #expect(scans.value == 1)
+
+        // A take's commits (start, capture, transcription, insertion) add up to one scan, for the row that appeared.
+        let id = try store.begin(DictationStart(startedAt: base.addingTimeInterval(60)))
+        try store.recordCapture(id, CaptureRecord(audioMs: 1000))
+        try store.recordInsertion(id, InsertionRecord(finalText: "spoken"))
+        await waitUntil { scans.value == 2 && model.takes.count == 1 }
+        #expect(scans.value == 2)
+
+        // A take that fails has no text row, so only its own invalidation reaches the page.
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120)))
+        try store.finish(failed, status: .failed, errorMessage: "boom")
+        await waitUntil { scans.value == 3 }
+        #expect(scans.value == 3)
+        model.deactivate()
+    }
+
+    @Test func aFailedTakeAndAPurgeStillUpdateHome() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120)))
+        let listed = TestCell<[RecoverableDictation]>([])
+        let model = HomeLogModel(store: store, saved: { listed.value }, observing: false)
+        watchSaved(model, store: store)
+        model.activate()
+        await waitUntil { model.savedObservationSettled }
+        listed.value = [recording(failed, minutes: 2)]
+        try store.finish(failed, status: .failed, errorMessage: "boom")
+        await waitUntil { model.takes.map(\.id) == [failed] }
+        #expect(model.takes.map(\.id) == [failed])
+
+        // A purge removes files without touching a row the page can see.
+        listed.value = []
+        NotificationCenter.default.post(name: .savedRecordingsMayHaveChanged, object: nil)
+        await waitUntil { model.takes.isEmpty }
+        #expect(model.takes.isEmpty)
+
+        // Deleting the row also drops it from the scan's rows.
+        listed.value = [recording(failed, minutes: 2)]
+        model.attach(listed.value)
+        try store.delete(failed)
+        listed.value = []
+        await waitUntil { model.takes.isEmpty }
+        #expect(model.takes.isEmpty)
+        model.deactivate()
+    }
+
     @Test func finishedTakesGetRecoverFromTheirOwnAudio() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
