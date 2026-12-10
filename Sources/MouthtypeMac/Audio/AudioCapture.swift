@@ -26,6 +26,8 @@ actor AudioCapture {
     private let meter = LevelMeter()
     private let input: any CaptureInputDriving
     private let resolveInput: @Sendable () throws -> CaptureInputSelection
+    /// Drops a cached input selection. A start that fails or loses its route says the selection may be stale.
+    private let invalidateInput: @Sendable () -> Void
     private let authorization: @Sendable () -> AVAuthorizationStatus
     private let requestPermission: @Sendable () -> Void
     private let converters = ConverterCache(targetFormat: AudioCapture.targetFormat)
@@ -43,17 +45,21 @@ actor AudioCapture {
 
     init() {
         input = HALInput(keepsPrepared: true)
-        resolveInput = { try CaptureInputSelection.current() }
+        let selections = CaptureInputSelectionCache()
+        resolveInput = { try selections.current() }
+        invalidateInput = { selections.invalidate() }
         authorization = { MicrophoneAccess.status }
         requestPermission = { Task { await MicrophoneAccess.requestIfUndetermined() } }
     }
 
     init(
         input: any CaptureInputDriving, resolveInput: @escaping @Sendable () throws -> CaptureInputSelection,
+        invalidateInput: @escaping @Sendable () -> Void = {},
         authorization: @escaping @Sendable () -> AVAuthorizationStatus = { .authorized }
     ) {
         self.input = input
         self.resolveInput = resolveInput
+        self.invalidateInput = invalidateInput
         self.authorization = authorization
         requestPermission = {}
     }
@@ -99,15 +105,27 @@ actor AudioCapture {
         let meter = self.meter
         let interrupted = interruption
         let failureLimit = Self.inputFailureLimit
+        let invalidateInput = invalidateInput
         let sink = InputSink(
             deliver: Self.inputHandler(buffer: buffer, converters: converters, onLevel: { meter.update(samples: $0) }),
-            routeChanged: { if buffer.markRouteChanged() { interrupted?() } },
-            inputFailed: { if buffer.recordInputFailure() == failureLimit { interrupted?() } }
+            routeChanged: {
+                if buffer.markRouteChanged() {
+                    invalidateInput()
+                    interrupted?()
+                }
+            },
+            inputFailed: {
+                if buffer.recordInputFailure() == failureLimit {
+                    invalidateInput()
+                    interrupted?()
+                }
+            }
         )
         do {
             delivered = try input.start(device: device, followsDefault: selected.followsDefault, sink: sink)
         } catch {
             _ = try? buffer.finish()
+            invalidateInput()
             throw error
         }
         holder = lease

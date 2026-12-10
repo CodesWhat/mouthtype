@@ -12,6 +12,11 @@ struct InputDevice: Equatable, Sendable {
     var id: AudioDeviceID = kAudioObjectUnknown
 
     static func availableMicrophones() throws -> [MicrophoneDevice] {
+        microphones(in: try allDeviceIDs())
+    }
+
+    /// Every Core Audio device, input or not, alive or not.
+    static func allDeviceIDs() throws -> [AudioDeviceID] {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -30,7 +35,12 @@ struct InputDevice: Equatable, Sendable {
         guard result == noErr, size <= capacity, Int(size) % stride == 0 else {
             throw CaptureError.engineStartFailed(NSError(domain: NSOSStatusErrorDomain, code: Int(result)))
         }
-        return ids.prefix(Int(size) / stride).compactMap { id in
+        return Array(ids.prefix(Int(size) / stride))
+    }
+
+    /// The usable, alive inputs among `ids`, sorted by name.
+    static func microphones(in ids: [AudioDeviceID]) -> [MicrophoneDevice] {
+        ids.compactMap { id in
             let input = InputDevice(sampleRate: nominalSampleRate(id), channels: inputChannels(id), id: id)
             guard isAlive(id), (try? validate(sampleRate: input.sampleRate, channels: input.channels)) != nil,
                 let uid = uid(of: id), !uid.isEmpty

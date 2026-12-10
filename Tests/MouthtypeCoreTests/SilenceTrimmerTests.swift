@@ -57,4 +57,17 @@ import Testing
         let audio = noise(1.0, level: 0.05) + tone(1.0, level: 0.3) + noise(1.0, level: 0.05)
         #expect(SilenceTrimmer.trim(audio).samples.count == audio.count)
     }
+
+    @Test func trimmingToAGivenRangeDoesNotRescan() throws {
+        let audio = noise(1.0, level: 0.002) + tone(2.0, level: 0.3) + noise(1.0, level: 0.002)
+        let range = try #require(SilenceTrimmer.voicedRange(audio))
+        let viaRange = SilenceTrimmer.trim(audio, to: range)
+        #expect(viaRange == SilenceTrimmer.trim(audio))
+        // A range voicedRange would never return is used as given, so no second scan happens.
+        let custom = 100..<1_100
+        let forced = SilenceTrimmer.trim(audio, to: custom)
+        #expect(forced.samples == Array(audio[custom]))
+        #expect(forced.headTrimmedMs == 100.0 * 1000 / 16_000)
+        #expect(SilenceTrimmer.trim(audio, to: nil).samples == audio)
+    }
 }
