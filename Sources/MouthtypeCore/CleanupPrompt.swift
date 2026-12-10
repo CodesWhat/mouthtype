@@ -45,6 +45,24 @@ enum CleanupPrompt {
         return "The transcript is in \(name). Keep it in \(name). Never translate it."
     }
 
+    /// Most UTF-8 bytes the serialized vocabulary list may take in the system prompt, separators included. A long
+    /// dictionary would otherwise be re-prefilled on every cache miss. Exact replacement still uses every rule.
+    static let vocabularyByteBudget = 1_024
+
+    /// Whole terms in dictionary order. A term that does not fit is skipped and later shorter ones can still fit.
+    static func budgetedVocabulary(_ vocabulary: [String]) -> [String] {
+        let separator = ", ".utf8.count
+        var used = 0
+        var kept: [String] = []
+        for term in vocabulary where !term.isEmpty {
+            let cost = term.utf8.count + (kept.isEmpty ? 0 : separator)
+            guard used + cost <= vocabularyByteBudget else { continue }
+            used += cost
+            kept.append(term)
+        }
+        return kept
+    }
+
     static func system(for context: CleanupContext) -> String {
         if context.correctionsOnly {
             return """
@@ -53,7 +71,7 @@ enum CleanupPrompt {
         }
         let language = DictationLanguage.isEnglish(context.language) ? nil : context.language
         var prompt = language == nil ? systemPrompt : nonEnglishSystemPrompt
-        let terms = context.vocabulary.filter { !$0.isEmpty }
+        let terms = budgetedVocabulary(context.vocabulary)
         if !terms.isEmpty {
             prompt += "\n\nCustom vocabulary (spell exactly like this): " + terms.joined(separator: ", ")
         }
