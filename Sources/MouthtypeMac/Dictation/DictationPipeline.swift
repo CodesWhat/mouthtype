@@ -335,13 +335,14 @@ struct DictationPipeline: Sendable {
     ) async throws -> TranscribedDictation? {
         await transcribing.enter()
         defer { transcribing.leave() }
-        guard SilenceTrimmer.voicedRange(audio.samples) != nil else {
+        let voiced = SilenceTrimmer.voicedRange(audio.samples)
+        guard voiced != nil else {
             await finish(session, .empty)
             return nil
         }
         let language = session.languageRequest ?? languageRequest()
         if prepareEngine { try await engine.ensurePrepared(for: language) }
-        let trimmed = SilenceTrimmer.trim(audio.samples)
+        let trimmed = SilenceTrimmer.trim(audio.samples, to: voiced)
         let rules = vocabulary.dictionary()
         let editorTerms = await session.editorHints?.value ?? []
         // Only a take with editor names waits for the model rebuild they cause. Saved words alone build in the background.

@@ -27,7 +27,12 @@ public enum SilenceTrimmer {
     public static let trailMargin = 0.35
 
     public static func trim(_ audio: [Float]) -> Result {
-        guard let range = voicedRange(audio), range.count != audio.count else {
+        trim(audio, to: voicedRange(audio))
+    }
+
+    /// `trim` with the range already computed by `voicedRange(audio)`, so a caller that needed it first scans once.
+    public static func trim(_ audio: [Float], to voiced: Range<Int>?) -> Result {
+        guard let range = voiced, range.count != audio.count else {
             return Result(samples: audio, headTrimmedMs: 0, tailTrimmedMs: 0)
         }
         return Result(
