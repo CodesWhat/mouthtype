@@ -431,8 +431,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quitWaitingForStore: (sender: NSApplication, deadline: Task<Void, Never>)?
 
     /// Runs `openStore` on a background queue and hands its outcome to `finish` on the main actor, exactly once. The open
-    /// checks the whole search index and may retry, rebuild or quarantine, so its cost grows with history; the main thread
-    /// stays free meanwhile. The instance lease taken in beginOwnedLaunch is held throughout.
+    /// migrates and may retry or quarantine, so its cost grows with history; the main thread stays free meanwhile. The instance lease taken in beginOwnedLaunch is held throughout.
     func openStoreOffMain(then finish: @escaping @MainActor (StoreOpenOutcome) -> Void) {
         let open = openStore
         let activity = storeOpenActivity
@@ -509,6 +508,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         reportStoreOpen(opened)
         let archive = AudioArchive(supportDirectory: TranscriptStore.defaultURL().deletingLastPathComponent())
         purgeAudio(archive: archive, store: store)
+        scheduleSearchIndexCheck(store: store)
 
         let level = micCapture.capture
         let pill = PillController(level: { level.reading })
@@ -834,6 +834,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var audioPurgeLoop: Task<Void, Never>?
+    private var searchIndexCheck: Task<Void, Never>?
+
+    /// Checks the history search index once, after launch has settled and no take is in progress. Damage that a search or
+    /// write finds sooner is repaired there; this catches damage nothing has touched yet.
+    private func scheduleSearchIndexCheck(store: TranscriptStore?) {
+        guard let store else { return }
+        searchIndexCheck?.cancel()
+        searchIndexCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            var attempts = 0
+            while !Task.isCancelled, attempts < 60 {
+                guard let self, !self.isTerminating else { return }
+                if self.dictation?.phase == .idle { break }
+                attempts += 1
+                try? await Task.sleep(for: .seconds(10))
+            }
+            guard !Task.isCancelled, attempts < 60 else { return }
+            await Task.detached(priority: .utility) {
+                do { try store.verifySearchIndex() } catch {
+                    Log.app.error("search index check failed: \(String(describing: error), privacy: .public)")
+                }
+            }.value
+        }
+    }
 
     /// A menu bar app can stay up for weeks, so a launch-only sweep would let the archive grow past its age and size limits.
     private func purgeAudio(archive: AudioArchive, store: TranscriptStore?) {

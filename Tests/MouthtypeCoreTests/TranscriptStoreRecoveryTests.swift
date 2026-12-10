@@ -4,9 +4,17 @@ import Testing
 @testable import MouthtypeCore
 
 @Suite struct TranscriptStoreRecoveryTests {
-    @Test(arguments: [false, true]) func damagedSearchIndexIsRepairedWithoutQuarantiningHistory(damagesContent: Bool) throws {
+    private struct DamagedFixture {
+        var dir: URL
+        var url: URL
+        var audio: URL
+        var recording: URL
+        var id: String
+    }
+
+    /// A history with one searchable take and one secure take whose search index has been damaged on disk.
+    private func makeDamagedFixture(damagesContent: Bool) throws -> DamagedFixture {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-fts-recovery-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("history.sqlite")
         let audio = dir.appendingPathComponent("audio", isDirectory: true)
         try FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
@@ -39,10 +47,18 @@ import Testing
             bytes.replaceSubrange(contentRange, with: Data("broken words".utf8))
         }
         try bytes.write(to: url)
+        return DamagedFixture(dir: dir, url: url, audio: audio, recording: recording, id: id)
+    }
+
+    @Test(arguments: [false, true]) func damagedSearchIndexIsRepairedWithoutQuarantiningHistory(damagesContent: Bool) throws {
+        let fixture = try makeDamagedFixture(damagesContent: damagesContent)
+        defer { try? FileManager.default.removeItem(at: fixture.dir) }
+        let (url, audio, recording, id) = (fixture.url, fixture.audio, fixture.recording, fixture.id)
         let outcome = TranscriptStoreOpener.open(url: url, audioDirectory: audio)
         #expect(outcome.failure == nil)
         #expect(outcome.quarantinedTo == nil)
         let store = try #require(outcome.store)
+        try store.verifySearchIndex()
         #expect(try store.dictation(id: id)?.finalText == "spoken words")
         #expect(try Data(contentsOf: recording) == Data("recording".utf8))
         #expect(try store.recentTakes(limit: 5, query: "spoken").map(\.id) == [id])
@@ -53,5 +69,41 @@ import Testing
         #expect(try store.recentTakes(limit: 5, query: "subsequent").map(\.id) == [next])
         try store.recordInsertion(next, InsertionRecord(finalText: "private phrase", target: DictationTarget(isSecure: true)))
         #expect(try store.recentTakes(limit: 5, query: "private").isEmpty)
+    }
+
+    @Test func openingDoesNotRunTheIntegrityCheck() throws {
+        let fixture = try makeDamagedFixture(damagesContent: true)
+        defer { try? FileManager.default.removeItem(at: fixture.dir) }
+        let outcome = TranscriptStoreOpener.open(url: fixture.url, audioDirectory: fixture.audio)
+        let store = try #require(outcome.store)
+        // The check hasn't run: the doctored text is still in the index, and the first take still records.
+        #expect(try store.recentTakes(limit: 5, query: "spoken").map(\.id) == [fixture.id])
+        let next = try store.begin(DictationStart(startedAt: Date(timeIntervalSince1970: 2_000)))
+        try store.recordInsertion(next, InsertionRecord(finalText: "subsequent words"))
+        #expect(try store.recentTakes(limit: 5, query: "subsequent").map(\.id) == [next])
+        try store.verifySearchIndex()
+        #expect(try store.recentTakes(limit: 5, query: "spoken").map(\.id) == [fixture.id])
+        #expect(try store.recentTakes(limit: 5, query: "broken").isEmpty)
+    }
+
+    @Test func aWriteThatHitsADamagedIndexRepairsItAndRetries() throws {
+        let fixture = try makeDamagedFixture(damagesContent: false)
+        defer { try? FileManager.default.removeItem(at: fixture.dir) }
+        let store = try TranscriptStore(url: fixture.url)
+        // No integrity check has run. Whichever of these first touches the damaged segment must repair it, not throw.
+        let next = try store.begin(DictationStart(startedAt: Date(timeIntervalSince1970: 2_000)))
+        try store.recordInsertion(fixture.id, InsertionRecord(finalText: "spoken words again"))
+        try store.recordInsertion(next, InsertionRecord(finalText: "subsequent words"))
+        #expect(try store.recentTakes(limit: 5, query: "spoken").map(\.id) == [fixture.id])
+        #expect(try store.recentTakes(limit: 5, query: "subsequent").map(\.id) == [next])
+        #expect(try store.recentTakes(limit: 5, query: "confidential").isEmpty)
+    }
+
+    @Test func aSearchThatHitsADamagedIndexRepairsItAndRetries() throws {
+        let fixture = try makeDamagedFixture(damagesContent: false)
+        defer { try? FileManager.default.removeItem(at: fixture.dir) }
+        let store = try TranscriptStore(url: fixture.url)
+        #expect(try store.recentTakes(limit: 5, query: "spoken").map(\.id) == [fixture.id])
+        #expect(try store.recentTakes(limit: 5, query: "confidential").isEmpty)
     }
 }

@@ -31,7 +31,7 @@ extension TranscriptStore {
             }
             try archive.removeAll(also: extra)
         }
-        try pool.write { db in
+        try writing { db in
             try db.execute(
                 sql: """
                     DELETE FROM dictation WHERE COALESCE(is_secure, 0) = 1
