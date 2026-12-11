@@ -90,11 +90,19 @@ enum PasteVerifier {
         let before = baseline.reading
         let quiet = observation.input != nil && observation.input == baseline.input
         // A window of a large field can't show that nothing else changed, so the field itself has to say the paste
-        // landed: the caret right after it, the length up by what it added, and no key or click since.
+        // landed: the caret right after it, the length up by what it added, and no key or click since. With no text in
+        // the window, a caret move alone can't tell a paste from an app collapsing the selection, so the length has to
+        // have changed by a measurable amount too.
         if before.windowed || now.windowed {
+            let pastedUnits = pasted.utf16.count
             guard before.windowed == now.windowed, before.origin == now.origin, quiet,
-                landedInWindow(before: before, now: now, pastedUnits: pasted.utf16.count)
+                landedInWindow(before: before, now: now, pastedUnits: pastedUnits)
             else { return false }
+            if before.value == nil || now.value == nil {
+                guard before.length != nil, now.length != nil,
+                    abs(pastedUnits - (before.selection?.length ?? 0)) > pastedUnits / 10
+                else { return false }
+            }
         }
         let beforeSelection = before.valueSelection, nowSelection = now.valueSelection
         guard let beforeValue = before.value else {
