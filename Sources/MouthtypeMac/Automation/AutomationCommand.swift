@@ -50,6 +50,16 @@ enum AutomationCommand: Equatable {
         if case .open = self { return false }
         return true
     }
+
+    /// Operations a web page could use to get text typed into its own focused field or read off the clipboard: starting
+    /// or toggling dictation, and copying or pasting the last transcript. Refused when the link came from a browser.
+    /// Stop, cancel and open can only end things or show UI.
+    var refusedFromBrowsers: Bool {
+        switch self {
+        case .start, .toggle, .copyLast, .pasteLast: true
+        case .stop, .cancel, .open: false
+        }
+    }
 }
 
 enum AutomationParseError: Error, Equatable {
