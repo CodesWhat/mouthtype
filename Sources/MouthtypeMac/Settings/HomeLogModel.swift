@@ -107,6 +107,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var isInserting: @MainActor (String) -> Bool = { _ in false }
     /// Runs when a delete starts, before the row goes, so a waiting card can't act on the take's audio any more.
     @ObservationIgnored var beforeDelete: @MainActor (String) -> Void = { _ in }
+    /// The delete `beforeDelete` announced didn't go: the take is still here.
+    @ObservationIgnored var deleteFailed: @MainActor (String) -> Void = { _ in }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
@@ -138,6 +140,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var savedScanToken = 0
     /// Whether the current query has already had its search index rebuilt, so a rebuild that doesn't help can't loop.
     @ObservationIgnored private var searchRepairAttempted = false
+    /// Where archive purges announce themselves. Tests give each model its own, so a purge in one can't rescan another.
+    @ObservationIgnored var purgeCenter = NotificationCenter.default
     /// True once the saved-recordings observation has delivered its starting state.
     @ObservationIgnored private(set) var savedObservationSettled = false
 
@@ -199,7 +203,7 @@ struct HomeTake: Identifiable, Equatable {
         audioPlayer?.stop()
         observation?.cancel()
         savedObservation?.cancel()
-        if let purgeObserver { NotificationCenter.default.removeObserver(purgeObserver) }
+        if let purgeObserver { purgeCenter.removeObserver(purgeObserver) }
         savedTask?.cancel()
         reloadTask?.cancel()
     }
@@ -348,7 +352,7 @@ struct HomeTake: Identifiable, Equatable {
             { error in
                 Log.app.error("home saved recordings observation failed: \(error.localizedDescription, privacy: .public)")
             })
-        purgeObserver = NotificationCenter.default.addObserver(
+        purgeObserver = purgeCenter.addObserver(
             forName: .savedRecordingsMayHaveChanged, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -361,7 +365,7 @@ struct HomeTake: Identifiable, Equatable {
     private func stopSavedObservation() {
         savedObservation?.cancel()
         savedObservation = nil
-        if let purgeObserver { NotificationCenter.default.removeObserver(purgeObserver) }
+        if let purgeObserver { purgeCenter.removeObserver(purgeObserver) }
         purgeObserver = nil
     }
 
@@ -580,6 +584,7 @@ struct HomeTake: Identifiable, Equatable {
             try await OffPool.run { try store.delete(id, archive: archive) }
         } catch {
             deleteError = "Couldn’t delete this take: \(error.localizedDescription)"
+            deleteFailed(id)
             return false
         }
         if lastCopiedID == id { lastCopiedID = nil }
@@ -633,13 +638,6 @@ struct HomeTake: Identifiable, Equatable {
         refreshRecoverability()
         afterClear()
         return true
-    }
-
-    /// Every non-secure take with text as Markdown grouped by day, newest first, with the before-cleanup text where it differs.
-    /// Reads the whole store rather than the page's visible rows, and off the main thread.
-    func exportMarkdown() async throws -> String {
-        guard let store else { throw CocoaError(.fileNoSuchFile) }
-        return try await OffPool.run { HistoryExport.markdown(try store.exportableTakes()) }
     }
 
     /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.

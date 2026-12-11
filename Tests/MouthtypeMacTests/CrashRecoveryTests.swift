@@ -44,6 +44,13 @@ private final class StubCards: DictationCards {
     }
 
     func dismiss() { actions = [:] }
+
+    /// The take each card was raised for, in order.
+    var takeIDs: [String?] = []
+    func present(_ card: DeliveryCard, takeID: String?, actions: [CardAction: @MainActor () -> Void]) {
+        present(card, actions: actions)
+        takeIDs.append(takeID)
+    }
 }
 
 @MainActor
@@ -137,6 +144,16 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
         await rig.recovery.offerIfNeeded()
         await rig.recovery.recover()
         #expect(rig.cards.presented.last?.transcript == "Hello from the crash.")
+    }
+
+    @Test func aRecoveredTakesCopyCardBelongsToThatTakeSoDeletingItInHistoryTakesItDown() async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let id = try rig.seed(ago: 90)
+        await rig.recovery.offerIfNeeded()
+        await rig.recovery.recover()
+        #expect(rig.cards.presented.last?.kind == .recovered)
+        #expect(rig.cards.takeIDs.last == id)
     }
 
     @Test func recoveryTranscribesInTheLanguageTheRowRecordedAndFallsBackWhenItIsUnreadable() async throws {

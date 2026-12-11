@@ -26,7 +26,7 @@ import Testing
         let original = access.snapshot()
         let poster = NoKeyboardEvents()
         var scheduled: [@MainActor () -> Void] = []
-        let session = PasteboardSession(pasteboard: access, poster: poster, schedule: { _, work in scheduled.append(work) })
+        let session = PasteboardSession(pasteboard: access, poster: poster, schedule: { _, work in scheduled.append(work) }, boundedSnapshotsOnly: false)
 
         #expect(session.paste("First take", keyCode: 9, targetPID: nil))
         #expect(board.string(forType: .string) == "First take")
@@ -102,7 +102,7 @@ import Testing
         try seed(board)
         let access = SystemPasteboard(board)
         var scheduled: [@MainActor () -> Void] = []
-        let session = PasteboardSession(pasteboard: access, poster: NoKeyboardEvents(), schedule: { _, work in scheduled.append(work) })
+        let session = PasteboardSession(pasteboard: access, poster: NoKeyboardEvents(), schedule: { _, work in scheduled.append(work) }, boundedSnapshotsOnly: false)
         #expect(session.paste("Pending take", keyCode: 9, targetPID: nil))
         board.clearContents()
         try #require(board.setString("A newer copy", forType: .string))

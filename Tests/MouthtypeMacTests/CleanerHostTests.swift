@@ -407,6 +407,8 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         host.unloadForMemoryPressure()
         host.recordingStarted()
         await settle(host) { $0 == .loading }
+        // The load gate stays shut, so only the 50 ms reload wait can end this. A host that used the caller's 30 s budget
+        // instead would come back after 30 s. The 5 s ceiling is a backstop, a hundred times the expected wait.
         let start = ContinuousClock.now
         #expect(await host.readiness(waitingUpTo: .seconds(30)) == nil)
         #expect(ContinuousClock.now - start < .seconds(5))

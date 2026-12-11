@@ -127,6 +127,8 @@ enum VoiceEditPhase: Equatable {
     nonisolated static let defaultRecordingLimit: Duration = .seconds(20)
 
     private(set) var phase = VoiceEditPhase.idle
+    /// True once the recorder has actually started. `phase` reads `.recording` earlier, while the microphone is still opening.
+    private(set) var micLive = false
     /// What the user asked for, shown with the preview.
     private(set) var instruction = ""
     private(set) var replacement = ""
@@ -149,6 +151,8 @@ enum VoiceEditPhase: Equatable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pipeline: Task<Void, Never>?
     @ObservationIgnored private var limitTask: Task<Void, Never>?
+    /// A stop requested while the microphone was still opening. `begin()` honors it once `start()` returns.
+    @ObservationIgnored private var stopPending = false
 
     init(
         editor: any SelectionEditing, recorder: any VoiceInstructionRecording, engine: any VoiceEditing,
@@ -210,6 +214,12 @@ enum VoiceEditPhase: Equatable {
             await recorder.cancel()
             return
         }
+        micLive = true
+        if stopPending {
+            stopPending = false
+            await stopRecording()
+            return
+        }
         limitTask = Task { [weak self, sleep, recordingLimit] in
             try? await sleep(recordingLimit)
             guard !Task.isCancelled else { return }
@@ -220,6 +230,11 @@ enum VoiceEditPhase: Equatable {
     /// Ends the recording, transcribes the instruction and runs the engine. Returns when the flow reaches a preview or ends.
     func stopRecording() async {
         guard phase == .recording else { return }
+        guard micLive else {
+            stopPending = true
+            return
+        }
+        micLive = false
         limitTask?.cancel()
         limitTask = nil
         setPhase(.transcribing)
@@ -296,6 +311,8 @@ enum VoiceEditPhase: Equatable {
 
     /// Every exit path (end, cancel, an engine that reports cancelled) comes through `reset`, so the demand is paired.
     private func reset() {
+        micLive = false
+        stopPending = false
         if holdingModel {
             holdingModel = false
             engine.releaseModel()

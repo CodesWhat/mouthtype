@@ -184,6 +184,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.archive = settingsArchive
         model.home.isInserting = { [weak self] id in self?.dictation?.isInserting(id) == true }
         model.home.beforeDelete = { [weak self] id in self?.dictation?.discardPending(for: id) }
+        model.home.deleteFailed = { [weak self] id in self?.dictation?.restoreDiscarded(id) }
         model.home.afterDelete = { [weak self] id in
             self?.recovery?.forgetOffer(id: id)
             self?.inserter?.forgetLast(from: self?.settingsStore, deleted: id)
@@ -200,6 +201,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.dictation?.discardHistoryState()
             self?.cardPresenter?.dismiss()
             self?.inserter?.forgetLast(from: self?.settingsStore)
+            self?.correctionLedger?.forgetOffers()
         }
         model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
@@ -221,7 +223,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Open-URL events that arrived before launch finished. They replay in order once the store, pill and menu exist.
-    private var pendingOpenURLs: [[URL]] = []
+    private var pendingOpenURLs: [(urls: [URL], sender: AutomationSender)] = []
     private(set) var launchComplete = false
     var pendingOpenCount: Int { pendingOpenURLs.count }
 
@@ -231,7 +233,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         launchComplete = true
         let pending = pendingOpenURLs
         pendingOpenURLs = []
-        for urls in pending { application(NSApp, open: urls) }
+        for event in pending { handleOpen(event.urls, sender: event.sender) }
         resumeDeferredQuit()
     }
 
@@ -309,6 +311,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cardPresenter: DeliveryCardPresenter?
     private var inserter: TextInserter?
     private var correctionWatcher: CorrectionWatcher?
+    private var correctionLedger: CorrectionLedger?
     private var dictation: DictationController?
     /// The same Click cues the dictation path plays, kept for the trophy toast.
     private var cueSounds: ClickSoundPlayer?
@@ -554,8 +557,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         draftOffer = DraftOffer(recovery: .standard, cards: presenter)
+        let ledger = CorrectionLedger()
+        correctionLedger = ledger
         let watcher = CorrectionWatcher(
-            reader: AccessibilityFieldReader(), dictionary: dictionary, ledger: CorrectionLedger(),
+            reader: AccessibilityFieldReader(), dictionary: dictionary, ledger: ledger,
             store: store.map(CorrectionStoreWriter.init), cards: presenter, clock: SystemDictationClock(),
             input: { [weak self] in self?.hotkeyService?.userInputGeneration },
             canOffer: { [weak dictation] in dictation?.phase == .idle }
@@ -698,13 +703,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         finishLaunch()
     }
 
+    /// Links come in through our own GetURL handler so the sender's pid can be read off the event. Anything that still reaches
+    /// the system's open-URLs path has no sender and is treated as unknown.
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(handleGetURLEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
+        handleOpen([url], sender: AutomationSenderResolver.resolve(event: event))
+    }
+
     public func application(_ application: NSApplication, open urls: [URL]) {
+        handleOpen(urls, sender: .unknown)
+    }
+
+    private func handleOpen(_ urls: [URL], sender: AutomationSender) {
         guard !isTerminating else { return }
-        guard launchComplete else { pendingOpenURLs.append(urls); return }
+        guard launchComplete else { pendingOpenURLs.append((urls, sender)); return }
         let router = automationRouter()
         for url in urls {
-            if case .disabled = router.handle(url) {
+            switch router.handle(url, sender: sender) {
+            case .disabled:
                 showNotice(PillMessage("Automation is off", detail: "See the automation docs"), duration: 3)
+            case .refusedFromBrowser:
+                showNotice(PillMessage("Ignored from a browser", detail: "Open this link from another app"), duration: 3)
+            case .performed, .rejected:
+                break
             }
         }
     }
@@ -890,6 +917,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
             }
+            // Offered pairs hold dictated words, so they age out with the text whether or not any take lost its text.
+            if let cutoff = textAge.cutoff(at: now) {
+                await MainActor.run { [weak self] in self?.correctionLedger?.pruneOffers(olderThan: cutoff) }
+            }
             do {
                 let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)
                 Log.app.info("audio purge removed \(removed.count, privacy: .public) files")
@@ -904,17 +935,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func pasteLast() {
         guard !isTerminating else { return }
-        guard let inserter, let cardPresenter else { return }
+        guard let inserter else { return }
         Task {
-            guard let result = await inserter.pasteLast() else {
+            guard let pasted = await inserter.pasteLastCapturingTake() else {
                 showNotice(PillMessage("Nothing to paste yet"))
                 return
             }
-            if let card = DeliveryCard.forDelivery(result, transcript: inserter.lastDelivered ?? "") {
-                cardPresenter.present(card)
-            } else if result.transcriptStaysOnClipboard {
-                showNotice(DictationController.clipboardKeptNotice)
-            }
+            guard let dictation else { return }
+            dictation.presentPasteLastCard(for: pasted.result, transcript: pasted.transcript, takeID: pasted.takeID)
         }
     }
 

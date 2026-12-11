@@ -402,6 +402,41 @@ private struct Rig {
         #expect(!rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"))
     }
 
+    @Test func analysisThatFinishesAfterTheHistoryIsClearedWritesNothingToTheLedger() async throws {
+        let rig = Rig()
+        rig.paste()
+        rig.reader.value = Rig.fixed
+        rig.step(0.5)
+        rig.step(2.1)
+        // Clear History lands while the analysis is still running.
+        rig.ledger.forgetOffers()
+        await rig.settle { rig.traces.contains { $0.hasPrefix("evaluated") } }
+        rig.step(0.5)
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+    }
+
+    @Test func aWatchRegisteredBeforeClearHistoryWritesNothingEvenIfItsEditSettlesAfter() async throws {
+        let rig = Rig()
+        rig.paste()
+        // Clear History lands after the paste is watched but before the edit, so the analysis starts in the new epoch.
+        rig.ledger.forgetOffers()
+        rig.reader.value = Rig.fixed
+        rig.step(0.5)
+        rig.step(2.1)
+        await rig.settle { rig.traces.contains { $0.hasPrefix("evaluated") } }
+        rig.step(0.5)
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+    }
+
+    @Test func forgettingOffersBumpsTheClearEpoch() {
+        let rig = Rig()
+        let before = rig.ledger.clearEpoch
+        rig.ledger.forgetOffers()
+        #expect(rig.ledger.clearEpoch == before + 1)
+    }
+
     @Test func aTimedOutOrReplacedOfferRecordsNoAnswerAndOnlyTimeoutsCountAsDeclines() async throws {
         let rig = Rig()
         rig.paste()
@@ -524,6 +559,62 @@ private struct Rig {
         #expect(second.learned(in: [DictionaryRule(heard: "praya", written: "Priya Singh")]).isEmpty)
         #expect(second.learned(in: []).isEmpty)
         try Data("garbage".utf8).write(to: url)
+        #expect(ledger(clock, url: url).canOffer(.remember, heard: "Hove", corrected: "Hov"))
+    }
+
+    @Test func forgettingOffersClearsPairsOnDiskButKeepsLearnedRules() {
+        let clock = LedgerClock()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = ledger(clock, url: url)
+        for _ in 1...3 {
+            first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
+            first.recordDecline(.remember, heard: "Hove", corrected: "Hov")
+        }
+        first.recordLearned(heard: "praya", written: "Priya")
+        first.forgetOffers()
+        let reloaded = ledger(clock, url: url)
+        #expect(reloaded.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+        #expect(reloaded.learned(in: [DictionaryRule(heard: "praya", written: "Priya")]).count == 1)
+        #expect(!(try! String(contentsOf: url, encoding: .utf8)).localizedCaseInsensitiveContains("hove"))
+    }
+
+    @Test func pruningOffersDropsOnlyPairsOfferedBeforeTheCutoff() {
+        let clock = LedgerClock()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = ledger(clock, url: url)
+        first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
+        first.recordDecline(.remember, heard: "Hove", corrected: "Hov")
+        clock.date.addTimeInterval(86_400 * 10)
+        first.recordOffer(.remember, heard: "praya", corrected: "Priya")
+        first.recordDecline(.remember, heard: "praya", corrected: "Priya")
+        first.recordLearned(heard: "kept", written: "Kept")
+        first.pruneOffers(olderThan: clock.date.addingTimeInterval(-86_400 * 5))
+        let reloaded = ledger(clock, url: url)
+        #expect(reloaded.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+        // The recent pair survived: still inside its cooldown.
+        #expect(!reloaded.canOffer(.remember, heard: "praya", corrected: "Priya"))
+        #expect(reloaded.learned(in: [DictionaryRule(heard: "kept", written: "Kept")]).count == 1)
+    }
+
+    @Test func aFailedWriteIsRetriedByTheNextPruneEvenWithNothingToDrop() throws {
+        let clock = LedgerClock()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-dir-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let url = directory.appendingPathComponent("corrections.json")
+        let first = ledger(clock, url: url)
+        first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        first.forgetOffers()
+        // The write failed: the old pair is still on disk.
+        #expect(!ledger(clock, url: url).canOffer(.remember, heard: "Hove", corrected: "Hov"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        first.pruneOffers(olderThan: Date(timeIntervalSince1970: 0))
         #expect(ledger(clock, url: url).canOffer(.remember, heard: "Hove", corrected: "Hov"))
     }
 

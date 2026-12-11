@@ -9,6 +9,21 @@ private func text(_ s: String) -> PasteboardRepresentation {
     PasteboardRepresentation(type: "public.utf8-plain-text", data: Data(s.utf8))
 }
 
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    func set() { lock.withLock { flag = true } }
+    var value: Bool { lock.withLock { flag } }
+}
+
+private final class LockedCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count: Int
+    init(_ count: Int) { self.count = count }
+    func bump() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}
+
 @MainActor
 private final class FakePasteboard: PasteboardAccess {
     var changeCount = 0
@@ -35,9 +50,25 @@ private final class FakePasteboard: PasteboardAccess {
     var snapshotGate: SnapshotGate?
     /// Replaces what the bounded read reports, to stand in for a timeout.
     var forcedOutcome: PasteboardSnapshotOutcome?
+    /// From this bounded read on (1 is the first), the provider hangs: a real off-main read that blocks until `releaseHang`
+    /// and is cut off by the budget, as a stuck lazy provider would be.
+    var hangFromRead: Int?
+    let releaseHang = DispatchSemaphore(value: 0)
+    private(set) var boundedReads = 0
+    /// Runs as each bounded read starts, with its 1-based number.
+    var onBoundedRead: ((Int) -> Void)?
 
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         limitsSeen = limits
+        boundedReads += 1
+        onBoundedRead?(boundedReads)
+        if let hangFromRead, boundedReads >= hangFromRead {
+            let release = releaseHang
+            return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut) { _ in
+                _ = release.wait(timeout: .now() + 30)
+                return .snapshot(PasteboardSnapshot(items: []))
+            }
+        }
         // What the read saw is what was there when it started, however long the wait that follows.
         let taken = snapshot()
         await snapshotGate?.wait()
@@ -120,7 +151,12 @@ private final class FakePoster: PasteEventPosting {
 @MainActor
 private final class FakeKeys: PasteKeyResolving {
     var code: CGKeyCode? = 9
-    func pasteKeyCode() -> CGKeyCode? { code }
+    /// Runs when the paste key is resolved: after the clipboard was saved, before the chord.
+    var onResolve: (() -> Void)?
+    func pasteKeyCode() -> CGKeyCode? {
+        onResolve?()
+        return code
+    }
 }
 
 @MainActor
@@ -148,7 +184,8 @@ private final class FakeFocus: FocusReading {
         return current
     }
 
-    func recheck() -> FocusSnapshot { rechecks += 1; return recheckResult ?? current }
+    var onRecheck: (() -> Void)?
+    func recheck() -> FocusSnapshot { rechecks += 1; onRecheck?(); return recheckResult ?? current }
 
     /// The read-back's cheap check: no role, ownership or window title, so not a snapshot.
     var probes = 0
@@ -407,7 +444,7 @@ private struct Rig {
         #expect(rig.focus.reads == 0)
     }
 
-    @Test func noAccessibilityReadBetweenTheGuardsSkipsTheRecheck() async {
+    @Test func noAccessibilityElementOnEitherSideStillPastes() async {
         let rig = Rig()
         primed(rig, bundleID: "com.apple.Terminal")
         rig.focus.current.element = nil
@@ -415,7 +452,215 @@ private struct Rig {
         rig.inserter.cancelVerification()
         #expect(result.method == .paste)
         #expect(rig.focus.reads == 0 && rig.focus.beforeReads == 0)
-        #expect(rig.focus.snapshots == 1 && rig.focus.rechecks == 0)
+        // The recheck still reads the focused element, finds none, and keeps to app identity.
+        #expect(rig.focus.snapshots == 1 && rig.focus.rechecks == 1)
+    }
+
+    @Test(arguments: [false, true]) func anElementThatAppearsAfterNoneWasReadStopsThePaste(secure: Bool) async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.element = element(101)
+            rig.focus.current.isSecure = secure
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.method == .none)
+        if secure {
+            #expect(result.outcome == .secureDiscard)
+        } else {
+            #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+            #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+        }
+    }
+
+    /// The start snapshot is whatever `rig.focus.current` is at delivery; the light recheck then answers `light`.
+    private func lightRead(_ rig: Rig, element: FocusedElement? = nil, failed: Bool = false, secure: Bool = false) -> FocusSnapshot {
+        var read = rig.focus.current
+        read.element = element
+        read.lookupFailed = failed
+        read.isSecure = secure
+        return read
+    }
+
+    @Test func aLightReadThatSeesTheTransitionStandsWhenTheFullReadTimesOut() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.recheckResult = lightRead(rig, element: element(101))
+        // The full read finds no element and says its lookup failed, which on its own looks like the start.
+        rig.focus.onSnapshot = { if rig.focus.snapshots >= 2 { rig.focus.current.lookupFailed = true } }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.focus.snapshots == 2)
+    }
+
+    @Test func aSecureFieldTheLightReadSawStandsWhenTheFullReadTimesOut() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.recheckResult = lightRead(rig, element: rig.focus.current.element, secure: true)
+        rig.focus.onSnapshot = {
+            if rig.focus.snapshots >= 2 { rig.focus.current.isSecure = false; rig.focus.current.readsFailed = true }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && rig.poster.posts == 0)
+    }
+
+    @Test func aLookupThatTimesOutWhileSecureInputTurnsOnPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && result.secureInputBlocked)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test func noElementThenAFailedLookupPastesOnAppIdentity() async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        // A failed lookup is not evidence of anything, so it costs no second read.
+        #expect(rig.focus.snapshots == 1)
+    }
+
+    @Test(arguments: [false, true]) func aStartWhoseLookupFailedIsNotMovedByAnElementAppearing(secure: Bool) async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: element(101), secure: secure)
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        rig.inserter.cancelVerification()
+        if secure {
+            #expect(result.outcome == .secureDiscard && rig.poster.posts == 0)
+        } else {
+            #expect(result.method == .paste && rig.poster.posts == 1)
+        }
+    }
+
+    @Test func aLightReadThatCouldNotFinishItsSecureStatusPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        var light = lightRead(rig, element: rig.focus.current.element)
+        light.secureUnread = true
+        rig.focus.recheckResult = light
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into"))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+    }
+
+    @Test func anotherOwnerWithAnUnreadSecureStatusLeavesNothingOnTheClipboard() async {
+        let rig = Rig()
+        primed(rig)
+        var light = lightRead(rig, element: rig.focus.current.element)
+        light.focusedOwnerPID = 101
+        light.focusedApplicationPID = 101
+        light.secureUnread = true
+        rig.focus.recheckResult = light
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into"))
+        #expect(result.method == .none && rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+    }
+
+    @Test func aFullReadThatCouldNotFinishItsSecureStatusPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        // Unsteady because Secure Input came on, and the full read finds an element it never finished reading.
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        rig.focus.onSnapshot = {
+            guard rig.focus.snapshots >= 2 else { return }
+            rig.focus.current.element = element(100)
+            rig.focus.current.role = "AXTextField"
+            rig.focus.current.secureUnread = true
+        }
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.method == .none && rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into"))
+    }
+
+    @Test func aStartWhoseLookupFailedWithSecureInputOnStillDiscards() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && result.secureInputBlocked && rig.poster.posts == 0)
+    }
+
+    @Test func anElementThatChangesBetweenTwoReadsAfterAnUnknownStartStopsThePaste() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: element(101))
+        // Secure Input on makes the light read unsteady; the full read then finds a different, confirmed ordinary field.
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        rig.focus.onSnapshot = {
+            guard rig.focus.snapshots >= 2 else { return }
+            rig.focus.current.element = element(102)
+            rig.focus.current.role = "AXTextField"
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func anElementTheStartHadThatIsGoneStopsThePaste(failed: Bool) async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.recheckResult = lightRead(rig, failed: failed)
+        rig.focus.onSnapshot = {
+            if rig.focus.snapshots >= 2 { rig.focus.current.element = nil; rig.focus.current.lookupFailed = failed }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && rig.poster.posts == 0)
+    }
+
+    @Test func aDifferentElementAtTheRecheckStopsThePasteEvenWhenTheStartHadOne() async {
+        let rig = Rig()
+        primed(rig)
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.element = element(101)
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+    }
+
+    @Test func aDiscardedTakeDoesNotForgetAnEarlierTakeWithTheSameText() async {
+        let rig = Rig()
+        primed(rig)
+        let a = LastTranscriptTake(id: "take-a", startedAt: Date(timeIntervalSince1970: 1_000), text: "yes")
+        let b = LastTranscriptTake(id: "take-b", startedAt: Date(timeIntervalSince1970: 2_000), text: "yes")
+        _ = await rig.inserter.deliver("yes", startFocus: nil, releaseFocus: nil, take: a)
+        rig.pasteboard.read()
+        rig.pending.runAll()
+        rig.inserter.cancelVerification()
+        #expect(rig.inserter.lastDeliveredTakeID == "take-a")
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.isSecure = true
+        }
+        let result = await rig.inserter.deliver("yes", startFocus: nil, releaseFocus: nil, take: b)
+        #expect(result.outcome == .secureDiscard)
+        #expect(rig.inserter.lastDelivered == "yes" && rig.inserter.lastDeliveredTakeID == "take-a")
     }
 
     @Test(arguments: [0, 1, 2]) func focusGuardsStillHoldAfterTheBoundaryRead(change: Int) async {
@@ -1298,8 +1543,9 @@ private struct Rig {
         let (store, ids, dir) = try lastTakeStore(["stored one", "stored two"])
         defer { try? FileManager.default.removeItem(at: dir) }
         // A paused take is never stored, but it is still the last transcript.
-        _ = await rig.inserter.deliver("paused take", startFocus: nil)
-        rig.inserter.noteTake(id: "paused-id", startedAt: Date(timeIntervalSince1970: 5_000), text: "paused take")
+        _ = await rig.inserter.deliver(
+            "paused take", startFocus: nil, releaseFocus: nil,
+            take: LastTranscriptTake(id: "paused-id", startedAt: Date(timeIntervalSince1970: 5_000), text: "paused take"))
 
         rig.inserter.forgetLast(from: store, deleted: ids[1])
         #expect(rig.inserter.lastDelivered == "paused take")
@@ -1327,17 +1573,171 @@ private struct Rig {
         try rig.inserter.restoreLast(from: store)
         // Something else (a transform) hands text to deliver, so the remembered take is no longer the last transcript.
         _ = await rig.inserter.deliver("transformed text", startFocus: nil)
-        rig.inserter.noteTake(id: ids[0], startedAt: Date(timeIntervalSince1970: 1_000), text: "a take")
         rig.inserter.forgetLast(from: store, deleted: ids[0])
         #expect(rig.inserter.lastDelivered == "transformed text")
+    }
+
+    @Test func pasteLastKnowsWhichTakeItsTextCameFrom() async throws {
+        let rig = Rig()
+        _ = await rig.inserter.deliver("recent", startFocus: nil)
+        #expect(rig.inserter.lastDeliveredTakeID == nil)
+        let recent = LastTranscriptTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+        _ = await rig.inserter.deliver("recent", startFocus: nil, releaseFocus: nil, take: recent)
+        #expect(rig.inserter.lastDeliveredTakeID == "recent-id")
+        _ = await rig.inserter.deliver("transformed", startFocus: nil)
+        #expect(rig.inserter.lastDeliveredTakeID == nil)
+    }
+
+    @Test func aLaterTakeWithIdenticalTextOwnsPasteLastAndAnUnownedOneDoesNotInheritTheId() async throws {
+        let rig = Rig()
+        let first = LastTranscriptTake(id: "first", startedAt: Date(timeIntervalSince1970: 1_000), text: "same words")
+        let second = LastTranscriptTake(id: "second", startedAt: Date(timeIntervalSince1970: 2_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: first)
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: second)
+        #expect(rig.inserter.lastDeliveredTakeID == "second")
+        // Identical text from something that isn't a take (a transform) isn't the second take's.
+        _ = await rig.inserter.deliver("same words", startFocus: nil)
+        #expect(rig.inserter.lastDeliveredTakeID == nil)
+    }
+
+    @Test func aDeliveryInFlightWhenATakeIsDeletedKeepsTheNewTakeWithIdenticalText() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, _, dir) = try lastTakeStore(["same words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let first = LastTranscriptTake(id: "first", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        let second = LastTranscriptTake(id: "second", startedAt: Date(timeIntervalSince1970: 6_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: first)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // The first take is deleted while the second, identical in text, waits on the clipboard lease.
+                rig.inserter.forgetLast(from: store, deleted: "first")
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: second)
+        #expect(forgot)
+        #expect(rig.inserter.lastDeliveredTakeID == "second")
+    }
+
+    @Test func aPasteLastWaitingOnTheLeaseIsNotDroppedWhenADifferentTakeWithIdenticalTextIsDeleted() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, ids, dir) = try lastTakeStore(["same words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let kept = LastTranscriptTake(id: "kept", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: kept)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // Another take with the same text is remembered and deleted; the take being pasted is untouched.
+                try? rig.inserter.restoreLast(from: store)
+                rig.inserter.forgetLast(from: store, deleted: ids[0])
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.takeID == "kept")
+        #expect(pasted?.result.method != DeliveryResult.Method.none || pasted?.result.finalText != "")
+    }
+
+    @Test func aPasteLastWaitingOnTheLeaseStaysDroppedWhenTheFallbackTakeIsDeletedToo() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, ids, dir) = try lastTakeStore(["same words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let take = LastTranscriptTake(id: "a", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: take)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // A is deleted and Paste Last falls back to B (identical text), then B is deleted before the wait ends.
+                rig.inserter.forgetLast(from: store, deleted: "a")
+                try? store.delete(ids[0])
+                rig.inserter.forgetLast(from: store, deleted: ids[0])
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.result.method == DeliveryResult.Method.none && pasted?.result.finalText == "")
+        #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
+        #expect(rig.poster.posts == 1)
+    }
+
+    @Test func aPasteLastWaitingOnTheLeaseStaysDroppedThroughSixtyFiveLaterDeletes() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, ids, dir) = try lastTakeStore(Array(repeating: "same words", count: 65))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let take = LastTranscriptTake(id: "a", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: take)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // A is deleted, then every take Paste Last falls back to is deleted too: 66 forgets in one wait.
+                rig.inserter.forgetLast(from: store, deleted: "a")
+                for id in ids.reversed() {
+                    try? store.delete(id)
+                    rig.inserter.forgetLast(from: store, deleted: id)
+                }
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.result.method == DeliveryResult.Method.none && pasted?.result.finalText == "")
+        #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
+        #expect(rig.poster.posts == 1)
+    }
+
+    @Test func pasteLastCardsBelongToTheTakeItStartedWithEvenIfItIsDeletedMidPaste() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, _, dir) = try lastTakeStore(["older words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let take = LastTranscriptTake(id: "gone", startedAt: Date(timeIntervalSince1970: 5_000), text: "deleted words")
+        _ = await rig.inserter.deliver("deleted words", startFocus: nil, releaseFocus: nil, take: take)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                rig.inserter.forgetLast(from: store, deleted: "gone")
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.takeID == "gone" && pasted?.transcript == "deleted words")
+        #expect(rig.inserter.lastDelivered == "older words")
+    }
+
+    @Test func pasteLastKeepsTheTakeItRepastes() async throws {
+        let rig = Rig()
+        let take = LastTranscriptTake(id: "kept-id", startedAt: Date(timeIntervalSince1970: 1_000), text: "again")
+        _ = await rig.inserter.deliver("again", startFocus: nil, releaseFocus: nil, take: take)
+        _ = await rig.inserter.pasteLast()
+        #expect(rig.inserter.lastDeliveredTakeID == "kept-id")
     }
 
     @Test func textRetentionOnlyReplacesPasteLastWhenItHoldsATakeFromBeforeTheCutoff() async throws {
         let rig = Rig()
         let (store, _, dir) = try lastTakeStore(["old", "recent"])
         defer { try? FileManager.default.removeItem(at: dir) }
-        _ = await rig.inserter.deliver("recent", startFocus: nil)
-        rig.inserter.noteTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+        _ = await rig.inserter.deliver(
+            "recent", startFocus: nil, releaseFocus: nil,
+            take: LastTranscriptTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent"))
 
         rig.inserter.forgetLast(from: store, startedBefore: Date(timeIntervalSince1970: 1_050))
         #expect(rig.inserter.lastDelivered == "recent")
@@ -2038,9 +2438,52 @@ private struct Rig {
         rig.pasteboard.contents = PasteboardSnapshot(items: [[text("user copy")]])
         _ = await rig.inserter.deliver("first dictation", startFocus: nil)
         #expect(rig.pasteboard.publishedText == "first dictation")
-        #expect(rig.inserter.clipboardText() == "user copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "user copy")
         rig.pending.run(PasteboardSession.receiptCap)
-        #expect(rig.inserter.clipboardText() == "user copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "user copy")
+    }
+
+    @Test func clipboardTextGivesUpOnAReadThatOutlastsItsBudget() async {
+        let gate = DispatchSemaphore(value: 0)
+        let read: @Sendable () -> String? = {
+            _ = gate.wait(timeout: .now() + 30)
+            return "late"
+        }
+        // The read stays parked until the signal below, so getting a value back at all means the budget cut it off. The
+        // 5s ceiling is a generous backstop, not the measurement: it catches a budget that got slow but is still finite.
+        let started = ContinuousClock.now
+        let text = await BoundedBackgroundRead.run(budget: 0.05, timedOut: String?.none) { _ in read() }
+        gate.signal()
+        #expect(text == nil)
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test func aGuardedClipboardReadReturnsTheTextWhenThePasteboardDidNotChange() {
+        let text = ChangeGuardedRead.run(capturedCount: 4, currentCount: { 4 }, read: { "user copy" })
+        #expect(text == "user copy")
+    }
+
+    @Test func aGuardedClipboardReadIsNilWhenThePasteboardChangedBeforeTheRead() {
+        let ran = LockedFlag()
+        let text = ChangeGuardedRead.run(
+            capturedCount: 4, currentCount: { 5 },
+            read: {
+                ran.set()
+                return "pasted transcript"
+            })
+        #expect(text == nil)
+        #expect(!ran.value)
+    }
+
+    @Test func aGuardedClipboardReadIsNilWhenThePasteboardChangedDuringTheRead() {
+        let count = LockedCount(4)
+        let text = ChangeGuardedRead.run(
+            capturedCount: 4, currentCount: { count.value },
+            read: {
+                count.bump()
+                return "pasted transcript"
+            })
+        #expect(text == nil)
     }
 
     @Test func clipboardTextPrefersAnExternalWriteDuringThePendingWindow() async {
@@ -2048,7 +2491,7 @@ private struct Rig {
         rig.pasteboard.contents = PasteboardSnapshot(items: [[text("user copy")]])
         _ = await rig.inserter.deliver("first dictation", startFocus: nil)
         rig.pasteboard.externalCopy("newer copy")
-        #expect(rig.inserter.clipboardText() == "newer copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "newer copy")
     }
 
     @Test func clipboardTextAfterAClipboardOnlyDeliveryIsTheTranscript() async {
@@ -2057,7 +2500,7 @@ private struct Rig {
         rig.keys.code = nil
         let result = await rig.inserter.deliver("left behind", startFocus: nil)
         #expect(result.method == .clipboardOnly)
-        #expect(rig.inserter.clipboardText() == "left behind")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "left behind")
     }
 
     @Test func theRestoreWaitsForTheLastReceipt() async {
@@ -3643,6 +4086,114 @@ extension TextInserterTests {
         let newer = rig.pasteboard.contents, count = rig.pasteboard.changeCount
         gate.open()
         untouched(rig, await delivery.value, newer, changeCount: count)
+    }
+
+    @Test func aCopyBetweenTheSaveAndTheChordIsReSavedOffTheMainActorAndPasted() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.keys.onResolve = { [pasteboard = rig.pasteboard] in
+            rig.keys.onResolve = nil
+            pasteboard.externalCopy("copied after the save")
+        }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(rig.pasteboard.boundedReads == 2)
+        rig.pasteboard.read()
+        rig.pending.runAll()
+        #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
+    }
+
+    @Test func aCopyBetweenTheSaveAndTheChordWithAHungProviderPastesNothingAndLeavesMainFree() async {
+        let rig = Rig(snapshotLimits: PasteboardSnapshotLimits(budget: 0.05, maxBytes: 1024))
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.hangFromRead = 2
+        rig.keys.onResolve = { [pasteboard = rig.pasteboard] in
+            rig.keys.onResolve = nil
+            pasteboard.externalCopy("lazy copy from a stuck app")
+        }
+        let started = ContinuousClock.now
+        let delivery = Task { await rig.inserter.deliver("keep this", startFocus: nil) }
+        var ran = false
+        await Task { @MainActor in ran = true }.value
+        #expect(ran)
+        // The provider stays hung until the end of the test, so the delivery returning proves the budget cut it off. The 5s
+        // ceiling is a generous backstop that catches a budget that got slow but is still finite.
+        let result = await delivery.value
+        #expect(ContinuousClock.now - started < .seconds(5))
+        let copied = PasteboardSnapshot(items: [[text("lazy copy from a stuck app")]])
+        #expect(rig.pasteboard.boundedReads == 2)
+        untouched(rig, result, copied, changeCount: 1)
+        #expect(result.outcome == .failed("The app that copied took too long to hand over its clipboard. Copy this result to paste it."))
+        rig.pasteboard.releaseHang.signal()
+    }
+
+    @Test func theAppsOwnInitializerBuildsABoundedOnlySession() {
+        let inserter = TextInserter(syntheticStamp: 1, inputGeneration: { 0 })
+        #expect(inserter.clipboard.boundedSnapshotsOnly)
+    }
+
+    @Test(arguments: ["field", "secure"])
+    func focusThatMovesWhileTheSecondSnapshotIsPendingStopsThePaste(change: String) async {
+        let rig = Rig()
+        primed(rig)
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        rig.keys.onResolve = { [pasteboard = rig.pasteboard] in
+            rig.keys.onResolve = nil
+            pasteboard.externalCopy("copied after the save")
+        }
+        rig.pasteboard.onBoundedRead = { [focus = rig.focus] read in
+            guard read == 2 else { return }
+            if change == "field" { focus.current.element = element(101) } else { focus.current.isSecure = true }
+        }
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(timeIntervalSince1970: 1_000), text: "keep this")
+        let result = await rig.inserter.deliver("keep this", startFocus: nil, releaseFocus: nil, take: take)
+        #expect(rig.pasteboard.boundedReads == 2)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && !rig.inserter.isRestorePending)
+        #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
+        if change == "secure" {
+            #expect(result.outcome == .secureDiscard)
+            // The first recheck had already remembered the take; the discard forgets it.
+            #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
+        } else {
+            #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        }
+    }
+
+    @Test func aRefusedFirstChunkIsNotLandedAndLeavesTheClipboardAlone() async {
+        let rig = Rig(chunks: true)
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        var fired = false
+        rig.focus.onSnapshot = { [pasteboard = rig.pasteboard] in
+            guard pasteboard.boundedReads >= 1, !fired else { return }
+            fired = true
+            pasteboard.externalCopy("copied after the save")
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(fired && result.method == .none && result.outcome != .partialPaste)
+        #expect(result.outcome == .failed("The clipboard changed before the paste. Copy this result to paste it."))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
+        #expect(DeliveryCard.forDelivery(result, transcript: passage)?.kind == .pasteFailed)
+    }
+
+    @Test func aRefusedLaterChunkStaysPartial() async {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pauses.observe = { delay in
+            if delay == 0.02 { rig.pasteboard.read() }
+        }
+        var fired = false
+        rig.focus.onSnapshot = { [pasteboard = rig.pasteboard, poster = rig.poster] in
+            guard poster.posts == 1, !fired else { return }
+            fired = true
+            pasteboard.externalCopy("copied between chunks")
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(fired && result.outcome == .partialPaste && rig.poster.posts == 1)
     }
 
     @Test func aNewerCopyAfterAPreparedPasteStillWinsTheRestore() async {

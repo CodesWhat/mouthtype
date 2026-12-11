@@ -1,0 +1,93 @@
+name: Mutation testing
+
+# Reporting only for now: the job uploads the Muter report and never fails on the mutation score.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # One job per file. With the whole MouthtypeCoreTests target per mutant, a local one-file run took about 2 minutes per mutant
+  # (TextScan: 23 mutants, 50 minutes), so all six files in one job would pass the 6 hour job limit.
+  mutation:
+    name: mutation (${{ matrix.file }})
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        file: [TextScan, PhraseMatcher, DictionaryReplacer, SlashCommands, SpokenCommands, SnippetExpander]
+    permissions:
+      contents: read
+    # Same runner as the Swift workflow: the code uses Xcode 27 SDK APIs, and macos-26 only ships Xcode 26.6.
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          echo "xcode=$(xcodebuild -version | awk '/^Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      # mlx-swift compiles Metal shaders, and Xcode ships the Metal toolchain as a separate component.
+      - name: Metal toolchain
+        run: |
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun metal --version
+
+      # Same key and paths as the Swift workflow's build job, which is the one that saves it.
+      - name: Restore SwiftPM dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/artifacts
+            .build/checkouts
+            .build/prebuilts
+            .build/repositories
+            .build/workspace-state.json
+            ~/Library/Caches/org.swift.swiftpm/artifacts
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-
+
+      # Muter 17 prebuilt universal binary, pinned by version and checked against the release's published SHA-256.
+      - name: Install Muter
+        env:
+          MUTER_VERSION: '17'
+          MUTER_SHA256: 77d8fd147fadb25d838e8673cfc78747bf6f17c1b73727197b77c20e3ab54210
+        run: |
+          mkdir -p "$RUNNER_TEMP/muter-bin"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 -o "$RUNNER_TEMP/muter.tar.gz" "https://github.com/muter-mutation-testing/muter/releases/download/${MUTER_VERSION}/muter-${MUTER_VERSION}-macos-universal.tar.gz"
+          echo "${MUTER_SHA256}  $RUNNER_TEMP/muter.tar.gz" | shasum -a 256 --check --strict
+          tar -xzf "$RUNNER_TEMP/muter.tar.gz" -C "$RUNNER_TEMP/muter-bin" muter
+          echo "$RUNNER_TEMP/muter-bin" >> "$GITHUB_PATH"
+
+      - name: Resolve dependencies
+        run: swift package resolve
+
+      # Reporting only: a failed run still uploads whatever report exists, and the score never fails the job.
+      - name: Run Muter
+        env:
+          MUTATION_FILE: ${{ matrix.file }}
+        run: scripts/mutation-test.sh --output-dir "$RUNNER_TEMP/mutation-reports" "Sources/MouthtypeCore/Text/${MUTATION_FILE}.swift"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-report-${{ matrix.file }}
+          path: ${{ runner.temp }}/mutation-reports
+          if-no-files-found: ignore

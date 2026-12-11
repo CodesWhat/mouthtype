@@ -58,9 +58,10 @@ private final class LeasePasteboard: PasteboardAccess {
 @MainActor
 private final class Poster: PasteEventPosting {
     var onPost: (() -> Void)?
+    var succeeds = true
     func postPaste(keyCode: CGKeyCode, targetPID: pid_t?) -> Bool {
         onPost?()
-        return true
+        return succeeds
     }
 }
 
@@ -99,7 +100,7 @@ private struct Rig {
     let session: PasteboardSession
 
     init() {
-        session = PasteboardSession(pasteboard: board, poster: poster, schedule: time.schedule)
+        session = PasteboardSession(pasteboard: board, poster: poster, schedule: time.schedule, boundedSnapshotsOnly: false)
     }
 
     /// Something reads the promise at `ms` after the chord.
@@ -148,6 +149,36 @@ private struct Rig {
         #expect(await rig.session.prepareForPaste() == .ready)
         #expect(rig.session.paste("two", keyCode: 9, targetPID: 1))
         #expect(rig.board.snapshots == 1)
+    }
+
+    @Test func aBoundedSessionRefusesAStaleSnapshotInsteadOfReadingOnTheMainActor() async {
+        let board = LeasePasteboard()
+        let time = ManualTime()
+        let session = PasteboardSession(pasteboard: board, poster: Poster(), schedule: time.schedule, boundedSnapshotsOnly: true)
+        #expect(await session.prepareForPaste() == .waited)
+        board.externalCopy("copied after the read")
+        #expect(session.needsFreshSnapshot)
+        #expect(!session.paste("transcript", keyCode: 9, targetPID: 1))
+        #expect(session.takeRefusal() == "The clipboard changed before the paste")
+        #expect(board.snapshots == 1 && board.text == "copied after the read" && !session.isRestorePending)
+        #expect(await session.prepareForPaste() == .waited)
+        #expect(!session.needsFreshSnapshot && session.paste("transcript", keyCode: 9, targetPID: 1))
+    }
+
+    @Test func aRefusalNoOneTookIsNotLeftForALaterPaste() async {
+        let board = LeasePasteboard()
+        let poster = Poster()
+        let time = ManualTime()
+        let session = PasteboardSession(pasteboard: board, poster: poster, schedule: time.schedule, boundedSnapshotsOnly: true)
+        #expect(await session.prepareForPaste() == .waited)
+        board.externalCopy("copied after the read")
+        #expect(!session.paste("one", keyCode: 9, targetPID: 1))
+        // Nobody took the refusal. The next paste is a different attempt whose chord fails for its own reason.
+        #expect(await session.prepareForPaste() == .waited)
+        poster.succeeds = false
+        #expect(!session.paste("two", keyCode: 9, targetPID: 1))
+        #expect(session.takeRefusal() == nil)
+        #expect(board.text == "two")
     }
 
     @Test func aSnapshotPreparedBeforeACopyIsNeverUsedByThePaste() async {
@@ -516,7 +547,7 @@ private struct Rig {
         let provider = Provider()
         seedPromise(board, provider: provider)
         var scheduled: [@MainActor () -> Void] = []
-        let session = PasteboardSession(pasteboard: SystemPasteboard(board), poster: Keys(), schedule: { _, work in scheduled.append(work) })
+        let session = PasteboardSession(pasteboard: SystemPasteboard(board), poster: Keys(), schedule: { _, work in scheduled.append(work) }, boundedSnapshotsOnly: false)
 
         #expect(session.paste("Dictated", keyCode: 9, targetPID: 1))
         #expect(!session.isRestorePending && session.transcriptStays)
@@ -537,7 +568,7 @@ private struct Rig {
         defer { board.releaseGlobally() }
         board.setString("mine", forType: .string)
         var scheduled: [@MainActor () -> Void] = []
-        let session = PasteboardSession(pasteboard: SystemPasteboard(board), poster: Keys(), schedule: { _, work in scheduled.append(work) })
+        let session = PasteboardSession(pasteboard: SystemPasteboard(board), poster: Keys(), schedule: { _, work in scheduled.append(work) }, boundedSnapshotsOnly: false)
 
         #expect(session.paste("Dictated", keyCode: 9, targetPID: 1))
         #expect(session.isRestorePending && !session.transcriptStays)

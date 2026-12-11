@@ -6,7 +6,7 @@ A synthetic speech evaluation of the Mac recognition path. It needs macOS, an in
 
 1. Use the app's normal model setup first. The worker uses the same speech-model preparation path as the benchmark, which can fetch missing assets.
 2. Run `python3 scripts/evaluate-mac-daily-use.py --output-dir build/daily-use-eval-01` from the repo. The output directory must be new.
-3. The script builds `mouthtype-bench` unless `--bench-path` names an existing binary. It creates synthetic speech with macOS's installed Samantha voice, converts it with `ffmpeg`, and runs the existing Parakeet engine worker with the English hint used by the Mac app. The worker keeps automatic language detection as its default for other callers.
+3. The script builds `mouthtype-bench` unless `--bench-path` names an existing binary. A run with `--bench-path` records `benchmark_built_here: false` in its receipt, so it can't certify a release and `package-release.py` rejects it. It creates synthetic speech with macOS's installed Samantha voice, converts it with `ffmpeg`, and runs the existing Parakeet engine worker with the English hint used by the Mac app. The worker keeps automatic language detection as its default for other callers.
 
 This evaluation doesn't record the microphone, play speech through the speakers, change app preferences or drive a text field.
 
