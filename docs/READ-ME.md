@@ -1,4 +1,4 @@
-# Mouthtype 0.13.2
+# Mouthtype 0.13.3
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,15 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.3
+
+- Security: web pages can't start dictation or get your last transcript through mouthtype:// links. Apps that embed web content aren't detected.
+- Privacy: a take that started in a secure field and ended cancelled, failed or empty no longer keeps its text. Clear History also forgets offered and declined spelling pairs. Deleting a take also removes its Copy card.
+- Fixed: a clipboard that never finishes loading no longer freezes Mouthtype. The text goes to the Copy card instead.
+- Fixed: moving to another field in the same app while a paste waits sends the text to the Copy card. If Mouthtype can't tell whether the field is secure, it writes nothing to the clipboard.
+- Fixed: in voice edit, Done waits until the microphone is open.
+- Fixed: a very long selection no longer makes a dropped paste count as landed, and an oversized selection range from another app or a favicon size from a website can't crash Mouthtype.
 
 ## What changed in 0.13.2
 
