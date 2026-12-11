@@ -364,7 +364,9 @@ final class AccessibilityFocusReader: FocusReading {
         let (status, value) = backend.copyAttribute(ref, kAXSelectedTextRangeAttribute)
         guard status == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
-        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0 else { return nil }
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0,
+            range.location <= Self.maxAXOffset, range.length <= Self.maxAXOffset - range.location
+        else { return nil }
         return NSRange(location: range.location, length: range.length)
     }
 
@@ -426,6 +428,8 @@ final class AccessibilityFocusReader: FocusReading {
     static let wholeFieldLimit = 4096
     /// How much text a window keeps either side of the paste site.
     static let windowContext = 200
+    /// Largest offset or span read from another app. Anything past it is not a real position, and it keeps the sums below from overflowing.
+    nonisolated static let maxAXOffset = Int(Int32.max)
     /// A selection longer than this, being replaced by the paste, leaves no window worth reading.
     static let windowSelectionLimit = 2048
 

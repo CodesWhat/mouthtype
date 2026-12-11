@@ -286,6 +286,24 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(reading.isComplete)
     }
 
+    @Test func anOutOfBoundsSelectionFromTheAppIsRejectedWithoutOverflow() {
+        let (fake, reader) = make()
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(Int.max - 1, 0))
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading.value == nil)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(Int.max / 2 + 1, Int.max / 2 + 1))
+        #expect(reader.insertionContext(of: element()) == nil)
+    }
+
+    @Test func aNormalSelectionInALargeFieldStillReadsItsWindow() {
+        let (fake, reader) = make()
+        fake.set(field, kAXNumberOfCharactersAttribute, 5000 as CFNumber)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(10, 0))
+        fake.ranged[.init(pid: field, attribute: kAXStringForRangeParameterizedAttribute)] = "window text"
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading.windowed && reading.value == "window text")
+    }
+
     @Test func identityReadsOnlyTheAppAndTheFocusedElement() {
         let (fake, reader) = make()
         focus(fake, subrole: kAXSecureTextFieldSubrole as String)
