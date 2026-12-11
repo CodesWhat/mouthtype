@@ -77,6 +77,8 @@ import UniformTypeIdentifiers
     /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
     private(set) var sendAfterInsertBundleIDs: [String] = []
     private(set) var sendAfterInsertError: String?
+    private(set) var spokenSendEnabled = false
+    private(set) var spokenSendPhrases = SendAfterInsertSettings.defaultSpokenSendPhrases
     private(set) var appStyles = AppCleanupStyles()
     private(set) var appStylesError: String?
 
@@ -348,6 +350,8 @@ import UniformTypeIdentifiers
         historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
         sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
+        spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
+        spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
 
@@ -591,6 +595,20 @@ import UniformTypeIdentifiers
         let settings = SendAfterInsertSettings(defaults: defaults)
         settings.remove(bundleID)
         sendAfterInsertBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func setSpokenSendEnabled(_ enabled: Bool) {
+        SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
+        spokenSendEnabled = enabled
+    }
+
+    /// Takes the phrases as typed, separated by commas or new lines. Blank entries are dropped.
+    func setSpokenSendPhrases(_ text: String) {
+        let phrases = text.split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        SendAfterInsertSettings(defaults: defaults).spokenSendPhrases = phrases
+        spokenSendPhrases = phrases
     }
 
     func chooseSendAfterInsertApplication() {

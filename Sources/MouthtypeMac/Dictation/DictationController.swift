@@ -87,6 +87,8 @@ final class DictationController {
     @ObservationIgnored var onAutomationLock: (@MainActor () -> Void)?
     /// Called with the focus a recording starts in, so a press-Return app can be readied while the user talks.
     @ObservationIgnored private let prepareSendTarget: @MainActor (FocusSnapshot) -> SendTargetReadiness?
+    /// The spoken send phrases to look for at the end of a take, nil while "Say a phrase at the end to send" is off.
+    @ObservationIgnored private let spokenSend: @MainActor () -> SpokenSend?
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var termination: Task<Bool, Never>?
     @ObservationIgnored private var captureFinalizations = 0
@@ -160,8 +162,10 @@ final class DictationController {
         cards: any DictationCards, limits: Limits = .standard, audioQuiet: (any RecordingAudioQuieting)? = nil,
         preview: LivePreviewSession = LivePreviewSession(), previewEnabled: @escaping @MainActor () -> Bool = { false },
         openSoundSettings: @escaping @MainActor () -> Void = DictationController.openSystemSoundSettings,
-        prepareSendTarget: @escaping @MainActor (FocusSnapshot) -> SendTargetReadiness? = SendTargetPreparation.prepareSystem
+        prepareSendTarget: @escaping @MainActor (FocusSnapshot) -> SendTargetReadiness? = SendTargetPreparation.prepareSystem,
+        spokenSend: @escaping @MainActor () -> SpokenSend? = { SendAfterInsertSettings().spokenSend }
     ) {
+        self.spokenSend = spokenSend
         self.prepareSendTarget = prepareSendTarget
         self.openSoundSettings = openSoundSettings
         self.preview = preview
@@ -838,6 +842,13 @@ final class DictationController {
             hintNames: hintNames)
         if cleaned.cleanup.ms != nil { cleaned.cleanup.doneMs = pipeline.elapsedMs(since: session) }
         releasePrewarm(session)
+        // A spoken send phrase ends only a normal take, the kind that may press Return. It is cut before delivery, so it
+        // never reaches the field or the history, and a take that was only the phrase delivers nothing.
+        var sendRequested = false
+        if returnEpoch != nil, let stripped = spokenSend()?.strip(cleaned.text) {
+            cleaned.text = stripped
+            sendRequested = true
+        }
         guard !cleaned.text.isEmpty else {
             await pipeline.finishEmpty(cleaned, session: session)
             hidePill()
@@ -877,7 +888,7 @@ final class DictationController {
             if let arrived = verifying[id]?.arrived { verificationEnded(arrived) }
         }
         if let returnEpoch, returnEpoch == recordingEpoch, phase != .recording, !Task.isCancelled, !shuttingDown {
-            await inserter.pressReturnAfterInsert(for: result)
+            await inserter.pressReturnAfterInsert(for: result, sendRequested: sendRequested)
         }
     }
 

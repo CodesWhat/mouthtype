@@ -870,7 +870,9 @@ final class TextInserter {
     /// when the read-back reports that this delivery's text landed; any other verdict, or none, sends nothing.
     /// Called only by the controller after a normal dictation take, never by `deliver`, so Paste Last, the
     /// self-tests and every other delivery can't reach it.
-    func armReturn(after result: DeliveryResult) {
+    /// A take the user ended with a spoken send phrase (`sendRequested`) skips the app list and nothing else: it waits on
+    /// the same read-back verdict, or the terminal's clipboard receipt, as a listed app's Return.
+    func armReturn(after result: DeliveryResult, sendRequested: Bool = false) {
         guard result.method == .paste, result.outcome == .unknown else { return skipReturn("the delivery was not a clean paste") }
         guard !result.finalText.isEmpty else { return skipReturn("nothing was delivered") }
         guard !result.focusMoved else { return skipReturn("focus moved since the take started") }
@@ -878,7 +880,7 @@ final class TextInserter {
         guard let target = result.target, let pid = target.pid, pid > 0, let bundleID = target.bundleID else {
             return skipReturn("the paste target is unknown")
         }
-        guard sendsReturn(bundleID) else { return skipReturn("the app is not opted in") }
+        guard sendRequested || sendsReturn(bundleID) else { return skipReturn("the app is not opted in") }
         guard let element = target.element else { return skipReturn("the paste target has no focused element") }
         guard let generation = result.verificationID, generation == deliveryGeneration, !closing else {
             return skipReturn("a newer delivery replaced this paste")

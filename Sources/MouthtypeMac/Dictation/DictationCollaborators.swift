@@ -147,8 +147,8 @@ protocol DictationInserting: AnyObject {
     /// Drops any read-back still waiting.
     func cancelVerification()
     /// Queues a Return for the app `result` was pasted into, sent only if the read-back confirms the paste landed and the user
-    /// opted the app in. Only a normal take asks.
-    func pressReturnAfterInsert(for result: DeliveryResult) async
+    /// opted the app in or the take ended with a spoken send phrase (`sendRequested`). Only a normal take asks.
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async
     /// Drops any Return still waiting on a verdict.
     func cancelPendingReturn()
     /// Records a transcript as the last one for Paste Last when it is held back without going through `deliver`.
@@ -173,7 +173,7 @@ extension DictationInserting {
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
-    func pressReturnAfterInsert(for result: DeliveryResult) async {}
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async {}
     func cancelPendingReturn() {}
     func remember(_ text: String) {}
     func insertionContext() -> InsertionContext? { nil }
@@ -460,7 +460,9 @@ extension AudioArchive: DictationArchiving {
     }
 }
 extension TextInserter: DictationInserting {
-    func pressReturnAfterInsert(for result: DeliveryResult) async { armReturn(after: result) }
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async {
+        armReturn(after: result, sendRequested: sendRequested)
+    }
 }
 extension PillController: DictationPill {}
 

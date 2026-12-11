@@ -4,6 +4,8 @@ import SwiftUI
 /// Advanced > Press Return after inserting: the apps that get a Return once a take is pasted. Terminals, which can't confirm a paste, get it unchecked. Empty means off.
 struct SendAfterInsertSection: View {
     @Bindable var model: SettingsModel
+    @State private var phraseDraft: String?
+    @FocusState private var phrasesFocused: Bool
 
     var body: some View {
         DesignSection(
@@ -20,7 +22,30 @@ struct SendAfterInsertSection: View {
                 DesignRow(title: "Add app") { addButton }
             }
             if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: .red) }
+            ModalToggleRow(
+                title: "Say a phrase at the end to send",
+                detail: "End a take with one of these phrases and Mouthtype cuts it off and presses Return, in any app. It still checks the text landed first.",
+                isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
+                identifier: "settings-spoken-send")
+            if model.spokenSendEnabled {
+                DesignRow(title: "Phrases", detail: "Separate them with commas.") {
+                    TextField("send it, send message", text: phraseBinding)
+                        .textFieldStyle(.roundedBorder).frame(width: 220).focused($phrasesFocused)
+                        .onSubmit(commitPhrases).onChange(of: phrasesFocused) { _, focused in if !focused { commitPhrases() } }
+                        .accessibilityLabel("Spoken send phrases").accessibilityIdentifier("settings-spoken-send-phrases")
+                }
+            }
         }
+    }
+
+    private var phraseBinding: Binding<String> {
+        Binding(get: { phraseDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { phraseDraft = $0 })
+    }
+
+    private func commitPhrases() {
+        guard let draft = phraseDraft else { return }
+        model.setSpokenSendPhrases(draft)
+        phraseDraft = nil
     }
 
     private var addButton: some View {
