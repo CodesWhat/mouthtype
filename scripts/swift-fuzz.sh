@@ -15,14 +15,21 @@ core="$root/Sources/MouthtypeCore"
 mac="$root/Sources/MouthtypeMac"
 all_targets="phrase-matcher automation-url favicon-links snippet-expander website-context"
 
-# The production files each target compiles, plus its entry point in Tests/Fuzzing.
+# Sets `files` to the production sources a target compiles, plus its entry point in Tests/Fuzzing.
 target_files() {
+    files=()
     case "$1" in
-        phrase-matcher) echo "$core/Text/TextScan.swift $core/Text/PhraseKey.swift $core/Text/PhraseMatcher.swift $core/Text/RecentStrings.swift $root/Tests/Fuzzing/PhraseMatcherFuzz.swift" ;;
-        automation-url) echo "$mac/Automation/AutomationCommand.swift $root/Tests/Fuzzing/AutomationURLFuzz.swift" ;;
-        favicon-links) echo "$mac/Settings/FaviconLinks.swift $root/Tests/Fuzzing/FaviconLinksFuzz.swift" ;;
-        snippet-expander) echo "$core/Text/TextScan.swift $core/Text/PhraseKey.swift $core/Text/PhraseMatcher.swift $core/Text/RecentStrings.swift $core/Text/TextSpan.swift $core/Text/SnippetExpander.swift $core/TextMetrics.swift $core/Store/EditOp.swift $root/Tests/Fuzzing/SnippetExpanderFuzz.swift" ;;
-        website-context) echo "$mac/Insertion/WebsiteContext.swift $mac/Dictation/DomainName.swift $root/Tests/Fuzzing/WebsiteContextFuzz.swift" ;;
+        phrase-matcher) files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$root/Tests/Fuzzing/PhraseMatcherFuzz.swift") ;;
+        automation-url) files=("$mac/Automation/AutomationCommand.swift" "$root/Tests/Fuzzing/AutomationURLFuzz.swift") ;;
+        favicon-links) files=("$mac/Settings/FaviconLinks.swift" "$root/Tests/Fuzzing/FaviconLinksFuzz.swift") ;;
+        snippet-expander)
+            # EditOp lives in DictationTypes.swift beside GRDB-backed types, so compile a copy of just that declaration.
+            mkdir -p "$output/gen"
+            awk '/^public struct EditOp/ { on = 1 } on { print } on && /^}/ { exit }' "$core/Store/DictationTypes.swift" |
+                { echo "import Foundation"; echo; cat; } > "$output/gen/EditOp.swift"
+            [ "$(wc -l < "$output/gen/EditOp.swift")" -gt 10 ] || { echo "could not extract EditOp from DictationTypes.swift" >&2; exit 2; }
+            files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$core/Text/TextSpan.swift" "$core/Text/SnippetExpander.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$root/Tests/Fuzzing/SnippetExpanderFuzz.swift") ;;
+        website-context) files=("$mac/Insertion/WebsiteContext.swift" "$mac/Dictation/DomainName.swift" "$root/Tests/Fuzzing/WebsiteContextFuzz.swift") ;;
         *) return 1 ;;
     esac
 }
@@ -30,14 +37,12 @@ target_files() {
 run_target() {
     local target="$1"
     shift
-    local files
-    files="$(target_files "$target")" || { echo "unknown fuzz target: $target (known: $all_targets)" >&2; exit 2; }
+    target_files "$target" || { echo "unknown fuzz target: $target (known: $all_targets)" >&2; exit 2; }
     mkdir -p "$output/bin" "$output/corpus/$target" "$output/artifacts/$target"
     cp "$root"/Tests/Fuzzing/Corpus/"$target"/* "$output/corpus/$target/"
     echo "== fuzzing $target"
-    # shellcheck disable=SC2086  # $files is a space-separated list of paths without spaces
     swiftc -swift-version 6 -warnings-as-errors -parse-as-library -sanitize=fuzzer,address -g -O \
-        $files -o "$output/bin/$target"
+        "${files[@]}" -o "$output/bin/$target"
     "$output/bin/$target" "$output/corpus/$target" \
         -max_total_time=30 -max_len=4096 -timeout=5 -rss_limit_mb=512 \
         "-artifact_prefix=$output/artifacts/$target/" "$@"

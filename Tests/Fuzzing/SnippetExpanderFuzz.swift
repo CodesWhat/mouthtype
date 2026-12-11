@@ -20,8 +20,8 @@ public func fuzzSnippetExpander(_ data: UnsafePointer<UInt8>?, _ count: Int) -> 
     var notes: [String] = []
     let filled = sentinel.expand(snippet, notes: &notes)
     precondition(notes.isEmpty)
-    precondition(filled.range(of: "{clipboard}", options: .caseInsensitive) == nil)
-    precondition(filled.range(of: "{date}", options: .caseInsensitive) == nil)
+    precondition(!containsToken(filled, "{clipboard}"))
+    precondition(!containsToken(filled, "{date}"))
 
     let expander = SnippetExpander(snippets: [snippet], now: now, clipboard: clipboard, dateFormatter: date)
     var plainNotes: [String] = []
@@ -36,4 +36,14 @@ public func fuzzSnippetExpander(_ data: UnsafePointer<UInt8>?, _ count: Int) -> 
     }
     _ = expander.matchingTriggers(in: text)
     return 0
+}
+
+/// Whether `token` appears in `text` as a run of whole Characters, ignoring case. The expander scans Characters, so a `{`
+/// fused into a grapheme cluster with a neighbour (U+0600 then `{`) is not a brace to it, and a substring search would
+/// wrongly find the token there.
+private func containsToken(_ text: String, _ token: String) -> Bool {
+    let chars = Array(text)
+    let width = token.count
+    guard chars.count >= width else { return false }
+    return (0...(chars.count - width)).contains { String(chars[$0..<($0 + width)]).lowercased() == token }
 }
