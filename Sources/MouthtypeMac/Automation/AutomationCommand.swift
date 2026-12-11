@@ -3,25 +3,6 @@ import Foundation
 /// A page the `open` verb can show. `home` and `settings` are destinations; the rest are Settings pages by name.
 enum AutomationPage: String, CaseIterable, Equatable {
     case home, settings, stats, records, spellings, phrases, transcribe, general, microphone, writing, appearance, diagnostics
-
-    /// Where this opens in the Mouthtype window. Old page names map to their new homes: Records is part of Stats, spellings is the
-    /// Dictionary, phrases is Transforms, writing is Style, and General and Diagnostics are pages of the Settings modal (the latter
-    /// renamed Health). `transcribe` is the Transcribe Audio File window. `settings` has no destination of its own: it shows the window where it is.
-    var destination: SettingsDestination? {
-        switch self {
-        case .settings: nil
-        case .home: .page(.home)
-        case .stats, .records: .page(.stats)
-        case .spellings: .page(.dictionary)
-        case .phrases: .page(.transforms)
-        case .transcribe: .transcribeFile
-        case .general: .settings(.general)
-        case .microphone: .settings(.microphone)
-        case .writing: .page(.style)
-        case .appearance: .page(.appearance)
-        case .diagnostics: .settings(.health)
-        }
-    }
 }
 
 /// The whole `mouthtype://` operation set. Each verb is exactly one case, and each case reaches exactly one action.
