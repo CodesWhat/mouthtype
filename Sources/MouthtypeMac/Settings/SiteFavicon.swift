@@ -47,11 +47,17 @@ enum FaviconLinks {
         if tokens.contains("any") || type?.lowercased() == "image/svg+xml" || path.lowercased().hasSuffix(".svg") { return 0 }
         let dimensions = tokens.compactMap { token -> Int? in
             let parts = token.split(separator: "x")
-            guard parts.count == 2, let width = Int(parts[0]), let height = Int(parts[1]) else { return nil }
+            guard parts.count == 2, let width = declaredDimension(parts[0]), let height = declaredDimension(parts[1]) else { return nil }
             return min(width, height)
         }
         guard !dimensions.isEmpty else { return abs(32 - targetSize) }
         return dimensions.map { abs($0 - targetSize) }.min() ?? 0
+    }
+
+    /// A site-declared pixel size: digits only (no sign) and within 1...4096, so the arithmetic on it cannot overflow.
+    private static func declaredDimension(_ text: Substring) -> Int? {
+        guard text.first?.isASCII == true, text.first?.isNumber == true, let value = Int(text), (1...4096).contains(value) else { return nil }
+        return value
     }
 
     private static func linkTags(in html: String) -> [String] {
