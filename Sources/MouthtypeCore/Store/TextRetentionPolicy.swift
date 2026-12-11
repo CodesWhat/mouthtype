@@ -24,7 +24,7 @@ extension TranscriptStore {
     @discardableResult
     public func pruneText(olderThan cutoff: Date) throws -> Int {
         let stamp = cutoff.timeIntervalSince1970
-        let pruned = try pool.write { db -> Int in
+        let pruned = try writing { db -> Int in
             try db.execute(
                 sql: """
                     UPDATE edit_op SET from_text = NULL, to_text = NULL

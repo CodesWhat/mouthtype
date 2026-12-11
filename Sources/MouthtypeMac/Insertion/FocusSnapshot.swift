@@ -99,6 +99,15 @@ struct FocusProbe: Sendable {
     var isSecure: Bool
 }
 
+/// How a paste's read-back reads the field. A small field is read whole; a large one, or one that won't say how long it is,
+/// only by UTF-16 range around the paste, so no read ever copies the whole text.
+struct FieldReadPlan: Sendable {
+    /// The length of the pasted text in UTF-16 units: how far past the paste site the window has to reach.
+    var pasteUnits: Int
+    /// The reading taken before the paste. Nil for that first reading itself.
+    var baseline: FieldReading?
+}
+
 /// The Accessibility and secure-input reads delivery needs. The system in the app, a fake in tests.
 @MainActor
 protocol FocusReading: AnyObject {
@@ -114,6 +123,15 @@ protocol FocusReading: AnyObject {
     func insertionContext(of element: FocusedElement) -> InsertionContext?
     /// The value, length and selection a paste is verified against. Never call on a secure field.
     func readField(of element: FocusedElement) -> FieldReading
+    /// Like `readField(of:)`, bounded by `plan` so a large field is never copied whole. Never call on a secure field.
+    func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading
+    /// The frontmost app and its focused element, nothing more: what a key-up compares against delivery's focus.
+    func identitySnapshot() -> FocusSnapshot
+    /// The frontmost app, its focused element and whether that is secure, without role, ownership or window title.
+    func probe() -> FocusProbe
+    /// The detailed read of `snapshot()` for the app `base` names, as a closure to run off the main actor, with no
+    /// Accessibility call started once `budget` seconds have passed. Nil when the reader can't read off the main actor.
+    func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)?
     var isSecureInputEnabled: Bool { get }
     /// The cheap read right before the paste: only what the focus guards compare (app, element, owner, secure).
     /// Skips role, settable and window title, which the guards never look at.
@@ -130,14 +148,50 @@ extension FocusReading {
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func insertionContext(of element: FocusedElement) -> InsertionContext? { nil }
     func readField(of element: FocusedElement) -> FieldReading { FieldReading() }
+    func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading { readField(of: element) }
+    func identitySnapshot() -> FocusSnapshot { snapshot() }
+    func probe() -> FocusProbe {
+        let current = snapshot()
+        return FocusProbe(pid: current.pid, element: current.element, isSecure: current.isSecure)
+    }
+    func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? { nil }
 }
 
 @MainActor
 final class AccessibilityFocusReader: FocusReading {
     private let backend: any AccessibilityBackend
+    private let timeouts: Timeouts
+
+    /// Where each Accessibility call's timeout, and the end of a time-boxed read, come from. The main-actor reader follows
+    /// `deadline` and `cap`; a reader made for a read off the main actor carries its own, so it never touches them.
+    struct Timeouts: Sendable {
+        var call: @Sendable () -> Float
+        var expired: @Sendable () -> Bool
+
+        static let main = Timeouts(
+            call: { MainActor.assumeIsolated { AccessibilityFocusReader.callTimeout() } },
+            expired: { MainActor.assumeIsolated { AccessibilityFocusReader.deadlinePassed } })
+
+        static func offMain(until end: ContinuousClock.Instant, call: Float) -> Timeouts {
+            Timeouts(
+                call: { max(0.005, min(call, Float(Self.seconds(ContinuousClock.now.duration(to: end))))) },
+                expired: { ContinuousClock.now >= end })
+        }
+
+        private static func seconds(_ duration: Duration) -> Double {
+            let parts = duration.components
+            return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        }
+    }
 
     init(backend: any AccessibilityBackend = LiveAccessibilityBackend()) {
         self.backend = backend
+        self.timeouts = .main
+    }
+
+    private init(backend: any AccessibilityBackend, timeouts: Timeouts) {
+        self.backend = backend
+        self.timeouts = timeouts
     }
 
     /// Upper bound on each Accessibility call, so a hung app cannot stall the main thread (and with it the hotkey tap).
@@ -184,7 +238,30 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     func snapshot() -> FocusSnapshot {
+        detailedSnapshot(from: snapshotApplication())
+    }
+
+    /// The frontmost app and the focused element: one Accessibility read, not the role, ownership and window title the
+    /// paste path never compares.
+    func identitySnapshot() -> FocusSnapshot {
         var snapshot = snapshotApplication()
+        if let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) {
+            snapshot.element = FocusedElement(element)
+        }
+        return snapshot
+    }
+
+    func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
+        guard base.pid != nil else { return nil }
+        let end = ContinuousClock.now + .seconds(budget)
+        let reader = AccessibilityFocusReader(backend: backend, timeouts: .offMain(until: end, call: BrowserURLRead.callTimeout))
+        return { reader.detailedSnapshot(from: base) }
+    }
+
+    /// `snapshot()` for an already read frontmost app. Touches only the backend and the timeouts, so a reader made for it
+    /// can run it off the main actor.
+    nonisolated private func detailedSnapshot(from base: FocusSnapshot) -> FocusSnapshot {
+        var snapshot = base
 
         let systemWide = bounded(backend.systemWide())
         guard let element = elementValue(systemWide, kAXFocusedUIElementAttribute) else {
@@ -216,7 +293,7 @@ final class AccessibilityFocusReader: FocusReading {
         return fill(snapshot, with: element)
     }
 
-    private func fill(_ base: FocusSnapshot, with element: AXUIElement) -> FocusSnapshot {
+    nonisolated private func fill(_ base: FocusSnapshot, with element: AXUIElement) -> FocusSnapshot {
         var snapshot = base
         snapshot.element = FocusedElement(element)
         snapshot.focusedOwnerPID = ownerPID(of: FocusedElement(element))
@@ -226,19 +303,19 @@ final class AccessibilityFocusReader: FocusReading {
         // Each read below re-derives its timeout from what's left of the deadline, and none is issued once it has passed.
         // The caller sees the expired deadline and treats the whole capture as timed out.
         snapshot.readsFailed = true
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         let role = readString(bounded(element), kAXRoleAttribute)
         snapshot.role = role.value
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         let subrole = readString(bounded(element), kAXSubroleAttribute)
         snapshot.subrole = subrole.value
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         let secure = secureStatus(bounded(element), subrole: snapshot.subrole)
         snapshot.isSecure = secure.isSecure
         snapshot.readsFailed = !(role.ok && subrole.ok && secure.readable)
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         if snapshot.role == "AXStaticText" { snapshot.isTextSettable = isTextSettable(bounded(element)) }
-        if Self.deadlinePassed { return snapshot }
+        if timeouts.expired() { return snapshot }
         snapshot.windowTitle = elementValue(bounded(element), kAXWindowAttribute).flatMap { title(of: bounded($0)) }
         return snapshot
     }
@@ -254,7 +331,7 @@ final class AccessibilityFocusReader: FocusReading {
 
     /// The pid of the application whose window holds `element`: its top-level window's parent when that is the
     /// application element, else the window itself. Nil when the ancestry can't be read.
-    func applicationPID(ofElement element: AXUIElement) -> pid_t? {
+    nonisolated func applicationPID(ofElement element: AXUIElement) -> pid_t? {
         guard
             let window = elementValue(bounded(element), kAXTopLevelUIElementAttribute)
                 ?? elementValue(bounded(element), kAXWindowAttribute)
@@ -269,7 +346,7 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     /// Diagnostic ownership only. Event delivery still uses the frontmost application.
-    func ownerPID(of element: FocusedElement) -> pid_t? {
+    nonisolated func ownerPID(of element: FocusedElement) -> pid_t? {
         let (status, pid) = backend.pid(of: bounded(element.ref))
         guard status == .success, pid > 0 else { return nil }
         return pid
@@ -345,6 +422,52 @@ final class AccessibilityFocusReader: FocusReading {
         return FieldReading(value: stringValue(ref, kAXValueAttribute), length: characterCount(ref), selection: Self.selectedRange(ref, backend: backend))
     }
 
+    /// A field this long or shorter is read whole by the read-back; a longer one only by range.
+    static let wholeFieldLimit = 4096
+    /// How much text a window keeps either side of the paste site.
+    static let windowContext = 200
+    /// A selection longer than this, being replaced by the paste, leaves no window worth reading.
+    static let windowSelectionLimit = 2048
+
+    /// The read-back's field read. The count comes from `AXNumberOfCharacters` alone: copying the value to measure it is
+    /// the whole-text read this exists to avoid. A field of known, small length is read whole; a long one or one of
+    /// unknown length only by `AXStringForRange` around the paste, and when that can't be had the reading carries no text.
+    func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading {
+        let ref = bounded(element.ref)
+        let selection = Self.selectedRange(ref, backend: backend)
+        let count = reportedCharacterCount(ref)
+        let windowed: Bool
+        if let baseline = plan.baseline {
+            windowed = baseline.windowed
+        } else {
+            windowed = count.map { $0 > Self.wholeFieldLimit } ?? true
+        }
+        guard windowed else {
+            let value = stringValue(ref, kAXValueAttribute)
+            return FieldReading(value: value, length: count ?? value?.utf16.count, selection: selection)
+        }
+        var reading = FieldReading(value: nil, length: count, selection: selection, windowed: true)
+        if let baseline = plan.baseline {
+            reading.origin = baseline.origin
+            guard let was = baseline.selection, was.location != NSNotFound, let before = baseline.value else { return reading }
+            let units = (before as NSString).length
+            let length = max(0, units - was.length + plan.pasteUnits)
+            let range = NSRange(location: baseline.origin, length: length)
+            // Short of the end of the field a read that reaches past it fails; without a count the tail is given up.
+            let fallback = NSRange(location: baseline.origin, length: max(0, was.location - baseline.origin + plan.pasteUnits))
+            reading.value = window(of: ref, range, within: count, fallback: fallback)
+            return reading
+        }
+        guard let selection, selection.location != NSNotFound, selection.length <= Self.windowSelectionLimit else { return reading }
+        let start = max(0, selection.location - Self.windowContext)
+        let end = selection.location + selection.length + Self.windowContext
+        reading.origin = start
+        reading.value = window(
+            of: ref, NSRange(location: start, length: end - start), within: count,
+            fallback: NSRange(location: start, length: selection.location + selection.length - start))
+        return reading
+    }
+
     /// The frontmost app, its focused element and whether that is secure: the few reads a correction watch repeats.
     func probe() -> FocusProbe {
         let pid = backend.frontmostApplication?.pid
@@ -359,6 +482,26 @@ final class AccessibilityFocusReader: FocusReading {
     /// The element's whole text, or nil when the app doesn't give it as a string. Never call on a secure field.
     func fieldValue(of element: FocusedElement) -> String? {
         stringValue(bounded(element.ref), kAXValueAttribute)
+    }
+
+    /// A slice by UTF-16 range from `AXStringForRange` alone, never the whole value. `range` is cut to the field's length
+    /// when that is known; when it isn't, a read that fails is tried again as `fallback`.
+    private func window(of element: AXUIElement, _ range: NSRange, within count: Int?, fallback: NSRange) -> String? {
+        var wanted = range
+        if let count { wanted.length = max(0, min(range.length, count - range.location)) }
+        if let string = rangedText(of: element, wanted) { return string }
+        guard count == nil, fallback != wanted else { return nil }
+        return rangedText(of: element, fallback)
+    }
+
+    private func rangedText(of element: AXUIElement, _ range: NSRange) -> String? {
+        guard range.location >= 0, range.length >= 0 else { return nil }
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let query = AXValueCreate(.cfRange, &cfRange),
+            case let (status, text) = backend.copyParameterized(element, kAXStringForRangeParameterizedAttribute, query),
+            status == .success
+        else { return nil }
+        return text as? String
     }
 
     /// A slice by UTF-16 range, from `AXStringForRange` or else the whole value.
@@ -382,12 +525,12 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     @discardableResult
-    private func bounded(_ element: AXUIElement) -> AXUIElement {
-        backend.setTimeout(element, Self.callTimeout())
+    nonisolated private func bounded(_ element: AXUIElement) -> AXUIElement {
+        backend.setTimeout(element, timeouts.call())
         return element
     }
 
-    private func elementValue(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+    nonisolated private func elementValue(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         let (status, value) = backend.copyAttribute(element, attribute)
         guard status == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return bounded(value as! AXUIElement)
@@ -395,7 +538,7 @@ final class AccessibilityFocusReader: FocusReading {
 
     /// Like `stringValue`, but says whether the read worked. An app with no value or no such attribute answered; a timeout
     /// or any other error did not.
-    private func readString(_ element: AXUIElement, _ attribute: String) -> (value: String?, ok: Bool) {
+    nonisolated private func readString(_ element: AXUIElement, _ attribute: String) -> (value: String?, ok: Bool) {
         let (status, value) = backend.copyAttribute(element, attribute)
         switch status {
         case .success: return (value as? String, true)
@@ -404,13 +547,13 @@ final class AccessibilityFocusReader: FocusReading {
         }
     }
 
-    private func stringValue(_ element: AXUIElement, _ attribute: String) -> String? {
+    nonisolated private func stringValue(_ element: AXUIElement, _ attribute: String) -> String? {
         let (status, value) = backend.copyAttribute(element, attribute)
         guard status == .success else { return nil }
         return value as? String
     }
 
-    private func title(of window: AXUIElement) -> String? {
+    nonisolated private func title(of window: AXUIElement) -> String? {
         stringValue(window, kAXTitleAttribute).flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -421,7 +564,7 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     /// `readable` is false when the protected-content read failed rather than answering.
-    func secureStatus(_ element: AXUIElement, subrole: String?) -> (isSecure: Bool, readable: Bool) {
+    nonisolated func secureStatus(_ element: AXUIElement, subrole: String?) -> (isSecure: Bool, readable: Bool) {
         if subrole == kAXSecureTextFieldSubrole as String { return (true, true) }
         let (status, protected) = backend.copyAttribute(element, NSAccessibility.Attribute.containsProtectedContent.rawValue)
         switch status {
@@ -432,7 +575,7 @@ final class AccessibilityFocusReader: FocusReading {
     }
 
     /// Whether the element's value or selected text can be set, which static text never can unless it is a field.
-    private func isTextSettable(_ element: AXUIElement) -> Bool? {
+    nonisolated private func isTextSettable(_ element: AXUIElement) -> Bool? {
         var answered = false
         for attribute in [kAXValueAttribute, kAXSelectedTextAttribute] {
             let (status, settable) = backend.isSettable(element, attribute)
@@ -443,13 +586,17 @@ final class AccessibilityFocusReader: FocusReading {
         return answered ? false : nil
     }
 
+    /// The length `AXNumberOfCharacters` reports, in UTF-16 units; nil when the app doesn't.
+    private func reportedCharacterCount(_ element: AXUIElement) -> Int? {
+        guard case let (status, count) = backend.copyAttribute(element, kAXNumberOfCharactersAttribute), status == .success else {
+            return nil
+        }
+        return count as? Int
+    }
+
     /// The field's length in UTF-16 units, from `AXNumberOfCharacters` or else the value; nil when the app says neither.
     private func characterCount(_ element: AXUIElement) -> Int? {
-        if case let (status, count) = backend.copyAttribute(element, kAXNumberOfCharactersAttribute), status == .success,
-            let count = count as? Int
-        {
-            return count
-        }
+        if let count = reportedCharacterCount(element) { return count }
         if case let (status, value) = backend.copyAttribute(element, kAXValueAttribute), status == .success,
             let value = value as? String
         {

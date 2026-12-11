@@ -2,6 +2,7 @@ import AppKit
 import AVFAudio
 import Foundation
 import ServiceManagement
+import Synchronization
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -268,7 +269,7 @@ private final class FakeLoginService: LoginItemService {
         #expect(HistoryMenuSection.shortened("supercalifragilistic is long", limit: 10) == "supercalif")
     }
 
-    @Test func listsTheLastFiveNewestFirstAndCopiesFullText() throws {
+    @Test func listsTheLastFiveNewestFirstAndCopiesFullText() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
         let base = Date()
@@ -281,6 +282,8 @@ private final class FakeLoginService: LoginItemService {
         try store.recordInsertion(secure, InsertionRecord(finalText: ""))
 
         let section = HistoryMenuSection(store: store, now: { base })
+        section.prepareForMenuOpen()
+        await section.loadTask?.value
         let parent = try #require(section.items.first)
         #expect(parent.title == "Recent Takes")
         let items = try #require(parent.submenu?.items)
@@ -294,11 +297,66 @@ private final class FakeLoginService: LoginItemService {
         #expect(items[1].toolTip == full)
     }
 
-    @Test func recentIsHiddenWhenThereAreNone() throws {
+    @Test func recentIsHiddenWhenThereAreNone() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
         let section = HistoryMenuSection(store: store)
+        section.prepareForMenuOpen()
+        await section.loadTask?.value
         #expect(section.items.isEmpty)
+    }
+
+    @Test func aTakeFinishingWithTheMenuClosedIssuesNoHistoryQueries() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let reads = Mutex(0)
+        let section = HistoryMenuSection(store: store)
+        section.fetch = { store, now in
+            reads.withLock { $0 += 1 }
+            return HistoryMenuSection.Snapshot(stats: try store.stats(now: now), records: try store.recentTakes(limit: 5))
+        }
+        let id = try store.begin(DictationStart(startedAt: Date()))
+        try store.recordInsertion(id, InsertionRecord(finalText: "just finished"))
+        for _ in 0..<3 {
+            section.takeFinished()
+            section.refresh()
+        }
+        #expect(section.loadTask == nil)
+        #expect(reads.withLock { $0 } == 0)
+
+        // Opening reads once and shows the take that finished while the menu was closed.
+        section.prepareForMenuOpen()
+        await section.loadTask?.value
+        #expect(reads.withLock { $0 } == 1)
+        #expect(section.items.first?.submenu?.items.last?.title == "just finished")
+
+        // A take finishing while the menu is open reads again.
+        section.takeFinished()
+        await section.loadTask?.value
+        #expect(reads.withLock { $0 } == 2)
+        section.menuDidClose()
+        section.takeFinished()
+        #expect(reads.withLock { $0 } == 2)
+    }
+
+    @Test func openingAfterAClearShowsTheEmptyStateAndRelaysTheMenuOut() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: Date()))
+        try store.recordInsertion(id, InsertionRecord(finalText: "to be cleared"))
+        let section = HistoryMenuSection(store: store)
+        var relaid = 0
+        section.onItemsChanged = { relaid += 1 }
+        section.prepareForMenuOpen()
+        await section.loadTask?.value
+        #expect(section.items.count == 1 && relaid == 1)
+        section.menuDidClose()
+
+        try store.clearHistory()
+        section.prepareForMenuOpen()
+        await section.loadTask?.value
+        #expect(section.items.isEmpty && relaid == 2)
+        section.menuDidClose()
     }
 
     @Test func unavailableHistoryIsHiddenAndReportsDiagnostics() {

@@ -1,4 +1,4 @@
-# Mouthtype 0.13.1
+# Mouthtype 0.13.2
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,15 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.2
+
+- Faster: text cleanup with a local model reuses the prompt work it already did, so going back to an app or switching between two starts sooner.
+- Faster: pasting does less on the main thread, and the pill shows before Mouthtype reads the app's details.
+- Faster: History search no longer checks its index at launch, and the microphone you picked is reused between takes.
+- Fixed: names hold on takes over about 17 minutes. The vocabulary boost used to run out of time and was dropped without any sign. Its time limit now grows with the length of the take.
+- Fixed: a take recovered after Mouthtype quit mid-recording also keeps its language or Auto-detect list.
+- Updated: FluidAudio 0.18.6, mlx-swift 0.33.1 and swift-huggingface 1.0.2.
 
 ## What changed in 0.13.1
 

@@ -26,6 +26,10 @@ final class CaptureBuffer: @unchecked Sendable {
         var inputFailures = 0
     }
 
+    /// Room reserved up front for a take: 20 minutes at 16 kHz. The reservation is address space; pages are touched
+    /// only as audio arrives. A longer take still works, with one growth past this point.
+    static let reservedSamples = 20 * 60 * 16_000
+
     private let lock = NSLock()
     private var samples: [Float] = []
     private var stats = Stats()
@@ -37,13 +41,18 @@ final class CaptureBuffer: @unchecked Sendable {
     /// Clears everything for a new recording that started at `startedAt`
     /// (`HostClock` nanoseconds).
     func reset(startedAt: UInt64) {
+        // Reserved here, on the caller's thread and outside the lock the render callback takes, so `append` never
+        // reallocates the take and never waits on this allocation.
+        var fresh: [Float] = []
+        fresh.reserveCapacity(Self.reservedSamples)
         lock.lock()
-        defer { lock.unlock() }
-        samples.removeAll(keepingCapacity: true)
+        swap(&samples, &fresh)
         stats = Stats()
         routeChanged = false
         self.startedAt = startedAt
         isOpen = true
+        lock.unlock()
+        // `fresh` now holds the old storage and is released here, off the lock.
     }
 
     /// True while a recording is open. A buffer arriving outside one is
@@ -86,6 +95,13 @@ final class CaptureBuffer: @unchecked Sendable {
         defer { lock.unlock() }
         guard isOpen, maxSamples > 0 else { return PreviewAudio(samples: [], capturedSampleCount: 0) }
         return PreviewAudio(samples: Array(samples.suffix(maxSamples)), capturedSampleCount: samples.count)
+    }
+
+    /// How many samples fit without growing. Exposed so tests can prove `append` never reallocates the take.
+    var sampleCapacity: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples.capacity
     }
 
     /// Appends converted 16 kHz samples from one tap callback.
@@ -169,9 +185,10 @@ final class CaptureBuffer: @unchecked Sendable {
     func finishSalvaging() -> (samples: [Float], routeChanged: Bool) {
         lock.lock()
         defer { lock.unlock() }
+        // Handed over without a copy; the next `reset` reserves fresh room off the audio thread.
         let captured = samples
         let changed = routeChanged
-        samples.removeAll(keepingCapacity: true)
+        samples = []
         routeChanged = false
         isOpen = false
         return (captured, changed)

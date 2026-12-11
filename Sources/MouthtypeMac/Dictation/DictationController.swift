@@ -369,6 +369,12 @@ final class DictationController {
             startError = error
         }
         if startError == nil {
+            // The cue and the pill come the moment the capture is running, ahead of every read below: a focus read can stall
+            // on the foreground app, and nothing the user sees should wait on one.
+            sounds.playStart()
+            beginQuietAfterStartCue()
+            pill.showRecording()
+            recordingLive = true
             // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read before
             // the focus reads below, which can stall on the foreground app. A page's own cleanup level isn't known yet, so
             // a browser with website rules snapshots for any {clipboard} phrase and drops the copy once the level is.
@@ -378,15 +384,28 @@ final class DictationController {
                 current.startClipboard = inserter.clipboardText()
                 current.clipboardCaptured = true
             }
-            let detailedFocus = inserter.snapshotFocus()
-            if detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
-                startFocus = detailedFocus
-                current.startFocus = detailedFocus
+            // Role, field ownership and window title are read off the main actor under a budget. The app seen at key-down is
+            // still the identity check: detail that came from another app is dropped. A read that misses its budget leaves
+            // the app alone, flagged as unread.
+            // The detailed read starts from the app seen at key-down, so its own pid says nothing about whose element it
+            // read. After the await, the frontmost app is checked again: if it is no longer the key-down app, the user
+            // switched while the read ran and the detail may belong to the other one.
+            var detailedFocus: FocusSnapshot?
+            if let read = inserter.detailedFocusReader(for: startFocus, budget: startFocusBudget) {
+                detailedFocus = await BoundedBackgroundRead.run(budget: startFocusBudget, timedOut: nil) { _ in read() }
+                if detailedFocus == nil {
+                    startFocus.readsFailed = true
+                } else {
+                    let frontmost = inserter.snapshotApplication()
+                    if frontmost.pid != startFocus.pid || frontmost.bundleID != startFocus.bundleID { detailedFocus = nil }
+                }
+            } else {
+                detailedFocus = inserter.snapshotFocus()
             }
-            sounds.playStart()
-            beginQuietAfterStartCue()
-            pill.showRecording()
-            recordingLive = true
+            if let detailedFocus, detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
+                startFocus = detailedFocus
+            }
+            current.startFocus = startFocus
             let globalLevel = pipeline.settings().level
             pipeline.smart?.recordingStarted(level: cleanupLevel ?? globalLevel, take: current.id)
             current.codingTarget = CodingTargets.isCodingApp(bundleID: startFocus.bundleID)
@@ -450,6 +469,10 @@ final class DictationController {
             startTimers(for: current)
         }
     }
+
+    /// How long a recording waits for the detailed focus read (role, field ownership, window title) before it goes with the
+    /// app alone. The cue and the pill don't wait for it.
+    @ObservationIgnored var startFocusBudget: TimeInterval = 0.75
 
     /// How long a recording waits for the browser's page URL before it goes with the app and context rules.
     @ObservationIgnored var websiteBudget: TimeInterval = 0.15
@@ -648,7 +671,7 @@ final class DictationController {
         let epoch = recordingEpoch
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
-        let releaseFocus = inserter.snapshotFocus()
+        let releaseFocus = inserter.snapshotIdentity()
         enqueue { [self] previous in
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
@@ -802,16 +825,9 @@ final class DictationController {
         // Quit may have begun while the wait was suspended.
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        let result: DeliveryResult
-        if let releaseFocus, releaseFocus.hasChanged(to: inserter.snapshotFocus()) {
-            // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
-            inserter.remember(cleaned.text)
-            result = DeliveryResult(
-                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil,
-                finalText: cleaned.text)
-        } else {
-            result = await inserter.deliver(cleaned.text, startFocus: session.startFocus)
-        }
+        // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
+        // elsewhere is pasted nowhere and waits on a Copy card.
+        let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus)
         inserter.noteTake(id: session.id, startedAt: session.startedAt, text: cleaned.text)
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }

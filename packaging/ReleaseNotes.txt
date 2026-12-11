@@ -1,4 +1,12 @@
-Mouthtype 0.13.1
+Mouthtype 0.13.2
+
+Faster around each take. Text cleanup with a local model reuses the prompt work it already did, so going back to an app or switching between two starts sooner. Pasting does less on the main thread, and the pill shows before Mouthtype reads the app's details. History search no longer checks its index at launch, and the microphone you picked is reused between takes instead of being looked up each time.
+
+Fixes: Names hold on long takes. On takes over about 17 minutes the vocabulary boost ran out of time and was dropped without any sign. Its time limit now grows with the length of the take. A take recovered after Mouthtype quit mid-recording also keeps its language or Auto-detect list.
+
+Also FluidAudio 0.18.6, mlx-swift 0.33.1 and swift-huggingface 1.0.2.
+
+Earlier in 0.13.1:
 
 Fixes: a take made while History is paused no longer gets stuck waiting on a speech model that started loading mid-recording, for example after you changed the language. It waits for that load up to the usual limit, and says Try again if the model isn't ready or the language moved to another model. A take recorded with Auto-detect and several languages keeps its language list when it's recovered, instead of being read with the default, as long as the recording had finished before Mouthtype quit. Transform Selection in the menu bar says Accessibility access needed when Accessibility is off, instead of just greying out its items.
 

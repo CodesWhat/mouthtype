@@ -37,6 +37,8 @@ public actor MLXCleaner: MeasuredCleaner {
 
     private var container: ModelContainer?
     private let prefixCaches = PrefixCaches()
+    /// Token IDs of the shared part of recent prompts, so a repeated context doesn't template and tokenize it again.
+    private var promptTokens = PromptTokenMemo()
     private let downloadSource: any Downloader
 
     init(spec: Spec, downloadSource: any Downloader = HubDownloader()) {
@@ -106,6 +108,7 @@ public actor MLXCleaner: MeasuredCleaner {
     public func unload() {
         container = nil
         prefixCaches.clear()
+        promptTokens.clear()
         Memory.clearCache()
     }
 
@@ -150,9 +153,15 @@ public actor MLXCleaner: MeasuredCleaner {
         // A voice edit's prompt carries a per-run nonce and ignores the transcript, so no part of it is shared with a later
         // take. An empty stable prefix keeps it from building a cache that would only push out a dictation one.
         let stableTokens =
-            context.voiceEdit != nil
-            ? []
-            : try await container.prepare(input: promptInput("", context: stableContext)).text.tokens.asArray(Int.self)
+            context.voiceEdit != nil ? [] : try await sharedTokens(for: stableContext, container: container)
+        // The prompt up to the end of the vocabulary, before the app, tone and instruction lines. Another app, tone or
+        // instruction set shares this much with it, so its KV state is kept as a checkpoint of its own.
+        let vocabularyTokens: [Int]
+        if let vocabularyContext = Self.vocabularyContext(stableContext, format: spec.promptFormat) {
+            vocabularyTokens = try await sharedTokens(for: vocabularyContext, container: container)
+        } else {
+            vocabularyTokens = []
+        }
         let prefixCaches = prefixCaches
         let (stream, generation) = try await container.perform(nonSendable: input) { model, prepared in
             try Task.checkCancellation()
@@ -160,7 +169,7 @@ public actor MLXCleaner: MeasuredCleaner {
             let parameters = GenerateParameters(
                 maxTokens: CleanupLimits.maxOutputTokens(for: transcript, inputTokens: inputTokens), temperature: 0)
             let iterator = try Self.makeIterator(
-                prepared: prepared, stableTokens: stableTokens, model: model.model, parameters: parameters,
+                prepared: prepared, stableTokens: stableTokens, vocabularyTokens: vocabularyTokens, model: model.model, parameters: parameters,
                 caches: prefixCaches)
             return generateTask(
                 promptTokenCount: prepared.text.tokens.size,
@@ -206,6 +215,27 @@ public actor MLXCleaner: MeasuredCleaner {
         )
     }
 
+    /// The token IDs of the prompt for `context` with an empty transcript, from the memo when this context was seen
+    /// before. The key is the whole context, so a changed dictionary, app, tone, language or cleanup mode misses.
+    private func sharedTokens(for context: CleanupContext, container: ModelContainer) async throws -> [Int] {
+        if let tokens = promptTokens.tokens(for: context) { return tokens }
+        let tokens = try await container.prepare(input: promptInput("", context: context)).text.tokens.asArray(Int.self)
+        promptTokens.store(tokens, for: context)
+        return tokens
+    }
+
+    /// The context whose prompt ends where the vocabulary does: no app, tone or instruction lines. Nil when the prompt
+    /// has no such boundary of its own (S1-mini, transforms, corrections-only) or it would equal `stable`.
+    nonisolated static func vocabularyContext(_ stable: CleanupContext, format: PromptFormat) -> CleanupContext? {
+        guard format == .shared, stable.transform == nil, stable.voiceEdit == nil, !stable.correctionsOnly else { return nil }
+        var context = stable
+        context.appName = nil
+        context.omitProfanity = false
+        context.excited = false
+        context.instructions = nil
+        return context == stable ? nil : context
+    }
+
     nonisolated func promptInput(_ transcript: String, context: CleanupContext) throws -> UserInput {
         let sharedContext: [String: any Sendable]? = spec.disablesThinking ? ["enable_thinking": false] : nil
         switch spec.promptFormat {
@@ -236,35 +266,62 @@ public actor MLXCleaner: MeasuredCleaner {
 
     /// Builds the generator for a take, starting from a cached prefix when the prompt shares one. The system prompt and
     /// the dictionary text ahead of the transcript are the same every take, so their KV state is computed once and each
-    /// take prefills only what comes after. A cache is only reused when its tokens are exactly the start of this
-    /// prompt, so a changed dictionary, app or model just misses and builds a new one.
+    /// take prefills only what comes after. Two checkpoints are kept: the end of the vocabulary, which another app or
+    /// tone still shares, and the end of the whole stable prompt. A cache is only reused when its tokens are exactly the
+    /// start of this prompt, so a changed dictionary, app or model just misses and builds a new one.
     static func makeIterator(
-        prepared: LMInput, stableTokens: [Int], model: any LanguageModel, parameters: GenerateParameters,
-        caches: PrefixCaches
+        prepared: LMInput, stableTokens: [Int], vocabularyTokens: [Int] = [], model: any LanguageModel,
+        parameters: GenerateParameters, caches: PrefixCaches
     ) throws -> TokenIterator {
         guard prepared.text.mask == nil, prepared.image == nil, prepared.video == nil else {
             return try TokenIterator(input: prepared, model: model, parameters: parameters)
         }
         let tokens = prepared.text.tokens.asArray(Int.self)
         // At least one token has to be left to prefill, so the iterator has something to sample from.
-        let limit = tokens.count - 1
-        let stable = min(commonPrefixLength(tokens, stableTokens), limit)
-        var best = caches.longestPrefix(of: tokens, upTo: limit)
-        if stable >= minimumPrefixTokens, (best?.tokens.count ?? 0) < stable {
-            let base = try best?.cache.map { $0.copy() } ?? model.newCache(parameters: parameters)
-            let from = best?.tokens.count ?? 0
-            let extra = LMInput(tokens: MLXArray(Array(tokens[from..<stable])))
-            var warm = parameters
-            warm.maxTokens = 1
-            // Constructing the iterator prefills `extra` into `base`.
-            _ = try TokenIterator(input: extra, model: model, cache: base, parameters: warm)
-            let entry = PrefixCaches.Entry(tokens: Array(tokens[0..<stable]), cache: base)
-            caches.insert(entry)
-            best = entry
-        }
+        let boundaries = checkpointBoundaries(
+            tokens: tokens, vocabularyTokens: vocabularyTokens, stableTokens: stableTokens)
+        var warm = parameters
+        warm.maxTokens = 1
+        let best = try buildCheckpoints(
+            tokens: tokens, boundaries: boundaries, caches: caches,
+            newCache: { try model.newCache(parameters: parameters) },
+            prefill: { extra, cache in
+                // Constructing the iterator prefills `extra` into `cache`.
+                _ = try TokenIterator(input: LMInput(tokens: MLXArray(extra)), model: model, cache: cache, parameters: warm)
+            })
         guard let best else { return try TokenIterator(input: prepared, model: model, parameters: parameters) }
         let rest = LMInput(tokens: MLXArray(Array(tokens[best.tokens.count...])))
         return try TokenIterator(input: rest, model: model, cache: best.cache.map { $0.copy() }, parameters: parameters)
+    }
+
+    /// Where this prompt's KV state is worth keeping, ascending: the end of the vocabulary and the end of the stable
+    /// prompt, each as far as it matches the real tokens, and never the whole prompt.
+    static func checkpointBoundaries(tokens: [Int], vocabularyTokens: [Int], stableTokens: [Int]) -> [Int] {
+        let limit = tokens.count - 1
+        var boundaries: [Int] = []
+        for shared in [vocabularyTokens, stableTokens] {
+            let length = min(commonPrefixLength(tokens, shared), limit)
+            if length >= minimumPrefixTokens, boundaries.last.map({ length > $0 }) ?? true { boundaries.append(length) }
+        }
+        return boundaries
+    }
+
+    /// Returns the longest usable entry for `tokens`, building the missing checkpoints on top of the best stored one.
+    /// Each build prefills into a copy and is stored only after the prefill returns, so a prefill that throws (a
+    /// cancelled take) leaves no half-written cache behind and never touches a stored one.
+    static func buildCheckpoints(
+        tokens: [Int], boundaries: [Int], caches: PrefixCaches, newCache: () throws -> [KVCache],
+        prefill: ([Int], [KVCache]) throws -> Void
+    ) throws -> PrefixCaches.Entry? {
+        var best = caches.longestPrefix(of: tokens, upTo: tokens.count - 1)
+        for boundary in boundaries where (best?.tokens.count ?? 0) < boundary {
+            let base = try best?.cache.map { $0.copy() } ?? newCache()
+            try prefill(Array(tokens[(best?.tokens.count ?? 0)..<boundary]), base)
+            let entry = PrefixCaches.Entry(tokens: Array(tokens[0..<boundary]), cache: base)
+            caches.insert(entry)
+            best = entry
+        }
+        return best
     }
 
     static func commonPrefixLength(_ a: [Int], _ b: [Int]) -> Int {
@@ -310,8 +367,16 @@ final class PrefixCaches: @unchecked Sendable {
     static let capacity = 4
     private var entries: [Entry] = []
 
+    /// The longest stored entry that starts the prompt. A hit also refreshes every shorter entry it extends, so a
+    /// vocabulary checkpoint that several apps share isn't pushed out by their longer entries.
     func longestPrefix(of prompt: [Int], upTo limit: Int) -> Entry? {
-        entries.filter { $0.tokens.count <= limit && prompt.starts(with: $0.tokens) }.max { $0.tokens.count < $1.tokens.count }
+        guard
+            let hit = entries.filter({ $0.tokens.count <= limit && prompt.starts(with: $0.tokens) })
+                .max(by: { $0.tokens.count < $1.tokens.count })
+        else { return nil }
+        let used = entries.filter { hit.tokens.starts(with: $0.tokens) }
+        entries = used.sorted { $0.tokens.count < $1.tokens.count } + entries.filter { !hit.tokens.starts(with: $0.tokens) }
+        return hit
     }
 
     func insert(_ entry: Entry) {
@@ -320,4 +385,26 @@ final class PrefixCaches: @unchecked Sendable {
     }
 
     func clear() { entries = [] }
+}
+
+/// Token IDs of recent shared prompts by the context that produced them. The key is the whole context, so any change to
+/// the dictionary, app, tone, language or cleanup mode is a miss rather than a stale hit.
+struct PromptTokenMemo {
+    static let capacity = 8
+    private var entries: [(key: CleanupContext, tokens: [Int])] = []
+
+    mutating func tokens(for key: CleanupContext) -> [Int]? {
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: 0)
+        return entry.tokens
+    }
+
+    mutating func store(_ tokens: [Int], for key: CleanupContext) {
+        entries.removeAll { $0.key == key }
+        entries.insert((key, tokens), at: 0)
+        if entries.count > Self.capacity { entries.removeLast() }
+    }
+
+    mutating func clear() { entries = [] }
 }
