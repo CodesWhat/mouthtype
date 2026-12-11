@@ -27,11 +27,22 @@ struct FocusSnapshot: Sendable {
     var isTextSettable: Bool?
     /// The focused element, if the app exposes one over Accessibility.
     var element: FocusedElement?
+    /// The focused-element lookup itself timed out or errored, as opposed to Accessibility answering that nothing has focus.
+    /// Only meaningful while `element` is nil.
+    var lookupFailed: Bool
+
+    /// What the focused-element lookup established: an element, an answer that there is none, or no answer.
+    enum ElementLookup: Sendable { case element, absent, unknown }
+    var elementLookup: ElementLookup {
+        if element != nil { return .element }
+        return lookupFailed ? .unknown : .absent
+    }
 
     init(
         pid: pid_t? = nil, bundleID: String? = nil, appName: String? = nil, windowTitle: String? = nil,
         role: String? = nil, subrole: String? = nil, isSecure: Bool = false, readsFailed: Bool = false, isTextSettable: Bool? = nil,
-        element: FocusedElement? = nil, focusedOwnerPID: pid_t? = nil, focusedApplicationPID: pid_t? = nil
+        element: FocusedElement? = nil, focusedOwnerPID: pid_t? = nil, focusedApplicationPID: pid_t? = nil,
+        lookupFailed: Bool = false
     ) {
         self.pid = pid
         self.bundleID = bundleID
@@ -43,6 +54,7 @@ struct FocusSnapshot: Sendable {
         self.readsFailed = readsFailed
         self.isTextSettable = isTextSettable
         self.element = element
+        self.lookupFailed = lookupFailed
         self.focusedOwnerPID = focusedOwnerPID
         self.focusedApplicationPID = focusedApplicationPID
     }
@@ -136,12 +148,15 @@ protocol FocusReading: AnyObject {
     /// The cheap read right before the paste: only what the focus guards compare (app, element, owner, secure).
     /// Skips role, settable and window title, which the guards never look at.
     func recheck() -> FocusSnapshot
+    /// `snapshot()` under one aggregate time budget, for the fallback read between the last guard and the paste.
+    func boundedSnapshot(budget: TimeInterval) -> FocusSnapshot
     /// Runs `body` with a shorter bound on each Accessibility call, for reads that sit between the last guard and the paste.
     func prePaste<T>(_ body: () -> T) -> T
 }
 
 extension FocusReading {
     func recheck() -> FocusSnapshot { snapshot() }
+    func boundedSnapshot(budget: TimeInterval) -> FocusSnapshot { snapshot() }
     func prePaste<T>(_ body: () -> T) -> T { body() }
     func snapshotApplication() -> FocusSnapshot { snapshot() }
     func selectionSnapshot() -> FocusSnapshot { snapshot() }
@@ -218,7 +233,11 @@ final class AccessibilityFocusReader: FocusReading {
 
     func recheck() -> FocusSnapshot {
         var snapshot = snapshotApplication()
-        guard let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) else { return snapshot }
+        let lookup = focusedElementLookup(bounded(backend.systemWide()))
+        guard let element = lookup.element else {
+            snapshot.lookupFailed = lookup.failed
+            return snapshot
+        }
         let focused = FocusedElement(element)
         snapshot.element = focused
         snapshot.focusedOwnerPID = ownerPID(of: focused)
@@ -228,6 +247,17 @@ final class AccessibilityFocusReader: FocusReading {
         snapshot.subrole = stringValue(bounded(element), kAXSubroleAttribute)
         snapshot.isSecure = isSecure(bounded(element), subrole: snapshot.subrole)
         return snapshot
+    }
+
+    /// The whole budget for the fallback read. Each call is also capped by `prePaste`, and none starts once it has passed.
+    static let prePasteBudget: TimeInterval = 0.2
+
+    func boundedSnapshot(budget: TimeInterval) -> FocusSnapshot {
+        let previous = Self.deadline
+        let end = Date().addingTimeInterval(budget)
+        Self.deadline = previous.map { min($0, end) } ?? end
+        defer { Self.deadline = previous }
+        return prePaste { snapshot() }
     }
 
     var isSecureInputEnabled: Bool { backend.isSecureInputEnabled }
@@ -264,7 +294,9 @@ final class AccessibilityFocusReader: FocusReading {
         var snapshot = base
 
         let systemWide = bounded(backend.systemWide())
-        guard let element = elementValue(systemWide, kAXFocusedUIElementAttribute) else {
+        let lookup = focusedElementLookup(systemWide)
+        guard let element = lookup.element else {
+            snapshot.lookupFailed = lookup.failed
             if let pid = snapshot.pid {
                 let appElement = bounded(backend.application(pid: pid))
                 snapshot.windowTitle = elementValue(appElement, kAXFocusedWindowAttribute).flatMap(title(of:))
@@ -272,6 +304,18 @@ final class AccessibilityFocusReader: FocusReading {
             return snapshot
         }
         return fill(snapshot, with: element)
+    }
+
+    /// The system-wide focused element, saying whether a missing one is an answer (nothing has focus) or a failed lookup.
+    nonisolated private func focusedElementLookup(_ systemWide: AXUIElement) -> (element: AXUIElement?, failed: Bool) {
+        let (status, value) = backend.copyAttribute(systemWide, kAXFocusedUIElementAttribute)
+        switch status {
+        case .success:
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return (nil, true) }
+            return (bounded(value as! AXUIElement), false)
+        case .noValue, .attributeUnsupported: return (nil, false)
+        default: return (nil, true)
+        }
     }
 
     /// The same read as `snapshot()`, except that when the system-wide focused element is empty it asks the frontmost app

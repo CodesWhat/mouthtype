@@ -534,18 +534,25 @@ final class TextInserter {
 
     /// The focused-field, secure-field and Secure Input checks that run right before the chord, and again after a second
     /// clipboard read suspended. Nil means the paste may go ahead; otherwise the delivery ends with the returned result.
+    ///
+    /// The start and each read say whether an element was found, there is none, or the lookup failed. A failed lookup is
+    /// never taken for "none", and a transition or secure field seen by any read stands even if a later read fails.
     private func recheckBeforePaste(text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot) -> DeliveryResult? {
-        let checkedSecureInput = focus.isSecureInputEnabled
         var checked = now
-        // Read even when the first snapshot had no element: an app that exposes none at the start can expose one by now,
-        // and nil to non-nil is a focus move. Nil on both sides leaves app identity as the only check there is.
+        // Read even when the first snapshot had no element: an app that exposes none at the start can expose one by now.
         let light = focus.prePaste { focus.recheck() }
+        // Secure Input is read after the lookups, never before or from the start: it can turn on while they wait.
+        var secureInput = focus.isSecureInputEnabled
+        var transitioned = Self.focusTransition(from: now, to: light)
         let steady =
-            light.pid == now.pid && light.bundleID == now.bundleID && light.element == now.element
-            && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !checkedSecureInput
-        // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot.
+            !transitioned && (now.elementLookup != .element || light.element == now.element)
+            && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !secureInput
+        // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot. It runs under
+        // one aggregate budget, so an app that exposes an element and then stalls on its attributes can't hold the main actor.
         if !steady {
-            checked = focus.snapshot()
+            checked = focus.boundedSnapshot(budget: AccessibilityFocusReader.prePasteBudget)
+            secureInput = focus.isSecureInputEnabled
+            transitioned = transitioned || Self.focusTransition(from: now, to: checked)
             // The full read can only add detail. A secure field or owner mismatch the light read saw stands
             // even if the full read's secure or ancestry lookups fail.
             checked.isSecure = checked.isSecure || light.isSecure
@@ -554,15 +561,15 @@ final class TextInserter {
                 checked.focusedApplicationPID = light.focusedApplicationPID
             }
         }
-        if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
-            let blockedBySecureInput = checkedSecureInput && !checked.isSecure
+        if DeliveryDecision.decide(now: checked, secureInput: secureInput) == .discardSecure {
+            let blockedBySecureInput = secureInput && !checked.isSecure
             // A first recheck that passed already remembered this take; a discard on the second must not leave it to Copy
-            // Last or Paste Last.
+            // Last or Paste Last. Keyed on the take, so an earlier take with identical text stays.
             let takeID = take?.text == text ? take?.id : nil
             if lastText == text, lastTake?.id == takeID { adopt(nil) }
             return DeliveryResult(
                 method: .none, outcome: .secureDiscard,
-                focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
+                focusMoved: moved || transitioned || now.hasChanged(to: checked), target: checked, finalText: "",
                 secureInputBlocked: blockedBySecureInput)
         }
         if checked.focusOwnerDiffersFromFrontmost {
@@ -571,13 +578,26 @@ final class TextInserter {
                 moved: moved || now.hasChanged(to: checked), target: checked, take: take)
         }
         setLast(text, take: take)
-        guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
+        // An element the start had must still be the one in focus, as before the lookup could tell none from failed.
+        let lostElement = now.elementLookup == .element && checked.element != now.element
+        guard !transitioned, !lostElement, checked.pid == now.pid, checked.bundleID == now.bundleID else {
             Log.app.info("focus changed during paste preparation; no paste or clipboard write")
             return DeliveryResult(
                 method: .none, outcome: .failed("Focus changed before paste"),
                 focusMoved: true, target: checked, finalText: text)
         }
         return nil
+    }
+
+    /// Whether a read shows focus having moved off the start: another app, a different element, or an element where the
+    /// start found none. A start whose lookup failed can't be moved from by an element appearing.
+    private static func focusTransition(from start: FocusSnapshot, to read: FocusSnapshot) -> Bool {
+        if read.pid != start.pid || read.bundleID != start.bundleID { return true }
+        switch start.elementLookup {
+        case .element: return read.element != nil && read.element != start.element
+        case .absent: return read.element != nil
+        case .unknown: return false
+        }
     }
 
     /// Saves the user's clipboard off the main actor, then checks nothing moved while it was read. Nil means go ahead;
