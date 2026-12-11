@@ -344,7 +344,7 @@ final class TextInserter {
             let settled = await waitForPreviousPaste(previous)
             // The history was cleared (or this take deleted or pruned) while waiting: nothing may paste, be written to the
             // clipboard, or reach a card, and the last transcript stays what the forget left it as.
-            if let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+            if let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text, forgotten?.takeID == take?.id {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if Task.isCancelled {
@@ -409,7 +409,7 @@ final class TextInserter {
             let prepared = await clipboard.prepareForPaste()
             // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
             // be written to the clipboard, or reach a card.
-            if prepared != .ready, let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+            if prepared != .ready, let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text, forgotten?.takeID == take?.id {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if case let .unavailable(reason) = prepared {

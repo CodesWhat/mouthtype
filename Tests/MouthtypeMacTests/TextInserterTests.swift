@@ -1393,6 +1393,30 @@ private struct Rig {
         #expect(rig.inserter.lastDeliveredTakeID == "second")
     }
 
+    @Test func aPasteLastWaitingOnTheLeaseIsNotDroppedWhenADifferentTakeWithIdenticalTextIsDeleted() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, ids, dir) = try lastTakeStore(["same words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let kept = LastTranscriptTake(id: "kept", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: kept)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // Another take with the same text is remembered and deleted; the take being pasted is untouched.
+                try? rig.inserter.restoreLast(from: store)
+                rig.inserter.forgetLast(from: store, deleted: ids[0])
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.takeID == "kept")
+        #expect(pasted?.result.method != DeliveryResult.Method.none || pasted?.result.finalText != "")
+    }
+
     @Test func pasteLastCardsBelongToTheTakeItStartedWithEvenIfItIsDeletedMidPaste() async throws {
         let rig = Rig(chunks: true)
         defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
