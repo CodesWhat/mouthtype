@@ -26,6 +26,8 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
     private var rangesAsked: [CFRange] = []
     /// How many ranged reads fail before one answers, as in an app that won't read past its text.
     var rangedFailures = 0
+    /// How long a read of each attribute takes, as in an app that stalls on it.
+    var delays: [String: TimeInterval] = [:]
     var requested: [String] { lock.withLock { asked } }
     var ranges: [CFRange] { lock.withLock { rangesAsked } }
     func requests(_ attribute: String) -> Int { requested.filter { $0.hasSuffix(":\(attribute)") }.count }
@@ -47,6 +49,7 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
     func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
         let key = key(element, attribute)
         lock.withLock { asked.append("\(key.pid):\(attribute)") }
+        if let delay = delays[attribute] { Thread.sleep(forTimeInterval: delay) }
         if let error = errors[key] { return (error, nil) }
         guard let value = values[key] else { return (.noValue, nil) }
         return (.success, value)
@@ -215,6 +218,84 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         let snapshot = reader.recheck()
         #expect(snapshot.pid == 1000)
         #expect(snapshot.element == nil)
+    }
+
+    @Test(arguments: [AXError.cannotComplete, .apiDisabled, .failure])
+    func aFailedFocusedElementLookupIsUnknownNotAbsent(error: AXError) {
+        let (fake, reader) = make()
+        fake.errors[.init(pid: 1, attribute: focused)] = error
+        #expect(reader.recheck().elementLookup == .unknown)
+        #expect(reader.snapshot().elementLookup == .unknown)
+    }
+
+    @Test func anAnsweredNoFocusedElementIsAbsent() {
+        let (_, reader) = make()
+        #expect(reader.recheck().elementLookup == .absent)
+        #expect(reader.snapshot().elementLookup == .absent)
+    }
+
+    @Test func aFocusedElementIsFound() {
+        let (fake, reader) = make()
+        focus(fake)
+        #expect(reader.recheck().elementLookup == .element)
+    }
+
+    @Test func aStalledAttributeReadEndsTheBoundedSnapshotWithoutFurtherCalls() {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.ownerPids[field] = 1000
+        fake.delays[kAXRoleAttribute] = 0.15
+        let snapshot = reader.boundedSnapshot(budget: 0.05)
+        #expect(snapshot.element != nil && snapshot.readsFailed)
+        // The budget ran out inside the role read, so nothing after it is asked.
+        #expect(fake.requests(kAXRoleAttribute) == 1)
+        #expect(fake.requests(kAXSubroleAttribute) == 0 && fake.requests(kAXWindowAttribute) == 0)
+        #expect(AccessibilityFocusReader.deadline == nil)
+    }
+
+    @Test func aSecureSubroleStaysSecureWhenTheBudgetRunsOutAfterItsRead() {
+        let (fake, reader) = make()
+        focus(fake, subrole: kAXSecureTextFieldSubrole as String)
+        fake.ownerPids[field] = 1000
+        fake.delays[kAXSubroleAttribute] = 0.15
+        let snapshot = reader.boundedSnapshot(budget: 0.05)
+        #expect(snapshot.isSecure)
+        // The protected-content read never started, so the field is still not fully read.
+        #expect(snapshot.secureUnknown && fake.requests(NSAccessibility.Attribute.containsProtectedContent.rawValue) == 0)
+    }
+
+    @Test func aSnapshotCutOffByTheBudgetIsSecureUnknown() {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.ownerPids[field] = 1000
+        fake.delays[kAXRoleAttribute] = 0.15
+        #expect(reader.boundedSnapshot(budget: 0.05).secureUnknown)
+        #expect(reader.snapshot().secureUnknown == false)
+    }
+
+    @Test func noCallStartsPastTheBudgetNotEvenTheWindowFallback() {
+        let (fake, reader) = make()
+        fake.set(1000, kAXFocusedWindowAttribute, FakeAccessibility.element(3000))
+        fake.delays[kAXFocusedUIElementAttribute] = 0.15
+        _ = reader.boundedSnapshot(budget: 0.05)
+        #expect(fake.requests(kAXFocusedUIElementAttribute) == 1)
+        #expect(fake.requests(kAXFocusedWindowAttribute) == 0)
+    }
+
+    @Test(arguments: [kAXSubroleAttribute, NSAccessibility.Attribute.containsProtectedContent.rawValue])
+    func aLightReadWhoseSecureStatusFailedIsSecureUnknown(attribute: String) {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.errors[.init(pid: field, attribute: attribute)] = .cannotComplete
+        let snapshot = reader.recheck()
+        #expect(snapshot.element != nil && snapshot.secureUnknown)
+        #expect(snapshot.isSecure == false)
+    }
+
+    @Test func aLightReadThatReadSecureStatusIsKnown() {
+        let (fake, reader) = make()
+        focus(fake)
+        #expect(reader.recheck().secureUnknown == false)
     }
 
     @Test func secureInputComesFromTheBackend() {

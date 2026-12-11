@@ -184,7 +184,8 @@ private final class FakeFocus: FocusReading {
         return current
     }
 
-    func recheck() -> FocusSnapshot { rechecks += 1; return recheckResult ?? current }
+    var onRecheck: (() -> Void)?
+    func recheck() -> FocusSnapshot { rechecks += 1; onRecheck?(); return recheckResult ?? current }
 
     /// The read-back's cheap check: no role, ownership or window title, so not a snapshot.
     var probes = 0
@@ -443,7 +444,7 @@ private struct Rig {
         #expect(rig.focus.reads == 0)
     }
 
-    @Test func noAccessibilityReadBetweenTheGuardsSkipsTheRecheck() async {
+    @Test func noAccessibilityElementOnEitherSideStillPastes() async {
         let rig = Rig()
         primed(rig, bundleID: "com.apple.Terminal")
         rig.focus.current.element = nil
@@ -451,7 +452,201 @@ private struct Rig {
         rig.inserter.cancelVerification()
         #expect(result.method == .paste)
         #expect(rig.focus.reads == 0 && rig.focus.beforeReads == 0)
-        #expect(rig.focus.snapshots == 1 && rig.focus.rechecks == 0)
+        // The recheck still reads the focused element, finds none, and keeps to app identity.
+        #expect(rig.focus.snapshots == 1 && rig.focus.rechecks == 1)
+    }
+
+    @Test(arguments: [false, true]) func anElementThatAppearsAfterNoneWasReadStopsThePaste(secure: Bool) async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.element = element(101)
+            rig.focus.current.isSecure = secure
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.method == .none)
+        if secure {
+            #expect(result.outcome == .secureDiscard)
+        } else {
+            #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+            #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+        }
+    }
+
+    /// The start snapshot is whatever `rig.focus.current` is at delivery; the light recheck then answers `light`.
+    private func lightRead(_ rig: Rig, element: FocusedElement? = nil, failed: Bool = false, secure: Bool = false) -> FocusSnapshot {
+        var read = rig.focus.current
+        read.element = element
+        read.lookupFailed = failed
+        read.isSecure = secure
+        return read
+    }
+
+    @Test func aLightReadThatSeesTheTransitionStandsWhenTheFullReadTimesOut() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.recheckResult = lightRead(rig, element: element(101))
+        // The full read finds no element and says its lookup failed, which on its own looks like the start.
+        rig.focus.onSnapshot = { if rig.focus.snapshots >= 2 { rig.focus.current.lookupFailed = true } }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.focus.snapshots == 2)
+    }
+
+    @Test func aSecureFieldTheLightReadSawStandsWhenTheFullReadTimesOut() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.recheckResult = lightRead(rig, element: rig.focus.current.element, secure: true)
+        rig.focus.onSnapshot = {
+            if rig.focus.snapshots >= 2 { rig.focus.current.isSecure = false; rig.focus.current.readsFailed = true }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && rig.poster.posts == 0)
+    }
+
+    @Test func aLookupThatTimesOutWhileSecureInputTurnsOnPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && result.secureInputBlocked)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test func noElementThenAFailedLookupPastesOnAppIdentity() async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        // A failed lookup is not evidence of anything, so it costs no second read.
+        #expect(rig.focus.snapshots == 1)
+    }
+
+    @Test(arguments: [false, true]) func aStartWhoseLookupFailedIsNotMovedByAnElementAppearing(secure: Bool) async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: element(101), secure: secure)
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        rig.inserter.cancelVerification()
+        if secure {
+            #expect(result.outcome == .secureDiscard && rig.poster.posts == 0)
+        } else {
+            #expect(result.method == .paste && rig.poster.posts == 1)
+        }
+    }
+
+    @Test func aLightReadThatCouldNotFinishItsSecureStatusPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        var light = lightRead(rig, element: rig.focus.current.element)
+        light.secureUnread = true
+        rig.focus.recheckResult = light
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into"))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+    }
+
+    @Test func aFullReadThatCouldNotFinishItsSecureStatusPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        // Unsteady because Secure Input came on, and the full read finds an element it never finished reading.
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        rig.focus.onSnapshot = {
+            guard rig.focus.snapshots >= 2 else { return }
+            rig.focus.current.element = element(100)
+            rig.focus.current.role = "AXTextField"
+            rig.focus.current.secureUnread = true
+        }
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.method == .none && rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into"))
+    }
+
+    @Test func aStartWhoseLookupFailedWithSecureInputOnStillDiscards() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, failed: true)
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && result.secureInputBlocked && rig.poster.posts == 0)
+    }
+
+    @Test func anElementThatChangesBetweenTwoReadsAfterAnUnknownStartStopsThePaste() async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: element(101))
+        // Secure Input on makes the light read unsteady; the full read then finds a different, confirmed ordinary field.
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        rig.focus.onSnapshot = {
+            guard rig.focus.snapshots >= 2 else { return }
+            rig.focus.current.element = element(102)
+            rig.focus.current.role = "AXTextField"
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func anElementTheStartHadThatIsGoneStopsThePaste(failed: Bool) async {
+        let rig = Rig()
+        primed(rig)
+        rig.focus.recheckResult = lightRead(rig, failed: failed)
+        rig.focus.onSnapshot = {
+            if rig.focus.snapshots >= 2 { rig.focus.current.element = nil; rig.focus.current.lookupFailed = failed }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && rig.poster.posts == 0)
+    }
+
+    @Test func aDifferentElementAtTheRecheckStopsThePasteEvenWhenTheStartHadOne() async {
+        let rig = Rig()
+        primed(rig)
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.element = element(101)
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+    }
+
+    @Test func aDiscardedTakeDoesNotForgetAnEarlierTakeWithTheSameText() async {
+        let rig = Rig()
+        primed(rig)
+        let a = LastTranscriptTake(id: "take-a", startedAt: Date(timeIntervalSince1970: 1_000), text: "yes")
+        let b = LastTranscriptTake(id: "take-b", startedAt: Date(timeIntervalSince1970: 2_000), text: "yes")
+        _ = await rig.inserter.deliver("yes", startFocus: nil, releaseFocus: nil, take: a)
+        rig.pasteboard.read()
+        rig.pending.runAll()
+        rig.inserter.cancelVerification()
+        #expect(rig.inserter.lastDeliveredTakeID == "take-a")
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.isSecure = true
+        }
+        let result = await rig.inserter.deliver("yes", startFocus: nil, releaseFocus: nil, take: b)
+        #expect(result.outcome == .secureDiscard)
+        #expect(rig.inserter.lastDelivered == "yes" && rig.inserter.lastDeliveredTakeID == "take-a")
     }
 
     @Test(arguments: [0, 1, 2]) func focusGuardsStillHoldAfterTheBoundaryRead(change: Int) async {
@@ -2240,6 +2435,8 @@ private struct Rig {
             _ = gate.wait(timeout: .now() + 30)
             return "late"
         }
+        // The read stays parked until the signal below, so getting a value back at all means the budget cut it off. The
+        // 5s ceiling is a generous backstop, not the measurement: it catches a budget that got slow but is still finite.
         let started = ContinuousClock.now
         let text = await BoundedBackgroundRead.run(budget: 0.05, timedOut: String?.none) { _ in read() }
         gate.signal()
@@ -3905,6 +4102,8 @@ extension TextInserterTests {
         var ran = false
         await Task { @MainActor in ran = true }.value
         #expect(ran)
+        // The provider stays hung until the end of the test, so the delivery returning proves the budget cut it off. The 5s
+        // ceiling is a generous backstop that catches a budget that got slow but is still finite.
         let result = await delivery.value
         #expect(ContinuousClock.now - started < .seconds(5))
         let copied = PasteboardSnapshot(items: [[text("lazy copy from a stuck app")]])
