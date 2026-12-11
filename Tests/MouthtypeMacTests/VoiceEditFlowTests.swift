@@ -297,7 +297,23 @@ private final class Counter: @unchecked Sendable {
         #expect(rig.editor.replaceCalls.isEmpty)
     }
 
-    @Test func doneDuringSlowMicStartDoesNotLeaveTheMicOpen() async {
+    @Test func micLiveIsFalseWhileStartIsPendingAndTrueAfter() async {
+        var rig = Rig()
+        rig.recorder.holdStart = true
+        let flow = rig.coordinator()
+        let beginning = Task { await flow.begin() }
+        await wait(for: flow, .recording)
+        await pollUntil { !(rig.recorder.starts == 0) }
+        #expect(!flow.micLive)
+        rig.recorder.releaseStart()
+        await beginning.value
+        #expect(flow.micLive)
+        #expect(flow.phase == .recording)
+        await flow.stopRecording()
+        #expect(!flow.micLive)
+    }
+
+    @Test func doneDuringSlowMicStartWaitsForTheMicThenStopsOnce() async {
         var rig = Rig()
         rig.recorder.holdStart = true
         rig.recorder.heard = ""
@@ -309,13 +325,68 @@ private final class Counter: @unchecked Sendable {
         await wait(for: flow, .recording)
         await pollUntil { !(rig.recorder.starts == 0) }
         await flow.stopRecording()
-        #expect(flow.phase == .ended(.noInstruction))
+        #expect(flow.phase == .recording)
+        #expect(rig.recorder.finishes == 0)
         rig.recorder.releaseStart()
         await beginning.value
-        #expect(rig.recorder.cancels == 1)
+        #expect(rig.recorder.finishes == 1)
+        #expect(rig.recorder.cancels == 0)
         #expect(flow.phase == .ended(.noInstruction))
+        #expect(!flow.micLive)
         #expect(slept.value == 0)
         #expect(rig.engine.releases == rig.engine.holds)
+    }
+
+    @Test func doneDuringSlowMicStartStillTranscribesExactlyOnce() async {
+        var rig = Rig()
+        rig.recorder.holdStart = true
+        let flow = rig.coordinator()
+        let beginning = Task { await flow.begin() }
+        await wait(for: flow, .recording)
+        await pollUntil { !(rig.recorder.starts == 0) }
+        await flow.stopRecording()
+        await flow.stopRecording()
+        #expect(rig.recorder.finishes == 0)
+        rig.recorder.releaseStart()
+        await beginning.value
+        #expect(flow.phase == .preview)
+        #expect(rig.recorder.finishes == 1)
+        #expect(rig.engine.requests.count == 1)
+    }
+
+    @Test func cancelDuringSlowMicStartLeavesTheMicDeadAndDropsThePendingStop() async {
+        var rig = Rig()
+        rig.recorder.holdStart = true
+        let flow = rig.coordinator()
+        let beginning = Task { await flow.begin() }
+        await wait(for: flow, .recording)
+        await pollUntil { !(rig.recorder.starts == 0) }
+        await flow.stopRecording()
+        await flow.cancel()
+        #expect(!flow.micLive)
+        #expect(flow.phase == .idle)
+        rig.recorder.releaseStart()
+        await beginning.value
+        #expect(!flow.micLive)
+        #expect(flow.phase == .idle)
+        #expect(rig.recorder.finishes == 0)
+        #expect(rig.engine.requests.isEmpty)
+    }
+
+    @Test func aStartThatThrowsLeavesTheMicDead() async {
+        var rig = Rig()
+        rig.recorder.holdStart = true
+        rig.recorder.startError = CocoaError(.fileReadUnknown)
+        let flow = rig.coordinator()
+        let beginning = Task { await flow.begin() }
+        await wait(for: flow, .recording)
+        await pollUntil { !(rig.recorder.starts == 0) }
+        #expect(!flow.micLive)
+        rig.recorder.releaseStart()
+        await beginning.value
+        #expect(!flow.micLive)
+        #expect(flow.phase == .ended(.recordingFailed))
+        #expect(rig.recorder.finishes == 0)
     }
 
     @Test func microphoneIsHeldOnlyWhileReadingRecordingOrTranscribing() async {
