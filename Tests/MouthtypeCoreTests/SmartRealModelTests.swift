@@ -101,7 +101,11 @@ struct QualityRealModelTests {
     @Test func longReadThroughKeepsMeaningAndRemovesRestarts() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixtures = root.appendingPathComponent("Tests/Fixtures/long-read-through.json")
-        let result = try cleanupBench(["clean", "--smart", "light", "--file", fixtures.path, "--smart-timeout-ms", "10000"])
+        // This is a ceiling, not a delay: the bench returns as soon as the model does. The passage took 3,250 ms on a quiet
+        // machine (docs/benchmarks/2026-10-14-long-dictation.md), and a busy one runs 2 to 3 times slower (see
+        // docs/benchmarks/2026-10-21-cleanup-quality-budget.md) before the debug host's own overhead. 10 s timed out in a
+        // loaded run. 30 s is about nine times the baseline.
+        let result = try cleanupBench(["clean", "--smart", "light", "--file", fixtures.path, "--smart-timeout-ms", "30000"])
         #expect(result.status == 0, "\(result.output)")
         #expect(result.output.contains("1/1 cases pass"), "\(result.output)")
         #expect(!result.output.contains("outcome: timeout"), "\(result.output)")

@@ -140,6 +140,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var savedScanToken = 0
     /// Whether the current query has already had its search index rebuilt, so a rebuild that doesn't help can't loop.
     @ObservationIgnored private var searchRepairAttempted = false
+    /// Where archive purges announce themselves. Tests give each model its own, so a purge in one can't rescan another.
+    @ObservationIgnored var purgeCenter = NotificationCenter.default
     /// True once the saved-recordings observation has delivered its starting state.
     @ObservationIgnored private(set) var savedObservationSettled = false
 
@@ -201,7 +203,7 @@ struct HomeTake: Identifiable, Equatable {
         audioPlayer?.stop()
         observation?.cancel()
         savedObservation?.cancel()
-        if let purgeObserver { NotificationCenter.default.removeObserver(purgeObserver) }
+        if let purgeObserver { purgeCenter.removeObserver(purgeObserver) }
         savedTask?.cancel()
         reloadTask?.cancel()
     }
@@ -350,7 +352,7 @@ struct HomeTake: Identifiable, Equatable {
             { error in
                 Log.app.error("home saved recordings observation failed: \(error.localizedDescription, privacy: .public)")
             })
-        purgeObserver = NotificationCenter.default.addObserver(
+        purgeObserver = purgeCenter.addObserver(
             forName: .savedRecordingsMayHaveChanged, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -363,7 +365,7 @@ struct HomeTake: Identifiable, Equatable {
     private func stopSavedObservation() {
         savedObservation?.cancel()
         savedObservation = nil
-        if let purgeObserver { NotificationCenter.default.removeObserver(purgeObserver) }
+        if let purgeObserver { purgeCenter.removeObserver(purgeObserver) }
         purgeObserver = nil
     }
 

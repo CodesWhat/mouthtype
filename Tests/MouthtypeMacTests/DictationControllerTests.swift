@@ -309,12 +309,15 @@ private final class FakeInserter: DictationInserting {
     var detailGate: DispatchSemaphore?
     /// Makes the detailed read return the key-down app's identity with the current focus's detail, as the real reader does.
     var detailKeepsBaseApp = false
+    /// How many detailed focus reads have come back out of their gate.
+    let detailReadsReturned = TestCell(0)
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
         guard let gate = detailGate else { return nil }
-        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp
+        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp, returned = detailReadsReturned
         return {
             log.add("inserter.detail")
             _ = gate.wait(timeout: .now() + 30)
+            returned.value += 1
             guard keepsBaseApp else { return detailed }
             // What the real reader does: the app is the key-down one, the element and what is read from it are whatever
             // had focus when it looked.
@@ -380,10 +383,13 @@ private final class FakeInserter: DictationInserting {
 
     /// When set, the clipboard read blocks on this until the test signals it, as a pasteboard provider that never answers.
     var clipboardGate: DispatchSemaphore?
+    /// How many clipboard reads have started running, so a test can tell a read is blocked inside its gate.
+    let clipboardReadsEntered = TestCell(0)
     func clipboardReader() -> @Sendable () -> String? {
         clipboardReads += 1
-        let value = clipboard, gate = clipboardGate
+        let value = clipboard, gate = clipboardGate, entered = clipboardReadsEntered
         return {
+            entered.value += 1
             _ = gate?.wait(timeout: .now() + 30)
             return value
         }
@@ -1229,16 +1235,22 @@ private struct Rig {
         let focusGate = DispatchSemaphore(value: 0), clipboardGate = DispatchSemaphore(value: 0)
         rig.inserter.detailGate = focusGate
         rig.inserter.clipboardGate = clipboardGate
-        rig.controller.startFocusBudget = 0.4
-        rig.controller.clipboardBudget = 0.4
-        let began = ContinuousClock.now
-        await rig.controller.handle(.pressed(at: keyDown))
-        let elapsed = ContinuousClock.now - began
+        // Budgets far past anything the test waits for, so only the gates decide when a read ends.
+        rig.controller.startFocusBudget = 30
+        rig.controller.clipboardBudget = 30
+        let press = Task { await rig.controller.handle(.pressed(at: keyDown)) }
+        // Overlap, shown structurally: with the focus gate still shut, the clipboard read is already running. Read one
+        // after the other, it could not have started until the focus read came back.
+        // A short deadline, so a controller that reads one after the other fails here instead of waiting out the budgets.
+        await pollUntil(deadline: .seconds(5)) {
+            rig.log.contains("inserter.detail") && rig.inserter.clipboardReadsEntered.value == 1
+        }
+        #expect(rig.inserter.detailReadsReturned.value == 0, "the focus read was already over when the clipboard read started")
+        #expect(rig.inserter.clipboardReadsEntered.value == 1)
+        #expect(!rig.log.contains("store.begin"))
         focusGate.signal()
         clipboardGate.signal()
-        // Stacked, the two waits would take 0.8s.
-        #expect(elapsed < .milliseconds(700))
-        #expect(elapsed >= .milliseconds(350))
+        await press.value
     }
 
     @Test func aFastClipboardReadStillGivesCleanupTheStartClipboardWhileTheFocusReadIsSlow() async {

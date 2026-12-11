@@ -835,6 +835,8 @@ import Testing
                 scans.value += 1; return []
             }, observing: false)
         watchSaved(model, store: store)
+        // Its own center: a purge posted by another test running alongside would otherwise add a scan here.
+        model.purgeCenter = NotificationCenter()
         model.activate()
         await waitUntil { scans.value == 1 && model.savedObservationSettled }
         #expect(scans.value == 1)
@@ -861,6 +863,8 @@ import Testing
         let listed = TestCell<[RecoverableDictation]>([])
         let model = HomeLogModel(store: store, saved: { listed.value }, observing: false)
         watchSaved(model, store: store)
+        let purges = NotificationCenter()
+        model.purgeCenter = purges
         model.activate()
         await waitUntil { model.savedObservationSettled }
         listed.value = [recording(failed, minutes: 2)]
@@ -870,7 +874,7 @@ import Testing
 
         // A purge removes files without touching a row the page can see.
         listed.value = []
-        NotificationCenter.default.post(name: .savedRecordingsMayHaveChanged, object: nil)
+        purges.post(name: .savedRecordingsMayHaveChanged, object: nil)
         await waitUntil { model.takes.isEmpty }
         #expect(model.takes.isEmpty)
 
