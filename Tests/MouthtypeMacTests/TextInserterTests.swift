@@ -9,6 +9,21 @@ private func text(_ s: String) -> PasteboardRepresentation {
     PasteboardRepresentation(type: "public.utf8-plain-text", data: Data(s.utf8))
 }
 
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    func set() { lock.withLock { flag = true } }
+    var value: Bool { lock.withLock { flag } }
+}
+
+private final class LockedCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count: Int
+    init(_ count: Int) { self.count = count }
+    func bump() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
+}
+
 @MainActor
 private final class FakePasteboard: PasteboardAccess {
     var changeCount = 0
@@ -2048,9 +2063,50 @@ private struct Rig {
         rig.pasteboard.contents = PasteboardSnapshot(items: [[text("user copy")]])
         _ = await rig.inserter.deliver("first dictation", startFocus: nil)
         #expect(rig.pasteboard.publishedText == "first dictation")
-        #expect(rig.inserter.clipboardText() == "user copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "user copy")
         rig.pending.run(PasteboardSession.receiptCap)
-        #expect(rig.inserter.clipboardText() == "user copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "user copy")
+    }
+
+    @Test func clipboardTextGivesUpOnAReadThatOutlastsItsBudget() async {
+        let gate = DispatchSemaphore(value: 0)
+        let read: @Sendable () -> String? = {
+            _ = gate.wait(timeout: .now() + 30)
+            return "late"
+        }
+        let started = ContinuousClock.now
+        let text = await BoundedBackgroundRead.run(budget: 0.05, timedOut: String?.none) { _ in read() }
+        gate.signal()
+        #expect(text == nil)
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test func aGuardedClipboardReadReturnsTheTextWhenThePasteboardDidNotChange() {
+        let text = ChangeGuardedRead.run(capturedCount: 4, currentCount: { 4 }, read: { "user copy" })
+        #expect(text == "user copy")
+    }
+
+    @Test func aGuardedClipboardReadIsNilWhenThePasteboardChangedBeforeTheRead() {
+        let ran = LockedFlag()
+        let text = ChangeGuardedRead.run(
+            capturedCount: 4, currentCount: { 5 },
+            read: {
+                ran.set()
+                return "pasted transcript"
+            })
+        #expect(text == nil)
+        #expect(!ran.value)
+    }
+
+    @Test func aGuardedClipboardReadIsNilWhenThePasteboardChangedDuringTheRead() {
+        let count = LockedCount(4)
+        let text = ChangeGuardedRead.run(
+            capturedCount: 4, currentCount: { count.value },
+            read: {
+                count.bump()
+                return "pasted transcript"
+            })
+        #expect(text == nil)
     }
 
     @Test func clipboardTextPrefersAnExternalWriteDuringThePendingWindow() async {
@@ -2058,7 +2114,7 @@ private struct Rig {
         rig.pasteboard.contents = PasteboardSnapshot(items: [[text("user copy")]])
         _ = await rig.inserter.deliver("first dictation", startFocus: nil)
         rig.pasteboard.externalCopy("newer copy")
-        #expect(rig.inserter.clipboardText() == "newer copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "newer copy")
     }
 
     @Test func clipboardTextAfterAClipboardOnlyDeliveryIsTheTranscript() async {
@@ -2067,7 +2123,7 @@ private struct Rig {
         rig.keys.code = nil
         let result = await rig.inserter.deliver("left behind", startFocus: nil)
         #expect(result.method == .clipboardOnly)
-        #expect(rig.inserter.clipboardText() == "left behind")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "left behind")
     }
 
     @Test func theRestoreWaitsForTheLastReceipt() async {
