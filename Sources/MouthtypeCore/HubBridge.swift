@@ -6,12 +6,13 @@ import os
 
 /// Downloads model snapshots from the Hugging Face Hub, and serves a complete cached snapshot without touching the network.
 struct HubDownloader: MLXLMCommon.Downloader {
-    private let client = HubClient()
     /// Serve a complete cached snapshot or fail; never touch the network.
     var offline = false
     typealias Cache = HubCache
     /// Where snapshots are looked up. Tests point this at a temporary directory.
     var cache = HubCache.default
+    /// Downloads into the same cache the lookups read.
+    private var client: HubClient { HubClient(cache: cache) }
 
     func download(
         id: String,
