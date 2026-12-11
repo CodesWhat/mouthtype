@@ -579,17 +579,19 @@ final class TextInserter {
                 focusMoved: moved || transitioned || now.hasChanged(to: checked), target: checked, finalText: "",
                 secureInputBlocked: blockedBySecureInput)
         }
-        if checked.focusOwnerDiffersFromFrontmost {
-            return leaveOnClipboard(
-                text, because: "focus moved to another process during paste preparation",
-                moved: moved || now.hasChanged(to: checked), target: checked, take: take)
-        }
         setLast(text, take: take)
         if secureUnknown {
             Log.app.info("secure status unconfirmed during paste preparation; no paste or clipboard write")
             return DeliveryResult(
                 method: .none, outcome: .failed("Couldn't confirm the field is safe to paste into"),
                 focusMoved: moved || transitioned, target: checked, finalText: text)
+        }
+        // Checked after the secure-unknown guard: a field whose secure status is unread must not get the transcript on the
+        // system clipboard just because another process owns focus.
+        if checked.focusOwnerDiffersFromFrontmost {
+            return leaveOnClipboard(
+                text, because: "focus moved to another process during paste preparation",
+                moved: moved || now.hasChanged(to: checked), target: checked, take: take)
         }
         // An element the start had must still be the one in focus, as before the lookup could tell none from failed.
         let lostElement = now.elementLookup == .element && checked.element != now.element

@@ -559,6 +559,20 @@ private struct Rig {
         #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
     }
 
+    @Test func anotherOwnerWithAnUnreadSecureStatusLeavesNothingOnTheClipboard() async {
+        let rig = Rig()
+        primed(rig)
+        var light = lightRead(rig, element: rig.focus.current.element)
+        light.focusedOwnerPID = 101
+        light.focusedApplicationPID = 101
+        light.secureUnread = true
+        rig.focus.recheckResult = light
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into"))
+        #expect(result.method == .none && rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+    }
+
     @Test func aFullReadThatCouldNotFinishItsSecureStatusPastesNothing() async {
         let rig = Rig()
         primed(rig)
