@@ -287,7 +287,9 @@ import Testing
         let (store, dir, _) = try exportableStore()
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = HomeLogModel(store: store, observing: false)
-        let markdown = try await model.exportMarkdown()
+        let file = dir.appendingPathComponent("export.md")
+        #expect(await model.exportHistory(to: file))
+        let markdown = try String(contentsOf: file, encoding: .utf8)
         #expect(
             markdown == """
                 # Mouthtype history
@@ -338,7 +340,8 @@ import Testing
         let written = try String(contentsOf: file, encoding: .utf8)
         #expect(written.contains("Hello there.") && written.contains("um hello there") && model.exportError == nil)
         #expect(await model.clearHistory())
-        #expect(try await model.exportMarkdown() == "# Mouthtype history\n\nNo takes.\n")
+        #expect(await model.exportHistory(to: file))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "# Mouthtype history\n\nNo takes.\n")
         let missing = dir.appendingPathComponent("no/such/folder/export.md")
         #expect(await model.exportHistory(to: missing) == false)
         #expect(model.exportError != nil)
