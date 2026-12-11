@@ -20,6 +20,7 @@ jobs:
     name: mutation (${{ matrix.file }})
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         file: [TextScan, PhraseMatcher, DictionaryReplacer, SlashCommands, SpokenCommands, SnippetExpander]
     permissions:
