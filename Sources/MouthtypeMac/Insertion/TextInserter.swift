@@ -558,6 +558,9 @@ final class TextInserter {
         }
         if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
             let blockedBySecureInput = checkedSecureInput && !checked.isSecure
+            // A first recheck that passed already remembered this take; a discard on the second must not leave it to Copy
+            // Last or Paste Last.
+            if lastText == text { adopt(nil) }
             return DeliveryResult(
                 method: .none, outcome: .secureDiscard,
                 focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",

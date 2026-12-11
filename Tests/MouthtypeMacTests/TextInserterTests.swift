@@ -3933,12 +3933,15 @@ extension TextInserterTests {
             guard read == 2 else { return }
             if change == "field" { focus.current.element = element(101) } else { focus.current.isSecure = true }
         }
-        let result = await rig.inserter.deliver("keep this", startFocus: nil)
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(timeIntervalSince1970: 1_000), text: "keep this")
+        let result = await rig.inserter.deliver("keep this", startFocus: nil, releaseFocus: nil, take: take)
         #expect(rig.pasteboard.boundedReads == 2)
         #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && !rig.inserter.isRestorePending)
         #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
         if change == "secure" {
             #expect(result.outcome == .secureDiscard)
+            // The first recheck had already remembered the take; the discard forgets it.
+            #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
         } else {
             #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
         }
