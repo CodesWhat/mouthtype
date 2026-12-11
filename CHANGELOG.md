@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- `mouthtype://copy-last` and `mouthtype://paste-last` are ignored when the link was opened from a web browser, so a page can't paste your last transcript into a field or copy it where the page can read it. Other verbs are unchanged.
+- `mouthtype://start`, `toggle`, `copy-last` and `paste-last` are ignored when the link was opened from a web browser, so a page can't start dictation into its own field or get your last transcript pasted or copied. Stop, cancel, open, the CLI and script launchers are unchanged. Apps that embed web content aren't detected.
 
 ## [0.13.2] - 2026-12-10
 

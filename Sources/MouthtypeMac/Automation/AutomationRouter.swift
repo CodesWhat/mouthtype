@@ -15,7 +15,7 @@ enum AutomationOutcome: Equatable {
     case performed(AutomationCommand)
     case rejected(AutomationParseError)
     case disabled(AutomationCommand)
-    /// Copy Last or Paste Last opened from a web browser (or an unknown sender).
+    /// A start, toggle, Copy Last or Paste Last link opened from an identified web browser.
     case refusedFromBrowser(AutomationCommand)
 }
 
@@ -57,9 +57,14 @@ struct AutomationRouter {
                 Log.app.info("automation \(command.verb, privacy: .public) refused: not enabled")
                 return .disabled(command)
             }
-            guard !command.exposesTranscript || !isBrowser(sender) else {
-                Log.app.info("automation \(command.verb, privacy: .public) refused: opened from a web browser")
-                return .refusedFromBrowser(command)
+            if command.refusedFromBrowsers {
+                guard !isBrowser(sender) else {
+                    Log.app.info("automation \(command.verb, privacy: .public) refused: opened from a web browser")
+                    return .refusedFromBrowser(command)
+                }
+                if sender == .unknown || sender == .noApp {
+                    Log.app.info("automation \(command.verb, privacy: .public) allowed: sender isn't an identified browser (\(String(describing: sender), privacy: .public))")
+                }
             }
             perform(command)
             return .performed(command)

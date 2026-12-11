@@ -1,60 +1,72 @@
 import AppKit
+import Darwin
 import Foundation
 
 /// Who opened a `mouthtype://` link, as far as the Apple Event says.
 enum AutomationSender: Equatable {
-    /// A running app with this bundle id.
+    /// The outermost app bundle around the sender's executable. A browser's helper process maps to the browser itself.
     case app(bundleID: String)
-    /// The event carried no sender, or the sender isn't running or has no bundle id.
+    /// A sender that isn't inside an app bundle, like `/usr/bin/open` from the CLI, Terminal or a script command.
+    case noApp
+    /// The event carried no sender, or the sender had already exited.
     case unknown
 }
 
-/// Turns a sender pid into an `AutomationSender`. The lookup is injected so tests don't need a running app.
+/// Turns a sender pid into an `AutomationSender`. The lookups are injected so tests don't need a running process.
 enum AutomationSenderResolver {
-    static func resolve(pid: pid_t?, bundleID: (pid_t) -> String?) -> AutomationSender {
-        guard let pid, pid > 0, let id = bundleID(pid), !id.isEmpty else { return .unknown }
+    /// The first `.app` directory on the path, so `Chrome.app/Contents/Frameworks/.../Chrome Helper.app/...` gives `Chrome.app`.
+    static func outermostApp(in path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard let index = parts.firstIndex(where: { $0.lowercased().hasSuffix(".app") }) else { return nil }
+        return "/" + parts[...index].joined(separator: "/")
+    }
+
+    static func resolve(pid: pid_t?, executablePath: (pid_t) -> String?, bundleID: (String) -> String?) -> AutomationSender {
+        guard let pid, pid > 0, let path = executablePath(pid), !path.isEmpty else { return .unknown }
+        guard let app = outermostApp(in: path) else { return .noApp }
+        guard let id = bundleID(app), !id.isEmpty else { return .noApp }
         return .app(bundleID: id)
     }
 
     /// The sender of the Apple Event being delivered right now (`keySenderPIDAttr`).
     static func resolve(event: NSAppleEventDescriptor?) -> AutomationSender {
-        resolve(pid: event?.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value) {
-            NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
-        }
+        resolve(
+            pid: event?.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value,
+            executablePath: { pid in
+                var buffer = [CChar](repeating: 0, count: 4096)
+                guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+                return String(cString: buffer)
+            },
+            bundleID: { Bundle(path: $0)?.bundleIdentifier })
     }
 }
 
-/// Decides whether a sender is a web browser. Links in a page can't be trusted with the user's last transcript.
+/// Decides whether a sender is a web browser. Only a positively identified browser counts: the CLI, Terminal, script
+/// launchers and anything unreadable are not.
 struct BrowserDetector: Sendable {
-    /// Fallback for browsers the system lookups miss.
+    /// Browsers the default-handler lookup might miss (not the default, or not yet chosen).
     static let knownBundleIDs: Set<String> = [
         "com.apple.Safari", "com.apple.SafariTechnologyPreview",
         "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
+        "org.chromium.Chromium", "com.google.chrome.for.testing", "com.pushplaylabs.sidekick", "com.sigmaos.sigmaos.macos",
         "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
-        "company.thebrowser.Browser", "com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly",
+        "one.ablaze.floorp", "io.gitlab.librewolf-community.librewolf", "net.waterfox.waterfox", "org.torproject.torbrowser",
+        "com.github.Eloston.UngoogledChromium",
+        "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly",
         "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
-        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "com.kagi.kagimacOS",
+        "com.operasoftware.Opera", "com.operasoftware.OperaGX", "com.vivaldi.Vivaldi", "com.kagi.kagimacOS",
         "com.duckduckgo.macos.browser", "app.zen-browser.zen",
     ]
 
     /// Bundle id of the default handler for https links.
     var defaultHandler: @Sendable () -> String?
-    /// Bundle ids of every app registered to open https links.
-    var registeredHandlers: @Sendable () -> [String]
 
-    static let system = BrowserDetector(
-        defaultHandler: {
-            NSWorkspace.shared.urlForApplication(toOpen: probeURL).flatMap { Bundle(url: $0)?.bundleIdentifier }
-        },
-        registeredHandlers: {
-            NSWorkspace.shared.urlsForApplications(toOpen: probeURL).compactMap { Bundle(url: $0)?.bundleIdentifier }
-        })
+    static let system = BrowserDetector(defaultHandler: {
+        NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { Bundle(url: $0)?.bundleIdentifier }
+    })
 
-    private static let probeURL = URL(string: "https://example.com")!
-
-    /// An unknown sender counts as a browser: the caller can't tell, so the data-exposing verbs stay closed.
     func isBrowser(_ sender: AutomationSender) -> Bool {
-        guard case let .app(id) = sender else { return true }
-        return Self.knownBundleIDs.contains(id) || defaultHandler() == id || registeredHandlers().contains(id)
+        guard case let .app(id) = sender else { return false }
+        return Self.knownBundleIDs.contains(id) || defaultHandler() == id
     }
 }

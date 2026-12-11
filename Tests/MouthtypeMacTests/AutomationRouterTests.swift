@@ -26,28 +26,30 @@ import MouthtypeCore
     let terminal = AutomationSender.app(bundleID: "com.apple.Terminal")
     let safari = AutomationSender.app(bundleID: "com.apple.Safari")
 
-    /// Safari and an unknown sender are browsers, Terminal isn't.
+    /// Safari is a browser, nothing else is.
     func router(_ recorder: Recorder) -> AutomationRouter {
-        AutomationRouter(actions: recorder.actions, isEnabled: { true }, isBrowser: { $0 != .app(bundleID: "com.apple.Terminal") })
+        AutomationRouter(actions: recorder.actions, isEnabled: { true }, isBrowser: { $0 == .app(bundleID: "com.apple.Safari") })
     }
 
-    @Test func transcriptVerbsAreRefusedFromBrowsersAndUnknownSenders() {
-        for verb in ["copy-last", "paste-last"] {
-            let command: AutomationCommand = verb == "copy-last" ? .copyLast : .pasteLast
-            for sender in [safari, AutomationSender.unknown] {
-                let recorder = Recorder()
-                #expect(router(recorder).handle(url("mouthtype://\(verb)"), sender: sender) == .refusedFromBrowser(command))
-                #expect(recorder.calls.isEmpty, "\(verb) ran for \(sender)")
-            }
+    @Test func gatedVerbsAreRefusedFromBrowsersOnly() {
+        let gated: [(String, AutomationCommand)] = [
+            ("start", .start), ("toggle", .toggle), ("copy-last", .copyLast), ("paste-last", .pasteLast),
+        ]
+        for (verb, command) in gated {
             let recorder = Recorder()
-            #expect(router(recorder).handle(url("mouthtype://\(verb)"), sender: terminal) == .performed(command))
-            #expect(recorder.calls == [verb])
+            #expect(router(recorder).handle(url("mouthtype://\(verb)"), sender: safari) == .refusedFromBrowser(command))
+            #expect(recorder.calls.isEmpty, "\(verb) ran from a browser")
+            for sender in [terminal, AutomationSender.noApp, AutomationSender.unknown] {
+                let recorder = Recorder()
+                #expect(router(recorder).handle(url("mouthtype://\(verb)"), sender: sender) == .performed(command))
+                #expect(recorder.calls == [verb])
+            }
         }
     }
 
-    @Test func otherVerbsIgnoreTheSender() {
-        for verb in ["start", "stop", "toggle", "cancel", "open"] {
-            for sender in [safari, AutomationSender.unknown, terminal] {
+    @Test func stopCancelAndOpenIgnoreTheSender() {
+        for verb in ["stop", "cancel", "open"] {
+            for sender in [safari, AutomationSender.unknown, AutomationSender.noApp, terminal] {
                 let recorder = Recorder()
                 guard case .performed = router(recorder).handle(url("mouthtype://\(verb)"), sender: sender) else {
                     Issue.record("\(verb) from \(sender) was not performed")
@@ -64,27 +66,37 @@ import MouthtypeCore
         #expect(router.handle(url("mouthtype://paste-last"), sender: safari) == .disabled(.pasteLast))
     }
 
-    @Test func senderResolvesFromPid() {
-        let lookup: (pid_t) -> String? = { $0 == 42 ? "com.apple.Terminal" : ($0 == 43 ? "" : nil) }
-        #expect(AutomationSenderResolver.resolve(pid: 42, bundleID: lookup) == terminal)
-        #expect(AutomationSenderResolver.resolve(pid: 43, bundleID: lookup) == .unknown)
-        #expect(AutomationSenderResolver.resolve(pid: 44, bundleID: lookup) == .unknown)
-        #expect(AutomationSenderResolver.resolve(pid: 0, bundleID: lookup) == .unknown)
-        #expect(AutomationSenderResolver.resolve(pid: nil, bundleID: lookup) == .unknown)
+    @Test func senderResolvesToTheOutermostApp() {
+        let paths: [pid_t: String] = [
+            1: "/usr/bin/open",
+            2: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            3: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+            4: "/Applications/Plain.app/Contents/MacOS/Plain",
+        ]
+        let ids = ["/Applications/Google Chrome.app": "com.google.Chrome"]
+        func resolve(_ pid: pid_t?) -> AutomationSender {
+            AutomationSenderResolver.resolve(pid: pid, executablePath: { paths[$0] }, bundleID: { ids[$0] })
+        }
+        #expect(resolve(1) == .noApp)
+        #expect(resolve(2) == .app(bundleID: "com.google.Chrome"))
+        #expect(resolve(3) == .app(bundleID: "com.google.Chrome"))
+        #expect(resolve(4) == .noApp)
+        #expect(resolve(9) == .unknown)
+        #expect(resolve(0) == .unknown)
+        #expect(resolve(nil) == .unknown)
         #expect(AutomationSenderResolver.resolve(event: nil) == .unknown)
     }
 
-    @Test func browserDetectionUsesHandlersAndTheKnownList() {
-        let detector = BrowserDetector(defaultHandler: { "org.example.Default" }, registeredHandlers: { ["org.example.Other"] })
+    @Test func browserDetectionUsesTheDefaultHandlerAndTheKnownList() {
+        let detector = BrowserDetector(defaultHandler: { "org.example.Default" })
         #expect(detector.isBrowser(.app(bundleID: "org.example.Default")))
-        #expect(detector.isBrowser(.app(bundleID: "org.example.Other")))
         #expect(detector.isBrowser(.app(bundleID: "com.google.Chrome")))
         #expect(detector.isBrowser(.app(bundleID: "company.thebrowser.Browser")))
-        #expect(detector.isBrowser(.unknown))
+        #expect(!detector.isBrowser(.app(bundleID: "com.raycast.macos")))
         #expect(!detector.isBrowser(terminal))
-        let none = BrowserDetector(defaultHandler: { nil }, registeredHandlers: { [] })
-        #expect(!none.isBrowser(.app(bundleID: "com.raycast.macos")))
-        #expect(none.isBrowser(safari))
+        #expect(!detector.isBrowser(.noApp))
+        #expect(!detector.isBrowser(.unknown))
+        #expect(!BrowserDetector(defaultHandler: { nil }).isBrowser(.unknown))
     }
 
     @Test func parsesEveryVerb() {

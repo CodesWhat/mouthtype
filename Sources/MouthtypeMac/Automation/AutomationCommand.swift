@@ -51,12 +51,13 @@ enum AutomationCommand: Equatable {
         return true
     }
 
-    /// Operations that hand the last transcript to whatever is focused or to the clipboard. A web page can open a
-    /// `mouthtype://` link, so these are refused when the link came from a browser.
-    var exposesTranscript: Bool {
+    /// Operations a web page could use to get text typed into its own focused field or read off the clipboard: starting
+    /// or toggling dictation, and copying or pasting the last transcript. Refused when the link came from a browser.
+    /// Stop, cancel and open can only end things or show UI.
+    var refusedFromBrowsers: Bool {
         switch self {
-        case .copyLast, .pasteLast: true
-        default: false
+        case .start, .toggle, .copyLast, .pasteLast: true
+        case .stop, .cancel, .open: false
         }
     }
 }
