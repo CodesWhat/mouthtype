@@ -287,7 +287,9 @@ import Testing
         let (store, dir, _) = try exportableStore()
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = HomeLogModel(store: store, observing: false)
-        let markdown = try await model.exportMarkdown()
+        let file = dir.appendingPathComponent("export.md")
+        #expect(await model.exportHistory(to: file))
+        let markdown = try String(contentsOf: file, encoding: .utf8)
         #expect(
             markdown == """
                 # Mouthtype history
@@ -338,7 +340,8 @@ import Testing
         let written = try String(contentsOf: file, encoding: .utf8)
         #expect(written.contains("Hello there.") && written.contains("um hello there") && model.exportError == nil)
         #expect(await model.clearHistory())
-        #expect(try await model.exportMarkdown() == "# Mouthtype history\n\nNo takes.\n")
+        #expect(await model.exportHistory(to: file))
+        #expect(try String(contentsOf: file, encoding: .utf8) == "# Mouthtype history\n\nNo takes.\n")
         let missing = dir.appendingPathComponent("no/such/folder/export.md")
         #expect(await model.exportHistory(to: missing) == false)
         #expect(model.exportError != nil)
@@ -389,6 +392,27 @@ import Testing
         #expect(dropped == [idle])
         #expect(model.deleteError == nil)
         #expect(try store.recentTakes(limit: 10).map(\.id) == [busy])
+    }
+
+    @Test func aDeleteThatFailsTellsTheOwnerSoItCanLiftTheCardSuppression() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "stays")
+        let archive = AudioArchive(supportDirectory: dir)
+        try archive.write(samples: [0.1, 0.2], id: id)
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        var announced: [String] = [], failed: [String] = []
+        model.beforeDelete = { announced.append($0) }
+        model.deleteFailed = { failed.append($0) }
+        await model.reload()
+        // The audio can't be removed from a read-only folder, so the delete throws before the row goes.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: archive.directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: archive.directory.path) }
+        #expect(await model.delete(id) == false)
+        #expect(announced == [id] && failed == [id])
+        #expect(model.deleteError != nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [id])
     }
 
     @Test func aReadStartedBeforeALoadOlderCantReplaceTheLongerList() async throws {
@@ -811,6 +835,8 @@ import Testing
                 scans.value += 1; return []
             }, observing: false)
         watchSaved(model, store: store)
+        // Its own center: a purge posted by another test running alongside would otherwise add a scan here.
+        model.purgeCenter = NotificationCenter()
         model.activate()
         await waitUntil { scans.value == 1 && model.savedObservationSettled }
         #expect(scans.value == 1)
@@ -837,6 +863,8 @@ import Testing
         let listed = TestCell<[RecoverableDictation]>([])
         let model = HomeLogModel(store: store, saved: { listed.value }, observing: false)
         watchSaved(model, store: store)
+        let purges = NotificationCenter()
+        model.purgeCenter = purges
         model.activate()
         await waitUntil { model.savedObservationSettled }
         listed.value = [recording(failed, minutes: 2)]
@@ -846,7 +874,7 @@ import Testing
 
         // A purge removes files without touching a row the page can see.
         listed.value = []
-        NotificationCenter.default.post(name: .savedRecordingsMayHaveChanged, object: nil)
+        purges.post(name: .savedRecordingsMayHaveChanged, object: nil)
         await waitUntil { model.takes.isEmpty }
         #expect(model.takes.isEmpty)
 

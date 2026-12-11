@@ -60,6 +60,21 @@ private func store(
         #expect(FaviconLinks.candidates(html: html, base: base).map(\.lastPathComponent) == ["64.png", "48.png", "16.png", "180.png"])
     }
 
+    @Test func hostileSizesRankLikeAnUndeclaredSize() {
+        for sizes in ["-9223372036854775808x16", "9223372036854775807x9223372036854775807", "0x0", "+64x64"] {
+            let html = """
+                <link rel="icon" href="/odd.png" sizes="\(sizes)">
+                <link rel="icon" href="/plain.png">
+                <link rel="icon" href="/16.png" sizes="16x16">
+                <link rel="icon" href="/64.png" sizes="64x64">
+                """
+            let names = FaviconLinks.candidates(html: html, base: base).map(\.lastPathComponent)
+            #expect(names.first == "64.png")
+            #expect(names.firstIndex(of: "odd.png")! < names.firstIndex(of: "16.png")!)
+            #expect(Set(names.prefix(3)) == ["64.png", "odd.png", "plain.png"])
+        }
+    }
+
     @Test func ignoresMissingAndUnrelatedLinks() {
         #expect(FaviconLinks.candidates(html: "<html><head><title>x</title></head></html>", base: base).isEmpty)
         let html = """

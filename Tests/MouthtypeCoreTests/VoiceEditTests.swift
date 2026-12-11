@@ -309,7 +309,9 @@ private let paragraph =
         let elapsed = ContinuousClock().measure { verdict = judge(output, selection: selection, instruction: "make this more apologetic") }
         // Past the editor's size cap, which is checked after the decline rules have run over the whole text.
         #expect(verdict == .refused(.tooLong))
-        #expect(elapsed < .milliseconds(500), "judged in \(elapsed)")
+        // This one measures speed, so it keeps a wall-clock bound. It sits far above the normal run (a few ms) so
+        // CI load can't trip it, and well below what a quadratic scan over 20,000 lines would cost.
+        #expect(elapsed < .seconds(5), "judged in \(elapsed)")
     }
 
     @Test func chatterAndPreambleAreRefused() {

@@ -70,7 +70,9 @@ enum LongTakeFeeder {
     /// Hands each chunk to `sink` and returns when the last one has been delivered, which is key-up.
     /// `speed` above 1 plays faster than real time, for checking a paced run without waiting for it.
     static func feed(
-        samples: [Float], chunkMs: Int = 160, paced: Bool, speed: Double = 1, sink: (ArraySlice<Float>) -> Void
+        samples: [Float], chunkMs: Int = 160, paced: Bool, speed: Double = 1,
+        sleepUntil: (ContinuousClock.Instant) async throws -> Void = { try await ContinuousClock().sleep(until: $0) },
+        sink: (ArraySlice<Float>) -> Void
     ) async throws -> ContinuousClock.Instant {
         let clock = ContinuousClock()
         let start = clock.now
@@ -78,7 +80,7 @@ enum LongTakeFeeder {
         for range in StreamingBenchSupport.chunkRanges(sampleCount: samples.count, chunkMs: chunkMs) {
             if paced {
                 let due = start + .seconds(StreamingBenchSupport.deliverySeconds(of: range) / max(speed, 0.01))
-                if clock.now < due { try await clock.sleep(until: due) }
+                try await sleepUntil(due)
             }
             sink(samples[range])
             delivered = clock.now

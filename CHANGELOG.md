@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-11
+
+### Security
+
+- `mouthtype://start`, `toggle`, `copy-last` and `paste-last` are ignored when the link was opened from a web browser, so a page can't start dictation into its own field or get your last transcript pasted or copied. Stop, cancel, open, the CLI and script launchers are unchanged. Apps that embed web content aren't detected.
+- A take that started in a secure field and then ended cancelled, failed, too short or empty no longer keeps its raw text, word timings or edit rows.
+- Clear History now also forgets the spelling pairs Mouthtype offered or you declined, and the text-retention sweep prunes them at the same cutoff. Rules it learned are kept.
+- A selected-text range reported by another app, or a favicon size declared by a website, can no longer crash Mouthtype with an oversized number.
+- If the app in front changes while the text waits to be pasted and Mouthtype can't tell whether the field is secure, the text goes to the Copy card and nothing is written to the clipboard.
+
+### Fixed
+
+- Deleting a take from History now also removes its Copy card, a late read-back or verdict for it, and any pending Paste Last for it. Correction analysis that finishes after Clear History no longer writes its pair back, and a deleted take can't be pasted by a Paste Last that was already waiting on the clipboard.
+- Voice edit: Done waits until the microphone is open. It used to be pressable while the mic was still starting, which could fail the edit. The window reads Starting the microphone until then.
+- A paste into a field with a long selection is no longer counted as landed just because the caret ended up in the right spot. This only came up with selections past about 2,048 characters in an app that ignored the paste, and it could have sent Return after the insert.
+- A clipboard that never finishes loading (lazy data from another app) no longer freezes Mouthtype. The {clipboard} snippet, the clipboard snapshot before a paste and the second snapshot taken when the clipboard changes mid-paste are all read off the main thread with a short limit. If one times out, the text goes to the Copy card and the clipboard isn't touched.
+- If you move to another field in the same app while a paste is waiting, the text goes to the Copy card instead of landing in the new field. This now holds when the first check found no focused element.
+- Discarding a take typed in a secure field no longer clears an unrelated earlier take that had the same text.
+
 ## [0.13.2] - 2026-12-10
 
 ### Changed
@@ -395,7 +414,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.3...HEAD
+[0.13.3]: https://github.com/CodesWhat/mouthtype/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/CodesWhat/mouthtype/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/CodesWhat/mouthtype/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/CodesWhat/mouthtype/compare/v0.12.5...v0.13.0

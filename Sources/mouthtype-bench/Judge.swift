@@ -73,7 +73,7 @@ struct JudgeItem {
 
     var cacheKey: String {
         let material = Judge.rubricVersion + "\u{0}" + testCase.input + "\u{0}" + output
-        return SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+        return DigestHex.string(SHA256.hash(data: Data(material.utf8)))
     }
 }
 

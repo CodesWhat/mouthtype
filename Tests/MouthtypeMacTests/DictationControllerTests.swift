@@ -228,6 +228,11 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func finish(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
         try run("finish") { storedFinishes.append((status, errorMessage)) }
     }
+    private var storedSecureFinishes: [DictationStatus] = []
+    var secureFinishes: [DictationStatus] { lock.withLock { storedSecureFinishes } }
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
+        try run("finishSecure") { storedSecureFinishes.append(status) }
+    }
 }
 
 private struct FakeArchive: DictationArchiving {
@@ -304,12 +309,15 @@ private final class FakeInserter: DictationInserting {
     var detailGate: DispatchSemaphore?
     /// Makes the detailed read return the key-down app's identity with the current focus's detail, as the real reader does.
     var detailKeepsBaseApp = false
+    /// How many detailed focus reads have come back out of their gate.
+    let detailReadsReturned = TestCell(0)
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
         guard let gate = detailGate else { return nil }
-        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp
+        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp, returned = detailReadsReturned
         return {
             log.add("inserter.detail")
             _ = gate.wait(timeout: .now() + 30)
+            returned.value += 1
             guard keepsBaseApp else { return detailed }
             // What the real reader does: the app is the key-down one, the element and what is read from it are whatever
             // had focus when it looked.
@@ -353,7 +361,10 @@ private final class FakeInserter: DictationInserting {
     private(set) var remembered: [String] = []
     func remember(_ text: String) { remembered.append(text) }
     private(set) var notedTakes: [(id: String, text: String)] = []
-    func noteTake(id: String, startedAt: Date, text: String) { notedTakes.append((id, text)) }
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
+        if let take { notedTakes.append((take.id, take.text)) }
+        return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus)
+    }
     private(set) var pendingReturnCancels = 0
     func cancelPendingReturn() { pendingReturnCancels += 1 }
 
@@ -370,17 +381,37 @@ private final class FakeInserter: DictationInserting {
         return context
     }
 
-    func clipboardText() -> String? {
+    /// When set, the clipboard read blocks on this until the test signals it, as a pasteboard provider that never answers.
+    var clipboardGate: DispatchSemaphore?
+    /// How many clipboard reads have started running, so a test can tell a read is blocked inside its gate.
+    let clipboardReadsEntered = TestCell(0)
+    func clipboardReader() -> @Sendable () -> String? {
         clipboardReads += 1
-        return clipboard
+        let value = clipboard, gate = clipboardGate, entered = clipboardReadsEntered
+        return {
+            entered.value += 1
+            _ = gate?.wait(timeout: .now() + 30)
+            return value
+        }
     }
 }
 
 private struct FakeVocabulary: VocabularyProviding {
     var rules: [DictionaryRule] = []
     var expansions: [Snippet] = []
+    /// When set, the snippets are whatever this holds, so a test can change them between key-down and delivery.
+    var live: LiveSnippets?
+    final class LiveSnippets: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: [Snippet]
+        init(_ value: [Snippet] = []) { self.value = value }
+        var snippets: [Snippet] {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
     func dictionary() -> [DictionaryRule] { rules }
-    func snippets() -> [Snippet] { expansions }
+    func snippets() -> [Snippet] { live?.snippets ?? expansions }
 }
 
 private struct SlowNumbers: NumberFormatting {
@@ -461,6 +492,7 @@ private final class FakeCards: DictationCards {
     var actions: [CardAction: @MainActor () -> Void] = [:]
 
     func present(_ card: DeliveryCard, actions: [CardAction: @MainActor () -> Void]) {
+        owner = nil
         presented.append(card)
         self.actions = actions
         log.add("card.present:\(card.kind)")
@@ -475,8 +507,18 @@ private final class FakeCards: DictationCards {
     }
 
     func dismiss() {
+        owner = nil
         log.add("card.dismiss")
         onCardChange?(nil)
+    }
+
+    var owner: String?
+    func present(_ card: DeliveryCard, takeID: String?, actions: [CardAction: @MainActor () -> Void]) {
+        present(card, actions: actions)
+        owner = takeID
+    }
+    func dismiss(ifTakeID id: String) {
+        if owner == id { dismiss() }
     }
 }
 
@@ -1170,6 +1212,97 @@ private struct Rig {
         #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
     }
 
+    @Test func aClipboardReadThatMissesItsBudgetDoesNotHoldTheTakeAndReadsAsEmpty() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.inserter.clipboardGate = gate
+        rig.controller.clipboardBudget = 0.05
+        rig.engine.result.text = "paste it"
+        // The gate stays shut until the press returns, so only the 50 ms budget can end the read. The 5 s ceiling is a
+        // backstop, a hundred times the budget, that catches a key-down stalled on the read.
+        let began = ContinuousClock.now
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(ContinuousClock.now - began < .seconds(5))
+        gate.signal()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.clipboardReads == 1)
+        #expect(rig.inserter.delivered == ["Link: "])
+    }
+
+    @Test func theClipboardAndFocusReadBudgetsOverlapAtStart() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        let focusGate = DispatchSemaphore(value: 0), clipboardGate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = focusGate
+        rig.inserter.clipboardGate = clipboardGate
+        // Budgets far past anything the test waits for, so only the gates decide when a read ends.
+        rig.controller.startFocusBudget = 30
+        rig.controller.clipboardBudget = 30
+        let press = Task { await rig.controller.handle(.pressed(at: keyDown)) }
+        // Overlap, shown structurally: with the focus gate still shut, the clipboard read is already running. Read one
+        // after the other, it could not have started until the focus read came back.
+        // A short deadline, so a controller that reads one after the other fails here instead of waiting out the budgets.
+        await pollUntil(deadline: .seconds(5)) {
+            rig.log.contains("inserter.detail") && rig.inserter.clipboardReadsEntered.value == 1
+        }
+        #expect(rig.inserter.detailReadsReturned.value == 0, "the focus read was already over when the clipboard read started")
+        #expect(rig.inserter.clipboardReadsEntered.value == 1)
+        #expect(!rig.log.contains("store.begin"))
+        focusGate.signal()
+        clipboardGate.signal()
+        await press.value
+    }
+
+    @Test func aFastClipboardReadStillGivesCleanupTheStartClipboardWhileTheFocusReadIsSlow() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = gate
+        rig.controller.startFocusBudget = 0.05
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.dictate()
+        gate.signal()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+    }
+
+    @Test func aClipboardNotCapturedAtStartIsReadWithinTheBudgetAtDelivery() async {
+        let live = FakeVocabulary.LiveSnippets()
+        var vocabulary = FakeVocabulary()
+        vocabulary.live = live
+        let rig = Rig(vocabulary: vocabulary)
+        rig.inserter.clipboard = "https://delivery.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.inserter.clipboardReads == 0)
+        live.snippets = [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.clipboardReads == 1)
+        #expect(rig.inserter.delivered == ["Link: https://delivery.example.com"])
+    }
+
+    @Test func aTakeCancelledDuringTheDeliveryClipboardReadEndsCancelledNotEmpty() async {
+        let live = FakeVocabulary.LiveSnippets()
+        var vocabulary = FakeVocabulary()
+        vocabulary.live = live
+        let rig = Rig(vocabulary: vocabulary)
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.clipboard = nil
+        rig.inserter.clipboardGate = gate
+        rig.controller.clipboardBudget = 30
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        live.snippets = [Snippet(trigger: "paste it", expansion: "{clipboard}")]
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.inserter.clipboardReads == 1 }
+        rig.controller.cancelProcessing()
+        gate.signal()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.map(\.0) == [.cancelled])
+    }
+
     @Test func aWebsiteRuleThatTurnsCleanupOnStillGetsTheStartClipboard() async throws {
         var styles = AppCleanupStyles()
         try styles.setWebsite(domain: "slack.com", style: nil, level: .light)
@@ -1240,6 +1373,33 @@ private struct Rig {
         #expect(rig.store.insertion?.cleanup?.outcome == "timeout")
         #expect(rig.store.transcription?.rawText == "[MUSIC] ship it")
         #expect(rig.store.insertion?.detText == "ship it")
+    }
+
+    @Test func aSecureFieldDictationThatEndsEmptyIsFinishedThroughTheScrubbingPath() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.engine.result.text = "um uh"
+        await rig.dictate()
+        #expect(rig.store.secureFinishes == [.empty])
+        #expect(rig.store.finishes.isEmpty)
+    }
+
+    @Test func aSecureFieldDictationCancelledAfterTranscribeIsFinishedThroughTheScrubbingPath() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.store.secureFinishes == [.failed])
+        #expect(rig.store.finishes.isEmpty)
+    }
+
+    @Test func aSecureFieldEscapeCancelIsFinishedThroughTheScrubbingPath() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(rig.store.secureFinishes == [.cancelled])
+        #expect(rig.store.finishes.isEmpty)
     }
 
     @Test func aDictationOfOnlyFillersEndsAsEmpty() async {
@@ -3527,6 +3687,136 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.undoCancel()
         #expect(rig.inserter.delivered.isEmpty)
         #expect(!rig.log.contains("engine.transcribe"))
+    }
+
+    private func pastedResult(id: Int? = 1) -> DeliveryResult {
+        DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: " Hello world.",
+            verificationID: id
+        )
+    }
+
+    private func copyCardResult() -> DeliveryResult {
+        DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: false, target: nil, finalText: "Hello world.")
+    }
+
+    @Test func deletingATakeDismissesItsCopyCardButAnotherIDLeavesIt() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        #expect(rig.cards.presented.last?.transcript != nil)
+        let dismissals = { rig.log.all.filter { $0 == "card.dismiss" }.count }
+        let before = dismissals()
+        rig.controller.discardPending(for: "someone-else")
+        #expect(dismissals() == before)
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before + 1)
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before + 1)
+    }
+
+    @Test func deletingATakeLeavesAnotherTakesReplacementCardAlone() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        // Something else (recovery) replaces the card through the shared presenter.
+        rig.cards.present(.cancelled(), takeID: "other", actions: [:])
+        let dismissals = { rig.log.all.filter { $0 == "card.dismiss" }.count }
+        let before = dismissals()
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before)
+        rig.controller.discardPending(for: "other")
+        #expect(dismissals() == before + 1)
+    }
+
+    @Test func aFailedDeleteLiftsTheSuppressionSoTheTakesCardIsStillRaised() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        #expect(rig.controller.wasDiscarded(id))
+        // The row delete threw: the take is still in History.
+        rig.controller.restoreDiscarded(id)
+        #expect(!rig.controller.wasDiscarded(id))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.cards.presented.contains { $0.transcript != nil })
+    }
+
+    @Test func aDeletedTakeStaysRememberedThroughManyLaterDeletes() {
+        let rig = Rig()
+        rig.controller.discardPending(for: "first")
+        for n in 0..<100 { rig.controller.discardPending(for: "later-\(n)") }
+        #expect(rig.controller.wasDiscarded("first"))
+        // Still bounded: the oldest goes only past the cap.
+        for n in 100..<1100 { rig.controller.discardPending(for: "later-\(n)") }
+        #expect(!rig.controller.wasDiscarded("first") && rig.controller.wasDiscarded("later-1099"))
+    }
+
+    @Test func pasteLastRaisesNoCardForATakeBeingDeletedButDoesForOthers() async throws {
+        let rig = Rig()
+        let result = copyCardResult()
+        rig.controller.discardPending(for: "gone")
+        rig.controller.presentPasteLastCard(for: result, transcript: "Hello world.", takeID: "gone")
+        #expect(rig.cards.presented.isEmpty)
+        rig.controller.presentPasteLastCard(for: result, transcript: "Hello world.", takeID: "kept")
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.cards.owner == "kept")
+    }
+
+    @Test func aSuppressedCardStillBringsThePillDown() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.log.all.last == "pill.hide")
+        #expect(rig.controller.phase == .idle)
+    }
+
+    @Test func aTakeDeletedBeforeItsCardExistsNeverPresentsOne() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(!rig.cards.presented.contains { $0.transcript != nil })
+    }
+
+    @Test func deletingATakeDropsItsDeferredVerdictCardSoItIsNeverShown() async throws {
+        let rig = Rig()
+        rig.inserter.result = pastedResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        await rig.controller.handle(.pressed(at: keyDown + 1))
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.until { rig.store.verdicts.map(\.outcome) == ["not landed"] }
+        rig.controller.discardPending(for: id)
+        rig.inserter.result = pastedResult(id: 2)
+        await rig.controller.handle(.released(at: keyUp + 1))
+        await rig.controller.waitForProcessing()
+        await rig.settle()
+        #expect(!rig.cards.presented.contains(.notLanded(" Hello world.")))
+    }
+
+    @Test func aReadBackThatEndsAfterTheTakeWasDeletedPresentsNothing() async throws {
+        let rig = Rig()
+        rig.inserter.result = pastedResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.store.verdicts.isEmpty)
     }
 
     @Test func aTakeIsMarkedInsertingFromTheCardsInsertUntilItsJobEnds() async throws {

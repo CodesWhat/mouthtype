@@ -19,6 +19,11 @@ import Testing
         Fixture(tag: "v0.1.0", applied: ["v1", "v2"]),
         Fixture(tag: "v0.3.0", applied: ["v1", "v2", "v3"]),
         Fixture(tag: "v0.10.0", applied: ["v1", "v2", "v3", "v4-history-search"]),
+        Fixture(tag: "v0.12.3", applied: ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes"]),
+        Fixture(tag: "v0.12.4", applied: ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index"]),
+        Fixture(
+            tag: "v0.13.1",
+            applied: ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"]),
     ]
 
     private let now = Date(timeIntervalSince1970: 1_791_806_400)
@@ -55,6 +60,11 @@ import Testing
             #expect(eligible.count == 6)
             try #expect(SavedData.indexedRowids(db) == eligible)
             try #expect(db.indexes(on: "dictation").contains { $0.name == "dictation_stats" })
+            try #expect(db.indexes(on: "dictation").first { $0.name == "dictation_stats" }?.columns.contains("app_name") == true)
+            // The v7 column is added to older snapshots as NULL, and a value a v7 database already held survives.
+            let candidates: String? = try Row.fetchOne(db, sql: "SELECT language_candidates FROM dictation WHERE id = '00000000-0000-0000-0000-000000000002'")?["language_candidates"]
+            #expect(candidates == (fixture.tag == "v0.13.1" ? "en,es" : nil))
+            try #expect(Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation WHERE language_candidates IS NOT NULL") == (fixture.tag == "v0.13.1" ? 1 : 0))
         }
 
         // Search: matches only indexed rows, so secure rows and rows without final text never show.

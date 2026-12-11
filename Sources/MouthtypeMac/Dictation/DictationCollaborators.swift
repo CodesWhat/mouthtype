@@ -83,11 +83,16 @@ protocol DictationStoring: Sendable {
     func reopen(_ id: String) async throws
     func finish(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     func appendEdits(_ id: String, _ edits: [EditOp]) async throws
+    /// Ends a take that started in a secure field without an insertion and scrubs it in one transaction.
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     /// Records a secure-field take's outcome and scrubs it in one transaction.
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws
 }
 
 extension DictationStoring {
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
+        try await finish(id, status: status, errorMessage: errorMessage)
+    }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {}
 }
 
@@ -126,10 +131,17 @@ protocol DictationInserting: AnyObject {
     /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
     /// differs from `releaseFocus`, what had focus when the key came up.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
+    /// Like the release-focus delivery, also telling the inserter which dictation `text` came from so Paste Last can tie the
+    /// two together and deleting that take can tell whether it is holding it.
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
-    /// The clipboard's text, for snippets that use `{clipboard}`.
-    func clipboardText() -> String?
+    /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
+    /// be known without waiting on the app that copied is captured when this is called.
+    func clipboardReader() -> @Sendable () -> String?
+    /// The serial queue the pasteboard's other reads and writes run on, so a clipboard read goes in line behind them. Nil
+    /// when the clipboard has no such queue.
+    var clipboardQueue: DispatchQueue? { get }
     /// Hears how the read-back of each paste ended, on the main actor.
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void)
     /// Drops any read-back still waiting.
@@ -141,8 +153,6 @@ protocol DictationInserting: AnyObject {
     func cancelPendingReturn()
     /// Records a transcript as the last one for Paste Last when it is held back without going through `deliver`.
     func remember(_ text: String)
-    /// Ties the last transcript to the dictation it came from, so deleting an unrelated take leaves Paste Last alone.
-    func noteTake(id: String, startedAt: Date, text: String)
 }
 
 extension DictationInserting {
@@ -157,15 +167,23 @@ extension DictationInserting {
         }
         return await deliver(text, startFocus: startFocus)
     }
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus)
+    }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
     func pressReturnAfterInsert(for result: DeliveryResult) async {}
     func cancelPendingReturn() {}
     func remember(_ text: String) {}
-    func noteTake(id: String, startedAt: Date, text: String) {}
     func insertionContext() -> InsertionContext? { nil }
-    func clipboardText() -> String? { nil }
+    func clipboardReader() -> @Sendable () -> String? { { nil } }
+    var clipboardQueue: DispatchQueue? { nil }
+    /// The clipboard's text, read off the main actor. Nil when it is empty or the read misses `budget`.
+    func clipboardText(budget: TimeInterval) async -> String? {
+        let read = clipboardReader()
+        return await BoundedBackgroundRead.run(budget: budget, timedOut: nil, queue: clipboardQueue ?? .global(qos: .userInitiated)) { _ in read() }
+    }
 }
 
 @MainActor
@@ -422,6 +440,9 @@ struct TranscriptStoreWriter: DictationStoring {
         try store.finish(id, status: status, errorMessage: errorMessage)
     }
     func appendEdits(_ id: String, _ edits: [EditOp]) async throws { try store.appendEdits(id, edits) }
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
+        try store.finishSecure(id, status: status, errorMessage: errorMessage)
+    }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws { try store.finishSecureTake(id, record) }
 }
 

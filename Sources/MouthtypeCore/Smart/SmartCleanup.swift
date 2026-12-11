@@ -410,5 +410,5 @@ public actor SmartCleanup {
 
 /// The first six bytes of the SHA-256 as hex, for the store's `prompt_sha`.
 private func shortSHA(_ data: Data) -> String {
-    SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined()
+    DigestHex.string(SHA256.hash(data: data).prefix(6))
 }

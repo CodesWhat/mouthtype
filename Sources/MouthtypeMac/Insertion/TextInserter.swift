@@ -18,7 +18,7 @@ final class TextInserter {
 
     private let chunkedPaste: @MainActor (String?) -> Bool
     private let focus: FocusReading
-    private let clipboard: PasteboardSession
+    let clipboard: PasteboardSession
     private let keys: PasteKeyResolving
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     /// Monotonic, so a wall-clock jump (sleep/wake, NTP) can neither expire nor stretch a deadline.
@@ -62,7 +62,17 @@ final class TextInserter {
     /// arrived any other way (a transform, a restored line) never counts as a take.
     private var lastTake: LastTranscriptTake?
     /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
-    private var forgotten: (text: String, fallback: LastTranscriptTake?)?
+    /// Every take forgotten while a delivery was in flight, so a second delete can't hide the first from a waiting paste.
+    /// Emptied once no delivery is pending. Not capped: a delivery that began before a forget can need any entry made
+    /// since, so evicting one by count would let a deleted take be pasted or remembered.
+    private struct Forgotten {
+        let text: String
+        let takeID: String?
+        let fallback: LastTranscriptTake?
+        let epoch: Int
+    }
+    private var forgottenTakes: [Forgotten] = []
+    private var deliveriesInFlight = 0
     private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
@@ -150,6 +160,9 @@ final class TextInserter {
     /// The last transcript handed to `deliver`, whether or not it landed.
     var lastDelivered: String? { lastText }
 
+    /// The dictation `lastDelivered` came from, while it is still the last transcript.
+    var lastDeliveredTakeID: String? { currentTake?.id }
+
     /// A take that was never handed to `deliver` (typed late into a different field, so it waits on a Copy card) is still the
     /// last transcript: Paste Last and Copy Last must offer it rather than an earlier take.
     func remember(_ text: String) {
@@ -160,11 +173,11 @@ final class TextInserter {
         adopt(try store.lastTranscriptTake())
     }
 
-    /// Ties the transcript just handed to `deliver` (or `remember`) to the dictation it came from, so deleting or pruning
-    /// that take can tell whether Paste Last is holding it. Ignored when `text` isn't the current last transcript.
-    func noteTake(id: String, startedAt: Date, text: String) {
-        guard lastText == text else { return }
-        lastTake = LastTranscriptTake(id: id, startedAt: startedAt, text: text)
+    /// Makes `text` the last transcript, with the dictation it came from (nil for text that isn't a take, which also drops
+    /// the previous take so identical text from elsewhere can't inherit its id).
+    private func setLast(_ text: String, take: LastTranscriptTake?) {
+        lastText = text
+        lastTake = take?.text == text ? take : nil
     }
 
     /// The remembered dictation, while it is still the one Paste Last holds.
@@ -202,8 +215,11 @@ final class TextInserter {
             Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)")
             fallback = nil
         }
-        forgotten = lastText.map { (text: $0, fallback: fallback) }
+        let forgottenID = currentTake?.id
         forgetEpoch += 1
+        if let text = lastText, deliveriesInFlight > 0 {
+            forgottenTakes.append(Forgotten(text: text, takeID: forgottenID, fallback: fallback, epoch: forgetEpoch))
+        }
         adopt(fallback)
     }
 
@@ -235,9 +251,11 @@ final class TextInserter {
         return focus.insertionContext(of: element)
     }
 
-    func clipboardText() -> String? {
-        clipboard.currentString()
+    func clipboardReader() -> @Sendable () -> String? {
+        clipboard.currentStringReader()
     }
+
+    var clipboardQueue: DispatchQueue? { clipboard.serialQueue }
 
     func prepareForTermination() async {
         if let termination { await termination.value; return }
@@ -270,22 +288,43 @@ final class TextInserter {
     /// With `releaseFocus`, what had focus when the key came up: delivery's own first read is compared against it, and a
     /// take typed after the user went elsewhere is held back for a Copy card without a second full read of the focus.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult {
-        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, droppedIfForgotten: false)
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: nil)
+    }
+
+    /// With `take`, the dictation `text` came from: it becomes the last transcript's take at the moment the text does, so a
+    /// later delivery of identical text can't borrow or lose the id.
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, droppedIfForgotten: false)
     }
 
     /// With `droppedIfForgotten`, text that Clear History, a delete or text retention forgot while this waited for the
     /// clipboard lease is dropped without a paste, a clipboard write or a card: the result is empty, like an empty delivery.
-    private func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, droppedIfForgotten: Bool) async -> DeliveryResult {
+    private func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, droppedIfForgotten: Bool
+    ) async -> DeliveryResult {
         let epoch = forgetEpoch
+        deliveriesInFlight += 1
+        defer {
+            deliveriesInFlight -= 1
+            if deliveriesInFlight == 0 { forgottenTakes.removeAll() }
+        }
         var result = await performDelivery(
-            text, startFocus: startFocus, releaseFocus: releaseFocus, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
-        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { adopt(forgotten.fallback) }
+            text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
+        // Ids, not text: a newly recorded take with identical text must keep its own id.
+        if lastText == text, let forgotten = forgottenMatch(text, takeID: currentTake?.id, since: epoch) {
+            adopt(forgotten.fallback)
+        }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }
 
+    /// The newest forget after `epoch` that took this text and take id.
+    private func forgottenMatch(_ text: String, takeID: String?, since epoch: Int) -> Forgotten? {
+        forgottenTakes.last { $0.epoch > epoch && $0.text == text && $0.takeID == takeID }
+    }
+
     private func performDelivery(
-        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, forgetEpochToHonor: Int? = nil
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, forgetEpochToHonor: Int? = nil
     ) async -> DeliveryResult {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
@@ -293,7 +332,7 @@ final class TextInserter {
         var now = focus.snapshot()
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
             // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
-            lastText = text
+            setLast(text, take: take)
             return DeliveryResult(
                 method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil,
                 finalText: text)
@@ -329,11 +368,11 @@ final class TextInserter {
             let settled = await waitForPreviousPaste(previous)
             // The history was cleared (or this take deleted or pruned) while waiting: nothing may paste, be written to the
             // clipboard, or reach a card, and the last transcript stays what the forget left it as.
-            if let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+            if let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if Task.isCancelled {
-                lastText = text
+                setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Paste canceled"),
                     focusMoved: moved, target: now, finalText: text)
@@ -347,7 +386,7 @@ final class TextInserter {
                     focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
                     secureInputBlocked: blockedBySecureInput)
             }
-            lastText = text
+            setLast(text, take: take)
             guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
                 return DeliveryResult(
                     method: .none, outcome: .failed("Focus changed before paste"),
@@ -374,16 +413,16 @@ final class TextInserter {
                 method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "",
                 secureInputBlocked: blockedBySecureInput)
         case .clipboardOnly:
-            lastText = text
+            setLast(text, take: take)
             clipboard.copy(text)
             Log.app.info("nothing frontmost; transcript left on the clipboard")
             return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text)
         case .paste:
             if now.focusOwnerDiffersFromFrontmost {
-                return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now)
+                return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now, take: take)
             }
             if PasteTargetPolicy.refuses(role: now.role, textSettable: now.isTextSettable) {
-                lastText = text
+                setLast(text, take: take)
                 clipboard.copy(text)
                 Log.app.info("focused \(now.role ?? "element", privacy: .public) can't take text; transcript left on the clipboard")
                 return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text)
@@ -391,39 +430,9 @@ final class TextInserter {
             // Saving the user's clipboard can wait on the app that copied it, so it is read off the main actor, under a time and
             // size budget, before anything below. Nothing has been written yet: a clipboard that can't be saved in time or
             // whole is left exactly as it is, and the transcript goes to the Copy card.
-            let prepared = await clipboard.prepareForPaste()
-            // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
-            // be written to the clipboard, or reach a card.
-            if prepared != .ready, let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
-                return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
-            }
-            if case let .unavailable(reason) = prepared {
-                Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
-                lastText = text
-                return DeliveryResult(
-                    method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
-                    focusMoved: moved, target: now, finalText: text)
-            }
-            if prepared == .waited {
-                // Focus can move while that read waits. The cheap read needs no Accessibility call; the element and
-                // secure checks below still run against `now` before the chord.
-                if Task.isCancelled {
-                    lastText = text
-                    return DeliveryResult(
-                        method: .none, outcome: .failed("Paste canceled"), focusMoved: moved, target: now, finalText: text)
-                }
-                let frontmost = focus.snapshotApplication()
-                guard frontmost.pid == now.pid, frontmost.bundleID == now.bundleID else {
-                    Log.app.info("focus changed while the clipboard was read; no paste or clipboard write")
-                    lastText = text
-                    return DeliveryResult(
-                        method: .none, outcome: .failed("Focus changed before paste"), focusMoved: true, target: frontmost,
-                        finalText: text)
-                }
-            }
+            if let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor) { return failed }
             let reliableReadBack = PasteTargetPolicy.unchangedProvesFailure(bundleID: now.bundleID)
             // Read fresh here: the cleanup pass awaited since its read, and the field can change without any key or click.
-            var axReads = now.element != nil
             var before = now.element.map { element in focus.prePaste { focus.textBeforeCursor(of: element) } } ?? .unknown
             var continuation = PasteBoundaryDiagnostic.Continuation.notNeeded
             if !reliableReadBack || before == .unknown {
@@ -443,48 +452,10 @@ final class TextInserter {
                 ? now.element.map { element in
                     focus.prePaste { focus.readField(of: element, plan: FieldReadPlan(pasteUnits: spaced.utf16.count, baseline: nil)) }
                 } : nil
-            axReads = axReads || fieldBefore != nil
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
-            let checkedSecureInput = focus.isSecureInputEnabled
-            var checked = now
-            if axReads {
-                let light = focus.prePaste { focus.recheck() }
-                let steady =
-                    light.pid == now.pid && light.bundleID == now.bundleID && light.element == now.element
-                    && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !checkedSecureInput
-                // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot.
-                if !steady {
-                    checked = focus.snapshot()
-                    // The full read can only add detail. A secure field or owner mismatch the light read saw stands
-                    // even if the full read's secure or ancestry lookups fail.
-                    checked.isSecure = checked.isSecure || light.isSecure
-                    if light.focusOwnerDiffersFromFrontmost {
-                        checked.focusedOwnerPID = light.focusedOwnerPID
-                        checked.focusedApplicationPID = light.focusedApplicationPID
-                    }
-                }
-            }
-            if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
-                let blockedBySecureInput = checkedSecureInput && !checked.isSecure
-                return DeliveryResult(
-                    method: .none, outcome: .secureDiscard,
-                    focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
-                    secureInputBlocked: blockedBySecureInput)
-            }
-            if checked.focusOwnerDiffersFromFrontmost {
-                return leaveOnClipboard(
-                    text, because: "focus moved to another process during paste preparation",
-                    moved: moved || now.hasChanged(to: checked), target: checked)
-            }
-            lastText = text
-            guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
-                Log.app.info("focus changed during paste preparation; no paste or clipboard write")
-                return DeliveryResult(
-                    method: .none, outcome: .failed("Focus changed before paste"),
-                    focusMoved: true, target: checked, finalText: text)
-            }
+            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             guard let keyCode else {
                 clipboard.copy(spaced)
                 Log.app.error("no key types v in this keyboard layout; transcript left on the clipboard")
@@ -492,6 +463,15 @@ final class TextInserter {
                     method: .clipboardOnly, outcome: .failed("no paste key in this keyboard layout"),
                     focusMoved: moved, target: now, finalText: spaced
                 )
+            }
+            // The clipboard can change between the read above and the chord (another app copying lazily provided data). The
+            // fresh read goes through the same bounded off-main path, never a synchronous one on the main actor.
+            if clipboard.needsFreshSnapshot {
+                if let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor) {
+                    return failed
+                }
+                // The read suspended: the field and Secure Input checks above are stale, so they run again.
+                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
@@ -501,13 +481,26 @@ final class TextInserter {
                         method: .clipboardOnly, outcome: .failed("Long paste cannot be split safely"),
                         focusMoved: moved, target: now, finalText: spaced)
                 }
-                guard await pasteInParts(parts, transcript: spaced, keyCode: keyCode, target: now) else {
+                switch await pasteInParts(parts, transcript: spaced, keyCode: keyCode, target: now) {
+                case .complete: break
+                case let .notLanded(reason):
+                    Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
+                    return DeliveryResult(
+                        method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
+                        focusMoved: moved, target: now, finalText: spaced)
+                case .partial:
                     lastPaste = nil
                     return DeliveryResult(
                         method: .paste, outcome: .partialPaste,
                         focusMoved: moved, target: now, finalText: spaced)
                 }
             } else if !clipboard.paste(spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField) {
+                if let reason = clipboard.takeRefusal() {
+                    Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
+                    return DeliveryResult(
+                        method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
+                        focusMoved: moved, target: now, finalText: spaced)
+                }
                 clipboard.copy(spaced)
                 Log.app.error("could not post the paste event; transcript left on the clipboard")
                 return DeliveryResult(
@@ -539,8 +532,132 @@ final class TextInserter {
         }
     }
 
-    private func leaveOnClipboard(_ text: String, because reason: String, moved: Bool, target: FocusSnapshot) -> DeliveryResult {
-        lastText = text
+    /// The focused-field, secure-field and Secure Input checks that run right before the chord, and again after a second
+    /// clipboard read suspended. Nil means the paste may go ahead; otherwise the delivery ends with the returned result.
+    ///
+    /// The start and each read say whether an element was found, there is none, or the lookup failed. A failed lookup is
+    /// never taken for "none", and a transition or secure field seen by any read stands even if a later read fails.
+    private func recheckBeforePaste(text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot) -> DeliveryResult? {
+        var checked = now
+        // Read even when the first snapshot had no element: an app that exposes none at the start can expose one by now.
+        let light = focus.prePaste { focus.recheck() }
+        // Secure Input is read after the lookups, never before or from the start: it can turn on while they wait.
+        var secureInput = focus.isSecureInputEnabled
+        // Every read is compared to the last one that answered, not only to the start, so a change between two reads in
+        // the chain can't hide behind a start that never knew the element.
+        var anchor = now
+        var transitioned = Self.focusTransition(from: now, to: light)
+        if light.elementLookup != .unknown { anchor = light }
+        // Any read that found an element without finishing its secure-status reads can't rule out a password field.
+        var secureUnknown = light.secureUnknown
+        let steady =
+            !transitioned && !secureUnknown && (now.elementLookup != .element || light.element == now.element)
+            && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !secureInput
+        // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot. It runs under
+        // one aggregate budget, so an app that exposes an element and then stalls on its attributes can't hold the main actor.
+        if !steady {
+            checked = focus.boundedSnapshot(budget: AccessibilityFocusReader.prePasteBudget)
+            secureInput = focus.isSecureInputEnabled
+            transitioned = transitioned || Self.focusTransition(from: now, to: checked) || Self.focusTransition(from: anchor, to: checked)
+            secureUnknown = secureUnknown || checked.secureUnknown
+            // The full read can only add detail. A secure field or owner mismatch the light read saw stands
+            // even if the full read's secure or ancestry lookups fail.
+            checked.isSecure = checked.isSecure || light.isSecure
+            if light.focusOwnerDiffersFromFrontmost {
+                checked.focusedOwnerPID = light.focusedOwnerPID
+                checked.focusedApplicationPID = light.focusedApplicationPID
+            }
+        }
+        if DeliveryDecision.decide(now: checked, secureInput: secureInput) == .discardSecure {
+            let blockedBySecureInput = secureInput && !checked.isSecure
+            // A first recheck that passed already remembered this take; a discard on the second must not leave it to Copy
+            // Last or Paste Last. Keyed on the take, so an earlier take with identical text stays.
+            let takeID = take?.text == text ? take?.id : nil
+            if lastText == text, lastTake?.id == takeID { adopt(nil) }
+            return DeliveryResult(
+                method: .none, outcome: .secureDiscard,
+                focusMoved: moved || transitioned || now.hasChanged(to: checked), target: checked, finalText: "",
+                secureInputBlocked: blockedBySecureInput)
+        }
+        setLast(text, take: take)
+        if secureUnknown {
+            Log.app.info("secure status unconfirmed during paste preparation; no paste or clipboard write")
+            return DeliveryResult(
+                method: .none, outcome: .failed("Couldn't confirm the field is safe to paste into"),
+                focusMoved: moved || transitioned, target: checked, finalText: text)
+        }
+        // Checked after the secure-unknown guard: a field whose secure status is unread must not get the transcript on the
+        // system clipboard just because another process owns focus.
+        if checked.focusOwnerDiffersFromFrontmost {
+            return leaveOnClipboard(
+                text, because: "focus moved to another process during paste preparation",
+                moved: moved || now.hasChanged(to: checked), target: checked, take: take)
+        }
+        // An element the start had must still be the one in focus, as before the lookup could tell none from failed.
+        let lostElement = now.elementLookup == .element && checked.element != now.element
+        guard !transitioned, !lostElement, checked.pid == now.pid, checked.bundleID == now.bundleID else {
+            Log.app.info("focus changed during paste preparation; no paste or clipboard write")
+            return DeliveryResult(
+                method: .none, outcome: .failed("Focus changed before paste"),
+                focusMoved: true, target: checked, finalText: text)
+        }
+        return nil
+    }
+
+    /// Whether a read shows focus having moved off the start: another app, a different element, or an element where the
+    /// start found none. A start whose lookup failed can't be moved from by an element appearing. An element that was there and is now
+    /// answered absent is a change too; one that merely failed to answer is not.
+    private static func focusTransition(from start: FocusSnapshot, to read: FocusSnapshot) -> Bool {
+        if read.pid != start.pid || read.bundleID != start.bundleID { return true }
+        switch start.elementLookup {
+        case .element: return read.elementLookup == .absent || (read.element != nil && read.element != start.element)
+        case .absent: return read.element != nil
+        case .unknown: return false
+        }
+    }
+
+    /// Saves the user's clipboard off the main actor, then checks nothing moved while it was read. Nil means go ahead;
+    /// otherwise the delivery ends with the returned result and the clipboard is as the user left it.
+    private func prepareClipboard(
+        text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, forgetEpochToHonor: Int?
+    ) async -> DeliveryResult? {
+        let prepared = await clipboard.prepareForPaste()
+        // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
+        // be written to the clipboard, or reach a card.
+        if prepared != .ready, let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
+            return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
+        }
+        if case let .unavailable(reason) = prepared {
+            Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
+            setLast(text, take: take)
+            return DeliveryResult(
+                method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
+                focusMoved: moved, target: now, finalText: text)
+        }
+        if prepared == .waited {
+            // Focus can move while that read waits. The cheap read needs no Accessibility call; the element and
+            // secure checks below still run against `now` before the chord.
+            if Task.isCancelled {
+                setLast(text, take: take)
+                return DeliveryResult(
+                    method: .none, outcome: .failed("Paste canceled"), focusMoved: moved, target: now, finalText: text)
+            }
+            let frontmost = focus.snapshotApplication()
+            guard frontmost.pid == now.pid, frontmost.bundleID == now.bundleID else {
+                Log.app.info("focus changed while the clipboard was read; no paste or clipboard write")
+                setLast(text, take: take)
+                return DeliveryResult(
+                    method: .none, outcome: .failed("Focus changed before paste"), focusMoved: true, target: frontmost,
+                    finalText: text)
+            }
+        }
+        return nil
+    }
+
+    private func leaveOnClipboard(
+        _ text: String, because reason: String, moved: Bool, target: FocusSnapshot, take: LastTranscriptTake?
+    ) -> DeliveryResult {
+        setLast(text, take: take)
         clipboard.copy(text)
         Log.app.info("\(reason, privacy: .public); transcript left on the clipboard")
         return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: target, finalText: text)
@@ -593,7 +710,15 @@ final class TextInserter {
         return false
     }
 
-    private func pasteInParts(_ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot) async -> Bool {
+    private enum PartsOutcome {
+        case complete
+        /// Some chunks were pasted and a later one stopped.
+        case partial
+        /// The clipboard refused the first chunk before any chord went out: nothing landed and nothing was written.
+        case notLanded(String)
+    }
+
+    private func pasteInParts(_ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot) async -> PartsOutcome {
         clipboard.beginBatch()
         defer {
             clipboard.finishBatch()
@@ -619,27 +744,35 @@ final class TextInserter {
                 && current.pid == target.pid && current.bundleID == target.bundleID
                 && current.windowTitle == target.windowTitle && current.element == target.element
         }
+        var posted = false
         for part in parts {
-            guard mayPost(), clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else { return false }
+            guard mayPost() else { return .partial }
+            guard clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else {
+                // A refusal means nothing was written or posted for this chunk; only the first leaves nothing behind.
+                let reason = clipboard.takeRefusal()
+                if let reason, !posted { return .notLanded(reason) }
+                return .partial
+            }
+            posted = true
             let lease = clipboard.pasteGeneration
             // A receipt only permits advancing the clipboard. It never proves the text was inserted.
             var read = false
             for _ in 0..<50 {
-                guard mayWait(), clipboard.holdsPaste(lease) else { return false }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return .partial }
                 if clipboard.firstReceiptMs != nil { read = true; break }
-                do { try await sleep(0.02) } catch { return false }
+                do { try await sleep(0.02) } catch { return .partial }
             }
-            guard read else { return false }
+            guard read else { return .partial }
             var settled = false
             for _ in 0..<40 {
                 let reads = clipboard.readCount
-                do { try await sleep(PasteboardSession.receiptSettle) } catch { return false }
-                guard mayWait(), clipboard.holdsPaste(lease) else { return false }
+                do { try await sleep(PasteboardSession.receiptSettle) } catch { return .partial }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return .partial }
                 if clipboard.readCount == reads { settled = true; break }
             }
-            guard settled else { return false }
+            guard settled else { return .partial }
         }
-        return true
+        return .complete
     }
 
     /// Re-reads the field after the chord and reports. A task of its own so `deliver` doesn't wait for it.
@@ -721,7 +854,16 @@ final class TextInserter {
     /// Pastes the last delivered transcript again, at the current focus. Nil when nothing was delivered yet.
     func pasteLast() async -> DeliveryResult? {
         guard let lastText else { return nil }
-        return await deliver(lastText, startFocus: nil, releaseFocus: nil, droppedIfForgotten: true)
+        return await deliver(lastText, startFocus: nil, releaseFocus: nil, take: currentTake, droppedIfForgotten: true)
+    }
+
+    /// `pasteLast`, with the text and take id it started with. A delete mid-paste can move the remembered take, but the
+    /// result (and any card for it) belongs to the take that was pasted.
+    func pasteLastCapturingTake() async -> (result: DeliveryResult, transcript: String, takeID: String?)? {
+        guard let startedText = lastText else { return nil }
+        let startedTakeID = currentTake?.id
+        guard let result = await pasteLast() else { return nil }
+        return (result, startedText, startedTakeID)
     }
 
     /// Queues a Return for the app `result` was just pasted into, when the user opted that app in. It goes out only
@@ -969,6 +1111,10 @@ protocol PasteboardAccess: AnyObject {
     /// them stalls only this call. Gives up at `limits.budget` or once more than `limits.maxBytes` have been read.
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome
     func currentString() -> String?
+    /// What `currentString()` would return, as a blocking closure to run off the main actor.
+    func currentStringReader() -> @Sendable () -> String?
+    /// The serial queue off-main reads and writes of this pasteboard share, if it has one.
+    var serialQueue: DispatchQueue? { get }
     func restore(_ snapshot: PasteboardSnapshot)
     /// Replaces the contents with `text`, plus an empty entry of each marker type on the same item.
     func write(_ text: String, markers: [String])
@@ -978,7 +1124,13 @@ protocol PasteboardAccess: AnyObject {
 }
 
 extension PasteboardAccess {
+    var serialQueue: DispatchQueue? { nil }
     func currentString() -> String? { nil }
+
+    func currentStringReader() -> @Sendable () -> String? {
+        let text = currentString()
+        return { text }
+    }
 
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         let taken = snapshot()
@@ -1077,6 +1229,9 @@ final class PasteboardSession {
     private let poster: PasteEventPosting
     private let schedule: Schedule
     private let snapshotLimits: PasteboardSnapshotLimits
+    /// Never read the clipboard on the main actor: a `paste` that needs a snapshot it wasn't given refuses instead.
+    let boundedSnapshotsOnly: Bool
+    private var refusal: String?
 
     /// The clipboard as `prepareForPaste` read it, and the change count it was read at. `paste` takes it only while that
     /// count still holds, so a copy made in between is never replaced by a stale save.
@@ -1108,16 +1263,28 @@ final class PasteboardSession {
 
     init(
         pasteboard: PasteboardAccess, poster: PasteEventPosting, schedule: @escaping Schedule = PasteboardSession.mainSchedule,
-        snapshotLimits: PasteboardSnapshotLimits = .standard
+        snapshotLimits: PasteboardSnapshotLimits = .standard, boundedSnapshotsOnly: Bool = true
     ) {
         self.pasteboard = pasteboard
         self.poster = poster
         self.schedule = schedule
         self.snapshotLimits = snapshotLimits
+        self.boundedSnapshotsOnly = boundedSnapshotsOnly
     }
 
     /// Whether the next `paste` has to save the clipboard first: someone else wrote it, or nothing of ours is on it.
     private var needsSnapshot: Bool { pasteboard.changeCount != ourChangeCount || (!leased && saved == nil) }
+
+    /// The next `paste` needs a snapshot and the one `prepareForPaste` took is gone or out of date.
+    var needsFreshSnapshot: Bool {
+        needsSnapshot && prepared.map { $0.changeCount != pasteboard.changeCount } != false
+    }
+
+    /// Why the last `paste` refused to touch the clipboard, once. Nil when it failed for another reason.
+    func takeRefusal() -> String? {
+        defer { refusal = nil }
+        return refusal
+    }
 
     enum Preparation: Equatable {
         /// Nothing needed saving, or the save was instant.
@@ -1182,15 +1349,23 @@ final class PasteboardSession {
     /// Chord to first read of the current paste, in ms; nil until something read it.
     var firstReceiptMs: Int? { receipts?.firstReceiptMs }
 
+    var serialQueue: DispatchQueue? { pasteboard.serialQueue }
+
     /// The user's clipboard text. While a restore is pending and nothing else has written, the live pasteboard holds
     /// our own paste, so the saved snapshot is the truth; a write by anyone else wins, as it does in `restore`.
     func currentString() -> String? {
+        currentStringReader()()
+    }
+
+    /// The saved snapshot is in memory and read here; only the live pasteboard read, which can wait on the app that
+    /// copied, is left to the returned closure.
+    func currentStringReader() -> @Sendable () -> String? {
         if let saved, pasteboard.changeCount == ourChangeCount {
             let plain = NSPasteboard.PasteboardType.string.rawValue
-            guard let data = saved.items.first?.first(where: { $0.type == plain })?.data else { return nil }
-            return String(data: data, encoding: .utf8)
+            let text = saved.items.first?.first(where: { $0.type == plain }).flatMap { String(data: $0.data, encoding: .utf8) }
+            return { text }
         }
-        return pasteboard.currentString()
+        return pasteboard.currentStringReader()
     }
 
     /// False when the paste event could not be posted; the clipboard then still holds `text` and no restore is scheduled.
@@ -1205,10 +1380,16 @@ final class PasteboardSession {
         // Snapshot what someone else put there, or what was left to stay. Never our own promise mid-lease: the parts
         // of a long paste share the one snapshot taken before the first.
         defer { prepared = nil }
+        refusal = nil
         if needsSnapshot {
             // The read `prepareForPaste` made, while nothing has written the clipboard since. A caller that didn't prepare
             // reads it here, on the main actor.
-            let snapshot = prepared.flatMap { $0.changeCount == pasteboard.changeCount ? $0.snapshot : nil } ?? pasteboard.snapshot()
+            let fresh = prepared.flatMap { $0.changeCount == pasteboard.changeCount ? $0.snapshot : nil }
+            if fresh == nil, boundedSnapshotsOnly {
+                refusal = "The clipboard changed before the paste"
+                return false
+            }
+            let snapshot = fresh ?? pasteboard.snapshot()
             if snapshot.items.isEmpty, snapshot.droppedFilePromise {
                 Log.app.info("clipboard holds only a file promise, which can't be put back; the transcript will stay")
                 saved = nil
@@ -1382,14 +1563,25 @@ final class PasteCallbackProbe: @unchecked Sendable {
     var lastCallbackWasOnMain: Bool? { lock.withLock { last } }
 }
 
+/// A pasteboard read that was captured on the main actor but runs later, off it. Anything written in between, our own
+/// paste or the user's copy, means the text is no longer what was there at capture, so the read comes back empty.
+enum ChangeGuardedRead {
+    static func run(capturedCount: Int, currentCount: @Sendable () -> Int, read: @Sendable () -> String?) -> String? {
+        guard currentCount() == capturedCount else { return nil }
+        let text = read()
+        return currentCount() == capturedCount ? text : nil
+    }
+}
+
 @MainActor
 final class SystemPasteboard: PasteboardAccess {
     private let pasteboard: NSPasteboard
     /// The pasteboard doesn't promise to keep its provider alive.
     private var provider: PromiseProvider?
 
-    init(_ pasteboard: NSPasteboard) {
+    init(_ pasteboard: NSPasteboard, queue: DispatchQueue = PasteboardQueue.shared) {
         self.pasteboard = pasteboard
+        self.queue = queue
     }
 
     var changeCount: Int { pasteboard.changeCount }
@@ -1418,9 +1610,14 @@ final class SystemPasteboard: PasteboardAccess {
         init(_ pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
     }
 
+    /// Where every off-main read of this pasteboard runs, so reads don't overlap each other. Writes never use it: a hung
+    /// pasteboard provider must never stall the main actor (C7), so a write that overlaps an abandoned read is accepted.
+    let queue: DispatchQueue
+    var serialQueue: DispatchQueue? { queue }
+
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         let handle = Handle(pasteboard)
-        return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut) { cancelled in
+        return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut, queue: queue) { cancelled in
             Self.read(handle.pasteboard, maxBytes: limits.maxBytes, cancelled: cancelled)
         }
     }
@@ -1449,8 +1646,20 @@ final class SystemPasteboard: PasteboardAccess {
     }
 
     func currentString() -> String? {
-        guard let provider else { return pasteboard.string(forType: .string) }
-        return provider.ignoringReads { pasteboard.string(forType: .string) }
+        currentStringReader()()
+    }
+
+    func currentStringReader() -> @Sendable () -> String? {
+        let handle = Handle(pasteboard), provider = provider
+        let captured = pasteboard.changeCount
+        return {
+            ChangeGuardedRead.run(
+                capturedCount: captured, currentCount: { handle.pasteboard.changeCount },
+                read: {
+                    guard let provider else { return handle.pasteboard.string(forType: .string) }
+                    return provider.ignoringReads { handle.pasteboard.string(forType: .string) }
+                })
+        }
     }
 
     func restore(_ snapshot: PasteboardSnapshot) {

@@ -276,7 +276,8 @@ import Testing
                     defer { clock += 3 }; return clock
                 })
             host.start()
-            await awaitCondition(timeout: .seconds(30)) { host.downloadProgress?.fraction == fraction }
+            let reached = await awaitCondition(timeout: .seconds(30)) { host.downloadProgress?.fraction == fraction }
+            #expect(reached, "download progress never reached \(fraction)")
             return SetupModel(diagnostics: diagnostics, engine: host, microphone: micModel.microphone, defaults: defaults)
         }
         let early = await speechModel(fraction: 0.2)

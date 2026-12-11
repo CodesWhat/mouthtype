@@ -110,7 +110,12 @@ final class DictationController {
     @ObservationIgnored var onProcessingChanged: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private var reportedProcessing = false
     /// A "paste didn't land" card whose verdict arrived while a newer take was recording. Shown once the take ends.
-    @ObservationIgnored private var deferredVerdictCard: DeliveryCard?
+    @ObservationIgnored private var deferredVerdictCard: (card: DeliveryCard, takeID: String)?
+    /// Takes deleted from History, newest last. A take whose delete began before its card existed must not raise one.
+    @ObservationIgnored private var discardedTakeIDs: [String] = []
+    /// Generous because an id has to outlive the longest suspended delivery that might still raise a card, and an id is a few
+    /// dozen bytes: eviction by count can't drop one in use short of a thousand deletes during a single take.
+    private static let discardedTakeCap = 1024
     /// The capture's stop for the last release. The next press waits for it before the capture starts again.
     @ObservationIgnored private var stopping: Task<CapturedAudio, Error>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -375,14 +380,17 @@ final class DictationController {
             beginQuietAfterStartCue()
             pill.showRecording()
             recordingLive = true
-            // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read before
-            // the focus reads below, which can stall on the foreground app. A page's own cleanup level isn't known yet, so
-            // a browser with website rules snapshots for any {clipboard} phrase and drops the copy once the level is.
+            // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read off the
+            // main actor under its own budget, started before the focus reads below and awaited after them, so the two
+            // waits overlap. A page's own cleanup level isn't known yet, so a browser with website rules snapshots for any
+            // {clipboard} phrase and drops the copy once the level is.
+            var clipboardRead: Task<String?, Never>?
             let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
             let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
             if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
-                current.startClipboard = inserter.clipboardText()
-                current.clipboardCaptured = true
+                let read = inserter.clipboardReader(), budget = clipboardBudget
+                let queue = inserter.clipboardQueue ?? .global(qos: .userInitiated)
+                clipboardRead = Task { await BoundedBackgroundRead.run(budget: budget, timedOut: nil, queue: queue) { _ in read() } }
             }
             // Role, field ownership and window title are read off the main actor under a budget. The app seen at key-down is
             // still the identity check: detail that came from another app is dropped. A read that misses its budget leaves
@@ -404,6 +412,10 @@ final class DictationController {
             }
             if let detailedFocus, detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
+            }
+            if let clipboardRead {
+                current.startClipboard = await clipboardRead.value
+                current.clipboardCaptured = true
             }
             current.startFocus = startFocus
             let globalLevel = pipeline.settings().level
@@ -473,6 +485,10 @@ final class DictationController {
     /// How long a recording waits for the detailed focus read (role, field ownership, window title) before it goes with the
     /// app alone. The cue and the pill don't wait for it.
     @ObservationIgnored var startFocusBudget: TimeInterval = 0.75
+
+    /// How long a take waits for the clipboard's text, at its start and at delivery, before it goes without. An empty
+    /// clipboard and a slow one read the same.
+    @ObservationIgnored var clipboardBudget: TimeInterval = 0.25
 
     /// How long a recording waits for the browser's page URL before it goes with the app and context rules.
     @ObservationIgnored var websiteBudget: TimeInterval = 0.15
@@ -805,7 +821,15 @@ final class DictationController {
         try Task.checkCancellation()
         let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
-        let clipboard = inputs.needsClipboard ? (session.clipboardCaptured ? session.startClipboard : inserter.clipboardText()) : nil
+        let clipboard: String?
+        if !inputs.needsClipboard {
+            clipboard = nil
+        } else if session.clipboardCaptured {
+            clipboard = session.startClipboard
+        } else {
+            clipboard = await inserter.clipboardText(budget: clipboardBudget)
+            try Task.checkCancellation()
+        }
         let hintNames = await session.editorHints?.value.map(\.text) ?? []
         let destination = S1MiniControls.destination(forBundleID: session.startFocus?.bundleID)
         var cleaned = await pipeline.clean(
@@ -827,8 +851,9 @@ final class DictationController {
         try Task.checkCancellation()
         // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
         // elsewhere is pasted nowhere and waits on a Copy card.
-        let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus)
-        inserter.noteTake(id: session.id, startedAt: session.startedAt, text: cleaned.text)
+        let result = await inserter.deliver(
+            cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus,
+            take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
@@ -836,14 +861,15 @@ final class DictationController {
         if result.method == .paste, result.outcome == .unknown, !session.historyPaused {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
-        let card = DeliveryCard.forDelivery(result, transcript: cleaned.text)
+        // A deleted take raises no card, so nothing is left to hold the pill up.
+        let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text)
         // A card with a detail line keeps the pill up under it, so the pill only comes down here without one.
         if card?.pillMessage == nil { hidePill() }
         if let card {
             deliveringOwnCard = true
-            cards.present(card)
+            cards.present(card, takeID: session.id)
             deliveringOwnCard = false
-        } else if result.transcriptStaysOnClipboard {
+        } else if !wasDiscarded(session.id), result.transcriptStaysOnClipboard {
             showNotice(Self.clipboardKeptNotice)
         }
         if let id = result.verificationID, verifying[id] != nil {
@@ -928,8 +954,9 @@ final class DictationController {
         corrections?.pasteDidNotLand(dictationID: session.id)
         guard let card = DeliveryCard.forVerdict(verification.verdict, transcript: pending.text) else { return }
         // A newer take owns the screen. The miss waits for it to end.
-        if phase == .recording || pendingJobs > 0 { deferredVerdictCard = card; return }
-        cards.present(card)
+        if wasDiscarded(session.id) { return }
+        if phase == .recording || pendingJobs > 0 { deferredVerdictCard = (card, session.id); return }
+        cards.present(card, takeID: session.id)
     }
 
     // MARK: Discard and cancel
@@ -1114,6 +1141,31 @@ final class DictationController {
             cards.dismiss()
         }
         if undo?.session.id == id { discardPendingUndo() }
+        discardedTakeIDs.append(id)
+        if discardedTakeIDs.count > Self.discardedTakeCap { discardedTakeIDs.removeFirst() }
+        cards.dismiss(ifTakeID: id)
+        if deferredVerdictCard?.takeID == id { deferredVerdictCard = nil }
+        // A read-back still running for the take ends with nothing to show.
+        for (key, pending) in verifying where pending.session.id == id { verifying[key] = nil }
+    }
+
+    func wasDiscarded(_ id: String) -> Bool { discardedTakeIDs.contains(id) }
+
+    /// Raises the card for a Paste Last that just finished, owned by the take whose text it shows so deleting that take
+    /// takes it down. A take whose delete began while the paste was suspended has already had its cards taken down, so it
+    /// raises none.
+    func presentPasteLastCard(for result: DeliveryResult, transcript: String, takeID: String?) {
+        if let takeID, wasDiscarded(takeID) { return }
+        if let card = DeliveryCard.forDelivery(result, transcript: transcript) {
+            cards.present(card, takeID: takeID)
+        } else if result.transcriptStaysOnClipboard {
+            showNotice(Self.clipboardKeptNotice)
+        }
+    }
+
+    /// The delete that `discardPending` announced failed, so the take is still in History and its card may be raised.
+    func restoreDiscarded(_ id: String) {
+        discardedTakeIDs.removeAll { $0 == id }
     }
 
     /// The pending interruption goes without a retry job to end its archive mark.
@@ -1254,9 +1306,10 @@ final class DictationController {
     }
 
     private func presentDeferredVerdict() {
-        guard phase == .idle, let card = deferredVerdictCard else { return }
+        guard phase == .idle, let (card, takeID) = deferredVerdictCard else { return }
         deferredVerdictCard = nil
-        cards.present(card)
+        guard !wasDiscarded(takeID) else { return }
+        cards.present(card, takeID: takeID)
     }
 
     /// A queued job ended, whatever the outcome. A recording started meanwhile keeps the phase.

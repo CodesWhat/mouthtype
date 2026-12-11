@@ -1,0 +1,9 @@
+# Muter mutation testing config. Run it through scripts/mutation-test.sh, which picks the files to mutate. See CONTRIBUTING.md.
+# Every mutant runs the whole MouthtypeCoreTests target, so a mutant is killed by any test that covers it, direct or indirect.
+executable: /usr/bin/swift
+arguments:
+- test
+- --no-parallel
+- --filter
+- MouthtypeCoreTests\.
+mutationTestWorkers: 1

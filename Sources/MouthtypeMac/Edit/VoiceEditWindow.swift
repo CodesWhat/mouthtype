@@ -81,11 +81,16 @@ struct VoiceEditView: View {
             status("Reading the selection.", detail: nil)
             buttons(cancelTitle: "Cancel")
         case .recording:
-            status(
-                "Listening. Say how to change the selected text.",
-                detail: "For example: make it shorter, or rephrase it more formally.")
+            if model.micLive {
+                status(
+                    "Listening. Say how to change the selected text.",
+                    detail: "For example: make it shorter, or rephrase it more formally.")
+            } else {
+                status("Starting the microphone.", detail: nil)
+            }
             buttons(cancelTitle: "Cancel") {
                 Button("Done") { Task { await model.stopRecording() } }.buttonStyle(.designPrimary)
+                    .disabled(!model.micLive)
                     .accessibilityLabel("Done speaking").accessibilityIdentifier("voice-edit-done")
             }
         case .transcribing:
