@@ -130,8 +130,14 @@ private final class WordsEngine: DictationEngine {
                 transcription: Transcription(text: "hunter", words: [WordTiming(word: "hunter", start: 0, end: 0.3, confidence: 1)], processingSeconds: 0, engineID: "t"),
                 rawText: "hunter", keepsText: true))
         try store.appendEdits("one", [EditOp(stage: "cleanup", kind: .replace, fromText: "hunter", toText: "Hunter", wordDelta: 0, position: 0)])
+        try store.recordTranscription(
+            "one",
+            TranscriptionRecord(
+                transcription: Transcription(text: "hunter", processingSeconds: 0, engineID: "t"), rawText: "hunter",
+                boostTerms: ["Hunter"]))
         try store.finishSecure("one", status: .cancelled, errorMessage: nil)
         let row = try #require(try store.dictation(id: "one"))
+        #expect(row.boostTermsAppliedJson == nil)
         #expect(row.status == .cancelled && row.isSecure == true)
         #expect(row.rawText == nil && row.detText == nil && row.finalText == nil && row.wordTimingsJson == nil)
         #expect(try store.editOps(id: "one").isEmpty)

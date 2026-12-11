@@ -563,6 +563,26 @@ private struct Rig {
         #expect(reloaded.learned(in: [DictionaryRule(heard: "kept", written: "Kept")]).count == 1)
     }
 
+    @Test func aFailedWriteIsRetriedByTheNextPruneEvenWithNothingToDrop() throws {
+        let clock = LedgerClock()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-dir-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let url = directory.appendingPathComponent("corrections.json")
+        let first = ledger(clock, url: url)
+        first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        first.forgetOffers()
+        // The write failed: the old pair is still on disk.
+        #expect(!ledger(clock, url: url).canOffer(.remember, heard: "Hove", corrected: "Hov"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        first.pruneOffers(olderThan: Date(timeIntervalSince1970: 0))
+        #expect(ledger(clock, url: url).canOffer(.remember, heard: "Hove", corrected: "Hov"))
+    }
+
     @Test func savingAPairClearsItsDeclines() {
         let clock = LedgerClock()
         let ledger = ledger(clock)

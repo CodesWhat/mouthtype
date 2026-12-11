@@ -466,6 +466,7 @@ private final class FakeCards: DictationCards {
     var actions: [CardAction: @MainActor () -> Void] = [:]
 
     func present(_ card: DeliveryCard, actions: [CardAction: @MainActor () -> Void]) {
+        owner = nil
         presented.append(card)
         self.actions = actions
         log.add("card.present:\(card.kind)")
@@ -480,8 +481,18 @@ private final class FakeCards: DictationCards {
     }
 
     func dismiss() {
+        owner = nil
         log.add("card.dismiss")
         onCardChange?(nil)
+    }
+
+    var owner: String?
+    func present(_ card: DeliveryCard, takeID: String?, actions: [CardAction: @MainActor () -> Void]) {
+        present(card, actions: actions)
+        owner = takeID
+    }
+    func dismiss(ifTakeID id: String) {
+        if owner == id { dismiss() }
     }
 }
 
@@ -3586,6 +3597,32 @@ private final class SlowCapture: DictationCapturing {
         #expect(dismissals() == before + 1)
         rig.controller.discardPending(for: id)
         #expect(dismissals() == before + 1)
+    }
+
+    @Test func deletingATakeLeavesAnotherTakesReplacementCardAlone() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        // Something else (recovery) replaces the card through the shared presenter.
+        rig.cards.present(.cancelled(), takeID: "other", actions: [:])
+        let dismissals = { rig.log.all.filter { $0 == "card.dismiss" }.count }
+        let before = dismissals()
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before)
+        rig.controller.discardPending(for: "other")
+        #expect(dismissals() == before + 1)
+    }
+
+    @Test func aTakeDeletedBeforeItsCardExistsNeverPresentsOne() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(!rig.cards.presented.contains { $0.transcript != nil })
     }
 
     @Test func deletingATakeDropsItsDeferredVerdictCardSoItIsNeverShown() async throws {

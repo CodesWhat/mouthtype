@@ -491,7 +491,7 @@ public final class TranscriptStore: Sendable {
     private static func scrub(_ db: Database, _ id: String) throws {
         try db.execute(
             sql: """
-                UPDATE dictation SET raw_text = NULL, det_text = NULL, final_text = NULL, word_timings_json = NULL,
+                UPDATE dictation SET raw_text = NULL, det_text = NULL, final_text = NULL, word_timings_json = NULL, boost_terms_applied_json = NULL,
                     words_raw = NULL, words_final = 0, chars_final = 0, is_secure = 1
                 WHERE id = ?
                 """, arguments: [id])
