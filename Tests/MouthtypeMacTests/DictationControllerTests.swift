@@ -1272,12 +1272,12 @@ private struct Rig {
         vocabulary.live = live
         let rig = Rig(vocabulary: vocabulary)
         let gate = DispatchSemaphore(value: 0)
-        rig.inserter.clipboard = "https://delivery.example.com"
+        rig.inserter.clipboard = nil
         rig.inserter.clipboardGate = gate
         rig.controller.clipboardBudget = 30
         rig.engine.result.text = "paste it"
         await rig.controller.handle(.pressed(at: keyDown))
-        live.snippets = [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]
+        live.snippets = [Snippet(trigger: "paste it", expansion: "{clipboard}")]
         await rig.controller.handle(.released(at: keyUp))
         await rig.until { rig.inserter.clipboardReads == 1 }
         rig.controller.cancelProcessing()
