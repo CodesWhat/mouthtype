@@ -15,6 +15,27 @@ core="$root/Sources/MouthtypeCore"
 mac="$root/Sources/MouthtypeMac"
 all_targets="phrase-matcher automation-url favicon-links snippet-expander website-context"
 
+# EditOp lives in DictationTypes.swift beside GRDB-backed types, so compile a copy of just that declaration. Callers run
+# this inside an `||` list where errexit is off, so every step is checked by hand and a failure leaves no file behind.
+extract_edit_op() {
+    local source="$core/Store/DictationTypes.swift" generated="$output/gen/EditOp.swift" temporary first last
+    mkdir -p "$output/gen" || return 1
+    temporary="$(mktemp "$output/gen/EditOp.XXXXXX")" || return 1
+    if ! { echo "import Foundation"; echo; awk '/^public (struct|enum) EditOp[ :{<]/ { on = 1 } on { print } on && /^}/ { exit }' "$source"; } > "$temporary"; then
+        echo "could not extract EditOp from $source" >&2
+        rm -f "$temporary"
+        return 1
+    fi
+    first="$(sed -n '3p' "$temporary")"
+    last="$(tail -n 1 "$temporary")"
+    if ! [[ "$first" =~ ^public\ (struct|enum)\ EditOp[\ :\{\<] ]] || [ "$last" != "}" ]; then
+        echo "EditOp declaration in $source did not extract cleanly (first: '$first', last: '$last')" >&2
+        rm -f "$temporary"
+        return 1
+    fi
+    mv -f "$temporary" "$generated" || { rm -f "$temporary"; return 1; }
+}
+
 # Sets `files` to the production sources a target compiles, plus its entry point in Tests/Fuzzing.
 target_files() {
     files=()
@@ -23,11 +44,7 @@ target_files() {
         automation-url) files=("$mac/Automation/AutomationCommand.swift" "$root/Tests/Fuzzing/AutomationURLFuzz.swift") ;;
         favicon-links) files=("$mac/Settings/FaviconLinks.swift" "$root/Tests/Fuzzing/FaviconLinksFuzz.swift") ;;
         snippet-expander)
-            # EditOp lives in DictationTypes.swift beside GRDB-backed types, so compile a copy of just that declaration.
-            mkdir -p "$output/gen"
-            awk '/^public struct EditOp/ { on = 1 } on { print } on && /^}/ { exit }' "$core/Store/DictationTypes.swift" |
-                { echo "import Foundation"; echo; cat; } > "$output/gen/EditOp.swift"
-            [ "$(wc -l < "$output/gen/EditOp.swift")" -gt 10 ] || { echo "could not extract EditOp from DictationTypes.swift" >&2; exit 2; }
+            extract_edit_op || exit 2
             files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$core/Text/TextSpan.swift" "$core/Text/SnippetExpander.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$root/Tests/Fuzzing/SnippetExpanderFuzz.swift") ;;
         website-context) files=("$mac/Insertion/WebsiteContext.swift" "$mac/Dictation/DomainName.swift" "$root/Tests/Fuzzing/WebsiteContextFuzz.swift") ;;
         *) return 1 ;;
