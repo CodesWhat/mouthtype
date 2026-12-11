@@ -3614,6 +3614,19 @@ private final class SlowCapture: DictationCapturing {
         #expect(dismissals() == before + 1)
     }
 
+    @Test func aSuppressedCardStillBringsThePillDown() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.log.all.last == "pill.hide")
+        #expect(rig.controller.phase == .idle)
+    }
+
     @Test func aTakeDeletedBeforeItsCardExistsNeverPresentsOne() async throws {
         let rig = Rig()
         rig.inserter.result = copyCardResult()

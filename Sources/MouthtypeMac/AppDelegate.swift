@@ -919,7 +919,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             if let card = DeliveryCard.forDelivery(result, transcript: inserter.lastDelivered ?? "") {
-                cardPresenter.present(card)
+                // Owned by the take whose text it shows, so deleting that take takes the card down.
+                cardPresenter.present(card, takeID: inserter.lastDeliveredTakeID, actions: [:])
             } else if result.transcriptStaysOnClipboard {
                 showNotice(DictationController.clipboardKeptNotice)
             }

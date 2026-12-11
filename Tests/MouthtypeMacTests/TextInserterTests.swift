@@ -1332,6 +1332,16 @@ private struct Rig {
         #expect(rig.inserter.lastDelivered == "transformed text")
     }
 
+    @Test func pasteLastKnowsWhichTakeItsTextCameFrom() async throws {
+        let rig = Rig()
+        _ = await rig.inserter.deliver("recent", startFocus: nil)
+        #expect(rig.inserter.lastDeliveredTakeID == nil)
+        rig.inserter.noteTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+        #expect(rig.inserter.lastDeliveredTakeID == "recent-id")
+        _ = await rig.inserter.deliver("transformed", startFocus: nil)
+        #expect(rig.inserter.lastDeliveredTakeID == nil)
+    }
+
     @Test func textRetentionOnlyReplacesPasteLastWhenItHoldsATakeFromBeforeTheCutoff() async throws {
         let rig = Rig()
         let (store, _, dir) = try lastTakeStore(["old", "recent"])

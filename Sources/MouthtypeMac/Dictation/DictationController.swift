@@ -839,14 +839,15 @@ final class DictationController {
         if result.method == .paste, result.outcome == .unknown, !session.historyPaused {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
-        let card = DeliveryCard.forDelivery(result, transcript: cleaned.text)
+        // A deleted take raises no card, so nothing is left to hold the pill up.
+        let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text)
         // A card with a detail line keeps the pill up under it, so the pill only comes down here without one.
         if card?.pillMessage == nil { hidePill() }
-        if let card, !wasDiscarded(session.id) {
+        if let card {
             deliveringOwnCard = true
             cards.present(card, takeID: session.id)
             deliveringOwnCard = false
-        } else if card == nil, result.transcriptStaysOnClipboard {
+        } else if !wasDiscarded(session.id), result.transcriptStaysOnClipboard {
             showNotice(Self.clipboardKeptNotice)
         }
         if let id = result.verificationID, verifying[id] != nil {

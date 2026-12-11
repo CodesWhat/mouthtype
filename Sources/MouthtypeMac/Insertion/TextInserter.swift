@@ -150,6 +150,9 @@ final class TextInserter {
     /// The last transcript handed to `deliver`, whether or not it landed.
     var lastDelivered: String? { lastText }
 
+    /// The dictation `lastDelivered` came from, while it is still the last transcript.
+    var lastDeliveredTakeID: String? { currentTake?.id }
+
     /// A take that was never handed to `deliver` (typed late into a different field, so it waits on a Copy card) is still the
     /// last transcript: Paste Last and Copy Last must offer it rather than an earlier take.
     func remember(_ text: String) {
