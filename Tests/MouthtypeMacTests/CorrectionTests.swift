@@ -402,6 +402,27 @@ private struct Rig {
         #expect(!rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"))
     }
 
+    @Test func analysisThatFinishesAfterTheHistoryIsClearedWritesNothingToTheLedger() async throws {
+        let rig = Rig()
+        rig.paste()
+        rig.reader.value = Rig.fixed
+        rig.step(0.5)
+        rig.step(2.1)
+        // Clear History lands while the analysis is still running.
+        rig.ledger.forgetOffers()
+        await rig.settle { rig.traces.contains { $0.hasPrefix("evaluated") } }
+        rig.step(0.5)
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+    }
+
+    @Test func forgettingOffersBumpsTheClearEpoch() {
+        let rig = Rig()
+        let before = rig.ledger.clearEpoch
+        rig.ledger.forgetOffers()
+        #expect(rig.ledger.clearEpoch == before + 1)
+    }
+
     @Test func aTimedOutOrReplacedOfferRecordsNoAnswerAndOnlyTimeoutsCountAsDeclines() async throws {
         let rig = Rig()
         rig.paste()

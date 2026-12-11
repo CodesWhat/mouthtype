@@ -29,6 +29,8 @@ final class CorrectionLedger {
     private var file = File()
     /// A write failed, so the file on disk may still hold what memory has dropped.
     private var needsSave = false
+    /// Bumped whenever the remembered pairs are cleared, so analysis that began before can tell its pair is stale.
+    private(set) var clearEpoch = 0
 
     init(url: URL = CorrectionLedger.defaultURL(), now: @escaping @MainActor () -> Date = { Date() }) {
         self.url = url
@@ -80,6 +82,7 @@ final class CorrectionLedger {
 
     /// Drops every remembered pair, which holds words the user dictated. The rules Mouthtype learned stay.
     func forgetOffers() {
+        clearEpoch += 1
         file.pairs = [:]
         save()
     }

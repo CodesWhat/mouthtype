@@ -98,6 +98,8 @@ final class CorrectionWatcher: CorrectionObserving {
         var kind: CorrectionKind
         var pair: SpellingPair
         var dictationID: String
+        /// The ledger's clear epoch when the analysis that found this began.
+        var epoch = 0
 
         var key: String { "\(kind.rawValue)|\(pair.heard.lowercased())|\(pair.corrected.lowercased())" }
         var card: DeliveryCard { kind == .remember ? .rememberSpelling(pair) : .forgetSpelling(pair) }
@@ -269,9 +271,10 @@ final class CorrectionWatcher: CorrectionObserving {
         let pasted = w.pasted
         let generation = w.id
         let learned = ledger.learned(in: dictionary.dictionary())
+        let epoch = ledger.clearEpoch
         Task { [weak self] in
             let analysis = await Self.analyse(pasted: pasted, field: value, learned: learned)
-            self?.evaluated(analysis, generation: generation)
+            self?.evaluated(analysis, generation: generation, epoch: epoch)
         }
     }
 
@@ -280,14 +283,14 @@ final class CorrectionWatcher: CorrectionObserving {
         CorrectionLearner.analyse(pasted: pasted, field: field, learned: learned)
     }
 
-    private func evaluated(_ analysis: CorrectionAnalysis, generation: Int) {
+    private func evaluated(_ analysis: CorrectionAnalysis, generation: Int, epoch: Int) {
         guard var w = watch, w.id == generation else { return }
         w.evaluating = false
         trace("evaluated: \(analysis.proposals.count) proposals, \(analysis.reverted.count) reverted")
         let rules = dictionary.dictionary()
         var found: Offer?
         for rule in analysis.reverted {
-            let offer = Offer(kind: .forget, pair: SpellingPair(heard: rule.heard, corrected: rule.written), dictationID: w.dictationID)
+            let offer = Offer(kind: .forget, pair: SpellingPair(heard: rule.heard, corrected: rule.written), dictationID: w.dictationID, epoch: epoch)
             if !w.offered.contains(offer.key), ledger.canOffer(.forget, heard: rule.heard, corrected: rule.written) {
                 found = offer
                 break
@@ -295,7 +298,7 @@ final class CorrectionWatcher: CorrectionObserving {
         }
         if found == nil {
             for proposal in analysis.proposals {
-                let offer = Offer(kind: .remember, pair: SpellingPair(heard: proposal.heard, corrected: proposal.corrected), dictationID: w.dictationID)
+                let offer = Offer(kind: .remember, pair: SpellingPair(heard: proposal.heard, corrected: proposal.corrected), dictationID: w.dictationID, epoch: epoch)
                 let known = rules.contains { $0.heard.lowercased() == proposal.heard.lowercased() && $0.written == proposal.corrected }
                 // A rule the user wrote, turned back by the user: that is for the dictionary file, not a new rule.
                 let reversed = rules.contains {
@@ -321,6 +324,11 @@ final class CorrectionWatcher: CorrectionObserving {
             cards.isFree, canOffer()
         else { return }
         w.pending = nil
+        // Found from words dictated before the history was cleared: nothing may write them back into the ledger.
+        guard offer.epoch == ledger.clearEpoch else {
+            watch = w
+            return
+        }
         w.offered.insert(offer.key)
         watch = w
         ledger.recordOffer(offer.kind, heard: offer.pair.heard, corrected: offer.pair.corrected)
