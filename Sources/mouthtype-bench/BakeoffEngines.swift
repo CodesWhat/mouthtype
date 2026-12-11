@@ -6,12 +6,16 @@ import MouthtypeCore
 /// app and its default engine are untouched. Each one runs the model through FluidAudio's own manager on the whole clip,
 /// with no VAD gate, so the table compares the models rather than the app's pipeline around them.
 enum BenchEngines {
-    static let extraIDs = [ParakeetVariantEngine.ultraID, NemotronUnifiedEngine.engineID]
+    static let extraIDs = [
+        ParakeetVariantEngine.ultraID, NemotronUnifiedEngine.engineID, CohereNanoEngine.englishID, CohereNanoEngine.autoID,
+    ]
 
     static func make(id: String) throws -> any Transcriber {
         switch id {
         case ParakeetVariantEngine.ultraID: return ParakeetVariantEngine(version: .ultra, id: id, displayName: "Parakeet Ultra 0.6B (v3 post-trained)")
         case NemotronUnifiedEngine.engineID: return NemotronUnifiedEngine()
+        case CohereNanoEngine.englishID: return CohereNanoEngine(language: .english)
+        case CohereNanoEngine.autoID: return CohereNanoEngine(language: nil)
         default: return try EngineCatalog.make(id: id)
         }
     }
@@ -105,5 +109,70 @@ actor NemotronUnifiedEngine: MeasuredTranscriber {
         return Transcription(
             text: text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
             engineID: id, modelRevision: "FluidInference/nemotron-labs-unified-asr-0.6b-coreml")
+    }
+}
+
+/// Cohere Transcribe 2.0 Nano (450M, Apache-2.0) through FluidAudio's `CoherePipeline`: INT8 encoder plus FP16 decoder from
+/// the `q8` folder, verbatim transcript mode, plain greedy decoding. The language is fixed per engine id, so the same
+/// checkpoint is measured with `en` passed and with detection (`nil`), whatever language request the harness sends.
+/// The repo is fetched at a pinned commit, not `main`.
+actor CohereNanoEngine: MeasuredTranscriber {
+    static let englishID = "cohere-nano-en"
+    static let autoID = "cohere-nano-auto"
+    static let repo = Repo.cohereTranscribe2NanoCoreml
+    /// The `main` commit of `FluidInference/cohere-transcribe-2.0-nano-coreml` on 2026-12-10.
+    static let revision = "98f452ae43451bd13c66d9a9ef697f439c5e8a61"
+
+    nonisolated let id: String
+    nonisolated let displayName: String
+    nonisolated let modelDirectory: URL
+    private let language: CohereAsrConfig.Language?
+    private let pipeline = CoherePipeline()
+    private var models: CoherePipeline.LoadedModels?
+
+    init(language: CohereAsrConfig.Language?) {
+        self.language = language
+        id = language == nil ? Self.autoID : Self.englishID
+        displayName = "Cohere Transcribe 2.0 Nano (INT8, \(language == nil ? "auto language" : "en passed"))"
+        modelDirectory = MLModelConfigurationUtils.defaultModelsDirectory(for: Self.repo)
+    }
+
+    func prepare() async throws { _ = try await prepareMeasured() }
+
+    func prepareMeasured() async throws -> PrepareTimings {
+        if models != nil { return PrepareTimings(downloadSeconds: 0, loadSeconds: 0, downloaded: false) }
+        ModelRegistry.revisionOverrides[Self.repo.remotePath] = Self.revision
+        let clock = ContinuousClock()
+        let required = ModelNames.CohereTranscribe.requiredModels
+        let alreadyPresent = required.allSatisfy {
+            FileManager.default.fileExists(atPath: modelDirectory.appendingPathComponent($0).path)
+        }
+        let downloadTime = try await clock.measure {
+            try await ModelHub.download(Self.repo, to: MLModelConfigurationUtils.defaultModelsDirectory())
+        }
+        var loaded: CoherePipeline.LoadedModels?
+        let loadTime = try await clock.measure {
+            let next = try await CoherePipeline.loadModels(
+                encoderDir: modelDirectory, decoderDir: modelDirectory, vocabDir: modelDirectory, model: .transcribe2Nano)
+            _ = try await pipeline.transcribeLong(audio: [Float](repeating: 0, count: 16_000), models: next, language: language)
+            loaded = next
+        }
+        models = loaded
+        return PrepareTimings(downloadSeconds: alreadyPresent ? 0 : downloadTime.seconds, loadSeconds: loadTime.seconds, downloaded: !alreadyPresent)
+    }
+
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        guard let models else { throw EngineError.notPrepared(id: id) }
+        let start = ContinuousClock.now
+        // A fresh task per call, so the objects CoreML autoreleases while decoding are freed when it ends. Called straight
+        // from the worker's main-thread loop they pile up for the whole run, about 13 MB a call, until the IOSurface limit.
+        let pipeline = pipeline
+        let language = language
+        let result = try await Task.detached {
+            try await pipeline.transcribeLong(audio: samples, models: models, language: language, transcriptMode: .verbatim)
+        }.value
+        return Transcription(
+            text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
+            engineID: id, modelRevision: "\(Self.repo.remotePath)@\(Self.revision)")
     }
 }
