@@ -5,7 +5,8 @@
 #   scripts/swift-fuzz.sh snippet-expander     one target
 #   scripts/swift-fuzz.sh -max_total_time=600  every target with a different budget
 #
-# Targets: phrase-matcher automation-url favicon-links snippet-expander website-context.
+# Targets: phrase-matcher automation-url favicon-links snippet-expander website-context dictionary-replacer
+# spoken-commands slash-commands.
 # Extra libFuzzer flags, such as -runs=1000, pass through and override the defaults.
 set -euo pipefail
 
@@ -13,28 +14,39 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 output="${MOUTHTYPE_FUZZ_OUTPUT:-$root/build/fuzz}"
 core="$root/Sources/MouthtypeCore"
 mac="$root/Sources/MouthtypeMac"
-all_targets="phrase-matcher automation-url favicon-links snippet-expander website-context"
+all_targets="phrase-matcher automation-url favicon-links snippet-expander website-context dictionary-replacer spoken-commands slash-commands"
 
-# EditOp lives in DictationTypes.swift beside GRDB-backed types, so compile a copy of just that declaration. Callers run
-# this inside an `||` list where errexit is off, so every step is checked by hand and a failure leaves no file behind.
-extract_edit_op() {
-    local source="$core/Store/DictationTypes.swift" generated="$output/gen/EditOp.swift" temporary first last
+# EditOp and VocabularyBias live in files beside GRDB-backed or engine-protocol declarations, so compile a copy of just
+# that declaration: `extract_declaration <source> <name> <keyword>`. Callers run this inside an `||` list where errexit is
+# off, so every step is checked by hand and a failure leaves no file behind.
+extract_declaration() {
+    local source="$1" name="$2" keyword="$3" generated="$output/gen/$2.swift" temporary first last
     mkdir -p "$output/gen" || return 1
-    temporary="$(mktemp "$output/gen/EditOp.XXXXXX")" || return 1
-    if ! { echo "import Foundation"; echo; awk '/^public (struct|enum) EditOp[ :{<]/ { on = 1 } on { print } on && /^}/ { exit }' "$source"; } > "$temporary"; then
-        echo "could not extract EditOp from $source" >&2
+    temporary="$(mktemp "$output/gen/$name.XXXXXX")" || return 1
+    if ! { echo "import Foundation"; echo; awk -v start="^public $keyword ${name}[ :{<]" '$0 ~ start { on = 1 } on { print } on && /^}/ { exit }' "$source"; } > "$temporary"; then
+        echo "could not extract $name from $source" >&2
         rm -f "$temporary"
         return 1
     fi
     first="$(sed -n '3p' "$temporary")"
     last="$(tail -n 1 "$temporary")"
-    if ! [[ "$first" =~ ^public\ (struct|enum)\ EditOp[\ :\{\<] ]] || [ "$last" != "}" ]; then
-        echo "EditOp declaration in $source did not extract cleanly (first: '$first', last: '$last')" >&2
+    if ! [[ "$first" =~ ^public\ $keyword\ ${name}[\ :\{\<] ]] || [ "$last" != "}" ]; then
+        echo "$name declaration in $source did not extract cleanly (first: '$first', last: '$last')" >&2
+        rm -f "$temporary"
+        return 1
+    fi
+    # A column-0 `}` inside a block comment would end extraction early. That leaves the braces, or the block comment
+    # delimiters, unbalanced.
+    if ! awk '{ sub(/\/\/.*/, ""); depth += gsub(/\{/, "{") - gsub(/\}/, "}"); comments += gsub(/\/\*/, "/*") - gsub(/\*\//, "*/") } END { exit depth != 0 || comments != 0 }' "$temporary"; then
+        echo "$name declaration in $source has unbalanced braces or block comments after extraction" >&2
         rm -f "$temporary"
         return 1
     fi
     mv -f "$temporary" "$generated" || { rm -f "$temporary"; return 1; }
 }
+
+extract_edit_op() { extract_declaration "$core/Store/DictationTypes.swift" EditOp "(struct|enum)"; }
+extract_vocabulary_bias() { extract_declaration "$core/VocabularyBias.swift" VocabularyBias struct; }
 
 # Sets `files` to the production sources a target compiles, plus its entry point in Tests/Fuzzing.
 target_files() {
@@ -47,6 +59,16 @@ target_files() {
             extract_edit_op || exit 2
             files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$core/Text/TextSpan.swift" "$core/Text/SnippetExpander.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$root/Tests/Fuzzing/SnippetExpanderFuzz.swift") ;;
         website-context) files=("$mac/Insertion/WebsiteContext.swift" "$mac/Dictation/DomainName.swift" "$root/Tests/Fuzzing/WebsiteContextFuzz.swift") ;;
+        dictionary-replacer)
+            extract_edit_op || exit 2
+            extract_vocabulary_bias || exit 2
+            files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$core/Text/TextSpan.swift" "$core/Text/DictionaryReplacer.swift" "$core/OrdinaryWords.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$output/gen/VocabularyBias.swift" "$root/Tests/Fuzzing/DictionaryReplacerFuzz.swift") ;;
+        spoken-commands)
+            extract_edit_op || exit 2
+            files=("$core/Text/TextScan.swift" "$core/Text/TextSpan.swift" "$core/Text/SpokenCommands.swift" "$core/Text/SpokenCommandTable.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$root/Tests/Fuzzing/SpokenCommandsFuzz.swift") ;;
+        slash-commands)
+            extract_edit_op || exit 2
+            files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$core/Text/TextSpan.swift" "$core/Text/SlashCommands.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$root/Tests/Fuzzing/SlashCommandsFuzz.swift") ;;
         *) return 1 ;;
     esac
 }
