@@ -25,7 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Voice edit: Done waits until the microphone is open. It used to be pressable while the mic was still starting, which could fail the edit. The window reads Starting the microphone until then.
 - A paste into a field with a long selection is no longer counted as landed just because the caret ended up in the right spot. This only came up with selections past about 2,048 characters in an app that ignored the paste, and it could have sent Return after the insert.
 - A clipboard that never finishes loading (lazy data from another app) no longer freezes Mouthtype. The {clipboard} snippet, the clipboard snapshot before a paste and the second snapshot taken when the clipboard changes mid-paste are all read off the main thread with a short limit. If one times out, the text goes to the Copy card and the clipboard isn't touched.
-- Clipboard reads and writes for a take are done one at a time, so a read that was given up on can't overlap the paste's own clipboard write.
 - If you move to another field in the same app while a paste is waiting, the text goes to the Copy card instead of landing in the new field. This now holds when the first check found no focused element.
 - Discarding a take typed in a secure field no longer clears an unrelated earlier take that had the same text.
 
