@@ -9,8 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-10
+
+### Changed
+
+- Text cleanup with a local model reuses its prompt work between takes, so going back to an app or switching between two starts sooner. The vocabulary it adds to the cleanup prompt is capped at 1,024 bytes.
+- Pasting does less work on the main thread: one focus snapshot per take, the clipboard snapshot taken off the main thread, and shorter checks that the text landed. The pill shows before Mouthtype reads the app's details.
+- History search checks its index in the background instead of at launch, and stats and the history menu refresh off the main thread.
+- The selected microphone is reused between takes, and take audio is no longer re-copied or re-scanned while it's prepared.
+- FluidAudio 0.18.6, mlx-swift 0.33.1 and swift-huggingface 1.0.2.
+
 ### Fixed
 
+- Names hold on long takes. The vocabulary boost had a fixed time limit that ran out on takes over about 17 minutes and dropped the boost without any sign. The limit now grows with the take, up to 6 seconds, and a dropped boost is logged.
 - A take recovered after Mouthtype quit mid-recording now also keeps its language or Auto-detect list, instead of reading it with the current language setting.
 
 ## [0.13.1] - 2026-12-06
@@ -384,7 +395,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/CodesWhat/mouthtype/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/CodesWhat/mouthtype/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/CodesWhat/mouthtype/compare/v0.12.5...v0.13.0
 [0.12.5]: https://github.com/CodesWhat/mouthtype/compare/v0.12.4...v0.12.5

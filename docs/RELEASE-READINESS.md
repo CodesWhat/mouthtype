@@ -1,7 +1,8 @@
-# Mac 0.13.1 release readiness
+# Mac 0.13.2 release readiness
 
 What each stable release added:
 
+- Stable 0.13.2 (build 35) makes the time around each take faster (cleanup reuses its prompt work, pasting and History search do less on the main thread, the selected microphone is reused), keeps names on takes over about 17 minutes by growing the vocabulary boost's time limit with the take, keeps the language or Auto-detect list on a take recovered after Mouthtype quit mid-recording, and updates FluidAudio to 0.18.6, mlx-swift to 0.33.1 and swift-huggingface to 1.0.2.
 - Stable 0.13.1 (build 34) fixes a History-paused take that waited on a speech model loading mid-recording, keeps the Auto-detect language list when a take is recovered after a crash, and makes Transform Selection say Accessibility access needed when Accessibility is off.
 - Stable 0.13.0 (build 33) adds Pill position and the Notch pill style, dictating while the speech model loads, an Auto-detect language list and a menu bar Language item, emoji by name, custom transforms, per-take delete, history export, Keep text for, Clear History and Pause History, more Transcribe Audio File formats with drop and Save, a Test microphone row and Health timings, and VoiceOver and menu bar improvements. It also fixes held takes landing in another field, microphone release after a Settings test take, number formatting inside saved spellings and the Names model row in Setup.
 - Stable 0.12.5 (build 32) fixes editor hints in a linked git worktree whose .git file holds a relative gitdir path, and checks the .git pointer as a path under the real git directory's worktrees or modules folder.
@@ -23,7 +24,7 @@ What each stable release added:
 - Stable 0.2.0 (build 16) added selected-text transforms, optional saved-word boosting during recognition, cleanup levels in app and website rules, the Formal swearing change, Settings keyboard access and the Appearance preview change.
 - Stable 0.1.0 (build 15) was cut from the rc.4 tree plus the quit-recovery fix and a docs correction.
 
-Not verified on a device for stable 0.13.1:
+Not verified on a device for stable 0.13.2:
 
 - Fresh install on a Mac that has never run Mouthtype.
 - VoiceOver.
