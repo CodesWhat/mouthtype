@@ -18,7 +18,7 @@ final class TextInserter {
 
     private let chunkedPaste: @MainActor (String?) -> Bool
     private let focus: FocusReading
-    private let clipboard: PasteboardSession
+    let clipboard: PasteboardSession
     private let keys: PasteKeyResolving
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     /// Monotonic, so a wall-clock jump (sleep/wake, NTP) can neither expire nor stretch a deadline.
@@ -127,7 +127,7 @@ final class TextInserter {
         self.focus = focus
         self.keys = keys
         self.sleep = sleep
-        self.clipboard = PasteboardSession(pasteboard: pasteboard, poster: poster, schedule: schedule, snapshotLimits: snapshotLimits, boundedSnapshotsOnly: true)
+        self.clipboard = PasteboardSession(pasteboard: pasteboard, poster: poster, schedule: schedule, snapshotLimits: snapshotLimits)
     }
 
     /// Who hears how each paste's read-back ended. One listener; the controller.
@@ -457,44 +457,7 @@ final class TextInserter {
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
-            let checkedSecureInput = focus.isSecureInputEnabled
-            var checked = now
-            if axReads {
-                let light = focus.prePaste { focus.recheck() }
-                let steady =
-                    light.pid == now.pid && light.bundleID == now.bundleID && light.element == now.element
-                    && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !checkedSecureInput
-                // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot.
-                if !steady {
-                    checked = focus.snapshot()
-                    // The full read can only add detail. A secure field or owner mismatch the light read saw stands
-                    // even if the full read's secure or ancestry lookups fail.
-                    checked.isSecure = checked.isSecure || light.isSecure
-                    if light.focusOwnerDiffersFromFrontmost {
-                        checked.focusedOwnerPID = light.focusedOwnerPID
-                        checked.focusedApplicationPID = light.focusedApplicationPID
-                    }
-                }
-            }
-            if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
-                let blockedBySecureInput = checkedSecureInput && !checked.isSecure
-                return DeliveryResult(
-                    method: .none, outcome: .secureDiscard,
-                    focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
-                    secureInputBlocked: blockedBySecureInput)
-            }
-            if checked.focusOwnerDiffersFromFrontmost {
-                return leaveOnClipboard(
-                    text, because: "focus moved to another process during paste preparation",
-                    moved: moved || now.hasChanged(to: checked), target: checked, take: take)
-            }
-            setLast(text, take: take)
-            guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
-                Log.app.info("focus changed during paste preparation; no paste or clipboard write")
-                return DeliveryResult(
-                    method: .none, outcome: .failed("Focus changed before paste"),
-                    focusMoved: true, target: checked, finalText: text)
-            }
+            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now, axReads: axReads) { return failed }
             guard let keyCode else {
                 clipboard.copy(spaced)
                 Log.app.error("no key types v in this keyboard layout; transcript left on the clipboard")
@@ -505,10 +468,12 @@ final class TextInserter {
             }
             // The clipboard can change between the read above and the chord (another app copying lazily provided data). The
             // fresh read goes through the same bounded off-main path, never a synchronous one on the main actor.
-            if clipboard.needsFreshSnapshot,
-                let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor)
-            {
-                return failed
+            if clipboard.needsFreshSnapshot {
+                if let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor) {
+                    return failed
+                }
+                // The read suspended: the field and Secure Input checks above are stale, so they run again.
+                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now, axReads: axReads) { return failed }
             }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
@@ -518,7 +483,14 @@ final class TextInserter {
                         method: .clipboardOnly, outcome: .failed("Long paste cannot be split safely"),
                         focusMoved: moved, target: now, finalText: spaced)
                 }
-                guard await pasteInParts(parts, transcript: spaced, keyCode: keyCode, target: now) else {
+                switch await pasteInParts(parts, transcript: spaced, keyCode: keyCode, target: now) {
+                case .complete: break
+                case let .notLanded(reason):
+                    Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
+                    return DeliveryResult(
+                        method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
+                        focusMoved: moved, target: now, finalText: spaced)
+                case .partial:
                     lastPaste = nil
                     return DeliveryResult(
                         method: .paste, outcome: .partialPaste,
@@ -560,6 +532,50 @@ final class TextInserter {
                 verificationID: generation, transcriptStaysOnClipboard: clipboard.transcriptStays
             )
         }
+    }
+
+    /// The focused-field, secure-field and Secure Input checks that run right before the chord, and again after a second
+    /// clipboard read suspended. Nil means the paste may go ahead; otherwise the delivery ends with the returned result.
+    private func recheckBeforePaste(text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, axReads: Bool) -> DeliveryResult? {
+        let checkedSecureInput = focus.isSecureInputEnabled
+        var checked = now
+        if axReads {
+            let light = focus.prePaste { focus.recheck() }
+            let steady =
+                light.pid == now.pid && light.bundleID == now.bundleID && light.element == now.element
+                && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !checkedSecureInput
+            // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot.
+            if !steady {
+                checked = focus.snapshot()
+                // The full read can only add detail. A secure field or owner mismatch the light read saw stands
+                // even if the full read's secure or ancestry lookups fail.
+                checked.isSecure = checked.isSecure || light.isSecure
+                if light.focusOwnerDiffersFromFrontmost {
+                    checked.focusedOwnerPID = light.focusedOwnerPID
+                    checked.focusedApplicationPID = light.focusedApplicationPID
+                }
+            }
+        }
+        if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
+            let blockedBySecureInput = checkedSecureInput && !checked.isSecure
+            return DeliveryResult(
+                method: .none, outcome: .secureDiscard,
+                focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
+                secureInputBlocked: blockedBySecureInput)
+        }
+        if checked.focusOwnerDiffersFromFrontmost {
+            return leaveOnClipboard(
+                text, because: "focus moved to another process during paste preparation",
+                moved: moved || now.hasChanged(to: checked), target: checked, take: take)
+        }
+        setLast(text, take: take)
+        guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
+            Log.app.info("focus changed during paste preparation; no paste or clipboard write")
+            return DeliveryResult(
+                method: .none, outcome: .failed("Focus changed before paste"),
+                focusMoved: true, target: checked, finalText: text)
+        }
+        return nil
     }
 
     /// Saves the user's clipboard off the main actor, then checks nothing moved while it was read. Nil means go ahead;
@@ -656,7 +672,15 @@ final class TextInserter {
         return false
     }
 
-    private func pasteInParts(_ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot) async -> Bool {
+    private enum PartsOutcome {
+        case complete
+        /// Some chunks were pasted and a later one stopped.
+        case partial
+        /// The clipboard refused the first chunk before any chord went out: nothing landed and nothing was written.
+        case notLanded(String)
+    }
+
+    private func pasteInParts(_ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot) async -> PartsOutcome {
         clipboard.beginBatch()
         defer {
             clipboard.finishBatch()
@@ -682,27 +706,35 @@ final class TextInserter {
                 && current.pid == target.pid && current.bundleID == target.bundleID
                 && current.windowTitle == target.windowTitle && current.element == target.element
         }
+        var posted = false
         for part in parts {
-            guard mayPost(), clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else { return false }
+            guard mayPost() else { return .partial }
+            guard clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else {
+                // A refusal means nothing was written or posted for this chunk; only the first leaves nothing behind.
+                let reason = clipboard.takeRefusal()
+                if let reason, !posted { return .notLanded(reason) }
+                return .partial
+            }
+            posted = true
             let lease = clipboard.pasteGeneration
             // A receipt only permits advancing the clipboard. It never proves the text was inserted.
             var read = false
             for _ in 0..<50 {
-                guard mayWait(), clipboard.holdsPaste(lease) else { return false }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return .partial }
                 if clipboard.firstReceiptMs != nil { read = true; break }
-                do { try await sleep(0.02) } catch { return false }
+                do { try await sleep(0.02) } catch { return .partial }
             }
-            guard read else { return false }
+            guard read else { return .partial }
             var settled = false
             for _ in 0..<40 {
                 let reads = clipboard.readCount
-                do { try await sleep(PasteboardSession.receiptSettle) } catch { return false }
-                guard mayWait(), clipboard.holdsPaste(lease) else { return false }
+                do { try await sleep(PasteboardSession.receiptSettle) } catch { return .partial }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return .partial }
                 if clipboard.readCount == reads { settled = true; break }
             }
-            guard settled else { return false }
+            guard settled else { return .partial }
         }
-        return true
+        return .complete
     }
 
     /// Re-reads the field after the chord and reports. A task of its own so `deliver` doesn't wait for it.
@@ -1160,7 +1192,7 @@ final class PasteboardSession {
     private let schedule: Schedule
     private let snapshotLimits: PasteboardSnapshotLimits
     /// Never read the clipboard on the main actor: a `paste` that needs a snapshot it wasn't given refuses instead.
-    private let boundedSnapshotsOnly: Bool
+    let boundedSnapshotsOnly: Bool
     private var refusal: String?
 
     /// The clipboard as `prepareForPaste` read it, and the change count it was read at. `paste` takes it only while that
@@ -1193,7 +1225,7 @@ final class PasteboardSession {
 
     init(
         pasteboard: PasteboardAccess, poster: PasteEventPosting, schedule: @escaping Schedule = PasteboardSession.mainSchedule,
-        snapshotLimits: PasteboardSnapshotLimits = .standard, boundedSnapshotsOnly: Bool = false
+        snapshotLimits: PasteboardSnapshotLimits = .standard, boundedSnapshotsOnly: Bool = true
     ) {
         self.pasteboard = pasteboard
         self.poster = poster
@@ -1310,6 +1342,7 @@ final class PasteboardSession {
         // Snapshot what someone else put there, or what was left to stay. Never our own promise mid-lease: the parts
         // of a long paste share the one snapshot taken before the first.
         defer { prepared = nil }
+        refusal = nil
         if needsSnapshot {
             // The read `prepareForPaste` made, while nothing has written the clipboard since. A caller that didn't prepare
             // reads it here, on the main actor.

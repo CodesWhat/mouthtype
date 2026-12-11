@@ -55,10 +55,13 @@ private final class FakePasteboard: PasteboardAccess {
     var hangFromRead: Int?
     let releaseHang = DispatchSemaphore(value: 0)
     private(set) var boundedReads = 0
+    /// Runs as each bounded read starts, with its 1-based number.
+    var onBoundedRead: ((Int) -> Void)?
 
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         limitsSeen = limits
         boundedReads += 1
+        onBoundedRead?(boundedReads)
         if let hangFromRead, boundedReads >= hangFromRead {
             let release = releaseHang
             return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut) { _ in
@@ -3909,6 +3912,72 @@ extension TextInserterTests {
         untouched(rig, result, copied, changeCount: 1)
         #expect(result.outcome == .failed("The app that copied took too long to hand over its clipboard. Copy this result to paste it."))
         rig.pasteboard.releaseHang.signal()
+    }
+
+    @Test func theAppsOwnInitializerBuildsABoundedOnlySession() {
+        let inserter = TextInserter(syntheticStamp: 1, inputGeneration: { 0 })
+        #expect(inserter.clipboard.boundedSnapshotsOnly)
+    }
+
+    @Test(arguments: ["field", "secure"])
+    func focusThatMovesWhileTheSecondSnapshotIsPendingStopsThePaste(change: String) async {
+        let rig = Rig()
+        primed(rig)
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        rig.keys.onResolve = { [pasteboard = rig.pasteboard] in
+            rig.keys.onResolve = nil
+            pasteboard.externalCopy("copied after the save")
+        }
+        rig.pasteboard.onBoundedRead = { [focus = rig.focus] read in
+            guard read == 2 else { return }
+            if change == "field" { focus.current.element = element(101) } else { focus.current.isSecure = true }
+        }
+        let result = await rig.inserter.deliver("keep this", startFocus: nil)
+        #expect(rig.pasteboard.boundedReads == 2)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && !rig.inserter.isRestorePending)
+        #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
+        if change == "secure" {
+            #expect(result.outcome == .secureDiscard)
+        } else {
+            #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        }
+    }
+
+    @Test func aRefusedFirstChunkIsNotLandedAndLeavesTheClipboardAlone() async {
+        let rig = Rig(chunks: true)
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        var fired = false
+        rig.focus.onSnapshot = { [pasteboard = rig.pasteboard] in
+            guard pasteboard.boundedReads >= 1, !fired else { return }
+            fired = true
+            pasteboard.externalCopy("copied after the save")
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(fired && result.method == .none && result.outcome != .partialPaste)
+        #expect(result.outcome == .failed("The clipboard changed before the paste. Copy this result to paste it."))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
+        #expect(DeliveryCard.forDelivery(result, transcript: passage)?.kind == .pasteFailed)
+    }
+
+    @Test func aRefusedLaterChunkStaysPartial() async {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pauses.observe = { delay in
+            if delay == 0.02 { rig.pasteboard.read() }
+        }
+        var fired = false
+        rig.focus.onSnapshot = { [pasteboard = rig.pasteboard, poster = rig.poster] in
+            guard poster.posts == 1, !fired else { return }
+            fired = true
+            pasteboard.externalCopy("copied between chunks")
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(fired && result.outcome == .partialPaste && rig.poster.posts == 1)
     }
 
     @Test func aNewerCopyAfterAPreparedPasteStillWinsTheRestore() async {
