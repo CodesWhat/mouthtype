@@ -375,17 +375,34 @@ private final class FakeInserter: DictationInserting {
         return context
     }
 
-    func clipboardText() -> String? {
+    /// When set, the clipboard read blocks on this until the test signals it, as a pasteboard provider that never answers.
+    var clipboardGate: DispatchSemaphore?
+    func clipboardReader() -> @Sendable () -> String? {
         clipboardReads += 1
-        return clipboard
+        let value = clipboard, gate = clipboardGate
+        return {
+            _ = gate?.wait(timeout: .now() + 30)
+            return value
+        }
     }
 }
 
 private struct FakeVocabulary: VocabularyProviding {
     var rules: [DictionaryRule] = []
     var expansions: [Snippet] = []
+    /// When set, the snippets are whatever this holds, so a test can change them between key-down and delivery.
+    var live: LiveSnippets?
+    final class LiveSnippets: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: [Snippet]
+        init(_ value: [Snippet] = []) { self.value = value }
+        var snippets: [Snippet] {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
     func dictionary() -> [DictionaryRule] { rules }
-    func snippets() -> [Snippet] { expansions }
+    func snippets() -> [Snippet] { live?.snippets ?? expansions }
 }
 
 private struct SlowNumbers: NumberFormatting {
@@ -1184,6 +1201,69 @@ private struct Rig {
         rig.engine.result.text = "paste it"
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+    }
+
+    @Test func aClipboardReadThatMissesItsBudgetDoesNotHoldTheTakeAndReadsAsEmpty() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.inserter.clipboardGate = gate
+        rig.controller.clipboardBudget = 0.05
+        rig.engine.result.text = "paste it"
+        let began = ContinuousClock.now
+        await rig.controller.handle(.pressed(at: keyDown))
+        let elapsed = ContinuousClock.now - began
+        #expect(elapsed < .seconds(5))
+        gate.signal()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.clipboardReads == 1)
+        #expect(rig.inserter.delivered == ["Link: "])
+    }
+
+    @Test func theClipboardAndFocusReadBudgetsOverlapAtStart() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        let focusGate = DispatchSemaphore(value: 0), clipboardGate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = focusGate
+        rig.inserter.clipboardGate = clipboardGate
+        rig.controller.startFocusBudget = 0.4
+        rig.controller.clipboardBudget = 0.4
+        let began = ContinuousClock.now
+        await rig.controller.handle(.pressed(at: keyDown))
+        let elapsed = ContinuousClock.now - began
+        focusGate.signal()
+        clipboardGate.signal()
+        // Stacked, the two waits would take 0.8s.
+        #expect(elapsed < .milliseconds(700))
+        #expect(elapsed >= .milliseconds(350))
+    }
+
+    @Test func aFastClipboardReadStillGivesCleanupTheStartClipboardWhileTheFocusReadIsSlow() async {
+        let rig = Rig(vocabulary: FakeVocabulary(expansions: [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]))
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.detailGate = gate
+        rig.controller.startFocusBudget = 0.05
+        rig.inserter.clipboard = "https://start.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.dictate()
+        gate.signal()
+        #expect(rig.inserter.delivered == ["Link: https://start.example.com"])
+    }
+
+    @Test func aClipboardNotCapturedAtStartIsReadWithinTheBudgetAtDelivery() async {
+        let live = FakeVocabulary.LiveSnippets()
+        var vocabulary = FakeVocabulary()
+        vocabulary.live = live
+        let rig = Rig(vocabulary: vocabulary)
+        rig.inserter.clipboard = "https://delivery.example.com"
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.inserter.clipboardReads == 0)
+        live.snippets = [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.clipboardReads == 1)
+        #expect(rig.inserter.delivered == ["Link: https://delivery.example.com"])
     }
 
     @Test func aWebsiteRuleThatTurnsCleanupOnStillGetsTheStartClipboard() async throws {

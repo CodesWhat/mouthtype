@@ -133,8 +133,9 @@ protocol DictationInserting: AnyObject {
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
-    /// The clipboard's text, for snippets that use `{clipboard}`.
-    func clipboardText() -> String?
+    /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
+    /// be known without waiting on the app that copied is captured when this is called.
+    func clipboardReader() -> @Sendable () -> String?
     /// Hears how the read-back of each paste ended, on the main actor.
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void)
     /// Drops any read-back still waiting.
@@ -170,7 +171,12 @@ extension DictationInserting {
     func remember(_ text: String) {}
     func noteTake(id: String, startedAt: Date, text: String) {}
     func insertionContext() -> InsertionContext? { nil }
-    func clipboardText() -> String? { nil }
+    func clipboardReader() -> @Sendable () -> String? { { nil } }
+    /// The clipboard's text, read off the main actor. Nil when it is empty or the read misses `budget`.
+    func clipboardText(budget: TimeInterval) async -> String? {
+        let read = clipboardReader()
+        return await BoundedBackgroundRead.run(budget: budget, timedOut: nil) { _ in read() }
+    }
 }
 
 @MainActor

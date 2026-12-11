@@ -2048,9 +2048,22 @@ private struct Rig {
         rig.pasteboard.contents = PasteboardSnapshot(items: [[text("user copy")]])
         _ = await rig.inserter.deliver("first dictation", startFocus: nil)
         #expect(rig.pasteboard.publishedText == "first dictation")
-        #expect(rig.inserter.clipboardText() == "user copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "user copy")
         rig.pending.run(PasteboardSession.receiptCap)
-        #expect(rig.inserter.clipboardText() == "user copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "user copy")
+    }
+
+    @Test func clipboardTextGivesUpOnAReadThatOutlastsItsBudget() async {
+        let gate = DispatchSemaphore(value: 0)
+        let read: @Sendable () -> String? = {
+            _ = gate.wait(timeout: .now() + 30)
+            return "late"
+        }
+        let started = ContinuousClock.now
+        let text = await BoundedBackgroundRead.run(budget: 0.05, timedOut: String?.none) { _ in read() }
+        gate.signal()
+        #expect(text == nil)
+        #expect(ContinuousClock.now - started < .seconds(5))
     }
 
     @Test func clipboardTextPrefersAnExternalWriteDuringThePendingWindow() async {
@@ -2058,7 +2071,7 @@ private struct Rig {
         rig.pasteboard.contents = PasteboardSnapshot(items: [[text("user copy")]])
         _ = await rig.inserter.deliver("first dictation", startFocus: nil)
         rig.pasteboard.externalCopy("newer copy")
-        #expect(rig.inserter.clipboardText() == "newer copy")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "newer copy")
     }
 
     @Test func clipboardTextAfterAClipboardOnlyDeliveryIsTheTranscript() async {
@@ -2067,7 +2080,7 @@ private struct Rig {
         rig.keys.code = nil
         let result = await rig.inserter.deliver("left behind", startFocus: nil)
         #expect(result.method == .clipboardOnly)
-        #expect(rig.inserter.clipboardText() == "left behind")
+        #expect(await rig.inserter.clipboardText(budget: 1) == "left behind")
     }
 
     @Test func theRestoreWaitsForTheLastReceipt() async {

@@ -238,8 +238,8 @@ final class TextInserter {
         return focus.insertionContext(of: element)
     }
 
-    func clipboardText() -> String? {
-        clipboard.currentString()
+    func clipboardReader() -> @Sendable () -> String? {
+        clipboard.currentStringReader()
     }
 
     func prepareForTermination() async {
@@ -972,6 +972,8 @@ protocol PasteboardAccess: AnyObject {
     /// them stalls only this call. Gives up at `limits.budget` or once more than `limits.maxBytes` have been read.
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome
     func currentString() -> String?
+    /// What `currentString()` would return, as a blocking closure to run off the main actor.
+    func currentStringReader() -> @Sendable () -> String?
     func restore(_ snapshot: PasteboardSnapshot)
     /// Replaces the contents with `text`, plus an empty entry of each marker type on the same item.
     func write(_ text: String, markers: [String])
@@ -982,6 +984,11 @@ protocol PasteboardAccess: AnyObject {
 
 extension PasteboardAccess {
     func currentString() -> String? { nil }
+
+    func currentStringReader() -> @Sendable () -> String? {
+        let text = currentString()
+        return { text }
+    }
 
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         let taken = snapshot()
@@ -1188,12 +1195,18 @@ final class PasteboardSession {
     /// The user's clipboard text. While a restore is pending and nothing else has written, the live pasteboard holds
     /// our own paste, so the saved snapshot is the truth; a write by anyone else wins, as it does in `restore`.
     func currentString() -> String? {
+        currentStringReader()()
+    }
+
+    /// The saved snapshot is in memory and read here; only the live pasteboard read, which can wait on the app that
+    /// copied, is left to the returned closure.
+    func currentStringReader() -> @Sendable () -> String? {
         if let saved, pasteboard.changeCount == ourChangeCount {
             let plain = NSPasteboard.PasteboardType.string.rawValue
-            guard let data = saved.items.first?.first(where: { $0.type == plain })?.data else { return nil }
-            return String(data: data, encoding: .utf8)
+            let text = saved.items.first?.first(where: { $0.type == plain }).flatMap { String(data: $0.data, encoding: .utf8) }
+            return { text }
         }
-        return pasteboard.currentString()
+        return pasteboard.currentStringReader()
     }
 
     /// False when the paste event could not be posted; the clipboard then still holds `text` and no restore is scheduled.
@@ -1452,8 +1465,15 @@ final class SystemPasteboard: PasteboardAccess {
     }
 
     func currentString() -> String? {
-        guard let provider else { return pasteboard.string(forType: .string) }
-        return provider.ignoringReads { pasteboard.string(forType: .string) }
+        currentStringReader()()
+    }
+
+    func currentStringReader() -> @Sendable () -> String? {
+        let handle = Handle(pasteboard), provider = provider
+        return {
+            guard let provider else { return handle.pasteboard.string(forType: .string) }
+            return provider.ignoringReads { handle.pasteboard.string(forType: .string) }
+        }
     }
 
     func restore(_ snapshot: PasteboardSnapshot) {

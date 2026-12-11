@@ -378,14 +378,16 @@ final class DictationController {
             beginQuietAfterStartCue()
             pill.showRecording()
             recordingLive = true
-            // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read before
-            // the focus reads below, which can stall on the foreground app. A page's own cleanup level isn't known yet, so
-            // a browser with website rules snapshots for any {clipboard} phrase and drops the copy once the level is.
+            // What {clipboard} means is what was copied when the take started, not when it was delivered. It is read off the
+            // main actor under its own budget, started before the focus reads below and awaited after them, so the two
+            // waits overlap. A page's own cleanup level isn't known yet, so a browser with website rules snapshots for any
+            // {clipboard} phrase and drops the copy once the level is.
+            var clipboardRead: Task<String?, Never>?
             let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
             let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
             if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
-                current.startClipboard = inserter.clipboardText()
-                current.clipboardCaptured = true
+                let read = inserter.clipboardReader(), budget = clipboardBudget
+                clipboardRead = Task { await BoundedBackgroundRead.run(budget: budget, timedOut: nil) { _ in read() } }
             }
             // Role, field ownership and window title are read off the main actor under a budget. The app seen at key-down is
             // still the identity check: detail that came from another app is dropped. A read that misses its budget leaves
@@ -407,6 +409,10 @@ final class DictationController {
             }
             if let detailedFocus, detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
+            }
+            if let clipboardRead {
+                current.startClipboard = await clipboardRead.value
+                current.clipboardCaptured = true
             }
             current.startFocus = startFocus
             let globalLevel = pipeline.settings().level
@@ -476,6 +482,10 @@ final class DictationController {
     /// How long a recording waits for the detailed focus read (role, field ownership, window title) before it goes with the
     /// app alone. The cue and the pill don't wait for it.
     @ObservationIgnored var startFocusBudget: TimeInterval = 0.75
+
+    /// How long a take waits for the clipboard's text, at its start and at delivery, before it goes without. An empty
+    /// clipboard and a slow one read the same.
+    @ObservationIgnored var clipboardBudget: TimeInterval = 0.25
 
     /// How long a recording waits for the browser's page URL before it goes with the app and context rules.
     @ObservationIgnored var websiteBudget: TimeInterval = 0.15
@@ -808,7 +818,14 @@ final class DictationController {
         try Task.checkCancellation()
         let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
-        let clipboard = inputs.needsClipboard ? (session.clipboardCaptured ? session.startClipboard : inserter.clipboardText()) : nil
+        let clipboard: String?
+        if !inputs.needsClipboard {
+            clipboard = nil
+        } else if session.clipboardCaptured {
+            clipboard = session.startClipboard
+        } else {
+            clipboard = await inserter.clipboardText(budget: clipboardBudget)
+        }
         let hintNames = await session.editorHints?.value.map(\.text) ?? []
         let destination = S1MiniControls.destination(forBundleID: session.startFocus?.bundleID)
         var cleaned = await pipeline.clean(
