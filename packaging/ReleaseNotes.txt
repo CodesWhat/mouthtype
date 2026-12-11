@@ -1,4 +1,10 @@
-Mouthtype 0.13.2
+Mouthtype 0.13.3
+
+Privacy and safety. A web page can no longer start dictation or get your last transcript through mouthtype:// links when automation is on. Apps that embed web content aren't detected. A take that started in a secure field and was then cancelled, failed or came out empty no longer keeps its text. Clear History also forgets the spelling pairs Mouthtype offered or you declined. Deleting a take also removes its Copy card.
+
+Fixes: a clipboard that never finishes loading no longer freezes Mouthtype. If it can't be read in time, the text goes to the Copy card. If you move to another field in the same app while a paste is waiting, the text goes to the Copy card instead of landing there. If Mouthtype can't tell whether the field in front is secure, it doesn't write to the clipboard. In voice edit, Done waits until the microphone is open. A paste into a field with a very long selection is no longer counted as landed from caret position alone. An oversized selection range from another app or a website's favicon size can't crash Mouthtype.
+
+Earlier in 0.13.2:
 
 Faster around each take. Text cleanup with a local model reuses the prompt work it already did, so going back to an app or switching between two starts sooner. Pasting does less on the main thread, and the pill shows before Mouthtype reads the app's details. History search no longer checks its index at launch, and the microphone you picked is reused between takes instead of being looked up each time.
 
