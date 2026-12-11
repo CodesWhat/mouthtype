@@ -62,7 +62,7 @@ final class TextInserter {
     /// arrived any other way (a transform, a restored line) never counts as a take.
     private var lastTake: LastTranscriptTake?
     /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
-    private var forgotten: (text: String, fallback: LastTranscriptTake?)?
+    private var forgotten: (text: String, takeID: String?, fallback: LastTranscriptTake?)?
     private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
@@ -205,7 +205,8 @@ final class TextInserter {
             Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)")
             fallback = nil
         }
-        forgotten = lastText.map { (text: $0, fallback: fallback) }
+        let forgottenID = currentTake?.id
+        forgotten = lastText.map { (text: $0, takeID: forgottenID, fallback: fallback) }
         forgetEpoch += 1
         adopt(fallback)
     }
@@ -290,7 +291,10 @@ final class TextInserter {
         let epoch = forgetEpoch
         var result = await performDelivery(
             text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
-        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { adopt(forgotten.fallback) }
+        // Ids, not text: a newly recorded take with identical text must keep its own id.
+        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text, forgotten.takeID == currentTake?.id {
+            adopt(forgotten.fallback)
+        }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }
@@ -735,6 +739,15 @@ final class TextInserter {
     func pasteLast() async -> DeliveryResult? {
         guard let lastText else { return nil }
         return await deliver(lastText, startFocus: nil, releaseFocus: nil, take: currentTake, droppedIfForgotten: true)
+    }
+
+    /// `pasteLast`, with the text and take id it started with. A delete mid-paste can move the remembered take, but the
+    /// result (and any card for it) belongs to the take that was pasted.
+    func pasteLastCapturingTake() async -> (result: DeliveryResult, transcript: String, takeID: String?)? {
+        guard let startedText = lastText else { return nil }
+        let startedTakeID = currentTake?.id
+        guard let result = await pasteLast() else { return nil }
+        return (result, startedText, startedTakeID)
     }
 
     /// Queues a Return for the app `result` was just pasted into, when the user opted that app in. It goes out only

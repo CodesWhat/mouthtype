@@ -98,7 +98,7 @@ final class CorrectionWatcher: CorrectionObserving {
         var kind: CorrectionKind
         var pair: SpellingPair
         var dictationID: String
-        /// The ledger's clear epoch when the analysis that found this began.
+        /// The ledger's clear epoch when the watch that found this was registered.
         var epoch = 0
 
         var key: String { "\(kind.rawValue)|\(pair.heard.lowercased())|\(pair.corrected.lowercased())" }
@@ -112,6 +112,8 @@ final class CorrectionWatcher: CorrectionObserving {
         var pid: pid_t
         var element: FocusedElement
         var startedAt: Date
+        /// The ledger's clear epoch when the paste was first watched: a Clear History after that outdates its offers.
+        var epoch: Int
         var lastValue: String?
         var changedAt: Date
         var lastInput: UInt64?
@@ -190,7 +192,7 @@ final class CorrectionWatcher: CorrectionObserving {
         nextID += 1
         watch = Watch(
             id: nextID, dictationID: dictationID, pasted: text, pid: pid, element: element, startedAt: now,
-            lastValue: first, changedAt: now, lastInput: input(), inputAt: now
+            epoch: ledger.clearEpoch, lastValue: first, changedAt: now, lastInput: input(), inputAt: now
         )
         trace("watching")
         let generation = nextID
@@ -271,7 +273,7 @@ final class CorrectionWatcher: CorrectionObserving {
         let pasted = w.pasted
         let generation = w.id
         let learned = ledger.learned(in: dictionary.dictionary())
-        let epoch = ledger.clearEpoch
+        let epoch = w.epoch
         Task { [weak self] in
             let analysis = await Self.analyse(pasted: pasted, field: value, learned: learned)
             self?.evaluated(analysis, generation: generation, epoch: epoch)

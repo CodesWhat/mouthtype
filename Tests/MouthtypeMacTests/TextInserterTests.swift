@@ -1370,6 +1370,51 @@ private struct Rig {
         #expect(rig.inserter.lastDeliveredTakeID == nil)
     }
 
+    @Test func aDeliveryInFlightWhenATakeIsDeletedKeepsTheNewTakeWithIdenticalText() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, _, dir) = try lastTakeStore(["same words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let first = LastTranscriptTake(id: "first", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        let second = LastTranscriptTake(id: "second", startedAt: Date(timeIntervalSince1970: 6_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: first)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // The first take is deleted while the second, identical in text, waits on the clipboard lease.
+                rig.inserter.forgetLast(from: store, deleted: "first")
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: second)
+        #expect(forgot)
+        #expect(rig.inserter.lastDeliveredTakeID == "second")
+    }
+
+    @Test func pasteLastCardsBelongToTheTakeItStartedWithEvenIfItIsDeletedMidPaste() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, _, dir) = try lastTakeStore(["older words"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let take = LastTranscriptTake(id: "gone", startedAt: Date(timeIntervalSince1970: 5_000), text: "deleted words")
+        _ = await rig.inserter.deliver("deleted words", startFocus: nil, releaseFocus: nil, take: take)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                rig.inserter.forgetLast(from: store, deleted: "gone")
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.takeID == "gone" && pasted?.transcript == "deleted words")
+        #expect(rig.inserter.lastDelivered == "older words")
+    }
+
     @Test func pasteLastKeepsTheTakeItRepastes() async throws {
         let rig = Rig()
         let take = LastTranscriptTake(id: "kept-id", startedAt: Date(timeIntervalSince1970: 1_000), text: "again")

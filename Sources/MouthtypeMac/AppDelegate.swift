@@ -915,12 +915,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !isTerminating else { return }
         guard let inserter else { return }
         Task {
-            guard let result = await inserter.pasteLast() else {
+            guard let pasted = await inserter.pasteLastCapturingTake() else {
                 showNotice(PillMessage("Nothing to paste yet"))
                 return
             }
             guard let dictation else { return }
-            dictation.presentPasteLastCard(for: result, transcript: inserter.lastDelivered ?? "", takeID: inserter.lastDeliveredTakeID)
+            dictation.presentPasteLastCard(for: pasted.result, transcript: pasted.transcript, takeID: pasted.takeID)
         }
     }
 
