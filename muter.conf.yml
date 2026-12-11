@@ -1,0 +1,9 @@
+# Muter mutation testing config. Run it through scripts/mutation-test.sh, which picks the files to mutate. See CONTRIBUTING.md.
+# The test command runs only the suites that cover the text and pipeline files, so each mutant run stays short.
+executable: /usr/bin/swift
+arguments:
+- test
+- --no-parallel
+- --filter
+- SpokenCommandsTests|SlashCommandsTests|SnippetExpanderTests|DictionaryReplacerTests|ProfanitySharedMatcherTests|LibraryMatcherCostTests
+mutationTestWorkers: 1
