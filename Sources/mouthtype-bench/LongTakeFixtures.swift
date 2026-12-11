@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MouthtypeCore
 
 /// A clip as the long-take builder sees it: audio at 16 kHz mono plus the reference words spoken in it.
 struct LongTakeSource: Equatable {
@@ -79,7 +80,7 @@ struct LongTakeManifest: Decodable, Equatable {
 
     var idDigest: String {
         let joined = clips.map(\.id).joined(separator: "\n")
-        return SHA256.hash(data: Data(joined.utf8)).map { String(format: "%02x", $0) }.joined()
+        return DigestHex.string(SHA256.hash(data: Data(joined.utf8)))
     }
 
     /// Throws unless this is exactly the manifest the baseline numbers were taken against.
@@ -146,7 +147,7 @@ struct LongTakeFixture {
     var digest: String {
         var hash = SHA256()
         samples.withUnsafeBytes { hash.update(bufferPointer: $0) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        return DigestHex.string(hash.finalize())
     }
 }
 

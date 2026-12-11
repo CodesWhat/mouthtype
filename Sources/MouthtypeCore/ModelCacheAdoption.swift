@@ -108,7 +108,7 @@ enum ModelCacheAdoption {
     static func sha256Hex(_ url: URL) -> String? {
         var hasher = SHA256()
         guard stream(url, { hasher.update(data: $0) }) else { return nil }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return DigestHex.string(hasher.finalize())
     }
 
     /// Git's object id for a file: SHA-1 over `blob <size>\0` and the content. The Hub lists it for plain, non-LFS files.
@@ -117,7 +117,7 @@ enum ModelCacheAdoption {
         var hasher = Insecure.SHA1()
         hasher.update(data: Data("blob \(size)\0".utf8))
         guard stream(url, { hasher.update(data: $0) }) else { return nil }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return DigestHex.string(hasher.finalize())
     }
 
     private static func stream(_ url: URL, _ consume: (Data) -> Void) -> Bool {
