@@ -223,7 +223,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Open-URL events that arrived before launch finished. They replay in order once the store, pill and menu exist.
-    private var pendingOpenURLs: [[URL]] = []
+    private var pendingOpenURLs: [(urls: [URL], sender: AutomationSender)] = []
     private(set) var launchComplete = false
     var pendingOpenCount: Int { pendingOpenURLs.count }
 
@@ -233,7 +233,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         launchComplete = true
         let pending = pendingOpenURLs
         pendingOpenURLs = []
-        for urls in pending { application(NSApp, open: urls) }
+        for event in pending { handleOpen(event.urls, sender: event.sender) }
         resumeDeferredQuit()
     }
 
@@ -703,13 +703,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         finishLaunch()
     }
 
+    /// Links come in through our own GetURL handler so the sender's pid can be read off the event. Anything that still reaches
+    /// the system's open-URLs path has no sender and is treated as unknown.
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(handleGetURLEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
+        handleOpen([url], sender: AutomationSenderResolver.resolve(event: event))
+    }
+
     public func application(_ application: NSApplication, open urls: [URL]) {
+        handleOpen(urls, sender: .unknown)
+    }
+
+    private func handleOpen(_ urls: [URL], sender: AutomationSender) {
         guard !isTerminating else { return }
-        guard launchComplete else { pendingOpenURLs.append(urls); return }
+        guard launchComplete else { pendingOpenURLs.append((urls, sender)); return }
         let router = automationRouter()
         for url in urls {
-            if case .disabled = router.handle(url) {
+            switch router.handle(url, sender: sender) {
+            case .disabled:
                 showNotice(PillMessage("Automation is off", detail: "See the automation docs"), duration: 3)
+            case .refusedFromBrowser:
+                showNotice(PillMessage("Ignored from a browser", detail: "Open this link from another app"), duration: 3)
+            case .performed, .rejected:
+                break
             }
         }
     }

@@ -9,7 +9,7 @@ The scheme comes from `CFBundleURLTypes` in the built app.
 > [!WARNING]
 > Verbs that record, copy or insert are off until you opt in, because any web page can open a `mouthtype://` link.
 
-Opening a page works without the switch. If you have an unsaved spelling or phrase, the window asks before leaving that page.
+Opening a page works without the switch. Copy Last and Paste Last links are ignored when opened from a web browser. If you have an unsaved spelling or phrase, the window asks before leaving that page.
 
 ```sh
 defaults write com.codeswhat.mouthtype automationEnabled -bool true

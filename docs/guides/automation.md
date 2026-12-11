@@ -5,7 +5,7 @@ Mouthtype has a small local automation surface: a `mouthtype://` URL scheme and 
 ## Turn on the automation switch
 
 > [!WARNING]
-> Commands that record, copy or insert are off until you opt in, because any web page can open a `mouthtype://` link. Opening a page of the window works without the switch.
+> Commands that record, copy or insert are off until you opt in, because any web page can open a `mouthtype://` link. Opening a page of the window works without the switch. Copy Last and Paste Last links are ignored when opened from a web browser.
 
 ```sh
 defaults write com.codeswhat.mouthtype automationEnabled -bool true

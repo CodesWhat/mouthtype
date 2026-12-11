@@ -23,6 +23,70 @@ import MouthtypeCore
 
     func url(_ text: String) -> URL { URL(string: text)! }
 
+    let terminal = AutomationSender.app(bundleID: "com.apple.Terminal")
+    let safari = AutomationSender.app(bundleID: "com.apple.Safari")
+
+    /// Safari and an unknown sender are browsers, Terminal isn't.
+    func router(_ recorder: Recorder) -> AutomationRouter {
+        AutomationRouter(actions: recorder.actions, isEnabled: { true }, isBrowser: { $0 != .app(bundleID: "com.apple.Terminal") })
+    }
+
+    @Test func transcriptVerbsAreRefusedFromBrowsersAndUnknownSenders() {
+        for verb in ["copy-last", "paste-last"] {
+            let command: AutomationCommand = verb == "copy-last" ? .copyLast : .pasteLast
+            for sender in [safari, AutomationSender.unknown] {
+                let recorder = Recorder()
+                #expect(router(recorder).handle(url("mouthtype://\(verb)"), sender: sender) == .refusedFromBrowser(command))
+                #expect(recorder.calls.isEmpty, "\(verb) ran for \(sender)")
+            }
+            let recorder = Recorder()
+            #expect(router(recorder).handle(url("mouthtype://\(verb)"), sender: terminal) == .performed(command))
+            #expect(recorder.calls == [verb])
+        }
+    }
+
+    @Test func otherVerbsIgnoreTheSender() {
+        for verb in ["start", "stop", "toggle", "cancel", "open"] {
+            for sender in [safari, AutomationSender.unknown, terminal] {
+                let recorder = Recorder()
+                guard case .performed = router(recorder).handle(url("mouthtype://\(verb)"), sender: sender) else {
+                    Issue.record("\(verb) from \(sender) was not performed")
+                    continue
+                }
+                #expect(recorder.calls.count == 1)
+            }
+        }
+    }
+
+    @Test func disabledWinsOverBrowserRefusal() {
+        let recorder = Recorder()
+        let router = AutomationRouter(actions: recorder.actions, isEnabled: { false }, isBrowser: { _ in true })
+        #expect(router.handle(url("mouthtype://paste-last"), sender: safari) == .disabled(.pasteLast))
+    }
+
+    @Test func senderResolvesFromPid() {
+        let lookup: (pid_t) -> String? = { $0 == 42 ? "com.apple.Terminal" : ($0 == 43 ? "" : nil) }
+        #expect(AutomationSenderResolver.resolve(pid: 42, bundleID: lookup) == terminal)
+        #expect(AutomationSenderResolver.resolve(pid: 43, bundleID: lookup) == .unknown)
+        #expect(AutomationSenderResolver.resolve(pid: 44, bundleID: lookup) == .unknown)
+        #expect(AutomationSenderResolver.resolve(pid: 0, bundleID: lookup) == .unknown)
+        #expect(AutomationSenderResolver.resolve(pid: nil, bundleID: lookup) == .unknown)
+        #expect(AutomationSenderResolver.resolve(event: nil) == .unknown)
+    }
+
+    @Test func browserDetectionUsesHandlersAndTheKnownList() {
+        let detector = BrowserDetector(defaultHandler: { "org.example.Default" }, registeredHandlers: { ["org.example.Other"] })
+        #expect(detector.isBrowser(.app(bundleID: "org.example.Default")))
+        #expect(detector.isBrowser(.app(bundleID: "org.example.Other")))
+        #expect(detector.isBrowser(.app(bundleID: "com.google.Chrome")))
+        #expect(detector.isBrowser(.app(bundleID: "company.thebrowser.Browser")))
+        #expect(detector.isBrowser(.unknown))
+        #expect(!detector.isBrowser(terminal))
+        let none = BrowserDetector(defaultHandler: { nil }, registeredHandlers: { [] })
+        #expect(!none.isBrowser(.app(bundleID: "com.raycast.macos")))
+        #expect(none.isBrowser(safari))
+    }
+
     @Test func parsesEveryVerb() {
         let expected: [String: AutomationCommand] = [
             "start": .start, "stop": .stop, "toggle": .toggle, "cancel": .cancel,
@@ -38,8 +102,8 @@ import MouthtypeCore
     @Test func everyVerbReachesExactlyOneAction() {
         for verb in AutomationCommand.verbs {
             let recorder = Recorder()
-            let router = AutomationRouter(actions: recorder.actions, isEnabled: { true })
-            let outcome = router.handle(url("mouthtype://\(verb)"))
+            let router = AutomationRouter(actions: recorder.actions, isEnabled: { true }, isBrowser: { _ in false })
+            let outcome = router.handle(url("mouthtype://\(verb)"), sender: terminal)
             guard case .performed = outcome else {
                 Issue.record("\(verb) was not performed")
                 continue
@@ -50,7 +114,7 @@ import MouthtypeCore
         var seen = Set<String>()
         for verb in AutomationCommand.verbs {
             let recorder = Recorder()
-            AutomationRouter(actions: recorder.actions, isEnabled: { true }).handle(url("mouthtype://\(verb)"))
+            AutomationRouter(actions: recorder.actions, isEnabled: { true }, isBrowser: { _ in false }).handle(url("mouthtype://\(verb)"), sender: terminal)
             let name = recorder.calls[0].split(separator: ":").first.map(String.init) ?? ""
             #expect(seen.insert(name).inserted, "\(verb) shares an action")
         }
@@ -74,8 +138,8 @@ import MouthtypeCore
     @Test func rejectedURLsHaveNoSideEffects() {
         let recorder = Recorder()
         let router = AutomationRouter(actions: recorder.actions, isEnabled: { true })
-        #expect(router.handle(url("mouthtype://reboot")) == .rejected(.unknownVerb("reboot")))
-        #expect(router.handle(url("mouthtype://open?page=nope")) == .rejected(.unknownPage("nope")))
+        #expect(router.handle(url("mouthtype://reboot"), sender: terminal) == .rejected(.unknownVerb("reboot")))
+        #expect(router.handle(url("mouthtype://open?page=nope"), sender: terminal) == .rejected(.unknownPage("nope")))
         #expect(recorder.calls.isEmpty)
     }
 
@@ -83,13 +147,13 @@ import MouthtypeCore
         let recorder = Recorder()
         let router = AutomationRouter(actions: recorder.actions, isEnabled: { false })
         for verb in ["start", "stop", "toggle", "cancel", "copy-last", "paste-last"] {
-            guard case .disabled = router.handle(url("mouthtype://\(verb)")) else {
+            guard case .disabled = router.handle(url("mouthtype://\(verb)"), sender: terminal) else {
                 Issue.record("\(verb) ran while disabled")
                 continue
             }
         }
         #expect(recorder.calls.isEmpty)
-        #expect(router.handle(url("mouthtype://open?page=general")) == .performed(.open(.general)))
+        #expect(router.handle(url("mouthtype://open?page=general"), sender: terminal) == .performed(.open(.general)))
         #expect(recorder.calls == ["open:general"])
     }
 
@@ -99,9 +163,9 @@ import MouthtypeCore
         defer { defaults.removePersistentDomain(forName: suite) }
         let recorder = Recorder()
         let router = AutomationRouter(actions: recorder.actions, defaults: defaults)
-        #expect(router.handle(url("mouthtype://toggle")) == .disabled(.toggle))
+        #expect(router.handle(url("mouthtype://toggle"), sender: terminal) == .disabled(.toggle))
         defaults.set(true, forKey: AutomationRouter.enabledKey)
-        #expect(router.handle(url("mouthtype://toggle")) == .performed(.toggle))
+        #expect(router.handle(url("mouthtype://toggle"), sender: terminal) == .performed(.toggle))
         #expect(recorder.calls == ["toggle"])
     }
 
@@ -148,21 +212,21 @@ import MouthtypeCore
         model.page = .dictionary
         spellings.newSpelling()
         spellings.heardInput = "mouth type"
-        #expect(router.handle(url("mouthtype://open?page=appearance")) == .performed(.open(.appearance)))
+        #expect(router.handle(url("mouthtype://open?page=appearance"), sender: terminal) == .performed(.open(.appearance)))
         #expect(model.page == .dictionary && spellings.isDirty && asked == 1)
 
         answer.value = true
-        router.handle(url("mouthtype://open?page=writing"))
+        router.handle(url("mouthtype://open?page=writing"), sender: terminal)
         #expect(model.page == .style && !spellings.isDirty && asked == 2)
 
-        router.handle(url("mouthtype://open?page=home"))
+        router.handle(url("mouthtype://open?page=home"), sender: terminal)
         #expect(model.page == .home && asked == 2)
 
-        router.handle(url("mouthtype://open?page=diagnostics"))
+        router.handle(url("mouthtype://open?page=diagnostics"), sender: terminal)
         #expect(model.page == .home && model.settingsOpen && model.modalPage == .health)
-        router.handle(url("mouthtype://open?page=records"))
+        router.handle(url("mouthtype://open?page=records"), sender: terminal)
         #expect(model.page == .stats && !model.settingsOpen)
-        router.handle(url("mouthtype://open?page=transcribe"))
+        router.handle(url("mouthtype://open?page=transcribe"), sender: terminal)
         #expect(model.page == .stats && !model.settingsOpen && transcribeOpens == 1)
     }
 }

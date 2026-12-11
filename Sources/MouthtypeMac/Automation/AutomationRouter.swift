@@ -15,6 +15,8 @@ enum AutomationOutcome: Equatable {
     case performed(AutomationCommand)
     case rejected(AutomationParseError)
     case disabled(AutomationCommand)
+    /// Copy Last or Paste Last opened from a web browser (or an unknown sender).
+    case refusedFromBrowser(AutomationCommand)
 }
 
 @MainActor
@@ -24,19 +26,28 @@ struct AutomationRouter {
 
     let actions: AutomationActions
     let isEnabled: @MainActor () -> Bool
+    let isBrowser: @MainActor (AutomationSender) -> Bool
 
-    init(actions: AutomationActions, defaults: UserDefaults = .standard) {
+    init(
+        actions: AutomationActions, defaults: UserDefaults = .standard,
+        isBrowser: @escaping @MainActor (AutomationSender) -> Bool = { BrowserDetector.system.isBrowser($0) }
+    ) {
         self.actions = actions
         self.isEnabled = { defaults.bool(forKey: AutomationRouter.enabledKey) }
+        self.isBrowser = isBrowser
     }
 
-    init(actions: AutomationActions, isEnabled: @escaping @MainActor () -> Bool) {
+    init(
+        actions: AutomationActions, isEnabled: @escaping @MainActor () -> Bool,
+        isBrowser: @escaping @MainActor (AutomationSender) -> Bool = { BrowserDetector.system.isBrowser($0) }
+    ) {
         self.actions = actions
         self.isEnabled = isEnabled
+        self.isBrowser = isBrowser
     }
 
     @discardableResult
-    func handle(_ url: URL) -> AutomationOutcome {
+    func handle(_ url: URL, sender: AutomationSender) -> AutomationOutcome {
         switch AutomationURL.parse(url) {
         case let .failure(error):
             Log.app.info("automation ignored: \(String(describing: error), privacy: .public)")
@@ -45,6 +56,10 @@ struct AutomationRouter {
             guard !command.needsOptIn || isEnabled() else {
                 Log.app.info("automation \(command.verb, privacy: .public) refused: not enabled")
                 return .disabled(command)
+            }
+            guard !command.exposesTranscript || !isBrowser(sender) else {
+                Log.app.info("automation \(command.verb, privacy: .public) refused: opened from a web browser")
+                return .refusedFromBrowser(command)
             }
             perform(command)
             return .performed(command)

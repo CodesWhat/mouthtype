@@ -50,6 +50,15 @@ enum AutomationCommand: Equatable {
         if case .open = self { return false }
         return true
     }
+
+    /// Operations that hand the last transcript to whatever is focused or to the clipboard. A web page can open a
+    /// `mouthtype://` link, so these are refused when the link came from a browser.
+    var exposesTranscript: Bool {
+        switch self {
+        case .copyLast, .pasteLast: true
+        default: false
+        }
+    }
 }
 
 enum AutomationParseError: Error, Equatable {
