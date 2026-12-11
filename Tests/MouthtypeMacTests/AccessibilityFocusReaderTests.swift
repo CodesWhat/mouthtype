@@ -293,6 +293,19 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(snapshot.windowTitle == nil)
     }
 
+    @Test func theSelectionSnapshotReadsNoWindowTitleWhenTheWindowLookupCrossedTheDeadline() {
+        let (fake, reader) = make()
+        fake.set(1000, kAXFocusedWindowAttribute, FakeAccessibility.element(3000))
+        fake.set(3000, kAXTitleAttribute, "Window" as NSString)
+        fake.delays[kAXFocusedWindowAttribute] = 0.15
+        AccessibilityFocusReader.deadline = Date().addingTimeInterval(0.05)
+        defer { AccessibilityFocusReader.deadline = nil }
+        let snapshot = reader.selectionSnapshot()
+        #expect(fake.requests(kAXFocusedWindowAttribute) == 1)
+        #expect(fake.requests(kAXTitleAttribute) == 0)
+        #expect(snapshot.windowTitle == nil)
+    }
+
     @Test(arguments: [kAXSubroleAttribute, NSAccessibility.Attribute.containsProtectedContent.rawValue])
     func aLightReadWhoseSecureStatusFailedIsSecureUnknown(attribute: String) {
         let (fake, reader) = make()
