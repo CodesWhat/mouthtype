@@ -8,12 +8,17 @@ enum BoundedBackgroundRead {
 
     /// The result of `work`, or `timedOut` once `budget` seconds pass first. A read that outlives the budget is abandoned,
     /// not killed: it sees `cancelled()` turn true and is expected to stop at its next step, and what it returns is dropped.
+    ///
+    /// `queue` is where `work` runs. A serial queue makes reads wait their turn, so one that was abandoned past its
+    /// budget still holds the queue until it returns. A read that gets its turn after its own budget passed never runs.
     static func run<T: Sendable>(
-        budget: TimeInterval, timedOut: T, work: @escaping @Sendable (_ cancelled: @escaping Cancelled) -> T
+        budget: TimeInterval, timedOut: T, queue: DispatchQueue = .global(qos: .userInitiated),
+        work: @escaping @Sendable (_ cancelled: @escaping Cancelled) -> T
     ) async -> T {
         await withCheckedContinuation { continuation in
             let state = State(continuation)
-            DispatchQueue.global(qos: .userInitiated).async {
+            queue.async {
+                guard !state.isDone else { return }
                 state.finish(work { state.isDone })
             }
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + budget) {
@@ -40,4 +45,11 @@ enum BoundedBackgroundRead {
             taken?.resume(returning: value)
         }
     }
+}
+
+/// The one queue every off-main pasteboard read and write runs on. The pasteboard is not safe to enter from two threads
+/// at once, and a read abandoned at its budget can still be inside AppKit waiting on the copying app. Serial, so a write
+/// never starts under such a read.
+enum PasteboardQueue {
+    static let shared = DispatchQueue(label: "app.mouthtype.pasteboard", qos: .userInitiated)
 }

@@ -139,6 +139,9 @@ protocol DictationInserting: AnyObject {
     /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
     /// be known without waiting on the app that copied is captured when this is called.
     func clipboardReader() -> @Sendable () -> String?
+    /// The serial queue the pasteboard's other reads and writes run on, so a clipboard read goes in line behind them. Nil
+    /// when the clipboard has no such queue.
+    var clipboardQueue: DispatchQueue? { get }
     /// Hears how the read-back of each paste ended, on the main actor.
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void)
     /// Drops any read-back still waiting.
@@ -175,10 +178,11 @@ extension DictationInserting {
     func remember(_ text: String) {}
     func insertionContext() -> InsertionContext? { nil }
     func clipboardReader() -> @Sendable () -> String? { { nil } }
+    var clipboardQueue: DispatchQueue? { nil }
     /// The clipboard's text, read off the main actor. Nil when it is empty or the read misses `budget`.
     func clipboardText(budget: TimeInterval) async -> String? {
         let read = clipboardReader()
-        return await BoundedBackgroundRead.run(budget: budget, timedOut: nil) { _ in read() }
+        return await BoundedBackgroundRead.run(budget: budget, timedOut: nil, queue: clipboardQueue ?? .global(qos: .userInitiated)) { _ in read() }
     }
 }
 
