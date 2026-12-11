@@ -85,7 +85,13 @@ actor VocabularyBooster {
         @Sendable (VocabularyBias, @escaping @Sendable (VocabularyBoostStatus) -> Void) async throws
         -> any VocabularyRescoring
 
+    /// The floor, and the whole budget for a short take. Rescoring costs about 90 ms at 60 s of audio, so a few seconds
+    /// of speech finishes far inside it.
     static let defaultTimeout: Duration = .milliseconds(1500)
+    /// Added per minute of audio. Measured cost is about 75 ms a minute at 5 min, so this leaves roughly 2x headroom.
+    static let defaultTimeoutPerMinute: Duration = .milliseconds(150)
+    /// Upper bound. Covers the longest take (20 min) with room to spare and still ends the wait in a few seconds.
+    static let defaultTimeoutCap: Duration = .seconds(6)
     static let defaultRetryAfter: Duration = .seconds(300)
 
     private static let log = Logger(subsystem: "com.codeswhat.mouthtype", category: "vocabulary-boost")
@@ -94,6 +100,8 @@ actor VocabularyBooster {
     private let release: @Sendable () async -> Void
     private let prefetchModel: (@Sendable (@escaping @Sendable (VocabularyBoostStatus) -> Void) async throws -> Void)?
     private let timeout: Duration
+    private let timeoutPerMinute: Duration
+    private let timeoutCap: Duration
     private let retryAfter: Duration
     private let report: @Sendable (VocabularyBoostStatus) -> Void
 
@@ -110,6 +118,8 @@ actor VocabularyBooster {
 
     init(
         timeout: Duration = VocabularyBooster.defaultTimeout,
+        timeoutPerMinute: Duration = VocabularyBooster.defaultTimeoutPerMinute,
+        timeoutCap: Duration = VocabularyBooster.defaultTimeoutCap,
         retryAfter: Duration = VocabularyBooster.defaultRetryAfter,
         prepare: @escaping Prepare,
         release: @escaping @Sendable () async -> Void = {},
@@ -117,6 +127,8 @@ actor VocabularyBooster {
         report: @escaping @Sendable (VocabularyBoostStatus) -> Void = { VocabularyBoostStatusCenter.set($0) }
     ) {
         self.timeout = timeout
+        self.timeoutPerMinute = timeoutPerMinute
+        self.timeoutCap = timeoutCap
         self.retryAfter = retryAfter
         self.prepare = prepare
         self.release = release
@@ -217,13 +229,18 @@ actor VocabularyBooster {
             return nil
         }
         rescoring = true
-        let outcome = await Self.withTimeout(timeout) { [weak self] in
+        let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
+        let limit = Self.timeout(
+            forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap)
+        let clock = ContinuousClock()
+        let started = clock.now
+        let outcome = await Self.withTimeout(limit) { [weak self] in
             let result = await session.rescore(text: text, tokenTimings: tokenTimings, samples: samples)
             await self?.rescoringFinished()
             return result
         }
         guard let outcome else {
-            Self.log.warning("vocabulary rescoring passed \(self.timeout.description, privacy: .public); using the plain transcript")
+            Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: clock.now - started), privacy: .public)")
             return nil
         }
         guard let rescore = outcome, rescore.wasModified else { return nil }
@@ -233,6 +250,17 @@ actor VocabularyBooster {
         let boosted = Self.restoringPunctuation(original: text, boosted: rebuilt, known: known)
         guard boosted != text else { return nil }
         return BoostedText(text: boosted, appliedTerms: rescore.appliedTerms)
+    }
+
+    /// The floor plus `perMinute` for each minute of audio, never above `cap` (a floor above the cap wins).
+    static func timeout(forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration) -> Duration {
+        let extra = perMinute * (max(0, seconds) / 60)
+        return min(floor + extra, max(cap, floor))
+    }
+
+    /// Durations only, never transcript text.
+    static func timeoutMessage(audioSeconds: Double, limit: Duration, elapsed: Duration) -> String {
+        "vocabulary rescoring timed out on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); using the plain transcript"
     }
 
     private func rescoringFinished() { rescoring = false }
