@@ -109,7 +109,8 @@ class EvalReceiptTests(unittest.TestCase):
     def write(self, **changes):
         import hashlib
         receipt = {'schema': 1, 'kind': 'real-model-eval', 'model': 'parakeet-tdt-v3', 'source_head': self.HEAD,
-                   'clips': 2, 'recognition_sha256': hashlib.sha256(self.recognition).hexdigest()}
+                   'clips': 2, 'benchmark_built_here': True, 'benchmark_sha256': 'c' * 64,
+                   'recognition_sha256': hashlib.sha256(self.recognition).hexdigest()}
         receipt.update(changes)
         path = self.directory / 'eval-receipt.json'
         path.write_text(json.dumps(receipt))
@@ -129,6 +130,20 @@ class EvalReceiptTests(unittest.TestCase):
         bad.write_text('[]')
         with self.assertRaisesRegex(RuntimeError, 'Not a real-model'):
             release.verify_eval_receipt(bad, self.HEAD)
+
+    def test_receipt_from_a_prebuilt_benchmark_is_rejected(self):
+        for change in ({'benchmark_built_here': False}, {'benchmark_built_here': None}, {'benchmark_built_here': 'yes'}):
+            with self.subTest(change=change):
+                with self.assertRaisesRegex(RuntimeError, 'prebuilt benchmark binary'):
+                    release.verify_eval_receipt(self.write(**change), self.HEAD)
+
+    def test_receipt_without_the_built_here_field_is_rejected(self):
+        path = self.write()
+        receipt = json.loads(path.read_text())
+        del receipt['benchmark_built_here']
+        path.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(RuntimeError, 'prebuilt benchmark binary'):
+            release.verify_eval_receipt(path, self.HEAD)
 
     def test_receipt_without_model_or_clips_is_rejected(self):
         for change in ({'model': ''}, {'clips': 0}, {'clips': True}):
