@@ -63,7 +63,8 @@ final class TextInserter {
     private var lastTake: LastTranscriptTake?
     /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
     /// Every take forgotten while a delivery was in flight, so a second delete can't hide the first from a waiting paste.
-    /// Emptied once no delivery is pending, and capped.
+    /// Emptied once no delivery is pending. Not capped: a delivery that began before a forget can need any entry made
+    /// since, so evicting one by count would let a deleted take be pasted or remembered.
     private struct Forgotten {
         let text: String
         let takeID: String?
@@ -72,7 +73,6 @@ final class TextInserter {
     }
     private var forgottenTakes: [Forgotten] = []
     private var deliveriesInFlight = 0
-    private static let forgottenCap = 64
     private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
@@ -219,7 +219,6 @@ final class TextInserter {
         forgetEpoch += 1
         if let text = lastText, deliveriesInFlight > 0 {
             forgottenTakes.append(Forgotten(text: text, takeID: forgottenID, fallback: fallback, epoch: forgetEpoch))
-            if forgottenTakes.count > Self.forgottenCap { forgottenTakes.removeFirst(forgottenTakes.count - Self.forgottenCap) }
         }
         adopt(fallback)
     }
