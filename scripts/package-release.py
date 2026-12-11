@@ -62,6 +62,8 @@ def verify_eval_receipt(path, source):
         raise RuntimeError('Not a real-model eval receipt')
     if receipt.get('source_head') != source:
         raise RuntimeError('Eval receipt is for a different commit than the release source')
+    if receipt.get('benchmark_built_here') is not True:
+        raise RuntimeError('Eval receipt used a prebuilt benchmark binary; rerun without --bench-path')
     clips = receipt.get('clips')
     if not receipt.get('model') or not isinstance(clips, int) or isinstance(clips, bool) or clips < 1:
         raise RuntimeError('Eval receipt names no model or no evaluated clips')

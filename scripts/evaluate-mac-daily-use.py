@@ -136,6 +136,8 @@ def main():
         # package-release.py --eval-receipt checks this against the release commit and the recognition.json beside it.
         receipt = {"schema": 1, "kind": "real-model-eval", "model": "parakeet-tdt-v3",
                    "source_head": manifest["source_head"], "clips": len(clips),
+                   "benchmark_built_here": manifest["benchmark_built_here"],
+                   "benchmark_sha256": manifest["benchmark_sha256"],
                    "recognition_sha256": hashlib.sha256(result.read_bytes()).hexdigest()}
         (output / "eval-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(output)
