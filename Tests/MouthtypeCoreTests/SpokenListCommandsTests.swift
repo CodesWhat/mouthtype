@@ -128,4 +128,19 @@ import Testing
         let out = TextPipeline().run(TextPipelineInput(text: "bullet milk bullet eggs", context: ctx))
         #expect(out.text == "- Milk\n- Eggs")
     }
+
+    @Test func newLineKeepsTheListOpenButNewParagraphClosesIt() {
+        #expect(run("bullet milk new line next item eggs") == "- Milk\n- Eggs")
+        #expect(run("bullet milk new paragraph next item eggs") == "- Milk\n\nNext item eggs")
+    }
+
+    @Test func barePrepositionBeforeNextKeepsItProseInsideAList() {
+        #expect(run("bullet milk the answer is next eggs") == "- Milk the answer is next eggs")
+        #expect(run("bullet milk next eggs") == "- Milk\n- Eggs")
+    }
+
+    @Test func adjacentListCommandsShareALine() {
+        #expect(run("numbered list bullet eggs") == "1. - Eggs")
+        #expect(run("bullet milk new line end list bullet eggs") == "- Milk\n\n- Eggs")
+    }
 }
