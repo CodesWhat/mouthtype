@@ -1313,8 +1313,9 @@ private struct Rig {
         let (store, ids, dir) = try lastTakeStore(["stored one", "stored two"])
         defer { try? FileManager.default.removeItem(at: dir) }
         // A paused take is never stored, but it is still the last transcript.
-        _ = await rig.inserter.deliver("paused take", startFocus: nil)
-        rig.inserter.noteTake(id: "paused-id", startedAt: Date(timeIntervalSince1970: 5_000), text: "paused take")
+        _ = await rig.inserter.deliver(
+            "paused take", startFocus: nil, releaseFocus: nil,
+            take: LastTranscriptTake(id: "paused-id", startedAt: Date(timeIntervalSince1970: 5_000), text: "paused take"))
 
         rig.inserter.forgetLast(from: store, deleted: ids[1])
         #expect(rig.inserter.lastDelivered == "paused take")
@@ -1342,7 +1343,6 @@ private struct Rig {
         try rig.inserter.restoreLast(from: store)
         // Something else (a transform) hands text to deliver, so the remembered take is no longer the last transcript.
         _ = await rig.inserter.deliver("transformed text", startFocus: nil)
-        rig.inserter.noteTake(id: ids[0], startedAt: Date(timeIntervalSince1970: 1_000), text: "a take")
         rig.inserter.forgetLast(from: store, deleted: ids[0])
         #expect(rig.inserter.lastDelivered == "transformed text")
     }
@@ -1351,18 +1351,40 @@ private struct Rig {
         let rig = Rig()
         _ = await rig.inserter.deliver("recent", startFocus: nil)
         #expect(rig.inserter.lastDeliveredTakeID == nil)
-        rig.inserter.noteTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+        let recent = LastTranscriptTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+        _ = await rig.inserter.deliver("recent", startFocus: nil, releaseFocus: nil, take: recent)
         #expect(rig.inserter.lastDeliveredTakeID == "recent-id")
         _ = await rig.inserter.deliver("transformed", startFocus: nil)
         #expect(rig.inserter.lastDeliveredTakeID == nil)
+    }
+
+    @Test func aLaterTakeWithIdenticalTextOwnsPasteLastAndAnUnownedOneDoesNotInheritTheId() async throws {
+        let rig = Rig()
+        let first = LastTranscriptTake(id: "first", startedAt: Date(timeIntervalSince1970: 1_000), text: "same words")
+        let second = LastTranscriptTake(id: "second", startedAt: Date(timeIntervalSince1970: 2_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: first)
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: second)
+        #expect(rig.inserter.lastDeliveredTakeID == "second")
+        // Identical text from something that isn't a take (a transform) isn't the second take's.
+        _ = await rig.inserter.deliver("same words", startFocus: nil)
+        #expect(rig.inserter.lastDeliveredTakeID == nil)
+    }
+
+    @Test func pasteLastKeepsTheTakeItRepastes() async throws {
+        let rig = Rig()
+        let take = LastTranscriptTake(id: "kept-id", startedAt: Date(timeIntervalSince1970: 1_000), text: "again")
+        _ = await rig.inserter.deliver("again", startFocus: nil, releaseFocus: nil, take: take)
+        _ = await rig.inserter.pasteLast()
+        #expect(rig.inserter.lastDeliveredTakeID == "kept-id")
     }
 
     @Test func textRetentionOnlyReplacesPasteLastWhenItHoldsATakeFromBeforeTheCutoff() async throws {
         let rig = Rig()
         let (store, _, dir) = try lastTakeStore(["old", "recent"])
         defer { try? FileManager.default.removeItem(at: dir) }
-        _ = await rig.inserter.deliver("recent", startFocus: nil)
-        rig.inserter.noteTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent")
+        _ = await rig.inserter.deliver(
+            "recent", startFocus: nil, releaseFocus: nil,
+            take: LastTranscriptTake(id: "recent-id", startedAt: Date(timeIntervalSince1970: 1_100), text: "recent"))
 
         rig.inserter.forgetLast(from: store, startedBefore: Date(timeIntervalSince1970: 1_050))
         #expect(rig.inserter.lastDelivered == "recent")
