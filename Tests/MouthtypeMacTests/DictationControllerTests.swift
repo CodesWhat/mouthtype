@@ -1219,10 +1219,9 @@ private struct Rig {
         rig.inserter.clipboardGate = gate
         rig.controller.clipboardBudget = 0.05
         rig.engine.result.text = "paste it"
-        let began = ContinuousClock.now
+        // The gate stays shut until the press returns, so a press that waited on the read would hang here and the suite
+        // time limit would fail it. No elapsed-time check needed.
         await rig.controller.handle(.pressed(at: keyDown))
-        let elapsed = ContinuousClock.now - began
-        #expect(elapsed < .seconds(5))
         gate.signal()
         await rig.controller.handle(.released(at: keyUp))
         await rig.controller.waitForProcessing()

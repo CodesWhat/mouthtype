@@ -178,10 +178,21 @@ import Testing
     }
 
     @Test func pacedFeederHoldsChunksUntilTheyWouldHaveBeenSpoken() async throws {
+        // 16,000 samples at 16 kHz is one second of audio in two 500 ms chunks. At 4x speed they are due 125 ms and
+        // 250 ms after the start. Record what the feeder waits for and when it sinks, instead of timing a real sleep.
         let samples = [Float](repeating: 0.1, count: 16_000)
-        let clock = ContinuousClock()
-        let start = clock.now
-        _ = try await LongTakeFeeder.feed(samples: samples, chunkMs: 500, paced: true, speed: 4) { _ in }
-        #expect((clock.now - start) >= .milliseconds(240))
+        nonisolated(unsafe) var events: [String] = []
+        nonisolated(unsafe) var dues: [ContinuousClock.Instant] = []
+        _ = try await LongTakeFeeder.feed(
+            samples: samples, chunkMs: 500, paced: true, speed: 4,
+            sleepUntil: { due in
+                dues.append(due)
+                events.append("wait")
+            }
+        ) { _ in events.append("sink") }
+        #expect(events == ["wait", "sink", "wait", "sink"])
+        try #require(dues.count == 2)
+        let gap = dues[1] - dues[0]
+        #expect(gap > .milliseconds(124) && gap < .milliseconds(126), "chunks due \(gap) apart")
     }
 }
