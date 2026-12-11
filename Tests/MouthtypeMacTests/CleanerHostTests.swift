@@ -397,7 +397,7 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         #expect(await host.readiness(waitingUpTo: .milliseconds(10)) != nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aLongCallerBudgetDoesNotStretchTheReloadWait() async {
+    @Test func aLongCallerBudgetDoesNotStretchTheReloadWait() async {
         let gate = DownloadGate()
         let model = FakeSmartModel(downloaded: true)
         let host = CleanerHost(model: model, level: { .light }, budget: { _ in .seconds(60) }, reloadWait: .milliseconds(50))
@@ -407,9 +407,11 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         host.unloadForMemoryPressure()
         host.recordingStarted()
         await settle(host) { $0 == .loading }
-        // The caller's budget is an hour, so a host that used it instead of the 50 ms reload wait would sit here until the
-        // time limit fails the test. No elapsed-time check needed.
-        #expect(await host.readiness(waitingUpTo: .seconds(3600)) == nil)
+        // The load gate stays shut, so only the 50 ms reload wait can end this. A host that used the caller's 30 s budget
+        // instead would come back after 30 s. The 5 s ceiling is a backstop, a hundred times the expected wait.
+        let start = ContinuousClock.now
+        #expect(await host.readiness(waitingUpTo: .seconds(30)) == nil)
+        #expect(ContinuousClock.now - start < .seconds(5))
         await gate.release()
     }
 

@@ -183,6 +183,7 @@ import Testing
         let samples = [Float](repeating: 0.1, count: 16_000)
         nonisolated(unsafe) var events: [String] = []
         nonisolated(unsafe) var dues: [ContinuousClock.Instant] = []
+        let began = ContinuousClock.now
         _ = try await LongTakeFeeder.feed(
             samples: samples, chunkMs: 500, paced: true, speed: 4,
             sleepUntil: { due in
@@ -192,6 +193,10 @@ import Testing
         ) { _ in events.append("sink") }
         #expect(events == ["wait", "sink", "wait", "sink"])
         try #require(dues.count == 2)
+        // The feeder starts after `began`, so each due time can only be later than the offset it is scheduled at. A feeder
+        // that scheduled each chunk at its first sample would put the first due at the start, not 125 ms in.
+        #expect(dues[0] - began >= .milliseconds(125), "first chunk due \(dues[0] - began) after start")
+        #expect(dues[1] - began >= .milliseconds(250), "second chunk due \(dues[1] - began) after start")
         let gap = dues[1] - dues[0]
         #expect(gap > .milliseconds(124) && gap < .milliseconds(126), "chunks due \(gap) apart")
     }
