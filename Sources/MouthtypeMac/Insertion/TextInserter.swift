@@ -62,7 +62,17 @@ final class TextInserter {
     /// arrived any other way (a transform, a restored line) never counts as a take.
     private var lastTake: LastTranscriptTake?
     /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
-    private var forgotten: (text: String, takeID: String?, fallback: LastTranscriptTake?)?
+    /// Every take forgotten while a delivery was in flight, so a second delete can't hide the first from a waiting paste.
+    /// Emptied once no delivery is pending, and capped.
+    private struct Forgotten {
+        let text: String
+        let takeID: String?
+        let fallback: LastTranscriptTake?
+        let epoch: Int
+    }
+    private var forgottenTakes: [Forgotten] = []
+    private var deliveriesInFlight = 0
+    private static let forgottenCap = 64
     private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
@@ -206,8 +216,11 @@ final class TextInserter {
             fallback = nil
         }
         let forgottenID = currentTake?.id
-        forgotten = lastText.map { (text: $0, takeID: forgottenID, fallback: fallback) }
         forgetEpoch += 1
+        if let text = lastText, deliveriesInFlight > 0 {
+            forgottenTakes.append(Forgotten(text: text, takeID: forgottenID, fallback: fallback, epoch: forgetEpoch))
+            if forgottenTakes.count > Self.forgottenCap { forgottenTakes.removeFirst(forgottenTakes.count - Self.forgottenCap) }
+        }
         adopt(fallback)
     }
 
@@ -289,14 +302,24 @@ final class TextInserter {
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, droppedIfForgotten: Bool
     ) async -> DeliveryResult {
         let epoch = forgetEpoch
+        deliveriesInFlight += 1
+        defer {
+            deliveriesInFlight -= 1
+            if deliveriesInFlight == 0 { forgottenTakes.removeAll() }
+        }
         var result = await performDelivery(
             text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
         // Ids, not text: a newly recorded take with identical text must keep its own id.
-        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text, forgotten.takeID == currentTake?.id {
+        if lastText == text, let forgotten = forgottenMatch(text, takeID: currentTake?.id, since: epoch) {
             adopt(forgotten.fallback)
         }
         result.startTargetKnown = startFocus?.element != nil
         return result
+    }
+
+    /// The newest forget after `epoch` that took this text and take id.
+    private func forgottenMatch(_ text: String, takeID: String?, since epoch: Int) -> Forgotten? {
+        forgottenTakes.last { $0.epoch > epoch && $0.text == text && $0.takeID == takeID }
     }
 
     private func performDelivery(
@@ -344,7 +367,7 @@ final class TextInserter {
             let settled = await waitForPreviousPaste(previous)
             // The history was cleared (or this take deleted or pruned) while waiting: nothing may paste, be written to the
             // clipboard, or reach a card, and the last transcript stays what the forget left it as.
-            if let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text, forgotten?.takeID == take?.id {
+            if let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if Task.isCancelled {
@@ -409,7 +432,7 @@ final class TextInserter {
             let prepared = await clipboard.prepareForPaste()
             // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
             // be written to the clipboard, or reach a card.
-            if prepared != .ready, let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text, forgotten?.takeID == take?.id {
+            if prepared != .ready, let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if case let .unavailable(reason) = prepared {
