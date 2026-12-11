@@ -389,7 +389,8 @@ final class DictationController {
             let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
             if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
                 let read = inserter.clipboardReader(), budget = clipboardBudget
-                clipboardRead = Task { await BoundedBackgroundRead.run(budget: budget, timedOut: nil) { _ in read() } }
+                let queue = inserter.clipboardQueue ?? .global(qos: .userInitiated)
+                clipboardRead = Task { await BoundedBackgroundRead.run(budget: budget, timedOut: nil, queue: queue) { _ in read() } }
             }
             // Role, field ownership and window title are read off the main actor under a budget. The app seen at key-down is
             // still the identity check: detail that came from another app is dropped. A read that misses its budget leaves

@@ -63,7 +63,8 @@ final class TextInserter {
     private var lastTake: LastTranscriptTake?
     /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
     /// Every take forgotten while a delivery was in flight, so a second delete can't hide the first from a waiting paste.
-    /// Emptied once no delivery is pending, and capped.
+    /// Emptied once no delivery is pending. Not capped: a delivery that began before a forget can need any entry made
+    /// since, so evicting one by count would let a deleted take be pasted or remembered.
     private struct Forgotten {
         let text: String
         let takeID: String?
@@ -72,7 +73,6 @@ final class TextInserter {
     }
     private var forgottenTakes: [Forgotten] = []
     private var deliveriesInFlight = 0
-    private static let forgottenCap = 64
     private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
@@ -219,7 +219,6 @@ final class TextInserter {
         forgetEpoch += 1
         if let text = lastText, deliveriesInFlight > 0 {
             forgottenTakes.append(Forgotten(text: text, takeID: forgottenID, fallback: fallback, epoch: forgetEpoch))
-            if forgottenTakes.count > Self.forgottenCap { forgottenTakes.removeFirst(forgottenTakes.count - Self.forgottenCap) }
         }
         adopt(fallback)
     }
@@ -255,6 +254,8 @@ final class TextInserter {
     func clipboardReader() -> @Sendable () -> String? {
         clipboard.currentStringReader()
     }
+
+    var clipboardQueue: DispatchQueue? { clipboard.serialQueue }
 
     func prepareForTermination() async {
         if let termination { await termination.value; return }
@@ -1020,6 +1021,8 @@ protocol PasteboardAccess: AnyObject {
     func currentString() -> String?
     /// What `currentString()` would return, as a blocking closure to run off the main actor.
     func currentStringReader() -> @Sendable () -> String?
+    /// The serial queue off-main reads and writes of this pasteboard share, if it has one.
+    var serialQueue: DispatchQueue? { get }
     func restore(_ snapshot: PasteboardSnapshot)
     /// Replaces the contents with `text`, plus an empty entry of each marker type on the same item.
     func write(_ text: String, markers: [String])
@@ -1029,6 +1032,7 @@ protocol PasteboardAccess: AnyObject {
 }
 
 extension PasteboardAccess {
+    var serialQueue: DispatchQueue? { nil }
     func currentString() -> String? { nil }
 
     func currentStringReader() -> @Sendable () -> String? {
@@ -1237,6 +1241,8 @@ final class PasteboardSession {
 
     /// Chord to first read of the current paste, in ms; nil until something read it.
     var firstReceiptMs: Int? { receipts?.firstReceiptMs }
+
+    var serialQueue: DispatchQueue? { pasteboard.serialQueue }
 
     /// The user's clipboard text. While a restore is pending and nothing else has written, the live pasteboard holds
     /// our own paste, so the saved snapshot is the truth; a write by anyone else wins, as it does in `restore`.
@@ -1460,8 +1466,9 @@ final class SystemPasteboard: PasteboardAccess {
     /// The pasteboard doesn't promise to keep its provider alive.
     private var provider: PromiseProvider?
 
-    init(_ pasteboard: NSPasteboard) {
+    init(_ pasteboard: NSPasteboard, queue: DispatchQueue = PasteboardQueue.shared) {
         self.pasteboard = pasteboard
+        self.queue = queue
     }
 
     var changeCount: Int { pasteboard.changeCount }
@@ -1490,9 +1497,14 @@ final class SystemPasteboard: PasteboardAccess {
         init(_ pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
     }
 
+    /// Where every off-main read of this pasteboard runs, so reads don't overlap each other. Writes never use it: a hung
+    /// pasteboard provider must never stall the main actor (C7), so a write that overlaps an abandoned read is accepted.
+    let queue: DispatchQueue
+    var serialQueue: DispatchQueue? { queue }
+
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         let handle = Handle(pasteboard)
-        return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut) { cancelled in
+        return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut, queue: queue) { cancelled in
             Self.read(handle.pasteboard, maxBytes: limits.maxBytes, cancelled: cancelled)
         }
     }

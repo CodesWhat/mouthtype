@@ -1443,6 +1443,34 @@ private struct Rig {
         #expect(rig.poster.posts == 1)
     }
 
+    @Test func aPasteLastWaitingOnTheLeaseStaysDroppedThroughSixtyFiveLaterDeletes() async throws {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        let (store, ids, dir) = try lastTakeStore(Array(repeating: "same words", count: 65))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original")]])
+        let take = LastTranscriptTake(id: "a", startedAt: Date(timeIntervalSince1970: 5_000), text: "same words")
+        _ = await rig.inserter.deliver("same words", startFocus: nil, releaseFocus: nil, take: take)
+        var forgot = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !forgot {
+                forgot = true
+                // A is deleted, then every take Paste Last falls back to is deleted too: 66 forgets in one wait.
+                rig.inserter.forgetLast(from: store, deleted: "a")
+                for id in ids.reversed() {
+                    try? store.delete(id)
+                    rig.inserter.forgetLast(from: store, deleted: id)
+                }
+                rig.pending.run(PasteboardSession.receiptCap)
+            }
+        }
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        #expect(forgot)
+        #expect(pasted?.result.method == DeliveryResult.Method.none && pasted?.result.finalText == "")
+        #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
+        #expect(rig.poster.posts == 1)
+    }
+
     @Test func pasteLastCardsBelongToTheTakeItStartedWithEvenIfItIsDeletedMidPaste() async throws {
         let rig = Rig(chunks: true)
         defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
