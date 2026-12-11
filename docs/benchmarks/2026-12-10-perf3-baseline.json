@@ -1,0 +1,1793 @@
+{
+ "baseline": {
+  "boostTerms": [
+   "Siobhan",
+   "Nguyen",
+   "Kubernetes",
+   "Mouthtype",
+   "Ludacris",
+   "Saoirse",
+   "Niamh",
+   "Joaquin",
+   "Terraform",
+   "Xiomara",
+   "Grafana",
+   "Kowalczyk",
+   "Postgres",
+   "Sockguard",
+   "Drydock",
+   "Parakeet",
+   "FluidAudio",
+   "WhisperKit",
+   "Anthropic",
+   "Zhang",
+   "Szymanski",
+   "Svelte",
+   "Dhruv",
+   "Tailwind",
+   "Oluwaseun",
+   "Bjorn",
+   "Thibault",
+   "Cillian"
+  ],
+  "boostTimeoutMs": 1500,
+  "corpus": ".build/perf3/corpus409",
+  "corpusClips": 409,
+  "date": "2026-12-10",
+  "engine": "parakeet-tdt-v3",
+  "fixtures": [
+   {
+    "audioSeconds": 60.50225,
+    "boostDiffSample": [],
+    "boostRuns": [
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.589218020439148,
+      "engineMs": 264.167459,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 1
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5648820400238037,
+      "engineMs": 265.60904200000004,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 2
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5794910192489624,
+      "engineMs": 267.17841599999997,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 3
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.6130759716033936,
+      "engineMs": 267.471208,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 4
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5315300226211548,
+      "engineMs": 267.04024999999996,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 5
+     }
+    ],
+    "clipCount": 5,
+    "diffSampleVsFirstRun": [],
+    "digest": "4bfcec379c30a3bd521fa3d6a74543ae2cab5f2331caa0321c4c727f099a9e29",
+    "edits": 1,
+    "kind": "plain",
+    "longestPauseSeconds": 2.0648125,
+    "name": "plain-60s",
+    "pauseCounts": {
+     "gap": 3,
+     "paragraph": 1
+    },
+    "referenceWords": 157,
+    "runToRunDiffs": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0003009999999999957,
+      "engineMs": 179.36491600000002,
+      "featuresMs": 1.26575,
+      "footprintMB": 402.01660919189453,
+      "releaseCPUSeconds": 0.38753400000000005,
+      "releaseToFinalMs": 182.640666,
+      "run": 1,
+      "trimMs": 0.202959,
+      "voicedRangeMs": 0.230666,
+      "wavMs": 1.576375
+     },
+     {
+      "captureCPUSeconds": 0.00019199999999996997,
+      "engineMs": 177.64166600000001,
+      "featuresMs": 1.274042,
+      "footprintMB": 403.11035919189453,
+      "releaseCPUSeconds": 0.384509,
+      "releaseToFinalMs": 180.80450000000002,
+      "run": 2,
+      "trimMs": 0.046375,
+      "voicedRangeMs": 0.237334,
+      "wavMs": 1.605083
+     },
+     {
+      "captureCPUSeconds": 0.00018500000000010175,
+      "engineMs": 178.407666,
+      "featuresMs": 1.2883339999999999,
+      "footprintMB": 403.15723419189453,
+      "releaseCPUSeconds": 0.38532199999999994,
+      "releaseToFinalMs": 181.632125,
+      "run": 3,
+      "trimMs": 0.046459,
+      "voicedRangeMs": 0.235208,
+      "wavMs": 1.654458
+     },
+     {
+      "captureCPUSeconds": 0.00019700000000000273,
+      "engineMs": 178.434333,
+      "featuresMs": 1.262708,
+      "footprintMB": 404.18848419189453,
+      "releaseCPUSeconds": 0.37461999999999973,
+      "releaseToFinalMs": 181.87162500000002,
+      "run": 4,
+      "trimMs": 0.04625,
+      "voicedRangeMs": 0.238417,
+      "wavMs": 1.889917
+     },
+     {
+      "captureCPUSeconds": 0.000188000000000077,
+      "engineMs": 179.556458,
+      "featuresMs": 1.2606659999999998,
+      "footprintMB": 404.20410919189453,
+      "releaseCPUSeconds": 0.38858799999999993,
+      "releaseToFinalMs": 182.899708,
+      "run": 5,
+      "trimMs": 0.046584,
+      "voicedRangeMs": 0.235,
+      "wavMs": 1.8010000000000002
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 176.693583,
+      "run": 1,
+      "vadMs": 35.770250000000004
+     },
+     {
+      "asrMs": 180.56375,
+      "run": 2,
+      "vadMs": 35.699042
+     },
+     {
+      "asrMs": 181.625416,
+      "run": 3,
+      "vadMs": 35.722708
+     },
+     {
+      "asrMs": 182.050667,
+      "run": 4,
+      "vadMs": 35.759833
+     },
+     {
+      "asrMs": 179.117209,
+      "run": 5,
+      "vadMs": 35.750707999999996
+     }
+    ],
+    "targetSeconds": 60,
+    "text": "Concord returned to its place amidst the tents. The English forwarded to the French baskets of flowers of which they had made a plentiful provision to greet the arrival of the young princess. The French, in return, invited the English to a supper, which was to be given the next day. Congratulations were poured in upon the princess everywhere during her journey. From the respect paid her on all sides she seemed like a queen, and from the adoration with which she was treated by two or three, she appeared an object of worship. The Queen Mother gave the French the most affectionate reception. France was her native country, and she had suffered too much unhappiness in England for England to have made her forget France. She taught her daughter, then, by her own affection for it, that love for a country where they had both been hospitably received, and where a brilliant future opened for them.",
+    "wer": 0.006369426751592357
+   },
+   {
+    "audioSeconds": 299.15725,
+    "boostDiffSample": [],
+    "boostRuns": [
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5951238870620728,
+      "engineMs": 1124.9089999999999,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 1
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5866060256958008,
+      "engineMs": 1123.1436669999998,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 2
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.6169120073318481,
+      "engineMs": 1123.1145840000001,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 3
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.6082899570465088,
+      "engineMs": 1119.985791,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 4
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5380439758300781,
+      "engineMs": 1116.875,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "no-change",
+      "run": 5
+     }
+    ],
+    "clipCount": 40,
+    "diffSampleVsFirstRun": [],
+    "digest": "7155e80a986ee478ffa17b8e6379e6a273301c117ec8ba71dd20dae5b6782e71",
+    "edits": 24,
+    "kind": "plain",
+    "longestPauseSeconds": 2.3113125,
+    "name": "plain-300s",
+    "pauseCounts": {
+     "gap": 33,
+     "paragraph": 6
+    },
+    "referenceWords": 773,
+    "runToRunDiffs": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0013750000000003482,
+      "engineMs": 758.4532499999999,
+      "featuresMs": 6.4805,
+      "footprintMB": 246.11038208007812,
+      "releaseCPUSeconds": 1.887111,
+      "releaseToFinalMs": 772.947708,
+      "run": 1,
+      "trimMs": 1.032667,
+      "voicedRangeMs": 1.1627079999999999,
+      "wavMs": 5.818582999999999
+     },
+     {
+      "captureCPUSeconds": 0.0009489999999994225,
+      "engineMs": 751.774209,
+      "featuresMs": 6.496499999999999,
+      "footprintMB": 246.20413208007812,
+      "releaseCPUSeconds": 1.8723239999999999,
+      "releaseToFinalMs": 765.799875,
+      "run": 2,
+      "trimMs": 0.22583299999999998,
+      "voicedRangeMs": 1.1375,
+      "wavMs": 6.165833
+     },
+     {
+      "captureCPUSeconds": 0.0009290000000001797,
+      "engineMs": 749.3726670000001,
+      "featuresMs": 6.4828339999999995,
+      "footprintMB": 252.36040496826172,
+      "releaseCPUSeconds": 1.8665059999999993,
+      "releaseToFinalMs": 763.366792,
+      "run": 3,
+      "trimMs": 0.232708,
+      "voicedRangeMs": 1.115375,
+      "wavMs": 6.163208
+     },
+     {
+      "captureCPUSeconds": 0.0009359999999993818,
+      "engineMs": 755.435709,
+      "featuresMs": 6.42125,
+      "footprintMB": 258.7510299682617,
+      "releaseCPUSeconds": 1.864516,
+      "releaseToFinalMs": 769.357542,
+      "run": 4,
+      "trimMs": 0.220125,
+      "voicedRangeMs": 1.10975,
+      "wavMs": 6.170707999999999
+     },
+     {
+      "captureCPUSeconds": 0.0009619999999994633,
+      "engineMs": 758.00225,
+      "featuresMs": 6.6785000000000005,
+      "footprintMB": 261.2822799682617,
+      "releaseCPUSeconds": 1.843273,
+      "releaseToFinalMs": 777.320292,
+      "run": 5,
+      "trimMs": 0.212583,
+      "voicedRangeMs": 1.092542,
+      "wavMs": 11.334417
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 756.714125,
+      "run": 1,
+      "vadMs": 177.373042
+     },
+     {
+      "asrMs": 754.9201250000001,
+      "run": 2,
+      "vadMs": 177.51512499999998
+     },
+     {
+      "asrMs": 755.057125,
+      "run": 3,
+      "vadMs": 179.31466600000002
+     },
+     {
+      "asrMs": 748.833875,
+      "run": 4,
+      "vadMs": 178.426792
+     },
+     {
+      "asrMs": 745.0065,
+      "run": 5,
+      "vadMs": 178.023583
+     }
+    ],
+    "targetSeconds": 300,
+    "text": "Concord returned to its place amidst the tents. The English forwarded to the French baskets of flowers of which they had made a plentiful provision to greet the arrival of the young princess. The French, in return, invited the English to a supper, which was to be given the next day. Congratulations were poured in upon the princess everywhere during her journey. From the respect paid her on all sides she seemed like a queen, and from the adoration with which she was treated by two or three, she appeared an object of worship. The Queen Mother gave the French the most affectionate reception. France was her native country, and she had suffered too much unhappiness in England for England to have made her forget France. She taught her daughter, then, by her own affection for it, that love for a country where they had both been hospitably received and where a brilliant future opened for them. The Count had thrown himself back on his seat, leaning his shoulders against the partition of the tent and remained thus, his face buried in his hands, with heaving chest and restless limbs. This has indeed been a harassing day, continued the young man, his eyes fixed upon his friend. You will be frank with me? I always am. Can you imagine why Buckingham has been so violent? I suspect. It is you who are mistaken, Rao. I have read his distress in his eyes, in his every gesture and action the whole day. I can perceive love clearly enough. I am convinced of what I say, said the Count. It is annoyance, then. In those very terms I even added more. But, continued Rao, not interrupted by this movement of his friend, heaven be praised, the French, who are pronounced to be thoughtless and indiscreet, reckless even, are capable of bringing a calm and sound judgment to bear on matters of such high importance. Thus it is that the honor of three is saved, our country, our masters, and our own. Yes, I need repose. Many things have agitated me to day, both in mind and body. When you return tomorrow I shall no longer be the same man. But in this friendly pressure, Rao could detect the nervous agitation of a great internal conflict. The night was clear, starlit, and splendid. The tempest had passed away, and the sweet influences of the evening had restored life, peace and security everywhere. Upon the large square in front of the hotel the shadows of the tents intersected by the golden moon beams formed, as it were, a huge mosaic of jet and yellow flagstones. Braggellon watched for some time the conduct of the two lovers, listened to the loud and uncivil slumbers of Manakamp, who snored as imperiously as though he was wearing his blue and gold instead of his violet suit. Go Goliath makes another discovery. There were certainly no near the solution of their problem. The poor little things, cried Cynthia, think of them having been turned to the wall all these years. Now what is the sense of it? Two innocent babies like that. But Joyce had not been listening. All at once she put down her candle on the table and faced her companion. The twin brother did something she didn't like, and she turned his picture to the wall. Hers happened to be on the same frame too, but she evidently didn't care about it. Now what have you to say, Cynthia Sprague? I thought we were stumped again when I first saw that picture, but it's been of some use after all. Do you suppose the miniature was a copy of the same thing? What in the world is it? queried Joyce. They worry me terribly, and besides, I'd like to see what this lovely furniture looks like without such quantities of dust all over it. Good scheme, Sin. We'll come in here this afternoon with old clothes on and have a regular house cleaning. It can't hurt anything, I'm sure, for we won't disturb things at all. This thought, however, did not enter the heads of the enthusiastic pair. Smuggling the house cleaning paraphernalia into the cellar window unobserved that observed that afternoon proved no easy task, for Cynthia had added a whisk broom and dustpan to the outfit. The lure proved too much for him, and he came sporting after it as friskily as a young kitten, much to Cynthia's delight when she caught sight of him. Oh, let him come along, she urged. I do love to see him about that old house. He makes it sort of cozier,",
+    "wer": 0.031047865459249677
+   },
+   {
+    "audioSeconds": 1199.78175,
+    "boostDiffSample": [],
+    "boostRuns": [
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5622400045394897,
+      "engineMs": 4331.778791,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "timed-out",
+      "run": 1
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.6027990579605103,
+      "engineMs": 4330.506292,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "timed-out",
+      "run": 2
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.617959976196289,
+      "engineMs": 4317.082208999999,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "timed-out",
+      "run": 3
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.5914219617843628,
+      "engineMs": 4323.944666,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "timed-out",
+      "run": 4
+     },
+     {
+      "appliedTerms": [],
+      "busyWaitSeconds": 1.537992000579834,
+      "engineMs": 4292.095958,
+      "exactDiffsVsUnboosted": 0,
+      "outcome": "timed-out",
+      "run": 5
+     }
+    ],
+    "clipCount": 154,
+    "diffSampleVsFirstRun": [],
+    "digest": "e24363f230b8b2357acc812504986c7309f2b3b570e535c72aa3d77524bd6601",
+    "edits": 68,
+    "kind": "plain",
+    "longestPauseSeconds": 2.3113125,
+    "name": "plain-1200s",
+    "pauseCounts": {
+     "gap": 129,
+     "paragraph": 24
+    },
+    "referenceWords": 3206,
+    "runToRunDiffs": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "runs": [
+     {
+      "captureCPUSeconds": 0.005204000000000875,
+      "engineMs": 2832.6365830000004,
+      "featuresMs": 27.319375,
+      "footprintMB": 523.0949859619141,
+      "releaseCPUSeconds": 7.7619039999999995,
+      "releaseToFinalMs": 2890.6174579999997,
+      "run": 1,
+      "trimMs": 4.1380419999999996,
+      "voicedRangeMs": 4.349833,
+      "wavMs": 22.173624999999998
+     },
+     {
+      "captureCPUSeconds": 0.003553000000003692,
+      "engineMs": 2802.24725,
+      "featuresMs": 26.959625000000003,
+      "footprintMB": 535.0168609619141,
+      "releaseCPUSeconds": 7.570444999999999,
+      "releaseToFinalMs": 2856.900458,
+      "run": 2,
+      "trimMs": 1.088667,
+      "voicedRangeMs": 4.495208,
+      "wavMs": 22.109707999999998
+     },
+     {
+      "captureCPUSeconds": 0.003725000000002865,
+      "engineMs": 2834.197375,
+      "featuresMs": 27.335042,
+      "footprintMB": 535.2668609619141,
+      "releaseCPUSeconds": 7.735333999999998,
+      "releaseToFinalMs": 2900.302417,
+      "run": 3,
+      "trimMs": 1.093334,
+      "voicedRangeMs": 4.47125,
+      "wavMs": 33.205416
+     },
+     {
+      "captureCPUSeconds": 0.0036959999999908177,
+      "engineMs": 2800.499334,
+      "featuresMs": 27.628957999999997,
+      "footprintMB": 535.1574859619141,
+      "releaseCPUSeconds": 7.555158000000006,
+      "releaseToFinalMs": 2855.9027920000003,
+      "run": 4,
+      "trimMs": 1.095958,
+      "voicedRangeMs": 4.677917,
+      "wavMs": 22.000625
+     },
+     {
+      "captureCPUSeconds": 0.0037329999999968777,
+      "engineMs": 2834.599167,
+      "featuresMs": 27.479582999999998,
+      "footprintMB": 535.3606109619141,
+      "releaseCPUSeconds": 7.769497999999992,
+      "releaseToFinalMs": 2889.871708,
+      "run": 5,
+      "trimMs": 1.129208,
+      "voicedRangeMs": 4.592208,
+      "wavMs": 22.071542
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 2799.742417,
+      "run": 1,
+      "vadMs": 715.482
+     },
+     {
+      "asrMs": 2814.045042,
+      "run": 2,
+      "vadMs": 715.9807500000001
+     },
+     {
+      "asrMs": 2790.667542,
+      "run": 3,
+      "vadMs": 710.98025
+     },
+     {
+      "asrMs": 2824.8528340000003,
+      "run": 4,
+      "vadMs": 723.161709
+     },
+     {
+      "asrMs": 2777.874042,
+      "run": 5,
+      "vadMs": 715.23325
+     }
+    ],
+    "targetSeconds": 1200,
+    "text": "Concord returned to its place amidst the tents. The English forwarded to the French baskets of flowers of which they had made a plentiful provision to greet the arrival of the young princess. The French, in return, invited the English to a supper, which was to be given the next day. Congratulations were poured in upon the princess everywhere during her journey. From the respect paid her on all sides she seemed like a queen, and from the adoration with which she was treated by two or three, she appeared an object of worship. The Queen Mother gave the French the most affectionate reception. France was her native country, and she had suffered too much unhappiness in England for England to have made her forget France. She taught her daughter, then, by her own affection for it, that love for a country where they had both been hospitably received and where a brilliant future opened for them. The Count had thrown himself back on his seat, leaning his shoulders against the partition of the tent and remained thus, his face buried in his hands, with heaving chest and restless limbs. This has indeed been a harassing day, continued the young man, his eyes fixed upon his friend. You will be frank with me? I always am. Can you imagine why Buckingham has been so violent? I suspect. It is you who are mistaken, Rao. I have read his distress in his eyes, in his every gesture and action the whole day. I can perceive love clearly enough. I am convinced of what I say, said the Count. It is annoyance, then. In those very terms I even added more. But, continued Rao, not interrupted by this movement of his friend, heaven be praised, the French, who are pronounced to be thoughtless and indiscreet, reckless even, are capable of bringing a calm and sound judgment to bear on matters of such high importance. Thus it is that the honor of three is saved, our country, our masters, and our own. Yes, I need repose. Many things have agitated me to day, both in mind and body. When you return tomorrow I shall no longer be the same man. But in this friendly pressure, Rao could detect the nervous agitation of a great internal conflict. The night was clear, starlit, and splendid. The tempest had passed away, and the sweet influences of the evening had restored life, peace and security everywhere. Upon the large square in front of the hotel the shadows of the tents intersected by the golden moon beams formed, as it were, a huge mosaic of jet and yellow flagstones. Braggellon watched for some time the conduct of the two lovers, listened to the loud and uncivil slumbers of Manakamp, who snored as imperiously as though he was wearing his blue and gold instead of his violet suit. Go Goliath makes another discovery. There were certainly no near the solution of their problem. The poor little things, cried Cynthia, think of them having been turned to the wall all these years. Now what is the sense of it? Two innocent babies like that. But Joyce had not been listening. All at once she put down her candle on the table and faced her companion. The twin brother did something she didn't like, and she turned his picture to the wall. Hers happened to be on the same frame too, but she evidently didn't care about it. Now what have you to say, Cynthia Sprague? I thought we were stumped again when I first saw that picture, but it's been of some use after all. Do you suppose the miniature was a copy of the same thing? What in the world is it? queried Joyce. They worry me terribly, and besides, I'd like to see what this lovely furniture looks like without such quantities of dust all over it. Good scheme, Sin. We'll come in here this afternoon with old clothes on and have a regular house cleaning. It can't hurt anything, I'm sure, for we won't disturb things at all. This thought, however, did not enter the heads of the enthusiastic pair. Smuggling the house cleaning paraphernalia into the cellar window unobserved that observed that afternoon proved no easy task, for Cynthia had added a whisk broom and dustpan to the outfit. The lure proved too much for him, and he came sporting after it as friskily as a young kitten, much to say to Cynthia's delight when she caught sight of him. Oh, let him come along, she urged. I do love to see him about that old house. He makes it sort of cozier. Now let's dust the furniture and pictures. Yet, little as it was, it had already made a vast difference in the aspect of the room. Surface dust, at least, had been removed, and the fine old furniture gave a hint of its real elegance and polish. Then, she suddenly remarked, and my pocket money is getting low again, and you haven't any left, as usual. They say illumination by candlelight is the prettiest in the world. Why, it's Goliath, as usual they both cried, peering in. Isn't he the greatest for getting into odd corners? Forgetting all their weariness, they seized their candles and scurried through the house, finding on occasional paper tucked away in some odd corner. Well, I'm convinced that the boarded up house mystery happened not earlier than april sixteenth, eighteen sixty one, and probably not much later. No words were spoken, no language was uttered save that of wailing and hissing, and that somehow was indistinct, as if it existed in fancy and not in reality. I heard a noise behind. I turned and saw Kafir, his black eyes shining, while in his hand he held a gleaming knife. He lifted it above his head, as if to strike, but I had the strength of ten men, and I hurled him from me. Onward said a distant voice. No sound broke the stillness of the night. The story of its evil influence came back to me, and in my bewildered condition, I wondered whether there was not some truth in what had been said. What was that? What, then, a human hand, large and shapely, appeared distinctly on the surface of the pond hand nothing more, not even the wrist to which it might be attached. It did not beckon, or indeed move at all, it was as still as the hand of death. I awoke to consciousness, fighting. At first it seemed as if I was fighting with the phantom, but gradually my opponent became more real to me. It was Kafir. A sound of voices, a flash of light, a feeling of freedom, and I was awake. Where? said another voice, which I recognized as Voltaire's. Caffer? I had scarcely known what I had been saying or doing up to this time, but as he spoke I looked at my hand. In the light of the moon I saw a knife red with blood, and my hand too was also discolored. I do not know, I am dazed, bewildered. But that is Kaffer's knife. I know he had it this very evening. I remembered saying, Have we been together? Voltaire picked up something from the ground and looked at it. I say, you do know what this means, and you must tell us. A terrible thought flashed into my mind. I had again been acting under the influence of this man's power. Perchance too, Caffer's death might serve him in good stead. My tongue refused to articulate, my power of speech left me. My position was too terrible. My overwrought nerves yielded at last. For some time after that I remembered nothing Nothing distinctly. Notwithstanding the high resolution of Hawkeye, he fully comprehended all the difficulties and danger he was about to incur. In his return to the camp, his acute and practised intellects were intently engaged in devising means to counteract a watchfulness and suspicion on the part of his enemies that he knew were in no degree inferior to his own. In other words, while he had implicit faith in the ability of Balam's ass to speak, he was somewhat skeptical on the subject of a bear's singing, and yet he had been assured of the latter on the testimony of his own exquisite organs. There was something in his air and manner that betrayed to the scout the utter confusion of the state of his mind. The ingenious Hawkeye, who recalled the hasty manner in which the other had abandoned his post at the bedside of the sick woman, was not without his suspicions concerning the subject of so much solemn deliberation. The bear shook his shaggy sides, and then a well known voice replied, Can these things be? returned David, breathing more freely as the truth began to dawn upon him. come, returned Hawkeye, uncasing his honest countenance, the better to assure the wavering confidence of his companion. You may see a skin which, if it be not as white as one of the gentle ones, has no tinge of red to it that the winds of the heaven and the sun have not bestowed. Now let us to business. The young man is in bondage, and much I fear his death is decreed. I greatly mourn that one so well disposed should die in his ignorance, and I have sought a goodly hymn. Can you lead me to him? The task will not be difficult, returned David, hesitating, though I greatly fear your presence would rather increase than mitigate his unhappy fortunes. The lodge in which Uncas was confined was in the very centre of the village, and in a situation perhaps more difficult than any other to approach or leave without observation. Four or five of the latter only lingered about the door of the prison of Uncas, wary but close observers of the manner of their captive. Delivered in a strong tone of assent, announced the gratification the savage would receive in witnessing such an exhibition of weakness in an enemy so long hated and so much feared. They drew back a little from the entrance, and motioned to the supposed conjurer to enter. But the bear, instead of obeying, maintained the seat it had taken, and growled. The cunning man is afraid that his breath will blow upon his brothers and take away their courage too, continued David, improving the hint he received, they must stand further off. Then, as if satisfied of their safety, the scout left his position and slowly entered the place. It was silent and gloomy, being tenanted solely by the captive, and lighted by the dying embers of a fire which had been used for the purpose of cookery. Uncas occupied a distant corner in a reclining attitude, being rigidly bound both hands and feet by strong and painful widths. The scout, who had left David at the door to ascertain they were not observed, thought it prudent to preserve his disguise until assured of their privacy. What shall we do with the mingoes at the door? They count six, and the singer is as good as nothing. The Delawares are children of the tortoise, and they outstrip the deer. Uncas, who had already approached the door in readiness to lead the way, now recoiled and placed himself once more in the bottom of the room of the lodge. But Hawkeye, who was too much occupied with his own thoughts to note the movement, continued speaking more to himself than to his companion. So Uncas, you had better take the lead, while I will put on the skin again and trust to cunning for want of speed. Well, what can't be done by main courage in war must be done by circumvention. As soon as these dispositions were made, the Maid, the scout turned to David and gave him his parting instructions. My pursuits are peaceful, and my temper, I humbly trust, is greatly given to mercy and love, returned David, a little nettled at so direct an attack on his manhood. But there are none who can say that I have ever forgotten my faith in the Lord, even in the greatest straits. If you are not then knocked on the head, your being a non composer will protect you, and you'll then have a good reason to expect to die in your bed. So choose for yourself to make a rush or tarry here. Bravely and generously has he battled in my behalf, and this and more will I dare in his service. Keep silent as long as may be, and it would be wise when you do speak, to break out suddenly in one of your shoutings, which will serve to remind the Indians that you are not altogether as responsible as men should be. If, however, they take your scalp, as I trust and believe they will not, depend on it, Uncas and I will not forget the deed, but revenge it as becomes true warriors and trusty friends. Hold, said David, perceiving that with this assurance they were about to leave him, I am an unworthy and humble follower of one who taught not the damnable principle of revenge. Then heaving a heavy sigh, probably among the last he ever drew in pining for a condition he had so long abandoned, he added It is what I would wish to practice myself as one without a cross of blood, though it is not always easy to deal with an Indian as you would with a fellow Christian. God bless you, friend, I do believe your scent is not greatly wrong, when the matter is duly considered, and keeping eternity before the eyes, though much depends on the natural gifts and the force of temptation. The Delaware dog, he said, leaning forward and peering through the dim light to catch the expression of the other's features, is he afraid? Will the Hurons hear his groans? The Mohican started on his feet and shook his shaggy covering as though the animal he counterfeited was about to make some desperate effort. He had no occasion to delay, for at the next instant a burst of cries filled the outer air and ran along the whole extent of the village. Uncas cast his skin and stepped forth in his own beautiful proportions. Since the period of our tale, the active spirit of the country has surrounded it with a belt of rich and thriving settlements, though none but the hunter or the savage is ever known even now to penetrate its wild recesses. The dews were suffered to exhale, And the sun had dispersed the mists, and was shedding a strong and clear light in the forest when the travellers resumed their journey. After proceeding a few miles, the progress of Hawkeye, who led the advance, became more deliberate and watchful. He often stopped to examine the trees, nor did he cross a rivulet without attentively considering the quantity, the velocity, and the color of its waters. Distrusting his own judgment, his appeals to the opinion of Chingachkuk were frequent and earnest. Yet here are we within a short range of the Scaroons, and not a sign of a trail have we crossed. Let us retrace our steps and examine as we go, with keener eyes. Chingachuk had caught the look, and motioning with his hand, he bade him speak. The eyes of the whole party followed the unexpected movement and read their success in the air of triumph that the youth assumed. It would have been more wonderful had he spoken without a bidding. See See, said Uncas, pointing north and south, at the evident marks of the broad trail on either side of him, the dark hair has gone toward the forest. If a rock or a rivulet or a bit of earth harder than common severed the length of the clue they followed, the true eye of the scout recovered them at a distance, and seldom rendered the delay of a single moment necessary. Extinguished brands were lying around a spring, the offals of a deer were scattered about the place, and the trees bore evident marks of having been browsed by the horses. A circle of a few hundred feet in circumference was drawn, and each of the party took a segment for his portion. The examination, however, resulted in no discovery. The whole party crowded to the spot where Uncas pointed out the impression of a moccasin in the moist alluvium. 'Run back, Uncas, and bring me the size of the singer's foot. Eleven o'clock had struck. It was a fine clear night, they were the only persons on the road, and they sauntered leisurely along, to avoid paying the price of fatigue for the recreation provided for the Toledans in the valley or on the banks of their river. Secure, as he thought, in the careful administration of justice in that city, and the character of its well disposed inhabitants, the good Hidalgo was far from thinking that any disaster could befall his family. Rodolfo and his companions, with their faces muffled in their cloaks, stared rudely and insolently at the mother, the daughter and the servant maid. In a moment he communicated his thoughts to his companions, and in the next moment they resolved to turn back and carry her off to please Rudolfo, for the rich, who are open handed always find parasites ready to encourage their bad propensities, and thus to conceive this wicked design, to communicate it, approve it, resolve on ravishing Leocadia, and to carry that design into effect was the work of a moment. They drew their swords, hid their faces in the flaps of their cloaks, turned back and soon came in front of the little party, who had not yet done giving thanks to God for their escape from those audacious men. Finally the one party went off exulting, and the other was left in desolation and woe. Rodolfo arrived at his own house without any impediment, and Leocadia's parents reached theirs heartbroken and despairing. Meanwhile, Rodolfo had Leocadia safe in his custody, and in his own apartment. Who touches me? Am I in bed? Mother, dear father, do you hear me? It is the only amends I ask of you for the wrong you have done me. She found the door, but it was locked outside. She succeeded in opening the window, and the moonlight shone in so brightly that she could distinguish the color of some damask hanging in the room. She saw that the bed was gilded, and so rich that it seemed that of a prince rather than of a private gentleman. Among other things on which she cast her eyes was a small crucifix of solid silver standing on a cabinet near the window. This person was Rudolfo, who though he had gone to look for his friends, had changed his mind in that respect, not thinking it advisable to acquaint them with what had passed between him and the girl. Choking with emotion, Leucadia made a sign to her parents that she wished to be alone with them.",
+    "wer": 0.021210230817217717
+   },
+   {
+    "audioSeconds": 299.668625,
+    "boostDiffSample": [],
+    "boostRuns": [],
+    "clipCount": 43,
+    "diffSampleVsFirstRun": [],
+    "digest": "f5cb3ad7556c30bb4a9594348501c46966fe3174e1ab23fae168bfaf543af1ac",
+    "edits": 26,
+    "kind": "no-pause",
+    "longestPauseSeconds": 0.597125,
+    "name": "no-pause-300s",
+    "pauseCounts": {
+     "gap": 42
+    },
+    "referenceWords": 793,
+    "runToRunDiffs": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0014059999999957995,
+      "engineMs": 870.18575,
+      "featuresMs": 6.603916,
+      "footprintMB": 572.0168838500977,
+      "releaseCPUSeconds": 2.0983890000000045,
+      "releaseToFinalMs": 888.1092080000001,
+      "run": 1,
+      "trimMs": 1.162417,
+      "voicedRangeMs": 1.1584160000000001,
+      "wavMs": 8.998709
+     },
+     {
+      "captureCPUSeconds": 0.0009240000000048099,
+      "engineMs": 868.4399999999999,
+      "featuresMs": 6.631125,
+      "footprintMB": 572.0481338500977,
+      "releaseCPUSeconds": 2.077580999999995,
+      "releaseToFinalMs": 882.571417,
+      "run": 2,
+      "trimMs": 0.231625,
+      "voicedRangeMs": 1.159708,
+      "wavMs": 6.108959
+     },
+     {
+      "captureCPUSeconds": 0.0009199999999935926,
+      "engineMs": 859.158042,
+      "featuresMs": 6.554667,
+      "footprintMB": 571.8762588500977,
+      "releaseCPUSeconds": 2.0767159999999976,
+      "releaseToFinalMs": 873.29225,
+      "run": 3,
+      "trimMs": 0.23,
+      "voicedRangeMs": 1.15975,
+      "wavMs": 6.189791
+     },
+     {
+      "captureCPUSeconds": 0.0009289999999992915,
+      "engineMs": 862.769959,
+      "featuresMs": 6.498833,
+      "footprintMB": 571.8606338500977,
+      "releaseCPUSeconds": 2.0941719999999933,
+      "releaseToFinalMs": 876.8914169999999,
+      "run": 4,
+      "trimMs": 0.236,
+      "voicedRangeMs": 1.1751660000000002,
+      "wavMs": 6.211459
+     },
+     {
+      "captureCPUSeconds": 0.0008690000000086684,
+      "engineMs": 862.5478330000001,
+      "featuresMs": 6.691208,
+      "footprintMB": 571.9700088500977,
+      "releaseCPUSeconds": 2.066057999999991,
+      "releaseToFinalMs": 876.642375,
+      "run": 5,
+      "trimMs": 0.231584,
+      "voicedRangeMs": 1.178791,
+      "wavMs": 5.992959
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 867.626083,
+      "run": 1,
+      "vadMs": 177.579167
+     },
+     {
+      "asrMs": 871.356416,
+      "run": 2,
+      "vadMs": 175.264
+     },
+     {
+      "asrMs": 872.283209,
+      "run": 3,
+      "vadMs": 177.647667
+     },
+     {
+      "asrMs": 858.732834,
+      "run": 4,
+      "vadMs": 178.92037499999998
+     },
+     {
+      "asrMs": 858.760166,
+      "run": 5,
+      "vadMs": 179.635083
+     }
+    ],
+    "targetSeconds": 300,
+    "text": "Concord returned to its place amidst the tents. The English forwarded to the French baskets of flowers of which they had made a plentiful provision to greet the arrival of the young princess. The French, in return, invited the English to a supper, which was to be given the next day. Congratulations were poured in upon the princess everywhere during her journey. From the respect paid her on all sides she seemed like a queen, and from the adoration with which she was treated by two or three, she appeared an object of worship. The Queen Mother gave the French the most affectionate reception, France was her native country, and she had suffered too much unhappiness in England for England to have made her forget France. She taught her daughter, then, by her own affection for it, that love for a country where they had both been hospitably received and where a brilliant future opened for them. The count had thrown himself back on his seat, leaning his shoulders against the partition of the tent and remained thus, his face buried in his hands, with heaving chest and restless limbs. This has indeed been a harassing day, continued the young man, his eyes fixed upon his friend. You will be frank with me? I always am. Can you imagine why Buckingham has been so violent? I suspect. It is you who are mistaken, Rao. I have read his distress in his eyes, in his every gesture and action the whole day. I can perceive love clearly enough. I am convinced of what I say, said the Count. It is annoyance, then. In those very terms I even added more. But, continued Rao, not interrupted by this movement of his friend, heaven be praised, the French, who are pronounced to be thoughtless and indiscreet, reckless even, are capable of bringing a calm and sound judgment to bear on matters of such high importance. Thus it is that the honor of three is saved, our country, our masters, and our own. Yes, I need repose. Many things have agitated me today, both in mind and body. When you return tomorrow I shall no longer be the same man. But in this friendly pressure, Rao could detect the nervous agitation of a great internal conflict. The night was clear, starlit, and splendid. The tempest had passed away and the sweet influences of the Influences of the evening had restored life, peace, and security everywhere. Upon the large square in front of the hotel, the shadows of the tents intersected by the golden moon beams formed, as it were, a huge mosaic of jet and yellow flagstones. Bragolon watched for some time the conduct of the two lovers, listened to the loud and uncivil slumbers of Manakamp, who snored as imperiously as though he was wearing his blue and gold instead of his violet suit? Goliath makes another discovery. They were certainly no near the solution of their problem. The poor little things, ' cried Cynthia, 'think of them having been turned to the wall all these years. 'Now what is the sense of it? Two innocent babies like that. But Joyce had not been listening. All at once she put down her candle on the table and faced her companion. The twin brother did something she didn't like, and she turned his picture to the wall. Hers happened to be on the same frame too, but she But she evidently didn't care about it. Now what have you to say, Cynthia Sprague? I thought we were stumped again when I first saw that picture, but it's been of some use after all. Do you suppose the miniature was a copy of the same thing? What in the world is it? queried Joyce. They worry me terribly, and besides, I'd like to see what this lovely furniture looks like without such quantities of dust all over it. Good scheme, Sin. We'll come in here this afternoon with old clothes on and have a regular house cleaning. It can't hurt anything, I'm sure, for we won't disturb things at all. This thought, however, did not enter the heads of the enthusiastic pair. Smuggling the house cleaning paraphernalia into the cellar window unobserved that afternoon proved no easy task, for Cynthia had added a whisk broom and dust pan to the outfit. The lure proved too much for him, and he came sporting after it as friskily as a young kitten, much to Cynthia's delight when she caught sight of him. Oh Oh, let him come along, she urged. I do love to see him about that old house. He makes it sort of cozier. Now let's dust the furniture and pictures. Then, she suddenly remarked, Isn't he the greatest for getting into odd corners?",
+    "wer": 0.03278688524590164
+   },
+   {
+    "audioSeconds": 298.8520625,
+    "boostDiffSample": [],
+    "boostRuns": [],
+    "clipCount": 37,
+    "diffSampleVsFirstRun": [],
+    "digest": "f28d9065e8a0041418df0661c9432627f4ba3564ece4819ba13d34cde1b59d86",
+    "edits": 32,
+    "kind": "noise-stretches",
+    "longestPauseSeconds": 2.3113125,
+    "name": "noise-stretches-300s",
+    "pauseCounts": {
+     "gap": 31,
+     "noise": 2,
+     "paragraph": 5
+    },
+    "referenceWords": 709,
+    "runToRunDiffs": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0008909999999957563,
+      "engineMs": 1644.9974590000002,
+      "featuresMs": 6.43675,
+      "footprintMB": 573.7043838500977,
+      "releaseCPUSeconds": 2.551002000000004,
+      "releaseToFinalMs": 1658.7307500000002,
+      "run": 1,
+      "trimMs": 0.230625,
+      "voicedRangeMs": 1.16025,
+      "wavMs": 5.905666
+     },
+     {
+      "captureCPUSeconds": 0.0008630000000025007,
+      "engineMs": 1635.520125,
+      "featuresMs": 6.364667,
+      "footprintMB": 573.8450088500977,
+      "releaseCPUSeconds": 2.619809999999994,
+      "releaseToFinalMs": 1649.4392919999998,
+      "run": 2,
+      "trimMs": 0.23316699999999999,
+      "voicedRangeMs": 1.156625,
+      "wavMs": 6.164708
+     },
+     {
+      "captureCPUSeconds": 0.0009189999999961174,
+      "engineMs": 1713.211708,
+      "featuresMs": 6.534458,
+      "footprintMB": 573.2981338500977,
+      "releaseCPUSeconds": 2.6909419999999926,
+      "releaseToFinalMs": 1727.143375,
+      "run": 3,
+      "trimMs": 0.24925000000000003,
+      "voicedRangeMs": 1.196542,
+      "wavMs": 5.951416999999999
+     },
+     {
+      "captureCPUSeconds": 0.000973000000001889,
+      "engineMs": 1687.7747080000001,
+      "featuresMs": 6.734208000000001,
+      "footprintMB": 573.6262588500977,
+      "releaseCPUSeconds": 2.638460000000009,
+      "releaseToFinalMs": 1702.3713329999998,
+      "run": 4,
+      "trimMs": 0.233083,
+      "voicedRangeMs": 1.195042,
+      "wavMs": 6.434292
+     },
+     {
+      "captureCPUSeconds": 0.0008940000000023929,
+      "engineMs": 1639.7358749999999,
+      "featuresMs": 6.457375,
+      "footprintMB": 470.64186096191406,
+      "releaseCPUSeconds": 2.6108800000000087,
+      "releaseToFinalMs": 1653.7234999999998,
+      "run": 5,
+      "trimMs": 0.229917,
+      "voicedRangeMs": 1.16025,
+      "wavMs": 6.140083
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 1590.2827080000002,
+      "run": 1,
+      "vadMs": 180.275625
+     },
+     {
+      "asrMs": 1629.2527080000002,
+      "run": 2,
+      "vadMs": 178.999583
+     },
+     {
+      "asrMs": 1644.6015,
+      "run": 3,
+      "vadMs": 179.253041
+     },
+     {
+      "asrMs": 1626.033042,
+      "run": 4,
+      "vadMs": 179.15604199999999
+     },
+     {
+      "asrMs": 1600.835875,
+      "run": 5,
+      "vadMs": 179.8455
+     }
+    ],
+    "targetSeconds": 300,
+    "text": "Concord returned to its place amidst the tents. The English forwarded to the French baskets of flowers of which they had made a plentiful provision to greet the arrival of the young princess. The French, in return, invited the English to a supper, which was to be given the next day. Congratulations were poured in upon the princess everywhere during her journey. From the respect paid her on all sides she seemed like a queen, and from the adoration with which she was treated by two or three, she appeared an object of worship. The Queen Mother gave the French the most affectionate reception. France was her native country, and she had suffered too much unhappiness in England for England to have made her forget France. She taught her daughter, then, by her own affection for it, that love for a country where they had both been hospitably received and where a brilliant future opened for them. The Count had thrown himself back on his seat, leaning his shoulders against the partition of the tent and remained thus, his face buried in his hands, with heaving chest and restless limbs. This has indeed been a harassing day, continued the young man, his eyes fixed upon his friend. You will be frank with me? I always am. Can you imagine why Buckingham has been so violent? I suspect. It is you who are mistaken, Rao. I have read his distress in his eyes, in his every gesture and action the whole day. I can perceive love clearly enough. I am convinced of what I say, said the County. It is annoyance, then. In those very terms I even added more. But, continued Rao, not interrupted by this movement of his friend, heaven be praised the French, who are pronounced to be thoughtless and indiscreet, reckless even, are capable of bringing a calm and sound judgment to bear on matters of such high importance. Thus it is that the honor of three is saved, our country, our masters, and our own. Yes, I need repose. Many things have agitated me today, both in mind and body. When you return to morrow I shall no longer be the same man. But in this friendly pressure, Rao could detect the nervous agitation of a great internal conflict. The night was clear, starlit, and splendid, the tempest had passed away, and the sweet influences of the evening had restored life, peace and security everywhere. Upon the large square in front of the hotel the shadows of the tents intersected by the golden moon Bragolon watched for some time the conduct of the two lovers, Listen to the loud and uncivil slumbers of Manakamp, who snored as imperiously as though he was wearing his blue and gold instead of his violet suit. Goliath makes another discovery. They were certainly no near the solution of their problem. The poor little things, cried Cynthia, think of them having been turned to the wall all these years. Now what is the sense of it? Two innocent babies like that. But Joyce had not been listening. All at once she put down her candle on the table and faced her companion. The twin brother did something she didn't like, and she turned his picture to the wall. Hers happened to be on the same frame too, but she evidently didn't care about it. Now what have you to say, Cynthia Sprague? I thought we were stumped again when I first saw that picture, but it's been of some use after all. Do you suppose the miniature was a copy of the same thing? What in the world is it? queried Joyce. It worry me terribly, and besides, I'd like to see what this lovely furniture looks like without such quantities of dust all over it. Good scheme, Sin. We'll come in here this afternoon with old clothes on and have a regular house cleaning. It can't hurt anything, I'm sure, for we won't disturb things at all. This thought, however, did not enter the heads of the enthusiastic pair. Oh, let him come along, she urged. I do love to see him about that old house,",
+    "wer": 0.045133991537376586
+   },
+   {
+    "audioSeconds": 299.1593125,
+    "boostDiffSample": [],
+    "boostRuns": [],
+    "clipCount": 40,
+    "diffSampleVsFirstRun": [],
+    "digest": "eb34cf310c66154d68e56a680ec54d9f182364841702d4a3bfe5a1e053355848",
+    "edits": 24,
+    "kind": "late-loud-event",
+    "longestPauseSeconds": 2.3113125,
+    "name": "late-loud-event-300s",
+    "pauseCounts": {
+     "gap": 33,
+     "loud-event": 1,
+     "paragraph": 6
+    },
+    "referenceWords": 773,
+    "runToRunDiffs": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0009299999999967667,
+      "engineMs": 757.3225,
+      "featuresMs": 6.616124999999999,
+      "footprintMB": 470.82936096191406,
+      "releaseCPUSeconds": 1.8716559999999873,
+      "releaseToFinalMs": 771.2781669999999,
+      "run": 1,
+      "trimMs": 0.231292,
+      "voicedRangeMs": 1.1657499999999998,
+      "wavMs": 5.9425
+     },
+     {
+      "captureCPUSeconds": 0.0008630000000096061,
+      "engineMs": 758.10225,
+      "featuresMs": 6.449166999999999,
+      "footprintMB": 470.82936096191406,
+      "releaseCPUSeconds": 1.900314999999992,
+      "releaseToFinalMs": 772.0442079999999,
+      "run": 2,
+      "trimMs": 0.231125,
+      "voicedRangeMs": 1.1756659999999999,
+      "wavMs": 6.086
+     },
+     {
+      "captureCPUSeconds": 0.0009289999999992915,
+      "engineMs": 756.856333,
+      "featuresMs": 6.717416,
+      "footprintMB": 470.84498596191406,
+      "releaseCPUSeconds": 1.8972669999999994,
+      "releaseToFinalMs": 771.1324579999999,
+      "run": 3,
+      "trimMs": 0.234042,
+      "voicedRangeMs": 1.158042,
+      "wavMs": 6.166625
+     },
+     {
+      "captureCPUSeconds": 0.0009089999999929432,
+      "engineMs": 756.583917,
+      "featuresMs": 6.307667,
+      "footprintMB": 470.81373596191406,
+      "releaseCPUSeconds": 1.8604380000000162,
+      "releaseToFinalMs": 770.570917,
+      "run": 4,
+      "trimMs": 0.24825,
+      "voicedRangeMs": 1.184833,
+      "wavMs": 6.24625
+     },
+     {
+      "captureCPUSeconds": 0.0009599999999920783,
+      "engineMs": 759.644584,
+      "featuresMs": 6.753916,
+      "footprintMB": 470.75123596191406,
+      "releaseCPUSeconds": 1.9349299999999943,
+      "releaseToFinalMs": 773.974375,
+      "run": 5,
+      "trimMs": 0.230541,
+      "voicedRangeMs": 1.157875,
+      "wavMs": 6.1874590000000005
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 746.590291,
+      "run": 1,
+      "vadMs": 181.066166
+     },
+     {
+      "asrMs": 751.278,
+      "run": 2,
+      "vadMs": 178.92641700000001
+     },
+     {
+      "asrMs": 747.6002080000001,
+      "run": 3,
+      "vadMs": 177.761292
+     },
+     {
+      "asrMs": 748.369375,
+      "run": 4,
+      "vadMs": 178.254167
+     },
+     {
+      "asrMs": 752.29475,
+      "run": 5,
+      "vadMs": 177.202292
+     }
+    ],
+    "targetSeconds": 300,
+    "text": "Concord returned to its place amidst the tents. The English forwarded to the French baskets of flowers of which they had made a plentiful provision to greet the arrival of the young princess. The French, in return, invited the English to a supper, which was to be given the next day. Congratulations were poured in upon the princess everywhere during her journey. From the respect paid her on all sides she seemed like a queen, and from the adoration with which she was treated by two or three, she appeared an object of worship. The Queen Mother gave the French the most affectionate reception. France was her native country, and she had suffered too much unhappiness in England for England to have made her forget France. She taught her daughter, then, by her own affection for it, that love for a country where they had both been hospitably received and where a brilliant future opened for them. The Count had thrown himself back on his seat, leaning his shoulders against the partition of the tent and remained thus, his face buried in his hands, with heaving chest and restless limbs. This has indeed been a harassing day, continued the young man, his eyes fixed upon his friend. You will be frank with me? I always am. Can you imagine why Buckingham has been so violent? I suspect. It is you who are mistaken, Rao. I have read his distress in his eyes, in his every gesture and action the whole day. I can perceive love clearly enough. I am convinced of what I say, said the Count. It is annoyance, then. In those very terms I even added more. But, continued Rao, not interrupted by this movement of his friend, heaven be praised, the French, who are pronounced to be thoughtless and indiscreet, reckless even, are capable of bringing a calm and sound judgment to bear on matters of such high importance. Thus it is that the honor of three is saved, our country, our masters, and our own. Yes, I need repose. Many things have agitated me to day, both in mind and body. When you return tomorrow I shall no longer be the same man. But in this friendly pressure, Rao could detect the nervous agitation of a great internal conflict. The night was clear, starlit, and splendid. The tempest had passed away, and the sweet influences of the evening had restored life, peace and security everywhere. Upon the large square in front of the hotel the shadows of the tents intersected by the golden moon beams formed, as it were, a huge mosaic of jet and yellow flagstones. Braggellon watched for some time the conduct of the two lovers, listened to the loud and uncivil slumbers of Manakamp, who snored as imperiously as though he was wearing his blue and gold instead of his violet suit. Go Goliath makes another discovery. There were certainly no near the solution of their problem. The poor little things, cried Cynthia, think of them having been turned to the wall all these years. Now what is the sense of it? Two innocent babies like that. But Joyce had not been listening. All at once she put down her candle on the table and faced her companion. The twin brother did something she didn't like, and she turned his picture to the wall. Hers happened to be on the same frame too, but she evidently didn't care about it. Now what have you to say, Cynthia Sprague? I thought we were stumped again when I first saw that picture, but it's been of some use after all. Do you suppose the miniature was a copy of the same thing? What in the world is it? queried Joyce. They worry me terribly, and besides, I'd like to see what this lovely furniture looks like without such quantities of dust all over it. Good scheme, Sin. We'll come in here this afternoon with old clothes on and have a regular house cleaning. It can't hurt anything, I'm sure, for we won't disturb things at all. This thought, however, did not enter the heads of the enthusiastic pair. Smuggling the house cleaning paraphernalia into the cellar window unobserved that Observed that afternoon proved no easy task, for Cynthia had added a whisk broom and dustpan to the outfit. The lure proved too much for him, and he came sporting after it as friskily as a young kitten, much to Cynthia's delight when she caught sight of him. Oh, let him come along, she urged. I do love to see him about that old house. He makes it sort of cozier,",
+    "wer": 0.031047865459249677
+   }
+  ],
+  "loadAverageAfter": 4.71044921875,
+  "loadAverageBefore": 8.27490234375,
+  "machine": {
+   "chip": "Apple M4 Pro",
+   "macOS": "Version 27.2.1 (Build 26B131)",
+   "packageVersions": {
+    "eventsource": "1.5.1",
+    "fluidaudio": "0.18.6",
+    "grdb.swift": "7.12.1",
+    "mlx-swift": "0.33.1",
+    "mlx-swift-lm": "3.33.0",
+    "sparkle": "2.10.1",
+    "swift-argument-parser": "1.8.2",
+    "swift-asn1": "1.7.3",
+    "swift-collections": "1.7.2",
+    "swift-crypto": "4.5.2",
+    "swift-huggingface": "1.0.2",
+    "swift-jinja": "2.5.1",
+    "swift-numerics": "1.1.1",
+    "swift-syntax": "603.0.2",
+    "swift-transformers": "1.4.0",
+    "whisperkit": "1.1.1",
+    "yyjson": "0.13.0"
+   },
+   "ramGB": 48,
+   "swift": "Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)"
+  },
+  "manifestRevision": "71cacbfb7e2354c4226d01e70d77d5fca3d04ba1",
+  "mode": "whole",
+  "paced": false,
+  "peakFootprintMB": 588.3293838500977,
+  "runsPerFixture": 5,
+  "seed": 7
+ },
+ "curve": {
+  "fixtures": [
+   {
+    "audioSeconds": 8.9171875,
+    "name": "plain-10s",
+    "runs": [
+     {
+      "captureCPUSeconds": 3.199999999992098e-05,
+      "engineMs": 54.361084,
+      "featuresMs": 0.170292,
+      "footprintMB": 281.45399475097656,
+      "releaseCPUSeconds": 0.05219000000000007,
+      "releaseToFinalMs": 55.491209,
+      "run": 1,
+      "trimMs": 0.00675,
+      "voicedRangeMs": 0.035583000000000004,
+      "wavMs": 0.9175
+     },
+     {
+      "captureCPUSeconds": 2.999999999997449e-05,
+      "engineMs": 51.210167,
+      "featuresMs": 0.16899999999999998,
+      "footprintMB": 281.54774475097656,
+      "releaseCPUSeconds": 0.049324000000000034,
+      "releaseToFinalMs": 52.091667,
+      "run": 2,
+      "trimMs": 0.006416,
+      "voicedRangeMs": 0.032334,
+      "wavMs": 0.67375
+     },
+     {
+      "captureCPUSeconds": 2.8999999999945736e-05,
+      "engineMs": 49.488,
+      "featuresMs": 0.158084,
+      "footprintMB": 281.59461975097656,
+      "releaseCPUSeconds": 0.05009600000000003,
+      "releaseToFinalMs": 50.316167,
+      "run": 3,
+      "trimMs": 0.006375,
+      "voicedRangeMs": 0.032,
+      "wavMs": 0.631708
+     },
+     {
+      "captureCPUSeconds": 2.999999999997449e-05,
+      "engineMs": 47.131083,
+      "featuresMs": 0.179667,
+      "footprintMB": 281.71961975097656,
+      "releaseCPUSeconds": 0.048323000000000005,
+      "releaseToFinalMs": 47.938292,
+      "run": 4,
+      "trimMs": 0.0065,
+      "voicedRangeMs": 0.031667,
+      "wavMs": 0.589375
+     },
+     {
+      "captureCPUSeconds": 2.9000000000056758e-05,
+      "engineMs": 47.990541,
+      "featuresMs": 0.151625,
+      "footprintMB": 281.76649475097656,
+      "releaseCPUSeconds": 0.05074299999999987,
+      "releaseToFinalMs": 48.73075,
+      "run": 5,
+      "trimMs": 0.006709,
+      "voicedRangeMs": 0.032541,
+      "wavMs": 0.549334
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 47.978208,
+      "run": 1,
+      "vadMs": 5.423917
+     },
+     {
+      "asrMs": 47.32725,
+      "run": 2,
+      "vadMs": 5.451167
+     },
+     {
+      "asrMs": 47.486625,
+      "run": 3,
+      "vadMs": 5.235458
+     },
+     {
+      "asrMs": 46.972,
+      "run": 4,
+      "vadMs": 5.246625000000001
+     },
+     {
+      "asrMs": 46.794666,
+      "run": 5,
+      "vadMs": 5.207167
+     }
+    ],
+    "wer": 0
+   },
+   {
+    "audioSeconds": 14.982375,
+    "name": "plain-15s",
+    "runs": [
+     {
+      "captureCPUSeconds": 5.100000000002325e-05,
+      "engineMs": 62.120041,
+      "featuresMs": 0.280167,
+      "footprintMB": 282.98524475097656,
+      "releaseCPUSeconds": 0.08048500000000014,
+      "releaseToFinalMs": 63.141583000000004,
+      "run": 1,
+      "trimMs": 0.010542,
+      "voicedRangeMs": 0.053458000000000006,
+      "wavMs": 0.6773750000000001
+     },
+     {
+      "captureCPUSeconds": 4.899999999996574e-05,
+      "engineMs": 60.697,
+      "featuresMs": 0.276875,
+      "footprintMB": 283.04774475097656,
+      "releaseCPUSeconds": 0.078843,
+      "releaseToFinalMs": 62.082375,
+      "run": 2,
+      "trimMs": 0.010499999999999999,
+      "voicedRangeMs": 0.059167,
+      "wavMs": 1.0388330000000001
+     },
+     {
+      "captureCPUSeconds": 5.1000000000245294e-05,
+      "engineMs": 60.600834,
+      "featuresMs": 0.27954199999999996,
+      "footprintMB": 283.09461975097656,
+      "releaseCPUSeconds": 0.07901099999999994,
+      "releaseToFinalMs": 62.012541999999996,
+      "run": 3,
+      "trimMs": 0.013166,
+      "voicedRangeMs": 0.053459,
+      "wavMs": 1.0655409999999998
+     },
+     {
+      "captureCPUSeconds": 6.499999999998174e-05,
+      "engineMs": 61.6835,
+      "featuresMs": 0.267125,
+      "footprintMB": 283.18836975097656,
+      "releaseCPUSeconds": 0.08115099999999997,
+      "releaseToFinalMs": 63.010708,
+      "run": 4,
+      "trimMs": 0.010499999999999999,
+      "voicedRangeMs": 0.059040999999999996,
+      "wavMs": 0.990542
+     },
+     {
+      "captureCPUSeconds": 5.499999999991623e-05,
+      "engineMs": 60.397375000000004,
+      "featuresMs": 0.264625,
+      "footprintMB": 283.18836975097656,
+      "releaseCPUSeconds": 0.08086800000000016,
+      "releaseToFinalMs": 61.420209,
+      "run": 5,
+      "trimMs": 0.010625,
+      "voicedRangeMs": 0.053167,
+      "wavMs": 0.6944170000000001
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 59.219666999999994,
+      "run": 1,
+      "vadMs": 8.885625
+     },
+     {
+      "asrMs": 60.538875,
+      "run": 2,
+      "vadMs": 8.761
+     },
+     {
+      "asrMs": 60.730208,
+      "run": 3,
+      "vadMs": 8.921167
+     },
+     {
+      "asrMs": 59.692707999999996,
+      "run": 4,
+      "vadMs": 8.845
+     },
+     {
+      "asrMs": 60.631375,
+      "run": 5,
+      "vadMs": 8.910667
+     }
+    ],
+    "wer": 0.027777777777777776
+   },
+   {
+    "audioSeconds": 18.1631875,
+    "name": "plain-20s",
+    "runs": [
+     {
+      "captureCPUSeconds": 5.3999999999998494e-05,
+      "engineMs": 108.15275000000001,
+      "featuresMs": 0.33891699999999997,
+      "footprintMB": 288.32901763916016,
+      "releaseCPUSeconds": 0.18151199999999967,
+      "releaseToFinalMs": 109.61058299999999,
+      "run": 1,
+      "trimMs": 0.012833,
+      "voicedRangeMs": 0.064125,
+      "wavMs": 1.041958
+     },
+     {
+      "captureCPUSeconds": 5.699999999997374e-05,
+      "engineMs": 109.994125,
+      "featuresMs": 0.35954200000000003,
+      "footprintMB": 288.56339263916016,
+      "releaseCPUSeconds": 0.17701399999999978,
+      "releaseToFinalMs": 111.438417,
+      "run": 2,
+      "trimMs": 0.012458,
+      "voicedRangeMs": 0.068584,
+      "wavMs": 1.003708
+     },
+     {
+      "captureCPUSeconds": 5.699999999997374e-05,
+      "engineMs": 108.538167,
+      "featuresMs": 0.357125,
+      "footprintMB": 288.61026763916016,
+      "releaseCPUSeconds": 0.1763910000000002,
+      "releaseToFinalMs": 110.050708,
+      "run": 3,
+      "trimMs": 0.012833,
+      "voicedRangeMs": 0.064,
+      "wavMs": 1.0785829999999998
+     },
+     {
+      "captureCPUSeconds": 5.699999999997374e-05,
+      "engineMs": 106.433625,
+      "featuresMs": 0.381334,
+      "footprintMB": 288.65714263916016,
+      "releaseCPUSeconds": 0.17776899999999984,
+      "releaseToFinalMs": 107.965875,
+      "run": 4,
+      "trimMs": 0.012916,
+      "voicedRangeMs": 0.064292,
+      "wavMs": 1.073708
+     },
+     {
+      "captureCPUSeconds": 5.699999999997374e-05,
+      "engineMs": 106.794917,
+      "featuresMs": 0.337708,
+      "footprintMB": 288.73526763916016,
+      "releaseCPUSeconds": 0.17369600000000007,
+      "releaseToFinalMs": 108.30395800000001,
+      "run": 5,
+      "trimMs": 0.01275,
+      "voicedRangeMs": 0.064375,
+      "wavMs": 1.0942079999999998
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 106.25524999999999,
+      "run": 1,
+      "vadMs": 10.723082999999999
+     },
+     {
+      "asrMs": 110.162084,
+      "run": 2,
+      "vadMs": 10.775
+     },
+     {
+      "asrMs": 105.455375,
+      "run": 3,
+      "vadMs": 10.690167
+     },
+     {
+      "asrMs": 106.83216700000001,
+      "run": 4,
+      "vadMs": 10.706042
+     },
+     {
+      "asrMs": 106.568291,
+      "run": 5,
+      "vadMs": 11.048832999999998
+     }
+    ],
+    "wer": 0
+   },
+   {
+    "audioSeconds": 29.918375,
+    "name": "plain-30s",
+    "runs": [
+     {
+      "captureCPUSeconds": 9.399999999981645e-05,
+      "engineMs": 126.97229199999998,
+      "featuresMs": 0.597125,
+      "footprintMB": 293.64151763916016,
+      "releaseCPUSeconds": 0.2336149999999999,
+      "releaseToFinalMs": 128.884375,
+      "run": 1,
+      "trimMs": 0.020832999999999997,
+      "voicedRangeMs": 0.10500000000000001,
+      "wavMs": 1.189125
+     },
+     {
+      "captureCPUSeconds": 9.299999999967667e-05,
+      "engineMs": 132.809667,
+      "featuresMs": 0.582375,
+      "footprintMB": 293.78214263916016,
+      "releaseCPUSeconds": 0.24076900000000023,
+      "releaseToFinalMs": 134.809917,
+      "run": 2,
+      "trimMs": 0.020874999999999998,
+      "voicedRangeMs": 0.10483300000000001,
+      "wavMs": 1.292167
+     },
+     {
+      "captureCPUSeconds": 9.299999999967667e-05,
+      "engineMs": 132.053833,
+      "featuresMs": 0.549375,
+      "footprintMB": 293.78214263916016,
+      "releaseCPUSeconds": 0.23424099999999992,
+      "releaseToFinalMs": 134.010875,
+      "run": 3,
+      "trimMs": 0.020584,
+      "voicedRangeMs": 0.108083,
+      "wavMs": 1.279
+     },
+     {
+      "captureCPUSeconds": 8.800000000075414e-05,
+      "engineMs": 131.639084,
+      "featuresMs": 0.5785,
+      "footprintMB": 294.36026763916016,
+      "releaseCPUSeconds": 0.25029699999999977,
+      "releaseToFinalMs": 133.647459,
+      "run": 4,
+      "trimMs": 0.020707999999999997,
+      "voicedRangeMs": 0.104708,
+      "wavMs": 1.304459
+     },
+     {
+      "captureCPUSeconds": 9.800000000037556e-05,
+      "engineMs": 137.94175,
+      "featuresMs": 0.5852080000000001,
+      "footprintMB": 294.34464263916016,
+      "releaseCPUSeconds": 0.23174800000000007,
+      "releaseToFinalMs": 139.631417,
+      "run": 5,
+      "trimMs": 0.02125,
+      "voicedRangeMs": 0.11904200000000001,
+      "wavMs": 0.964167
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 129.885083,
+      "run": 1,
+      "vadMs": 17.727334000000003
+     },
+     {
+      "asrMs": 133.477375,
+      "run": 2,
+      "vadMs": 17.834875
+     },
+     {
+      "asrMs": 131.064375,
+      "run": 3,
+      "vadMs": 17.712333
+     },
+     {
+      "asrMs": 128.64516700000001,
+      "run": 4,
+      "vadMs": 17.708667000000002
+     },
+     {
+      "asrMs": 129.598083,
+      "run": 5,
+      "vadMs": 17.712
+     }
+    ],
+    "wer": 0
+   },
+   {
+    "audioSeconds": 43.8680625,
+    "name": "plain-45s",
+    "runs": [
+     {
+      "captureCPUSeconds": 0.00014100000000016877,
+      "engineMs": 149.696,
+      "featuresMs": 0.835708,
+      "footprintMB": 302.54779052734375,
+      "releaseCPUSeconds": 0.30208900000000005,
+      "releaseToFinalMs": 152.281375,
+      "run": 1,
+      "trimMs": 0.13674999999999998,
+      "voicedRangeMs": 0.154833,
+      "wavMs": 1.458084
+     },
+     {
+      "captureCPUSeconds": 0.00014399999999969992,
+      "engineMs": 149.66025,
+      "featuresMs": 0.823584,
+      "footprintMB": 302.61029052734375,
+      "releaseCPUSeconds": 0.30052199999999996,
+      "releaseToFinalMs": 152.263375,
+      "run": 2,
+      "trimMs": 0.030166,
+      "voicedRangeMs": 0.156,
+      "wavMs": 1.593375
+     },
+     {
+      "captureCPUSeconds": 0.0001449999999998397,
+      "engineMs": 148.64612499999998,
+      "featuresMs": 0.861333,
+      "footprintMB": 303.15716552734375,
+      "releaseCPUSeconds": 0.29272399999999976,
+      "releaseToFinalMs": 151.323708,
+      "run": 3,
+      "trimMs": 0.030292,
+      "voicedRangeMs": 0.15525,
+      "wavMs": 1.630708
+     },
+     {
+      "captureCPUSeconds": 0.00014000000000091717,
+      "engineMs": 163.909625,
+      "featuresMs": 0.825292,
+      "footprintMB": 316.73533630371094,
+      "releaseCPUSeconds": 0.2969199999999992,
+      "releaseToFinalMs": 166.70433400000002,
+      "run": 4,
+      "trimMs": 0.03125,
+      "voicedRangeMs": 0.159042,
+      "wavMs": 1.779125
+     },
+     {
+      "captureCPUSeconds": 0.00014200000000030855,
+      "engineMs": 152.587125,
+      "featuresMs": 0.8787499999999999,
+      "footprintMB": 320.62596130371094,
+      "releaseCPUSeconds": 0.2898570000000005,
+      "releaseToFinalMs": 155.288083,
+      "run": 5,
+      "trimMs": 0.030375,
+      "voicedRangeMs": 0.15675,
+      "wavMs": 1.635083
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 145.439125,
+      "run": 1,
+      "vadMs": 25.939041
+     },
+     {
+      "asrMs": 155.939167,
+      "run": 2,
+      "vadMs": 25.946416
+     },
+     {
+      "asrMs": 156.169584,
+      "run": 3,
+      "vadMs": 25.873917
+     },
+     {
+      "asrMs": 147.283167,
+      "run": 4,
+      "vadMs": 25.8755
+     },
+     {
+      "asrMs": 148.702,
+      "run": 5,
+      "vadMs": 25.897125
+     }
+    ],
+    "wer": 0.008771929824561403
+   },
+   {
+    "audioSeconds": 89.3828125,
+    "name": "plain-90s",
+    "runs": [
+     {
+      "captureCPUSeconds": 0.00042700000000017724,
+      "engineMs": 305.972625,
+      "featuresMs": 1.74225,
+      "footprintMB": 341.28221130371094,
+      "releaseCPUSeconds": 0.6290300000000002,
+      "releaseToFinalMs": 310.757084,
+      "run": 1,
+      "trimMs": 0.288125,
+      "voicedRangeMs": 0.310709,
+      "wavMs": 2.4433749999999996
+     },
+     {
+      "captureCPUSeconds": 0.0002789999999999182,
+      "engineMs": 300.66949999999997,
+      "featuresMs": 1.6655000000000002,
+      "footprintMB": 342.11033630371094,
+      "releaseCPUSeconds": 0.5850569999999999,
+      "releaseToFinalMs": 305.086959,
+      "run": 2,
+      "trimMs": 0.062084,
+      "voicedRangeMs": 0.310666,
+      "wavMs": 2.3792090000000004
+     },
+     {
+      "captureCPUSeconds": 0.0002940000000002385,
+      "engineMs": 302.208458,
+      "featuresMs": 1.9204999999999999,
+      "footprintMB": 342.11033630371094,
+      "releaseCPUSeconds": 0.59945,
+      "releaseToFinalMs": 307.029292,
+      "run": 3,
+      "trimMs": 0.063584,
+      "voicedRangeMs": 0.317458,
+      "wavMs": 2.5192919999999996
+     },
+     {
+      "captureCPUSeconds": 0.00028200000000033754,
+      "engineMs": 302.657542,
+      "featuresMs": 1.878708,
+      "footprintMB": 342.15721130371094,
+      "releaseCPUSeconds": 0.6085250000000011,
+      "releaseToFinalMs": 307.517,
+      "run": 4,
+      "trimMs": 0.068125,
+      "voicedRangeMs": 0.344333,
+      "wavMs": 2.5682919999999996
+     },
+     {
+      "captureCPUSeconds": 0.0003060000000001395,
+      "engineMs": 303.200125,
+      "featuresMs": 1.909167,
+      "footprintMB": 343.07908630371094,
+      "releaseCPUSeconds": 0.5940790000000007,
+      "releaseToFinalMs": 307.54691699999995,
+      "run": 5,
+      "trimMs": 0.073667,
+      "voicedRangeMs": 0.360833,
+      "wavMs": 2.0031250000000003
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 297.640167,
+      "run": 1,
+      "vadMs": 52.76075
+     },
+     {
+      "asrMs": 294.473625,
+      "run": 2,
+      "vadMs": 53.445874999999994
+     },
+     {
+      "asrMs": 295.827833,
+      "run": 3,
+      "vadMs": 53.19949999999999
+     },
+     {
+      "asrMs": 295.019917,
+      "run": 4,
+      "vadMs": 53.629833000000005
+     },
+     {
+      "asrMs": 296.78895900000003,
+      "run": 5,
+      "vadMs": 53.774667
+     }
+    ],
+    "wer": 0.004405286343612335
+   },
+   {
+    "audioSeconds": 118.227125,
+    "name": "plain-120s",
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0003859999999997754,
+      "engineMs": 350.903792,
+      "featuresMs": 2.5062499999999996,
+      "footprintMB": 352.86033630371094,
+      "releaseCPUSeconds": 0.7519499999999999,
+      "releaseToFinalMs": 357.233209,
+      "run": 1,
+      "trimMs": 0.41770799999999997,
+      "voicedRangeMs": 0.45120899999999997,
+      "wavMs": 2.95425
+     },
+     {
+      "captureCPUSeconds": 0.00030800000000041905,
+      "engineMs": 350.151042,
+      "featuresMs": 2.500292,
+      "footprintMB": 353.00096130371094,
+      "releaseCPUSeconds": 0.737895,
+      "releaseToFinalMs": 356.297709,
+      "run": 2,
+      "trimMs": 0.089875,
+      "voicedRangeMs": 0.453625,
+      "wavMs": 3.102875
+     },
+     {
+      "captureCPUSeconds": 0.0003799999999998249,
+      "engineMs": 350.475959,
+      "featuresMs": 2.5266249999999997,
+      "footprintMB": 353.01658630371094,
+      "releaseCPUSeconds": 0.746160999999999,
+      "releaseToFinalMs": 356.62725,
+      "run": 3,
+      "trimMs": 0.090041,
+      "voicedRangeMs": 0.451334,
+      "wavMs": 3.083291
+     },
+     {
+      "captureCPUSeconds": 0.0003829999999993561,
+      "engineMs": 353.7075,
+      "featuresMs": 2.657083,
+      "footprintMB": 353.03221130371094,
+      "releaseCPUSeconds": 0.7597909999999999,
+      "releaseToFinalMs": 359.886541,
+      "run": 4,
+      "trimMs": 0.089583,
+      "voicedRangeMs": 0.451667,
+      "wavMs": 2.980708
+     },
+     {
+      "captureCPUSeconds": 0.00037299999999973465,
+      "engineMs": 358.084542,
+      "featuresMs": 2.383708,
+      "footprintMB": 353.07908630371094,
+      "releaseCPUSeconds": 0.729967000000002,
+      "releaseToFinalMs": 363.807083,
+      "run": 5,
+      "trimMs": 0.083625,
+      "voicedRangeMs": 0.419416,
+      "wavMs": 2.835792
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 338.827667,
+      "run": 1,
+      "vadMs": 70.6685
+     },
+     {
+      "asrMs": 344.37025,
+      "run": 2,
+      "vadMs": 70.6565
+     },
+     {
+      "asrMs": 343.474084,
+      "run": 3,
+      "vadMs": 70.55508300000001
+     },
+     {
+      "asrMs": 345.0045,
+      "run": 4,
+      "vadMs": 70.94749999999999
+     },
+     {
+      "asrMs": 350.394208,
+      "run": 5,
+      "vadMs": 68.076084
+     }
+    ],
+    "wer": 0.016891891891891893
+   },
+   {
+    "audioSeconds": 179.8429375,
+    "name": "plain-180s",
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0005710000000007653,
+      "engineMs": 508.171959,
+      "featuresMs": 3.8149170000000003,
+      "footprintMB": 132.59473419189453,
+      "releaseCPUSeconds": 1.1816009999999988,
+      "releaseToFinalMs": 517.215917,
+      "run": 1,
+      "trimMs": 0.569791,
+      "voicedRangeMs": 0.637667,
+      "wavMs": 4.021583
+     },
+     {
+      "captureCPUSeconds": 0.000560000000000116,
+      "engineMs": 516.285875,
+      "featuresMs": 3.6275,
+      "footprintMB": 132.59473419189453,
+      "releaseCPUSeconds": 1.119529,
+      "releaseToFinalMs": 524.877875,
+      "run": 2,
+      "trimMs": 0.12479200000000001,
+      "voicedRangeMs": 0.626125,
+      "wavMs": 4.213583
+     },
+     {
+      "captureCPUSeconds": 0.0005590000000008644,
+      "engineMs": 519.4968749999999,
+      "featuresMs": 3.6714170000000004,
+      "footprintMB": 132.57910919189453,
+      "releaseCPUSeconds": 1.0962819999999986,
+      "releaseToFinalMs": 528.241834,
+      "run": 3,
+      "trimMs": 0.12441700000000001,
+      "voicedRangeMs": 0.623792,
+      "wavMs": 4.325333
+     },
+     {
+      "captureCPUSeconds": 0.0005670000000002062,
+      "engineMs": 505.89141699999993,
+      "featuresMs": 3.639916,
+      "footprintMB": 132.51660919189453,
+      "releaseCPUSeconds": 1.10548,
+      "releaseToFinalMs": 514.479333,
+      "run": 4,
+      "trimMs": 0.124416,
+      "voicedRangeMs": 0.624125,
+      "wavMs": 4.199459
+     },
+     {
+      "captureCPUSeconds": 0.0004959999999982756,
+      "engineMs": 501.758583,
+      "featuresMs": 3.773417,
+      "footprintMB": 132.51660919189453,
+      "releaseCPUSeconds": 1.1010869999999997,
+      "releaseToFinalMs": 510.67925,
+      "run": 5,
+      "trimMs": 0.12704200000000002,
+      "voicedRangeMs": 0.6483329999999999,
+      "wavMs": 4.371875
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 507.419042,
+      "run": 1,
+      "vadMs": 102.781125
+     },
+     {
+      "asrMs": 515.699125,
+      "run": 2,
+      "vadMs": 103.358166
+     },
+     {
+      "asrMs": 515.884292,
+      "run": 3,
+      "vadMs": 102.233916
+     },
+     {
+      "asrMs": 518.493334,
+      "run": 4,
+      "vadMs": 105.66499999999999
+     },
+     {
+      "asrMs": 516.1000409999999,
+      "run": 5,
+      "vadMs": 107.15091699999999
+     }
+    ],
+    "wer": 0.02247191011235955
+   },
+   {
+    "audioSeconds": 419.76275,
+    "name": "plain-420s",
+    "runs": [
+     {
+      "captureCPUSeconds": 0.0016969999999965069,
+      "engineMs": 1126.987167,
+      "featuresMs": 8.586333999999999,
+      "footprintMB": 217.54790496826172,
+      "releaseCPUSeconds": 2.6869429999999994,
+      "releaseToFinalMs": 1146.607542,
+      "run": 1,
+      "trimMs": 1.347375,
+      "voicedRangeMs": 1.544041,
+      "wavMs": 8.142625
+     },
+     {
+      "captureCPUSeconds": 0.001245999999998304,
+      "engineMs": 1091.2526659999999,
+      "featuresMs": 8.757375,
+      "footprintMB": 220.81352996826172,
+      "releaseCPUSeconds": 2.7211690000000033,
+      "releaseToFinalMs": 1110.504541,
+      "run": 2,
+      "trimMs": 0.325834,
+      "voicedRangeMs": 1.4594580000000001,
+      "wavMs": 8.709208
+     },
+     {
+      "captureCPUSeconds": 0.0012319999999981235,
+      "engineMs": 1120.3244160000002,
+      "featuresMs": 8.400875000000001,
+      "footprintMB": 220.87602996826172,
+      "releaseCPUSeconds": 2.7167020000000015,
+      "releaseToFinalMs": 1139.138,
+      "run": 3,
+      "trimMs": 0.326709,
+      "voicedRangeMs": 1.513833,
+      "wavMs": 8.572167
+     },
+     {
+      "captureCPUSeconds": 0.0012110000000014054,
+      "engineMs": 1091.349042,
+      "featuresMs": 8.705792,
+      "footprintMB": 220.89165496826172,
+      "releaseCPUSeconds": 2.721034999999997,
+      "releaseToFinalMs": 1109.903542,
+      "run": 4,
+      "trimMs": 0.326,
+      "voicedRangeMs": 1.494666,
+      "wavMs": 8.028042000000001
+     },
+     {
+      "captureCPUSeconds": 0.001264999999996519,
+      "engineMs": 1131.538875,
+      "featuresMs": 8.802958,
+      "footprintMB": 220.87602996826172,
+      "releaseCPUSeconds": 2.692302999999999,
+      "releaseToFinalMs": 1150.641917,
+      "run": 5,
+      "trimMs": 0.319959,
+      "voicedRangeMs": 1.458458,
+      "wavMs": 8.521667
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 1100.847208,
+      "run": 1,
+      "vadMs": 248.302958
+     },
+     {
+      "asrMs": 1092.707,
+      "run": 2,
+      "vadMs": 250.741709
+     },
+     {
+      "asrMs": 1080.318417,
+      "run": 3,
+      "vadMs": 249.548333
+     },
+     {
+      "asrMs": 1106.330584,
+      "run": 4,
+      "vadMs": 250.03533300000004
+     },
+     {
+      "asrMs": 1120.3104580000002,
+      "run": 5,
+      "vadMs": 249.15699999999998
+     }
+    ],
+    "wer": 0.03198494825964252
+   }
+  ],
+  "loadAverageAfter": 4.396484375,
+  "loadAverageBefore": 4.15869140625
+ },
+ "paced60": {
+  "fixtures": [
+   {
+    "audioSeconds": 60.50225,
+    "name": "plain-60s",
+    "runs": [
+     {
+      "captureCPUSeconds": 0.075133,
+      "engineMs": 197.342125,
+      "featuresMs": 1.634875,
+      "footprintMB": 256.12591552734375,
+      "releaseCPUSeconds": 0.3964470000000001,
+      "releaseToFinalMs": 201.818709,
+      "run": 1,
+      "trimMs": 0.248334,
+      "voicedRangeMs": 0.297375,
+      "wavMs": 2.296
+     },
+     {
+      "captureCPUSeconds": 0.07243,
+      "engineMs": 212.45604200000002,
+      "featuresMs": 9.960375,
+      "footprintMB": 170.36029052734375,
+      "releaseCPUSeconds": 0.4340709999999999,
+      "releaseToFinalMs": 231.345625,
+      "run": 2,
+      "trimMs": 0.27137500000000003,
+      "voicedRangeMs": 1.064541,
+      "wavMs": 7.593292
+     }
+    ],
+    "splits": [
+     {
+      "asrMs": 173.60887499999998,
+      "run": 1,
+      "vadMs": 37.5555
+     },
+     {
+      "asrMs": 178.637875,
+      "run": 2,
+      "vadMs": 36.117917
+     }
+    ]
+   }
+  ],
+  "loadAverageBefore": 4.392578125
+ }
+}
