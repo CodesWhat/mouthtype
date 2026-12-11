@@ -397,13 +397,18 @@ struct DictationPipeline: Sendable {
             return word
         }
         let onset = shifted.words.first.map { Int(((audio.firstSampleMs ?? 0) + $0.start * 1000).rounded()) }
-        let guarded = TranscriptGuard(language: resolvedLanguage).apply(shifted, voicedMs: voicedMs, clean: session.cleanupLevel.map { $0 != .off } ?? settings().enabled)
-        // A spoken send phrase must end what the engine said and what the guard kept. It is cut before anything is stored,
-        // so the saved Original and the spelling suggester never see the command words.
+        let original = shifted
+        func runGuard() -> GuardedTranscript {
+            TranscriptGuard(language: resolvedLanguage).apply(original, voicedMs: voicedMs, clean: session.cleanupLevel.map { $0 != .off } ?? settings().enabled)
+        }
+        // With spoken send off the guard runs after the transcription is stored, as it always did. Only a take that may send
+        // runs it first: the phrase must end what the engine said and what the guard kept, and it is cut before anything is
+        // stored, so the saved Original and the spelling suggester never see the command words.
+        let earlyGuard = spokenSend == nil ? nil : runGuard()
         var storedRaw = transcription.text
-        var guardedText = guarded.text
+        var guardedText = earlyGuard?.text
         var sendRequested = false
-        if let spokenSend, let raw = spokenSend.match(transcription.text), let kept = spokenSend.match(guarded.text) {
+        if let spokenSend, let early = earlyGuard, let raw = spokenSend.match(transcription.text), let kept = spokenSend.match(early.text) {
             sendRequested = true
             storedRaw = raw.text
             guardedText = kept.text
@@ -419,6 +424,7 @@ struct DictationPipeline: Sendable {
                     keepsText: !session.scrubsText
                 ))
         }
+        let guarded = earlyGuard ?? runGuard()
         guard !guarded.isEmpty else {
             if !guarded.edits.isEmpty {
                 let edits = storedEdits(guarded.edits, session: session)
@@ -428,7 +434,7 @@ struct DictationPipeline: Sendable {
             return nil
         }
         return TranscribedDictation(
-            text: guardedText, rawText: storedRaw, asrDoneMs: asrDoneMs, words: shifted.words,
+            text: guardedText ?? guarded.text, rawText: storedRaw, asrDoneMs: asrDoneMs, words: shifted.words,
             guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested
         )
     }
