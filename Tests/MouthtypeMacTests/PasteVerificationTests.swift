@@ -393,6 +393,27 @@ import Testing
         #expect(!V.confirms(landed(caret: 4800 + 211, length: nil), baseline: windowed, pasted: " world"))
     }
 
+    @Test func aWindowWithNoTextIsNotConfirmedByACollapsedSelectionAlone() {
+        // 9000-unit field, 3000 selected, a 3000-unit paste the app ignores but it collapses the selection to the end.
+        let pasted = String(repeating: "a", count: 3000)
+        let before = FieldReading(value: nil, length: 9000, selection: NSRange(location: 5000, length: 3000), windowed: true)
+        let now = FieldReading(value: nil, length: 9000, selection: NSRange(location: 8000, length: 0), windowed: true)
+        let baseline = V.Baseline(reading: before, input: 7, unchangedProvesFailure: false)
+        #expect(!V.confirms(obs(now), baseline: baseline, pasted: pasted))
+        #expect(V.judge(baseline: baseline, pasted: pasted, observations: [obs(now), obs(now), obs(now)], expected: 3) != .confirmed)
+    }
+
+    @Test func aWindowWithNoTextStillConfirmsAnInsertionAtACollapsedCaret() {
+        let pasted = String(repeating: "a", count: 20)
+        let before = FieldReading(value: nil, length: 9000, selection: NSRange(location: 100, length: 0), windowed: true)
+        let now = FieldReading(value: nil, length: 9020, selection: NSRange(location: 120, length: 0), windowed: true)
+        let baseline = V.Baseline(reading: before, input: 7, unchangedProvesFailure: false)
+        #expect(V.confirms(obs(now), baseline: baseline, pasted: pasted))
+        // An unknown length on either side leaves only the caret, which isn't enough.
+        let unmeasured = FieldReading(value: nil, length: nil, selection: NSRange(location: 120, length: 0), windowed: true)
+        #expect(!V.confirms(obs(unmeasured), baseline: baseline, pasted: pasted))
+    }
+
     @Test func aWindowNeverProvesAPasteWasLost() {
         let windowed = V.Baseline(reading: Self.windowBefore, input: 7, unchangedProvesFailure: false)
         let same = obs(Self.windowBefore)
