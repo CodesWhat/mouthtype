@@ -13,6 +13,6 @@ enum WebsiteContext {
             ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
             url.user == nil, url.password == nil, let host = url.host
         else { return nil }
-        return AppCleanupStyles.normalizedDomain(host)
+        return DomainName.normalized(host)
     }
 }
