@@ -30,6 +30,10 @@ struct FocusSnapshot: Sendable {
     /// The focused-element lookup itself timed out or errored, as opposed to Accessibility answering that nothing has focus.
     /// Only meaningful while `element` is nil.
     var lookupFailed: Bool
+    /// An element was found but its secure status (subrole and protected content) wasn't read completely, because a read
+    /// failed or the budget ran out first. Such a read can't rule out a password field.
+    var secureUnread: Bool
+    var secureUnknown: Bool { element != nil && secureUnread }
 
     /// What the focused-element lookup established: an element, an answer that there is none, or no answer.
     enum ElementLookup: Sendable { case element, absent, unknown }
@@ -42,7 +46,7 @@ struct FocusSnapshot: Sendable {
         pid: pid_t? = nil, bundleID: String? = nil, appName: String? = nil, windowTitle: String? = nil,
         role: String? = nil, subrole: String? = nil, isSecure: Bool = false, readsFailed: Bool = false, isTextSettable: Bool? = nil,
         element: FocusedElement? = nil, focusedOwnerPID: pid_t? = nil, focusedApplicationPID: pid_t? = nil,
-        lookupFailed: Bool = false
+        lookupFailed: Bool = false, secureUnread: Bool = false
     ) {
         self.pid = pid
         self.bundleID = bundleID
@@ -55,6 +59,7 @@ struct FocusSnapshot: Sendable {
         self.isTextSettable = isTextSettable
         self.element = element
         self.lookupFailed = lookupFailed
+        self.secureUnread = secureUnread
         self.focusedOwnerPID = focusedOwnerPID
         self.focusedApplicationPID = focusedApplicationPID
     }
@@ -244,8 +249,11 @@ final class AccessibilityFocusReader: FocusReading {
         if let owner = snapshot.focusedOwnerPID, owner != snapshot.pid {
             snapshot.focusedApplicationPID = applicationPID(ofElement: element)
         }
-        snapshot.subrole = stringValue(bounded(element), kAXSubroleAttribute)
-        snapshot.isSecure = isSecure(bounded(element), subrole: snapshot.subrole)
+        let subrole = readString(bounded(element), kAXSubroleAttribute)
+        snapshot.subrole = subrole.value
+        let secure = secureStatus(bounded(element), subrole: subrole.value)
+        snapshot.isSecure = secure.isSecure
+        snapshot.secureUnread = !(subrole.ok && secure.readable)
         return snapshot
     }
 
@@ -297,7 +305,8 @@ final class AccessibilityFocusReader: FocusReading {
         let lookup = focusedElementLookup(systemWide)
         guard let element = lookup.element else {
             snapshot.lookupFailed = lookup.failed
-            if let pid = snapshot.pid {
+            // Once the budget has passed no further call starts, the window title included.
+            if let pid = snapshot.pid, !timeouts.expired() {
                 let appElement = bounded(backend.application(pid: pid))
                 snapshot.windowTitle = elementValue(appElement, kAXFocusedWindowAttribute).flatMap(title(of:))
             }
@@ -340,23 +349,31 @@ final class AccessibilityFocusReader: FocusReading {
     nonisolated private func fill(_ base: FocusSnapshot, with element: AXUIElement) -> FocusSnapshot {
         var snapshot = base
         snapshot.element = FocusedElement(element)
+        // Unread until the subrole and the protected-content read have both answered. A deadline that passes first leaves
+        // it set, and the caller must treat the field as possibly secure. An in-flight call is bounded only by its own
+        // per-call messaging timeout; the deadline stops the next one from starting.
+        snapshot.secureUnread = true
+        snapshot.readsFailed = true
+        if timeouts.expired() { return snapshot }
         snapshot.focusedOwnerPID = ownerPID(of: FocusedElement(element))
-        if let owner = snapshot.focusedOwnerPID, owner != snapshot.pid {
+        if let owner = snapshot.focusedOwnerPID, owner != snapshot.pid, !timeouts.expired() {
             snapshot.focusedApplicationPID = applicationPID(ofElement: element)
         }
         // Each read below re-derives its timeout from what's left of the deadline, and none is issued once it has passed.
         // The caller sees the expired deadline and treats the whole capture as timed out.
-        snapshot.readsFailed = true
         if timeouts.expired() { return snapshot }
         let role = readString(bounded(element), kAXRoleAttribute)
         snapshot.role = role.value
         if timeouts.expired() { return snapshot }
         let subrole = readString(bounded(element), kAXSubroleAttribute)
         snapshot.subrole = subrole.value
+        // An explicit secure subrole is a positive answer whatever else the deadline cuts off.
+        if subrole.value == kAXSecureTextFieldSubrole as String { snapshot.isSecure = true }
         if timeouts.expired() { return snapshot }
         let secure = secureStatus(bounded(element), subrole: snapshot.subrole)
         snapshot.isSecure = secure.isSecure
         snapshot.readsFailed = !(role.ok && subrole.ok && secure.readable)
+        snapshot.secureUnread = !(subrole.ok && secure.readable)
         if timeouts.expired() { return snapshot }
         if snapshot.role == "AXStaticText" { snapshot.isTextSettable = isTextSettable(bounded(element)) }
         if timeouts.expired() { return snapshot }
@@ -376,9 +393,9 @@ final class AccessibilityFocusReader: FocusReading {
     /// The pid of the application whose window holds `element`: its top-level window's parent when that is the
     /// application element, else the window itself. Nil when the ancestry can't be read.
     nonisolated func applicationPID(ofElement element: AXUIElement) -> pid_t? {
-        guard
-            let window = elementValue(bounded(element), kAXTopLevelUIElementAttribute)
-                ?? elementValue(bounded(element), kAXWindowAttribute)
+        let top = elementValue(bounded(element), kAXTopLevelUIElementAttribute)
+        guard let window = top ?? (timeouts.expired() ? nil : elementValue(bounded(element), kAXWindowAttribute)),
+            !timeouts.expired()
         else { return nil }
         let owner =
             elementValue(bounded(window), kAXParentAttribute).flatMap {

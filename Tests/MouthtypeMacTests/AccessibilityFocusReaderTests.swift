@@ -253,6 +253,51 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(AccessibilityFocusReader.deadline == nil)
     }
 
+    @Test func aSecureSubroleStaysSecureWhenTheBudgetRunsOutAfterItsRead() {
+        let (fake, reader) = make()
+        focus(fake, subrole: kAXSecureTextFieldSubrole as String)
+        fake.ownerPids[field] = 1000
+        fake.delays[kAXSubroleAttribute] = 0.15
+        let snapshot = reader.boundedSnapshot(budget: 0.05)
+        #expect(snapshot.isSecure)
+        // The protected-content read never started, so the field is still not fully read.
+        #expect(snapshot.secureUnknown && fake.requests(NSAccessibility.Attribute.containsProtectedContent.rawValue) == 0)
+    }
+
+    @Test func aSnapshotCutOffByTheBudgetIsSecureUnknown() {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.ownerPids[field] = 1000
+        fake.delays[kAXRoleAttribute] = 0.15
+        #expect(reader.boundedSnapshot(budget: 0.05).secureUnknown)
+        #expect(reader.snapshot().secureUnknown == false)
+    }
+
+    @Test func noCallStartsPastTheBudgetNotEvenTheWindowFallback() {
+        let (fake, reader) = make()
+        fake.set(1000, kAXFocusedWindowAttribute, FakeAccessibility.element(3000))
+        fake.delays[kAXFocusedUIElementAttribute] = 0.15
+        _ = reader.boundedSnapshot(budget: 0.05)
+        #expect(fake.requests(kAXFocusedUIElementAttribute) == 1)
+        #expect(fake.requests(kAXFocusedWindowAttribute) == 0)
+    }
+
+    @Test(arguments: [kAXSubroleAttribute, NSAccessibility.Attribute.containsProtectedContent.rawValue])
+    func aLightReadWhoseSecureStatusFailedIsSecureUnknown(attribute: String) {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.errors[.init(pid: field, attribute: attribute)] = .cannotComplete
+        let snapshot = reader.recheck()
+        #expect(snapshot.element != nil && snapshot.secureUnknown)
+        #expect(snapshot.isSecure == false)
+    }
+
+    @Test func aLightReadThatReadSecureStatusIsKnown() {
+        let (fake, reader) = make()
+        focus(fake)
+        #expect(reader.recheck().secureUnknown == false)
+    }
+
     @Test func secureInputComesFromTheBackend() {
         let (fake, reader) = make()
         #expect(reader.isSecureInputEnabled == false)

@@ -543,16 +543,23 @@ final class TextInserter {
         let light = focus.prePaste { focus.recheck() }
         // Secure Input is read after the lookups, never before or from the start: it can turn on while they wait.
         var secureInput = focus.isSecureInputEnabled
+        // Every read is compared to the last one that answered, not only to the start, so a change between two reads in
+        // the chain can't hide behind a start that never knew the element.
+        var anchor = now
         var transitioned = Self.focusTransition(from: now, to: light)
+        if light.elementLookup != .unknown { anchor = light }
+        // Any read that found an element without finishing its secure-status reads can't rule out a password field.
+        var secureUnknown = light.secureUnknown
         let steady =
-            !transitioned && (now.elementLookup != .element || light.element == now.element)
+            !transitioned && !secureUnknown && (now.elementLookup != .element || light.element == now.element)
             && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !secureInput
         // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot. It runs under
         // one aggregate budget, so an app that exposes an element and then stalls on its attributes can't hold the main actor.
         if !steady {
             checked = focus.boundedSnapshot(budget: AccessibilityFocusReader.prePasteBudget)
             secureInput = focus.isSecureInputEnabled
-            transitioned = transitioned || Self.focusTransition(from: now, to: checked)
+            transitioned = transitioned || Self.focusTransition(from: now, to: checked) || Self.focusTransition(from: anchor, to: checked)
+            secureUnknown = secureUnknown || checked.secureUnknown
             // The full read can only add detail. A secure field or owner mismatch the light read saw stands
             // even if the full read's secure or ancestry lookups fail.
             checked.isSecure = checked.isSecure || light.isSecure
@@ -578,6 +585,12 @@ final class TextInserter {
                 moved: moved || now.hasChanged(to: checked), target: checked, take: take)
         }
         setLast(text, take: take)
+        if secureUnknown {
+            Log.app.info("secure status unconfirmed during paste preparation; no paste or clipboard write")
+            return DeliveryResult(
+                method: .none, outcome: .failed("Couldn't confirm the field is safe to paste into"),
+                focusMoved: moved || transitioned, target: checked, finalText: text)
+        }
         // An element the start had must still be the one in focus, as before the lookup could tell none from failed.
         let lostElement = now.elementLookup == .element && checked.element != now.element
         guard !transitioned, !lostElement, checked.pid == now.pid, checked.bundleID == now.bundleID else {
@@ -590,11 +603,12 @@ final class TextInserter {
     }
 
     /// Whether a read shows focus having moved off the start: another app, a different element, or an element where the
-    /// start found none. A start whose lookup failed can't be moved from by an element appearing.
+    /// start found none. A start whose lookup failed can't be moved from by an element appearing. An element that was there and is now
+    /// answered absent is a change too; one that merely failed to answer is not.
     private static func focusTransition(from start: FocusSnapshot, to read: FocusSnapshot) -> Bool {
         if read.pid != start.pid || read.bundleID != start.bundleID { return true }
         switch start.elementLookup {
-        case .element: return read.element != nil && read.element != start.element
+        case .element: return read.elementLookup == .absent || (read.element != nil && read.element != start.element)
         case .absent: return read.element != nil
         case .unknown: return false
         }
