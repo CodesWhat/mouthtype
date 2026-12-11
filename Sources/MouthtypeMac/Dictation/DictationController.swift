@@ -110,7 +110,10 @@ final class DictationController {
     @ObservationIgnored var onProcessingChanged: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private var reportedProcessing = false
     /// A "paste didn't land" card whose verdict arrived while a newer take was recording. Shown once the take ends.
-    @ObservationIgnored private var deferredVerdictCard: DeliveryCard?
+    @ObservationIgnored private var deferredVerdictCard: (card: DeliveryCard, takeID: String)?
+    /// Takes deleted from History, newest last. A take whose delete began before its card existed must not raise one.
+    @ObservationIgnored private var discardedTakeIDs: [String] = []
+    private static let discardedTakeCap = 32
     /// The capture's stop for the last release. The next press waits for it before the capture starts again.
     @ObservationIgnored private var stopping: Task<CapturedAudio, Error>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -836,14 +839,15 @@ final class DictationController {
         if result.method == .paste, result.outcome == .unknown, !session.historyPaused {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
-        let card = DeliveryCard.forDelivery(result, transcript: cleaned.text)
+        // A deleted take raises no card, so nothing is left to hold the pill up.
+        let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text)
         // A card with a detail line keeps the pill up under it, so the pill only comes down here without one.
         if card?.pillMessage == nil { hidePill() }
         if let card {
             deliveringOwnCard = true
-            cards.present(card)
+            cards.present(card, takeID: session.id)
             deliveringOwnCard = false
-        } else if result.transcriptStaysOnClipboard {
+        } else if !wasDiscarded(session.id), result.transcriptStaysOnClipboard {
             showNotice(Self.clipboardKeptNotice)
         }
         if let id = result.verificationID, verifying[id] != nil {
@@ -928,8 +932,9 @@ final class DictationController {
         corrections?.pasteDidNotLand(dictationID: session.id)
         guard let card = DeliveryCard.forVerdict(verification.verdict, transcript: pending.text) else { return }
         // A newer take owns the screen. The miss waits for it to end.
-        if phase == .recording || pendingJobs > 0 { deferredVerdictCard = card; return }
-        cards.present(card)
+        if wasDiscarded(session.id) { return }
+        if phase == .recording || pendingJobs > 0 { deferredVerdictCard = (card, session.id); return }
+        cards.present(card, takeID: session.id)
     }
 
     // MARK: Discard and cancel
@@ -1114,7 +1119,15 @@ final class DictationController {
             cards.dismiss()
         }
         if undo?.session.id == id { discardPendingUndo() }
+        discardedTakeIDs.append(id)
+        if discardedTakeIDs.count > Self.discardedTakeCap { discardedTakeIDs.removeFirst() }
+        cards.dismiss(ifTakeID: id)
+        if deferredVerdictCard?.takeID == id { deferredVerdictCard = nil }
+        // A read-back still running for the take ends with nothing to show.
+        for (key, pending) in verifying where pending.session.id == id { verifying[key] = nil }
     }
+
+    private func wasDiscarded(_ id: String) -> Bool { discardedTakeIDs.contains(id) }
 
     /// The pending interruption goes without a retry job to end its archive mark.
     private func dropInterruption() {
@@ -1254,9 +1267,10 @@ final class DictationController {
     }
 
     private func presentDeferredVerdict() {
-        guard phase == .idle, let card = deferredVerdictCard else { return }
+        guard phase == .idle, let (card, takeID) = deferredVerdictCard else { return }
         deferredVerdictCard = nil
-        cards.present(card)
+        guard !wasDiscarded(takeID) else { return }
+        cards.present(card, takeID: takeID)
     }
 
     /// A queued job ended, whatever the outcome. A recording started meanwhile keeps the phase.

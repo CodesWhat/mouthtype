@@ -37,6 +37,10 @@ protocol DictationCards: AnyObject {
     /// `actions` are what Insert, Recover and Discard do for this card alone; they go when the card does.
     func present(_ card: DeliveryCard, actions: [CardAction: @MainActor () -> Void])
     func dismiss()
+    /// Like `present`, remembering which take the card's transcript belongs to.
+    func present(_ card: DeliveryCard, takeID: String?, actions: [CardAction: @MainActor () -> Void])
+    /// Takes the card down only when it still belongs to that take.
+    func dismiss(ifTakeID id: String)
     /// Undo was clicked.
     var onUndo: (@MainActor () -> Void)? { get set }
     /// The dismiss control was clicked.
@@ -47,6 +51,9 @@ protocol DictationCards: AnyObject {
 
 extension DictationCards {
     func present(_ card: DeliveryCard) { present(card, actions: [:]) }
+    func present(_ card: DeliveryCard, takeID: String?) { present(card, takeID: takeID, actions: [:]) }
+    func present(_ card: DeliveryCard, takeID: String?, actions: [CardAction: @MainActor () -> Void]) { present(card, actions: actions) }
+    func dismiss(ifTakeID id: String) {}
 }
 
 /// How a spelling question ended.
@@ -70,6 +77,8 @@ final class DeliveryCardPresenter: DictationCards {
     private let clock: any DictationClock
     private(set) var state: CardViewState?
     private var generation = 0
+    /// The take the card up carries the transcript of. Any present or dismiss replaces or clears it.
+    private var ownerID: String?
     /// Speaks each card's header to VoiceOver, since the card's panel never takes focus.
     var announcer: any Announcer = SystemAnnouncer()
 
@@ -90,7 +99,18 @@ final class DeliveryCardPresenter: DictationCards {
         self.clock = clock
     }
 
+    func present(_ card: DeliveryCard, takeID: String?, actions: [CardAction: @MainActor () -> Void] = [:]) {
+        present(card, actions: actions)
+        ownerID = takeID
+    }
+
+    func dismiss(ifTakeID id: String) {
+        guard ownerID == id else { return }
+        dismiss()
+    }
+
     func present(_ card: DeliveryCard, actions: [CardAction: @MainActor () -> Void] = [:]) {
+        ownerID = nil
         resolveOffer(.replaced)
         handlers = actions
         generation += 1
@@ -112,6 +132,7 @@ final class DeliveryCardPresenter: DictationCards {
     }
 
     func dismiss() {
+        ownerID = nil
         resolveOffer(.replaced)
         handlers = [:]
         generation += 1

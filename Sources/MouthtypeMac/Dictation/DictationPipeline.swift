@@ -648,6 +648,12 @@ struct DictationPipeline: Sendable {
     }
 
     func finish(_ session: DictationSession, _ status: DictationStatus, errorMessage: String? = nil) async {
+        if session.startFocus?.isSecure == true {
+            await write(session, "finishSecure") { store in
+                try await store.finishSecure(session.id, status: status, errorMessage: errorMessage)
+            }
+            return
+        }
         await write(session, "finish") { store in
             try await store.finish(session.id, status: status, errorMessage: errorMessage)
         }

@@ -119,6 +119,32 @@ private final class WordsEngine: DictationEngine {
         #expect(row.audioPath == "/tmp/elsewhere/one.wav")
     }
 
+    @Test func aSecureTakeThatEndsCancelledIsScrubbedWithItsTerminalStatus() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-secure-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TranscriptStore(url: directory.appendingPathComponent("s.sqlite"))
+        try store.begin(DictationStart(id: "one", target: DictationTarget(isSecure: true)))
+        try store.recordTranscription(
+            "one",
+            TranscriptionRecord(
+                transcription: Transcription(text: "hunter", words: [WordTiming(word: "hunter", start: 0, end: 0.3, confidence: 1)], processingSeconds: 0, engineID: "t"),
+                rawText: "hunter", keepsText: true))
+        try store.appendEdits("one", [EditOp(stage: "cleanup", kind: .replace, fromText: "hunter", toText: "Hunter", wordDelta: 0, position: 0)])
+        try store.recordTranscription(
+            "one",
+            TranscriptionRecord(
+                transcription: Transcription(text: "hunter", processingSeconds: 0, engineID: "t"), rawText: "hunter",
+                boostTerms: ["Hunter"]))
+        try store.finishSecure("one", status: .cancelled, errorMessage: nil)
+        let row = try #require(try store.dictation(id: "one"))
+        #expect(row.boostTermsAppliedJson == nil)
+        #expect(row.status == .cancelled && row.isSecure == true)
+        #expect(row.rawText == nil && row.detText == nil && row.finalText == nil && row.wordTimingsJson == nil)
+        #expect(try store.editOps(id: "one").isEmpty)
+        #expect(throws: (any Error).self) { try store.finishSecure("one", status: .inserted) }
+        #expect(throws: (any Error).self) { try store.finishSecure("missing", status: .failed) }
+    }
+
     @Test func aTakeBlockedOnlyBySecureInputIsKeptAndShowsInHome() async throws {
         let rig = try rig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }

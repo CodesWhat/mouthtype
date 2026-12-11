@@ -127,6 +127,20 @@ private final class FakeClipboard: ClipboardWriting {
         for _ in 0..<20 { await Task.yield() }
     }
 
+    @Test func dismissingByTakeIDOnlyTakesDownACardThatTakeOwns() {
+        let (presenter, _, _, _) = rig()
+        presenter.present(.notLanded("a"), takeID: "A", actions: [:])
+        presenter.present(.notLanded("b"), takeID: "B", actions: [:])
+        presenter.dismiss(ifTakeID: "A")
+        #expect(presenter.state != nil)
+        presenter.present(.cancelled())
+        presenter.dismiss(ifTakeID: "B")
+        #expect(presenter.state != nil)
+        presenter.present(.notLanded("c"), takeID: "C", actions: [:])
+        presenter.dismiss(ifTakeID: "C")
+        #expect(presenter.state == nil)
+    }
+
     /// Waits, up to two seconds, for work on other tasks to reach `condition`.
     private func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         for _ in 0..<400 where !condition() {
