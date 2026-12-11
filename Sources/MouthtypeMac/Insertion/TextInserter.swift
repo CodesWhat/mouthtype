@@ -1398,6 +1398,16 @@ final class PasteCallbackProbe: @unchecked Sendable {
     var lastCallbackWasOnMain: Bool? { lock.withLock { last } }
 }
 
+/// A pasteboard read that was captured on the main actor but runs later, off it. Anything written in between, our own
+/// paste or the user's copy, means the text is no longer what was there at capture, so the read comes back empty.
+enum ChangeGuardedRead {
+    static func run(capturedCount: Int, currentCount: @Sendable () -> Int, read: @Sendable () -> String?) -> String? {
+        guard currentCount() == capturedCount else { return nil }
+        let text = read()
+        return currentCount() == capturedCount ? text : nil
+    }
+}
+
 @MainActor
 final class SystemPasteboard: PasteboardAccess {
     private let pasteboard: NSPasteboard
@@ -1470,9 +1480,14 @@ final class SystemPasteboard: PasteboardAccess {
 
     func currentStringReader() -> @Sendable () -> String? {
         let handle = Handle(pasteboard), provider = provider
+        let captured = pasteboard.changeCount
         return {
-            guard let provider else { return handle.pasteboard.string(forType: .string) }
-            return provider.ignoringReads { handle.pasteboard.string(forType: .string) }
+            ChangeGuardedRead.run(
+                capturedCount: captured, currentCount: { handle.pasteboard.changeCount },
+                read: {
+                    guard let provider else { return handle.pasteboard.string(forType: .string) }
+                    return provider.ignoringReads { handle.pasteboard.string(forType: .string) }
+                })
         }
     }
 

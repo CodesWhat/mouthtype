@@ -1266,6 +1266,27 @@ private struct Rig {
         #expect(rig.inserter.delivered == ["Link: https://delivery.example.com"])
     }
 
+    @Test func aTakeCancelledDuringTheDeliveryClipboardReadEndsCancelledNotEmpty() async {
+        let live = FakeVocabulary.LiveSnippets()
+        var vocabulary = FakeVocabulary()
+        vocabulary.live = live
+        let rig = Rig(vocabulary: vocabulary)
+        let gate = DispatchSemaphore(value: 0)
+        rig.inserter.clipboard = "https://delivery.example.com"
+        rig.inserter.clipboardGate = gate
+        rig.controller.clipboardBudget = 30
+        rig.engine.result.text = "paste it"
+        await rig.controller.handle(.pressed(at: keyDown))
+        live.snippets = [Snippet(trigger: "paste it", expansion: "Link: {clipboard}")]
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.inserter.clipboardReads == 1 }
+        rig.controller.cancelProcessing()
+        gate.signal()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.map(\.0) == [.cancelled])
+    }
+
     @Test func aWebsiteRuleThatTurnsCleanupOnStillGetsTheStartClipboard() async throws {
         var styles = AppCleanupStyles()
         try styles.setWebsite(domain: "slack.com", style: nil, level: .light)

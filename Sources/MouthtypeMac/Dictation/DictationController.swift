@@ -825,6 +825,7 @@ final class DictationController {
             clipboard = session.startClipboard
         } else {
             clipboard = await inserter.clipboardText(budget: clipboardBudget)
+            try Task.checkCancellation()
         }
         let hintNames = await session.editorHints?.value.map(\.text) ?? []
         let destination = S1MiniControls.destination(forBundleID: session.startFocus?.bundleID)
