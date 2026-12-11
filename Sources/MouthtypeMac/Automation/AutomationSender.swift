@@ -34,8 +34,9 @@ enum AutomationSenderResolver {
             pid: event?.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value,
             executablePath: { pid in
                 var buffer = [CChar](repeating: 0, count: 4096)
-                guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-                return String(cString: buffer)
+                let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+                guard length > 0 else { return nil }
+                return String(decoding: buffer[..<Int(length)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
             },
             bundleID: { Bundle(path: $0)?.bundleIdentifier })
     }
