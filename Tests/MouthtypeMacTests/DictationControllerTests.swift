@@ -1219,10 +1219,11 @@ private struct Rig {
         rig.inserter.clipboardGate = gate
         rig.controller.clipboardBudget = 0.05
         rig.engine.result.text = "paste it"
+        // The gate stays shut until the press returns, so only the 50 ms budget can end the read. The 5 s ceiling is a
+        // backstop, a hundred times the budget, that catches a key-down stalled on the read.
         let began = ContinuousClock.now
         await rig.controller.handle(.pressed(at: keyDown))
-        let elapsed = ContinuousClock.now - began
-        #expect(elapsed < .seconds(5))
+        #expect(ContinuousClock.now - began < .seconds(5))
         gate.signal()
         await rig.controller.handle(.released(at: keyUp))
         await rig.controller.waitForProcessing()
