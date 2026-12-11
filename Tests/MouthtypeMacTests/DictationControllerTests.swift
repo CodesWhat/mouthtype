@@ -309,12 +309,15 @@ private final class FakeInserter: DictationInserting {
     var detailGate: DispatchSemaphore?
     /// Makes the detailed read return the key-down app's identity with the current focus's detail, as the real reader does.
     var detailKeepsBaseApp = false
+    /// How many detailed focus reads have come back out of their gate.
+    let detailReadsReturned = TestCell(0)
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
         guard let gate = detailGate else { return nil }
-        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp
+        let detailed = focus, log = log, keepsBaseApp = detailKeepsBaseApp, returned = detailReadsReturned
         return {
             log.add("inserter.detail")
             _ = gate.wait(timeout: .now() + 30)
+            returned.value += 1
             guard keepsBaseApp else { return detailed }
             // What the real reader does: the app is the key-down one, the element and what is read from it are whatever
             // had focus when it looked.
@@ -1236,9 +1239,14 @@ private struct Rig {
         rig.controller.startFocusBudget = 30
         rig.controller.clipboardBudget = 30
         let press = Task { await rig.controller.handle(.pressed(at: keyDown)) }
-        // Overlap, shown structurally: the start is still awaiting the focus read, and the clipboard read is already
-        // running. Read one after the other, the clipboard read could not have started until the focus gate opened.
-        await rig.until { rig.log.contains("inserter.detail") && rig.inserter.clipboardReadsEntered.value == 1 }
+        // Overlap, shown structurally: with the focus gate still shut, the clipboard read is already running. Read one
+        // after the other, it could not have started until the focus read came back.
+        // A short deadline, so a controller that reads one after the other fails here instead of waiting out the budgets.
+        await pollUntil(deadline: .seconds(5)) {
+            rig.log.contains("inserter.detail") && rig.inserter.clipboardReadsEntered.value == 1
+        }
+        #expect(rig.inserter.detailReadsReturned.value == 0, "the focus read was already over when the clipboard read started")
+        #expect(rig.inserter.clipboardReadsEntered.value == 1)
         #expect(!rig.log.contains("store.begin"))
         focusGate.signal()
         clipboardGate.signal()
