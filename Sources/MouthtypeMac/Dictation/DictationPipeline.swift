@@ -52,6 +52,8 @@ struct TranscribedDictation: Sendable {
     var guardEdits: [EditOp] = []
     /// The language the take was settled as. Nil reads as English.
     var language: DictationLanguage?
+    /// The take ended with a spoken send phrase. `text` and `rawText` no longer hold it.
+    var sendRequested = false
 }
 
 /// What a dictation's cleanup needs, read once so one dictation sees one set of switches.
@@ -339,7 +341,8 @@ struct DictationPipeline: Sendable {
     /// `voicedMs` is the capture's voiced audio, for the guard against empty and stray output. `prepareEngine` loads the
     /// take's engine once the audio is known to hold speech, for recovery of a take the loaded engine can't read.
     func transcribe(
-        _ audio: CapturedAudio, session: DictationSession, voicedMs: Double? = nil, prepareEngine: Bool = false
+        _ audio: CapturedAudio, session: DictationSession, voicedMs: Double? = nil, prepareEngine: Bool = false,
+        spokenSend: SpokenSend? = nil
     ) async throws -> TranscribedDictation? {
         await transcribing.enter()
         defer { transcribing.leave() }
@@ -394,16 +397,28 @@ struct DictationPipeline: Sendable {
             return word
         }
         let onset = shifted.words.first.map { Int(((audio.firstSampleMs ?? 0) + $0.start * 1000).rounded()) }
-        await write(session, "recordTranscription") { store in
+        let guarded = TranscriptGuard(language: resolvedLanguage).apply(shifted, voicedMs: voicedMs, clean: session.cleanupLevel.map { $0 != .off } ?? settings().enabled)
+        // A spoken send phrase must end what the engine said and what the guard kept. It is cut before anything is stored,
+        // so the saved Original and the spelling suggester never see the command words.
+        var storedRaw = transcription.text
+        var guardedText = guarded.text
+        var sendRequested = false
+        if let spokenSend, let raw = spokenSend.match(transcription.text), let kept = spokenSend.match(guarded.text) {
+            sendRequested = true
+            storedRaw = raw.text
+            guardedText = kept.text
+            shifted.text = raw.text
+            shifted.words = Array(shifted.words.dropLast(raw.phraseWords))
+        }
+        await write(session, "recordTranscription") { [shifted, storedRaw] store in
             try await store.recordTranscription(
                 session.id,
                 TranscriptionRecord(
-                    transcription: shifted, rawText: transcription.text, asrDoneMs: asrDoneMs, speechOnsetMs: onset,
+                    transcription: shifted, rawText: storedRaw, asrDoneMs: asrDoneMs, speechOnsetMs: onset,
                     language: shifted.language?.code, boostTerms: transcription.boostTermsApplied,
                     keepsText: !session.scrubsText
                 ))
         }
-        let guarded = TranscriptGuard(language: resolvedLanguage).apply(shifted, voicedMs: voicedMs, clean: session.cleanupLevel.map { $0 != .off } ?? settings().enabled)
         guard !guarded.isEmpty else {
             if !guarded.edits.isEmpty {
                 let edits = storedEdits(guarded.edits, session: session)
@@ -413,8 +428,8 @@ struct DictationPipeline: Sendable {
             return nil
         }
         return TranscribedDictation(
-            text: guarded.text, rawText: transcription.text, asrDoneMs: asrDoneMs, words: shifted.words,
-            guardEdits: guarded.edits, language: resolvedLanguage
+            text: guardedText, rawText: storedRaw, asrDoneMs: asrDoneMs, words: shifted.words,
+            guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested
         )
     }
 

@@ -812,7 +812,11 @@ final class DictationController {
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
         try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
-        guard var transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
+        // Only a normal take, the kind that may press Return, can ask for a send. A saved spelling or rule that overlaps a
+        // phrase takes that phrase out of play.
+        let phrases = returnEpoch == nil ? nil : spokenSend()?.excluding(heard: pipeline.vocabulary.dictionary().map(\.heard))
+        guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases)
+        else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
             } else {
@@ -821,17 +825,9 @@ final class DictationController {
             return
         }
 
-        // A spoken send phrase is looked for in what the engine heard, before snippets, spoken commands and cleanup can
-        // write one the user never said. Only a normal take, the kind that may press Return, can ask. The phrase is cut
-        // here, so it never reaches the field or the history, and a take that was only the phrase delivers nothing.
-        var sendRequested = false
-        if returnEpoch != nil, let spoken = spokenSend() {
-            if let stripped = spoken.strip(transcribed.text) {
-                transcribed.rawText = spoken.strip(transcribed.rawText) ?? stripped
-                transcribed.text = stripped
-                sendRequested = true
-            }
-        }
+        // A normal take's phrase was cut in the pipeline, before anything was stored; a take that was only the phrase
+        // delivers nothing.
+        let sendRequested = transcribed.sendRequested
         if sendRequested, transcribed.text.isEmpty {
             let nothing = CleanedDictation(
                 text: "", edits: [],
@@ -840,7 +836,6 @@ final class DictationController {
             hidePill()
             return
         }
-
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
         let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
@@ -862,7 +857,8 @@ final class DictationController {
             hintNames: hintNames)
         if cleaned.cleanup.ms != nil { cleaned.cleanup.doneMs = pipeline.elapsedMs(since: session) }
         releasePrewarm(session)
-        guard !cleaned.text.isEmpty else {
+        // Cleanup can turn what was said into only a list marker; a send needs words.
+        guard !cleaned.text.isEmpty, !sendRequested || SpokenSend.hasContent(cleaned.text) else {
             await pipeline.finishEmpty(cleaned, session: session)
             hidePill()
             return

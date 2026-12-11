@@ -4505,6 +4505,52 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.sendRequests == [true])
     }
 
+    @Test func aPhraseTheGuardUncoveredDoesNotSend() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it [inaudible]"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+        #expect(rig.inserter.delivered.count == 1)
+    }
+
+    @Test func aRuleWhoseHeardTextOverlapsThePhraseTurnsItOff() async {
+        for heard in ["send it", "please send it now", "it"] {
+            var vocabulary = FakeVocabulary()
+            vocabulary.rules = [DictionaryRule(heard: heard, written: "Sendit")]
+            let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+            rig.engine.texts = ["Sounds good send it"]
+            await rig.dictate()
+            #expect(rig.inserter.sendRequests == [false], "heard: \(heard)")
+        }
+    }
+
+    @Test func aRuleThatSharesOnlyPartOfAWordDoesNotTurnThePhraseOff() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "sending it", written: "Sending It")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aTakeThatCleanupTurnsIntoOnlyAListMarkerSendsNothing() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["new bullet send it"]
+        await rig.dictate()
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test func theStoredOriginalNeverHoldsThePhrase() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it."]
+        await rig.dictate()
+        let stored = rig.store.transcription
+        #expect(stored?.rawText == "Sounds good.")
+        #expect(stored?.transcription.text == "Sounds good.")
+        #expect(stored?.transcription.words.count == 0 || stored?.transcription.words.last?.word != "it.")
+    }
+
     @Test func aSalvagedTakeKeepsThePhraseAndNeverSends() async {
         let rig = Rig(spokenSend: phrases)
         rig.capture.audio.wasInterrupted = true

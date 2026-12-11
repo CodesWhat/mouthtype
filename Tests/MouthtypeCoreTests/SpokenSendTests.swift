@@ -77,6 +77,38 @@ import Testing
         #expect(SpokenSend(phrases: ["strasse"]).strip("Hello STRASSE") == "Hello")
     }
 
+    @Test func aKeycapOrFlagIsContentNotPunctuation() {
+        #expect(send.strip("send it #️⃣") == nil)
+        #expect(send.strip("Okay send it 🇺🇸") == nil)
+        #expect(send.strip("#️⃣ send it") == "#️⃣")
+        #expect(send.strip("Okay #️⃣ send it") == "Okay #️⃣")
+        #expect(SpokenSend.hasContent("#️⃣"))
+    }
+
+    @Test(arguments: ["", " ", "- ", "-", "• ", "1. ", "2) ", "- \n- ", "...", " , ;"])
+    func textOfOnlyMarkersAndPunctuationHasNoContent(_ text: String) {
+        #expect(!SpokenSend.hasContent(text))
+    }
+
+    @Test(arguments: ["- hello", "1. hello", "3", "1.5", "$", "👍", "- 👍"])
+    func anythingElseIsContent(_ text: String) {
+        #expect(SpokenSend.hasContent(text))
+    }
+
+    @Test func aPhraseOverlappingAHeardTextIsLeftOut() {
+        let kept = send.excluding(heard: ["Send It", "Sending it", "messages"])
+        #expect(kept.strip("Okay send it") == nil)
+        #expect(kept.strip("Okay send message") == "Okay")
+        #expect(send.excluding(heard: ["please send message today"]).strip("ok send message") == nil)
+        #expect(send.excluding(heard: ["send"]).strip("ok send it") == nil)
+        #expect(send.excluding(heard: ["resend it"]).strip("ok send it") == "ok")
+        #expect(send.excluding(heard: []).strip("ok send it") == "ok")
+    }
+
+    @Test func matchReportsHowManyWordsThePhraseTook() {
+        #expect(send.match("ok send message.")?.phraseWords == 2)
+    }
+
     @Test func anyUnicodeWhitespaceSeparatesThePhraseWords() {
         #expect(send.strip("Okay send\u{00A0}it") == "Okay")
         #expect(send.strip("Okay send\u{2003}\u{3000}it.") == "Okay.")
