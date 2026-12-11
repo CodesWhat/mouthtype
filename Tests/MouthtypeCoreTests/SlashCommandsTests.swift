@@ -132,5 +132,6 @@ import Testing
     @Test func aSlashAlreadyTypedBeforeTheWordIsLeftAlone() {
         #expect(run("/slash research") == "/slash research")
         #expect(run("see /slash research") == "see /slash research")
+        #expect(run("see /slash research and slash review") == "see /slash research and /review")
     }
 }
