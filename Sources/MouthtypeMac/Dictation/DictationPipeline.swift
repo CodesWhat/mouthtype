@@ -1,5 +1,9 @@
 import Foundation
 import MouthtypeCore
+import os
+
+/// Intervals for the stages between key-up and text, for Instruments (Points of Interest-style signposts, no behaviour).
+private let takeSignposter = OSSignposter(subsystem: "com.codeswhat.mouthtype", category: "take-stages")
 
 /// One dictation's identity and key-down anchor. Every stage time is ms from `keyDownAt`.
 struct DictationSession: Sendable {
@@ -287,10 +291,14 @@ struct DictationPipeline: Sendable {
     }
 
     func recordCaptureAndArchive(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> (features: AudioFeatures, durable: Bool) {
+        let featuresInterval = takeSignposter.beginInterval("features")
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
+        takeSignposter.endInterval("features", featuresInterval)
         var audioPath: String?
         // A paused take leaves no audio behind: nothing is archived and the row carries no path.
         if let archive, !session.historyPaused {
+            let archiveInterval = takeSignposter.beginInterval("wav-archive")
+            defer { takeSignposter.endInterval("wav-archive", archiveInterval) }
             do {
                 audioPath = try archive.archive(samples: audio.samples, id: session.id).path
             } catch {
@@ -335,24 +343,38 @@ struct DictationPipeline: Sendable {
     ) async throws -> TranscribedDictation? {
         await transcribing.enter()
         defer { transcribing.leave() }
+        let voicedInterval = takeSignposter.beginInterval("voiced-range")
         let voiced = SilenceTrimmer.voicedRange(audio.samples)
+        takeSignposter.endInterval("voiced-range", voicedInterval)
         guard voiced != nil else {
             await finish(session, .empty)
             return nil
         }
         let language = session.languageRequest ?? languageRequest()
         if prepareEngine { try await engine.ensurePrepared(for: language) }
+        let trimInterval = takeSignposter.beginInterval("trim")
         let trimmed = SilenceTrimmer.trim(audio.samples, to: voiced)
+        takeSignposter.endInterval("trim", trimInterval)
         let rules = vocabulary.dictionary()
         let editorTerms = await session.editorHints?.value ?? []
         // Only a take with editor names waits for the model rebuild they cause. Saved words alone build in the background.
         // The boost model is English, so a take that can't be English gets no bias.
+        let biasInterval = takeSignposter.beginInterval("set-bias")
         await engine.setVocabularyBias(
             language.allowsVocabularyBoost
                 ? VocabularyBoostSetting.bias(enabled: boostSavedWords(), rules: rules, editorTerms: editorTerms) : nil,
             settleWithin: editorTerms.isEmpty ? nil : VocabularyBias.editorSettle
         )
-        var transcription = try await engine.transcribe(samples: trimmed.samples, language: language)
+        takeSignposter.endInterval("set-bias", biasInterval)
+        let engineInterval = takeSignposter.beginInterval("engine")
+        var transcription: Transcription
+        do {
+            transcription = try await engine.transcribe(samples: trimmed.samples, language: language)
+        } catch {
+            takeSignposter.endInterval("engine", engineInterval)
+            throw error
+        }
+        takeSignposter.endInterval("engine", engineInterval)
         // Auto with several candidates is settled from the transcript, once per take. Live preview never detects.
         let resolvedLanguage = transcription.language ?? languageResolver.resolve(language, text: transcription.text)
         transcription.language = resolvedLanguage
