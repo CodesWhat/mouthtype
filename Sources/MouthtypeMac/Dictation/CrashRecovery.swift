@@ -140,6 +140,16 @@ final class CrashRecovery {
         }.value
     }
 
+    /// Watches the rows Saved Recordings lists. Delivers on the main queue, like the store's other observations.
+    func observeSavedRecordings(
+        onChange: @escaping @MainActor () -> Void, onError: @escaping @MainActor (Error) -> Void
+    ) -> TakesObservation {
+        store.observeSavedRecordings(
+            before: launchedAt,
+            onError: { error in MainActor.assumeIsolated { onError(error) } },
+            onChange: { MainActor.assumeIsolated { onChange() } })
+    }
+
     /// The kept audio behind finished takes, for the Home log.
     func loadCompletedRecordings(for rows: [TakeRecord]) async -> [RecoverableDictation] {
         let archive = archive

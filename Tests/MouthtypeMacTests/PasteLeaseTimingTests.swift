@@ -24,6 +24,15 @@ private final class LeasePasteboard: PasteboardAccess {
         snapshots += 1
         return contents
     }
+    /// What the bounded read reports instead of the contents, and what it does while it "waits".
+    var outcome: PasteboardSnapshotOutcome?
+    var duringRead: (() -> Void)?
+    func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
+        let taken = snapshot()
+        duringRead?()
+        await Task.yield()
+        return outcome ?? .snapshot(taken)
+    }
     func restore(_ snapshot: PasteboardSnapshot) {
         contents = snapshot
         changeCount += 1
@@ -105,6 +114,54 @@ private struct Rig {
 @MainActor private let receiptCapMs = Int(PasteboardSession.receiptCap * 1000)
 
 @MainActor @Suite struct PasteLeaseTimingTests {
+    @Test func aPreparedSnapshotIsTheOnlyReadAndItsClipboardComesBack() async {
+        let rig = Rig()
+        #expect(await rig.session.prepareForPaste() == .waited)
+        #expect(rig.session.paste("transcript", keyCode: 9, targetPID: 1))
+        #expect(rig.board.snapshots == 1)
+        await rig.read(at: 50)
+        await rig.time.advance(to: 300)
+        #expect(rig.board.text == "user clipboard")
+    }
+
+    @Test func aClipboardThatCannotBeSavedInTimeIsNotWrittenTo() async {
+        let rig = Rig()
+        rig.board.outcome = .timedOut
+        let count = rig.board.changeCount
+        let outcome = await rig.session.prepareForPaste()
+        #expect(outcome == .unavailable("The app that copied took too long to hand over its clipboard"))
+        #expect(rig.board.changeCount == count && rig.board.text == "user clipboard" && !rig.session.isRestorePending)
+    }
+
+    @Test func aCopyDuringTheReadMakesItStaleAndNothingIsWritten() async {
+        let rig = Rig()
+        rig.board.duringRead = { [board = rig.board] in board.externalCopy("a newer copy") }
+        let outcome = await rig.session.prepareForPaste()
+        #expect(outcome == .unavailable("The clipboard changed while it was being saved"))
+        #expect(rig.board.text == "a newer copy" && !rig.session.isRestorePending)
+    }
+
+    @Test func aLeaseAlreadyHoldingTheClipboardNeedsNoSecondRead() async {
+        let rig = Rig()
+        #expect(await rig.session.prepareForPaste() == .waited)
+        #expect(rig.session.paste("one", keyCode: 9, targetPID: 1))
+        #expect(await rig.session.prepareForPaste() == .ready)
+        #expect(rig.session.paste("two", keyCode: 9, targetPID: 1))
+        #expect(rig.board.snapshots == 1)
+    }
+
+    @Test func aSnapshotPreparedBeforeACopyIsNeverUsedByThePaste() async {
+        let rig = Rig()
+        #expect(await rig.session.prepareForPaste() == .waited)
+        rig.board.externalCopy("copied after the read")
+        #expect(rig.session.paste("transcript", keyCode: 9, targetPID: 1))
+        // The paste read the clipboard itself rather than restoring the stale save over the newer copy.
+        #expect(rig.board.snapshots == 2)
+        await rig.read(at: 50)
+        await rig.time.advance(to: 300)
+        #expect(rig.board.text == "copied after the read")
+    }
+
     @Test func everyTaskDueAtTheSameMillisecondRuns() async {
         let time = ManualTime()
         var ran: [Int] = []

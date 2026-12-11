@@ -7,6 +7,9 @@ public protocol MenuSection {
     /// True when a finished take changes what this section shows, so it is refreshed between takes without the
     /// menu-open refresh of every section and the system diagnostics.
     var refreshesAfterTake: Bool { get }
+    /// A take finished and `refreshesAfterTake` is true. Defaults to `refresh()`; a section whose refresh costs a read can
+    /// instead note that it is out of date and read when the menu opens.
+    func takeFinished()
     /// Called as the menu is about to open, before it starts tracking. Anything that reads another app's state through
     /// Accessibility has to do it here: once the menu is tracking, the system-wide focused element is empty.
     func prepareForMenuOpen()
@@ -17,6 +20,7 @@ public protocol MenuSection {
 extension MenuSection {
     public func refresh() {}
     public var refreshesAfterTake: Bool { false }
+    public func takeFinished() { refresh() }
     public func prepareForMenuOpen() {}
     public func menuDidClose() {}
 }
@@ -73,9 +77,11 @@ extension MenuSection {
     /// A take finished: refresh only the sections that show takes. The full refresh (diagnostics, IOHID, every
     /// section) still runs when the menu opens.
     func refreshAfterTake() {
-        sections.lazy.filter(\.section.refreshesAfterTake).forEach { $0.section.refresh() }
+        sections.lazy.filter(\.section.refreshesAfterTake).forEach { $0.section.takeFinished() }
         rebuild()
     }
+    /// Rebuilds the menu from what the sections show now, for a section whose items changed after an asynchronous read.
+    func relayout() { rebuild() }
     func menuNeedsUpdate(_ menu: NSMenu) {
         sections.forEach { $0.section.prepareForMenuOpen() }
         refresh()
@@ -200,5 +206,6 @@ extension MenuSection {
     func setHandsFree(_ active: Bool) { daily.setHandsFree(active) }
     public func refresh() { daily.refresh() }
     func refreshAfterTake() { daily.refreshAfterTake() }
+    func relayout() { daily.relayout() }
     public func add(section: any MenuSection, startsGroup: Bool = true, isFooter: Bool = false) { daily.add(section: section, startsGroup: startsGroup, isFooter: isFooter) }
 }

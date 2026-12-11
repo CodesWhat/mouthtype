@@ -4,6 +4,23 @@ import Testing
 @testable import MouthtypeCore
 
 @Suite struct TranscriptStoreTests {
+    @Test func beginSavesTheLanguageAndAutoCandidatesAndCaptureKeepsThem() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let explicit = try store.begin(DictationStart(startedAt: Self.noon, language: "es"))
+        let auto = try store.begin(DictationStart(startedAt: Self.noon, languageCandidates: ["es", "en"]))
+        let plain = try store.begin(DictationStart(startedAt: Self.noon, languageCandidates: []))
+        #expect(try store.dictation(id: explicit)?.language == "es")
+        #expect(try store.dictation(id: explicit)?.languageCandidates == nil)
+        #expect(try store.dictation(id: auto)?.language == nil)
+        #expect(try store.dictation(id: auto)?.languageCandidates == "es,en")
+        #expect(try store.dictation(id: plain)?.languageCandidates == nil)
+        try store.recordCapture(auto, CaptureRecord(languageCandidates: ["es", "en"]))
+        try store.recordCapture(explicit, CaptureRecord(language: "es"))
+        #expect(try store.dictation(id: auto)?.languageCandidates == "es,en")
+        #expect(try store.dictation(id: explicit)?.language == "es")
+    }
+
     @Test func historySearchIncludesRawTextAndTracksRawOnlyChanges() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -824,6 +841,16 @@ import Testing
         #expect(edits.map(\.stage) == ["snippet"] && edits.allSatisfy { $0.fromText == nil && $0.toText == nil })
         let offers = try store.corrections(dictationID: ids[0])
         #expect(offers.count == 1 && offers[0].accepted == true && offers[0].heard.isEmpty && offers[0].corrected.isEmpty)
+    }
+
+    @Test func dictationIDsAmongReturnsOnlyTheRowsThatExistAcrossChunks() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ids = try (0..<3).map { _ in try start(store) }
+        let strangers = (0..<1_100).map { "no-row-\($0)" }
+        #expect(try store.dictationIDs(among: strangers + ids) == Set(ids))
+        #expect(try store.dictationIDs(among: []).isEmpty)
+        #expect(try store.dictationIDs(among: strangers).isEmpty)
     }
 
     @Test func clearHistoryDropsRowsThatCountTowardNothing() throws {

@@ -176,8 +176,13 @@ public struct AudioArchive: Sendable {
 
     static func wavData(samples: [Float]) -> Data {
         let dataSize = UInt32(samples.count * 2)
-        var data = header(riffSize: 36 + dataSize, dataSize: dataSize)
-        data.append(pcm(samples))
+        let head = header(riffSize: 36 + dataSize, dataSize: dataSize)
+        var data = Data(count: head.count + samples.count * 2)
+        data.replaceSubrange(0..<head.count, with: head)
+        data.withUnsafeMutableBytes { raw in
+            let out = raw.baseAddress!.advanced(by: head.count).assumingMemoryBound(to: Int16.self)
+            for index in 0..<samples.count { out[index] = pcm16(samples[index]).littleEndian }
+        }
         return data
     }
 
@@ -199,10 +204,16 @@ public struct AudioArchive: Sendable {
     }
 
     private static func pcm(_ samples: [Float]) -> Data {
-        let buffer = samples.map { s -> Int16 in
-            Int16(max(-1, min(1, s)) * 32767).littleEndian
+        var data = Data(count: samples.count * 2)
+        data.withUnsafeMutableBytes { raw in
+            let out = raw.baseAddress!.assumingMemoryBound(to: Int16.self)
+            for index in 0..<samples.count { out[index] = pcm16(samples[index]).littleEndian }
         }
-        return buffer.withUnsafeBufferPointer { Data(buffer: $0) }
+        return data
+    }
+
+    @inline(__always) private static func pcm16(_ s: Float) -> Int16 {
+        Int16(max(-1, min(1, s)) * 32767)
     }
 
     static func samples(fromWAV data: Data) throws -> [Float] {

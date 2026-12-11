@@ -20,6 +20,15 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
     var ranged: [Key: String] = [:]
     var settable: [Key: Bool] = [:]
     var ownerPids: [pid_t: pid_t] = [:]
+    /// Every attribute asked for, as `pid:attribute`, and every range asked for by `AXStringForRange`.
+    private let lock = NSLock()
+    private var asked: [String] = []
+    private var rangesAsked: [CFRange] = []
+    /// How many ranged reads fail before one answers, as in an app that won't read past its text.
+    var rangedFailures = 0
+    var requested: [String] { lock.withLock { asked } }
+    var ranges: [CFRange] { lock.withLock { rangesAsked } }
+    func requests(_ attribute: String) -> Int { requested.filter { $0.hasSuffix(":\(attribute)") }.count }
 
     static func element(_ pid: pid_t) -> AXUIElement { AXUIElementCreateApplication(pid) }
 
@@ -37,12 +46,21 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
 
     func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
         let key = key(element, attribute)
+        lock.withLock { asked.append("\(key.pid):\(attribute)") }
         if let error = errors[key] { return (error, nil) }
         guard let value = values[key] else { return (.noValue, nil) }
         return (.success, value)
     }
 
     func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?) {
+        var range = CFRange()
+        if AXValueGetValue(parameter as! AXValue, .cfRange, &range) { lock.withLock { rangesAsked.append(range) } }
+        let failing = lock.withLock { () -> Bool in
+            guard rangedFailures > 0 else { return false }
+            rangedFailures -= 1
+            return true
+        }
+        if failing { return (.illegalArgument, nil) }
         guard let text = ranged[key(element, attribute)] else { return (.attributeUnsupported, nil) }
         return (.success, text as CFString)
     }
@@ -266,6 +284,108 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(reading.length == 5)
         #expect(reading.selection == NSRange(location: 1, length: 2))
         #expect(reading.isComplete)
+    }
+
+    @Test func identityReadsOnlyTheAppAndTheFocusedElement() {
+        let (fake, reader) = make()
+        focus(fake, subrole: kAXSecureTextFieldSubrole as String)
+        fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
+        fake.set(3000, kAXTitleAttribute, "Draft" as CFString)
+        let identity = reader.identitySnapshot()
+        #expect(identity.pid == 1000 && identity.element == FocusedElement(FakeAccessibility.element(field)))
+        #expect(identity.role == nil && identity.windowTitle == nil && identity.focusedOwnerPID == nil)
+        #expect(fake.requested == ["1:\(focused)"])
+    }
+
+    @Test func probeAsksForNoRoleOwnerOrWindowTitle() {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
+        let probe = reader.probe()
+        #expect(probe.pid == 1000 && probe.element == FocusedElement(FakeAccessibility.element(field)) && !probe.isSecure)
+        #expect(fake.requests(kAXRoleAttribute) == 0 && fake.requests(kAXWindowAttribute) == 0 && fake.requests(kAXTitleAttribute) == 0)
+    }
+
+    @Test func theDetailedReaderRunsOffTheMainActorAndReadsWhatSnapshotReads() async throws {
+        let (fake, reader) = make()
+        focus(fake, subrole: "AXSearchField")
+        fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
+        fake.set(3000, kAXTitleAttribute, "Draft" as CFString)
+        let expected = reader.snapshot()
+        let read = try #require(reader.detailedSnapshotReader(for: reader.snapshotApplication(), budget: 5))
+        let detailed = try #require(await Task.detached { read() }.value)
+        #expect(detailed.pid == expected.pid && detailed.element == expected.element)
+        #expect(detailed.role == "AXTextField" && detailed.subrole == "AXSearchField" && detailed.windowTitle == "Draft")
+        #expect(detailed.readsFailed == false && detailed.isSecure == false && detailed.focusedOwnerPID == expected.focusedOwnerPID)
+    }
+
+    @Test func theDetailedReaderIssuesNoCallOncePastItsBudget() async throws {
+        let (fake, reader) = make()
+        focus(fake)
+        let read = try #require(reader.detailedSnapshotReader(for: reader.snapshotApplication(), budget: 0))
+        let detailed = try #require(await Task.detached { read() }.value)
+        #expect(detailed.pid == 1000 && detailed.readsFailed)
+        #expect(detailed.role == nil && detailed.windowTitle == nil)
+        #expect(fake.requests(kAXRoleAttribute) == 0 && fake.requests(kAXSubroleAttribute) == 0 && fake.requests(kAXTitleAttribute) == 0)
+    }
+
+    @Test func aSmallFieldIsReadWholeWithOneValueRequest() {
+        let (fake, reader) = make()
+        fake.set(field, kAXValueAttribute, "hello world" as CFString)
+        fake.set(field, kAXNumberOfCharactersAttribute, 11 as CFNumber)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(5))
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading == FieldReading(value: "hello world", length: 11, selection: NSRange(location: 5, length: 0)))
+        #expect(!reading.windowed && fake.requests(kAXValueAttribute) == 1)
+    }
+
+    @Test func aLargeFieldIsReadByRangeAroundTheCaretAndNeverWhole() {
+        let (fake, reader) = make()
+        fake.set(field, kAXValueAttribute, "never read" as CFString)
+        fake.set(field, kAXNumberOfCharactersAttribute, 1_000_000 as CFNumber)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(5000, 3))
+        fake.ranged[.init(pid: field, attribute: kAXStringForRangeParameterizedAttribute)] = "window text"
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading.windowed && reading.origin == 4800 && reading.value == "window text")
+        #expect(reading.length == 1_000_000 && reading.selection == NSRange(location: 5000, length: 3))
+        #expect(fake.ranges.map { NSRange(location: $0.location, length: $0.length) } == [NSRange(location: 4800, length: 403)])
+        #expect(fake.requests(kAXValueAttribute) == 0)
+        // The read after the paste starts where that one did and is as long as the paste leaves the window.
+        let after = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: reading))
+        #expect(after.windowed && after.origin == 4800)
+        #expect(fake.ranges.last.map { NSRange(location: $0.location, length: $0.length) } == NSRange(location: 4800, length: 11 - 3 + 6))
+        #expect(fake.requests(kAXValueAttribute) == 0)
+    }
+
+    @Test func aFieldWithNoCountIsReadByRangeAndRetriesWithoutTheTailWhenTheReadReachesPastTheEnd() {
+        let (fake, reader) = make()
+        fake.set(field, kAXValueAttribute, "never read" as CFString)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(300))
+        fake.ranged[.init(pid: field, attribute: kAXStringForRangeParameterizedAttribute)] = "head"
+        fake.rangedFailures = 1
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading.windowed && reading.length == nil && reading.value == "head" && reading.origin == 100)
+        let asked = fake.ranges.map { NSRange(location: $0.location, length: $0.length) }
+        #expect(asked == [NSRange(location: 100, length: 400), NSRange(location: 100, length: 200)])
+        #expect(fake.requests(kAXValueAttribute) == 0)
+    }
+
+    @Test func aFieldThatCannotBeReadByRangeGivesNoTextAndNoWholeValueRead() {
+        let (fake, reader) = make()
+        fake.set(field, kAXValueAttribute, "never read" as CFString)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(10))
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading.windowed && reading.value == nil && reading.length == nil)
+        #expect(fake.requests(kAXValueAttribute) == 0)
+    }
+
+    @Test func aSelectionTooLongToWindowGivesNoText() {
+        let (fake, reader) = make()
+        fake.set(field, kAXNumberOfCharactersAttribute, 100_000 as CFNumber)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(10, 50_000))
+        let reading = reader.readField(of: element(), plan: FieldReadPlan(pasteUnits: 6, baseline: nil))
+        #expect(reading.windowed && reading.value == nil && reading.length == 100_000)
+        #expect(fake.ranges.isEmpty)
     }
 
     @Test func websiteHostReaderStandsDownUnderSecureInput() {

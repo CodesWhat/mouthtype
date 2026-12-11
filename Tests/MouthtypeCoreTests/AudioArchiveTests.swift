@@ -38,6 +38,25 @@ import Testing
         #expect(data[34] == 16)  // bits per sample
     }
 
+    @Test func wavBytesMatchTheReferenceEncoding() {
+        var input = samples(3_000)
+        input += [2, -2, 1, -1, 0, 0.99999, -0.99999, 1e-6]
+        let expected = referenceWav(input)
+        #expect(AudioArchive.wavData(samples: input) == expected)
+        #expect(AudioArchive.wavData(samples: []) == referenceWav([]))
+    }
+
+    /// The previous encoder, kept to pin the bytes.
+    private func referenceWav(_ input: [Float]) -> Data {
+        func le32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * UInt32($0))) & 0xFF) } }
+        func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
+        let size = UInt32(input.count * 2)
+        var bytes = Array("RIFF".utf8) + le32(36 + size) + Array("WAVEfmt ".utf8) + le32(16) + le16(1) + le16(1)
+        bytes += le32(16_000) + le32(32_000) + le16(2) + le16(16) + Array("data".utf8) + le32(size)
+        for s in input { bytes += le16(UInt16(bitPattern: Int16(max(-1, min(1, s)) * 32767))) }
+        return Data(bytes)
+    }
+
     @Test func rejectsNonWav() {
         #expect(throws: AudioArchive.ArchiveError.notWav) { try AudioArchive.samples(fromWAV: Data("hello".utf8)) }
     }
