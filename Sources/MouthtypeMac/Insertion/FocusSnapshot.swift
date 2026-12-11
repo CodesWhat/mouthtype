@@ -308,7 +308,10 @@ final class AccessibilityFocusReader: FocusReading {
             // Once the budget has passed no further call starts, the window title included.
             if let pid = snapshot.pid, !timeouts.expired() {
                 let appElement = bounded(backend.application(pid: pid))
-                snapshot.windowTitle = elementValue(appElement, kAXFocusedWindowAttribute).flatMap(title(of:))
+                // The window lookup can cross the deadline; its title is then not read.
+                if let window = elementValue(appElement, kAXFocusedWindowAttribute), !timeouts.expired() {
+                    snapshot.windowTitle = title(of: window)
+                }
             }
             return snapshot
         }
