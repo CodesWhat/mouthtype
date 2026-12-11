@@ -380,10 +380,13 @@ private final class FakeInserter: DictationInserting {
 
     /// When set, the clipboard read blocks on this until the test signals it, as a pasteboard provider that never answers.
     var clipboardGate: DispatchSemaphore?
+    /// How many clipboard reads have started running, so a test can tell a read is blocked inside its gate.
+    let clipboardReadsEntered = TestCell(0)
     func clipboardReader() -> @Sendable () -> String? {
         clipboardReads += 1
-        let value = clipboard, gate = clipboardGate
+        let value = clipboard, gate = clipboardGate, entered = clipboardReadsEntered
         return {
+            entered.value += 1
             _ = gate?.wait(timeout: .now() + 30)
             return value
         }
@@ -1229,16 +1232,17 @@ private struct Rig {
         let focusGate = DispatchSemaphore(value: 0), clipboardGate = DispatchSemaphore(value: 0)
         rig.inserter.detailGate = focusGate
         rig.inserter.clipboardGate = clipboardGate
-        rig.controller.startFocusBudget = 0.4
-        rig.controller.clipboardBudget = 0.4
-        let began = ContinuousClock.now
-        await rig.controller.handle(.pressed(at: keyDown))
-        let elapsed = ContinuousClock.now - began
+        // Budgets far past anything the test waits for, so only the gates decide when a read ends.
+        rig.controller.startFocusBudget = 30
+        rig.controller.clipboardBudget = 30
+        let press = Task { await rig.controller.handle(.pressed(at: keyDown)) }
+        // Overlap, shown structurally: the start is still awaiting the focus read, and the clipboard read is already
+        // running. Read one after the other, the clipboard read could not have started until the focus gate opened.
+        await rig.until { rig.log.contains("inserter.detail") && rig.inserter.clipboardReadsEntered.value == 1 }
+        #expect(!rig.log.contains("store.begin"))
         focusGate.signal()
         clipboardGate.signal()
-        // Stacked, the two waits would take 0.8s.
-        #expect(elapsed < .milliseconds(700))
-        #expect(elapsed >= .milliseconds(350))
+        await press.value
     }
 
     @Test func aFastClipboardReadStillGivesCleanupTheStartClipboardWhileTheFocusReadIsSlow() async {
