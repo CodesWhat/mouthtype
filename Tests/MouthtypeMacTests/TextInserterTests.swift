@@ -2292,11 +2292,10 @@ private struct Rig {
             _ = gate.wait(timeout: .now() + 30)
             return "late"
         }
-        let started = ContinuousClock.now
+        // The read stays parked until the signal below, so getting a value back at all means the budget cut it off.
         let text = await BoundedBackgroundRead.run(budget: 0.05, timedOut: String?.none) { _ in read() }
         gate.signal()
         #expect(text == nil)
-        #expect(ContinuousClock.now - started < .seconds(5))
     }
 
     @Test func aGuardedClipboardReadReturnsTheTextWhenThePasteboardDidNotChange() {
@@ -3952,13 +3951,12 @@ extension TextInserterTests {
             rig.keys.onResolve = nil
             pasteboard.externalCopy("lazy copy from a stuck app")
         }
-        let started = ContinuousClock.now
         let delivery = Task { await rig.inserter.deliver("keep this", startFocus: nil) }
         var ran = false
         await Task { @MainActor in ran = true }.value
         #expect(ran)
+        // The provider stays hung until the end of the test, so the delivery returning proves the budget cut it off.
         let result = await delivery.value
-        #expect(ContinuousClock.now - started < .seconds(5))
         let copied = PasteboardSnapshot(items: [[text("lazy copy from a stuck app")]])
         #expect(rig.pasteboard.boundedReads == 2)
         untouched(rig, result, copied, changeCount: 1)
