@@ -97,20 +97,7 @@ enum PhoneticKey {
     }
 
     static func distance(_ lhs: String, _ rhs: String) -> Int {
-        let a = Array(lhs.unicodeScalars), b = Array(rhs.unicodeScalars)
-        if a.isEmpty { return b.count }
-        if b.isEmpty { return a.count }
-        var row = Array(0...b.count)
-        for i in 1...a.count {
-            var diagonal = row[0]
-            row[0] = i
-            for j in 1...b.count {
-                let above = row[j]
-                row[j] = min(row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1))
-                diagonal = above
-            }
-        }
-        return row[b.count]
+        TextMetrics.editDistance(Array(lhs.unicodeScalars), Array(rhs.unicodeScalars))
     }
 
     /// Edit distance over the longer length, 0 for identical and 1 for nothing in common.

@@ -635,13 +635,6 @@ struct HomeTake: Identifiable, Equatable {
         return true
     }
 
-    /// Every non-secure take with text as Markdown grouped by day, newest first, with the before-cleanup text where it differs.
-    /// Reads the whole store rather than the page's visible rows, and off the main thread.
-    func exportMarkdown() async throws -> String {
-        guard let store else { throw CocoaError(.fileNoSuchFile) }
-        return try await OffPool.run { HistoryExport.markdown(try store.exportableTakes()) }
-    }
-
     /// Writes the history export to `url`. Returns whether it went; the reason is in `exportError` when it didn't.
     @discardableResult
     func exportHistory(to url: URL) async -> Bool {

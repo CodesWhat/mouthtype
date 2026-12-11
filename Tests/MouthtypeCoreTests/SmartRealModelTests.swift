@@ -136,19 +136,31 @@ struct QualityRealModelTests {
     }
 }
 
+private func savedSpellingExactAliases(model: String) throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let fixture = root.appendingPathComponent("Tests/Fixtures/saved-spelling-fidelity.json")
+    let result = try cleanupBench([
+        "clean", "--smart", "medium", "--cleaner", model,
+        "--file", fixture.path, "--smart-timeout-ms", "10000",
+    ])
+    #expect(result.status == 0, "\(result.output)")
+    #expect(result.output.contains("5/5 cases pass"), "\(result.output)")
+}
+
+/// One parent suite so the two models' bench runs never load weights at the same time; `.serialized` reaches nested suites.
 @Suite(.serialized)
 struct SavedSpellingRealModelTests {
-    @Test(arguments: ["superwhisper-s1-mini", "gemma-4-e4b-it-4bit"])
-    func exactAliasesPreserveUnconfiguredWords(model: String) throws {
-        let cleaner = try CleanerCatalog.make(id: model)
-        guard (cleaner as? MLXCleaner)?.isDownloaded == true else { return }
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let fixture = root.appendingPathComponent("Tests/Fixtures/saved-spelling-fidelity.json")
-        let result = try cleanupBench([
-            "clean", "--smart", "medium", "--cleaner", model,
-            "--file", fixture.path, "--smart-timeout-ms", "10000",
-        ])
-        #expect(result.status == 0, "\(result.output)")
-        #expect(result.output.contains("5/5 cases pass"), "\(result.output)")
+    @Suite(.enabled(if: ((try? CleanerCatalog.make(id: "superwhisper-s1-mini")) as? MLXCleaner)?.isDownloaded == true, "S1-mini is not on disk"))
+    struct S1Mini {
+        @Test func exactAliasesPreserveUnconfiguredWords() throws {
+            try savedSpellingExactAliases(model: "superwhisper-s1-mini")
+        }
+    }
+
+    @Suite(.enabled(if: ((try? CleanerCatalog.make(id: "gemma-4-e4b-it-4bit")) as? MLXCleaner)?.isDownloaded == true, "Gemma 4 E4B is not on disk"))
+    struct Gemma {
+        @Test func exactAliasesPreserveUnconfiguredWords() throws {
+            try savedSpellingExactAliases(model: "gemma-4-e4b-it-4bit")
+        }
     }
 }
