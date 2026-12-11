@@ -35,6 +35,12 @@ extract_declaration() {
         rm -f "$temporary"
         return 1
     fi
+    # A column-0 `}` inside a block comment would end extraction early and leave the braces unbalanced.
+    if ! awk '{ sub(/\/\/.*/, ""); depth += gsub(/\{/, "{") - gsub(/\}/, "}") } END { exit depth != 0 }' "$temporary"; then
+        echo "$name declaration in $source has unbalanced braces after extraction" >&2
+        rm -f "$temporary"
+        return 1
+    fi
     mv -f "$temporary" "$generated" || { rm -f "$temporary"; return 1; }
 }
 

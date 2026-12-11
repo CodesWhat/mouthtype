@@ -40,17 +40,29 @@ public func fuzzSlashCommands(_ data: UnsafePointer<UInt8>?, _ count: Int) -> In
         position = edit.position
         let from = edit.fromText ?? ""
         precondition(edit.position + from.count <= chars.count)
-        precondition(!shielded[edit.position..<(edit.position + from.count)].contains(true))
+        // The stage checks protection over the command itself and only then absorbs sentence punctuation after it.
+        let core = from.count - from.reversed().prefix(while: { ".!?,".contains($0) }).count
+        precondition(!shielded[edit.position..<(edit.position + core)].contains(true))
         precondition(String(chars[edit.position..<(edit.position + from.count)]) == from)
         let spoken = from.lowercased()
         precondition(spoken.hasPrefix("slash") || spoken.hasPrefix("forward"))
-        // The name is a "/" and one run of word characters, with "-" or "_" where a joiner was spoken. Split by scalar:
-        // a combining mark that starts the name fuses with the "/" into one Character.
+        // The name is a "/" and one run of word characters, with "-" or "_" where a joiner was spoken. Check by scalar: a
+        // combining or spacing mark can fuse with the "/" or a generated joiner into one Character.
         guard let to = edit.toText else { preconditionFailure("a slash command was deleted") }
         precondition(to.unicodeScalars.first == "/")
-        let name = Array(String(to.unicodeScalars.dropFirst()))
-        precondition(name.allSatisfy { TextScan.isWordChar($0) || $0 == "-" || $0 == "_" })
-        precondition(name.first.map { $0.isLetter } ?? false)
+        let name = Array(to.unicodeScalars.dropFirst())
+        precondition(name.allSatisfy { $0 == "-" || $0 == "_" || isNameScalar($0) })
+        precondition(name.first.map(isNameScalar) ?? false)
     }
     return 0
+}
+
+/// A scalar that can sit inside a word Character: a letter or number, or a mark or joiner that attaches to one.
+private func isNameScalar(_ scalar: Unicode.Scalar) -> Bool {
+    let properties = scalar.properties
+    if properties.isAlphabetic || properties.numericType != nil { return true }
+    switch properties.generalCategory {
+    case .nonspacingMark, .spacingMark, .enclosingMark, .format, .letterNumber, .otherNumber, .decimalNumber: return true
+    default: return false
+    }
 }
