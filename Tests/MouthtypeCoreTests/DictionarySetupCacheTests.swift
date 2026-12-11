@@ -1,3 +1,4 @@
+import Dispatch
 import Testing
 @testable import MouthtypeCore
 
@@ -43,6 +44,39 @@ import Testing
         rules[0] = DictionaryRule(heard: "cache probe eta", written: "Eta")
         #expect(DictionaryReplacer.introducedAlias(input: "cache probe eta", output: "Eta", rules: rules) == nil)
         #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Eta", rules: rules) == "Eta")
+    }
+
+    private func rules(_ name: String) -> [DictionaryRule] {
+        [DictionaryRule(heard: "cache probe \(name)", written: name)]
+    }
+
+    /// Other suites build replacers in parallel and share the same few slots, so a hit can be evicted between two
+    /// calls here. A cache that never keeps anything still fails every attempt.
+    @Test func sameRulesShareOneSetup() {
+        let list = rules("Shared")
+        let shared = (0..<200).contains { _ in DictionarySetup.shared(for: list) === DictionarySetup.shared(for: list) }
+        #expect(shared)
+    }
+
+    @Test func aListPushedOutByNewerOnesBuildsFresh() {
+        let first = DictionarySetup.shared(for: rules("Oldest"))
+        for name in ["Newer1", "Newer2", "Newer3", "Newer4"] { _ = DictionarySetup.shared(for: rules(name)) }
+        #expect(DictionarySetup.shared(for: rules("Oldest")) !== first)
+    }
+
+    @Test func concurrentLookupsStaySafe() {
+        let lists = (0..<8).map { rules("Race\($0)") }
+        DispatchQueue.concurrentPerform(iterations: 4000) { i in
+            let setup = DictionarySetup.shared(for: lists[i % lists.count])
+            #expect(setup.source == lists[i % lists.count])
+        }
+    }
+
+    @Test func aRuleWithABlankHeardIsNotAnAlias() {
+        let blankHeard = [DictionaryRule(heard: "", written: "Blank Probe")]
+        #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Blank Probe", rules: blankHeard) == nil)
+        let blankBoth = [DictionaryRule(heard: "  ", written: "Spaced Probe")]
+        #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Spaced Probe", rules: blankBoth) == nil)
     }
 
     @Test func ordinaryWordsHandlesNonAsciiAndPunctuation() {
