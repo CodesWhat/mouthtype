@@ -150,6 +150,20 @@ private struct Rig {
         #expect(rig.board.snapshots == 1)
     }
 
+    @Test func aBoundedSessionRefusesAStaleSnapshotInsteadOfReadingOnTheMainActor() async {
+        let board = LeasePasteboard()
+        let time = ManualTime()
+        let session = PasteboardSession(pasteboard: board, poster: Poster(), schedule: time.schedule, boundedSnapshotsOnly: true)
+        #expect(await session.prepareForPaste() == .waited)
+        board.externalCopy("copied after the read")
+        #expect(session.needsFreshSnapshot)
+        #expect(!session.paste("transcript", keyCode: 9, targetPID: 1))
+        #expect(session.takeRefusal() == "The clipboard changed before the paste")
+        #expect(board.snapshots == 1 && board.text == "copied after the read" && !session.isRestorePending)
+        #expect(await session.prepareForPaste() == .waited)
+        #expect(!session.needsFreshSnapshot && session.paste("transcript", keyCode: 9, targetPID: 1))
+    }
+
     @Test func aSnapshotPreparedBeforeACopyIsNeverUsedByThePaste() async {
         let rig = Rig()
         #expect(await rig.session.prepareForPaste() == .waited)

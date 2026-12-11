@@ -50,9 +50,22 @@ private final class FakePasteboard: PasteboardAccess {
     var snapshotGate: SnapshotGate?
     /// Replaces what the bounded read reports, to stand in for a timeout.
     var forcedOutcome: PasteboardSnapshotOutcome?
+    /// From this bounded read on (1 is the first), the provider hangs: a real off-main read that blocks until `releaseHang`
+    /// and is cut off by the budget, as a stuck lazy provider would be.
+    var hangFromRead: Int?
+    let releaseHang = DispatchSemaphore(value: 0)
+    private(set) var boundedReads = 0
 
     func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
         limitsSeen = limits
+        boundedReads += 1
+        if let hangFromRead, boundedReads >= hangFromRead {
+            let release = releaseHang
+            return await BoundedBackgroundRead.run(budget: limits.budget, timedOut: PasteboardSnapshotOutcome.timedOut) { _ in
+                _ = release.wait(timeout: .now() + 30)
+                return .snapshot(PasteboardSnapshot(items: []))
+            }
+        }
         // What the read saw is what was there when it started, however long the wait that follows.
         let taken = snapshot()
         await snapshotGate?.wait()
@@ -135,7 +148,12 @@ private final class FakePoster: PasteEventPosting {
 @MainActor
 private final class FakeKeys: PasteKeyResolving {
     var code: CGKeyCode? = 9
-    func pasteKeyCode() -> CGKeyCode? { code }
+    /// Runs when the paste key is resolved: after the clipboard was saved, before the chord.
+    var onResolve: (() -> Void)?
+    func pasteKeyCode() -> CGKeyCode? {
+        onResolve?()
+        return code
+    }
 }
 
 @MainActor
@@ -3854,6 +3872,43 @@ extension TextInserterTests {
         let newer = rig.pasteboard.contents, count = rig.pasteboard.changeCount
         gate.open()
         untouched(rig, await delivery.value, newer, changeCount: count)
+    }
+
+    @Test func aCopyBetweenTheSaveAndTheChordIsReSavedOffTheMainActorAndPasted() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.keys.onResolve = { [pasteboard = rig.pasteboard] in
+            rig.keys.onResolve = nil
+            pasteboard.externalCopy("copied after the save")
+        }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(rig.pasteboard.boundedReads == 2)
+        rig.pasteboard.read()
+        rig.pending.runAll()
+        #expect(rig.pasteboard.contents.items == [[text("copied after the save")]])
+    }
+
+    @Test func aCopyBetweenTheSaveAndTheChordWithAHungProviderPastesNothingAndLeavesMainFree() async {
+        let rig = Rig(snapshotLimits: PasteboardSnapshotLimits(budget: 0.05, maxBytes: 1024))
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.hangFromRead = 2
+        rig.keys.onResolve = { [pasteboard = rig.pasteboard] in
+            rig.keys.onResolve = nil
+            pasteboard.externalCopy("lazy copy from a stuck app")
+        }
+        let started = ContinuousClock.now
+        let delivery = Task { await rig.inserter.deliver("keep this", startFocus: nil) }
+        var ran = false
+        await Task { @MainActor in ran = true }.value
+        #expect(ran)
+        let result = await delivery.value
+        #expect(ContinuousClock.now - started < .seconds(5))
+        let copied = PasteboardSnapshot(items: [[text("lazy copy from a stuck app")]])
+        #expect(rig.pasteboard.boundedReads == 2)
+        untouched(rig, result, copied, changeCount: 1)
+        #expect(result.outcome == .failed("The app that copied took too long to hand over its clipboard. Copy this result to paste it."))
+        rig.pasteboard.releaseHang.signal()
     }
 
     @Test func aNewerCopyAfterAPreparedPasteStillWinsTheRestore() async {
