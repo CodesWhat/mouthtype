@@ -328,6 +328,77 @@ import Testing
         #expect(judge([obs(base), obs(base)]) == .unknown)
     }
 
+    // MARK: Reads of a window and the verdict's bookkeeping
+
+    @Test func settleJudgesWhatConfirmsAlreadyRuledOutWithoutCheckingItAgain() {
+        // Three unchanged reads: settle reaches the same verdict judge does.
+        #expect(V.settle(baseline: baseline, observations: [obs(base), obs(base), obs(base)], expected: 3) == .notLanded)
+        #expect(V.settle(baseline: nil, observations: [], expected: 3) == .unknown)
+        // A read that would confirm is not looked at: the caller already did that as it arrived.
+        let landed = FieldReading(value: "Hello world", length: 11, selection: NSRange(location: 11, length: 0))
+        #expect(V.confirms(obs(landed), baseline: baseline, pasted: " world"))
+        #expect(V.settle(baseline: baseline, observations: [obs(landed)], expected: 3) == .unknown)
+        #expect(judge([obs(landed)]) == .confirmed)
+    }
+
+    @Test func aBaselineKeepsTheNormalizedTextAndRefreshesItWhenTheReadingChanges() {
+        var kept = V.Baseline(reading: FieldReading(value: " Hello\n there ", length: 14, selection: nil), input: 7)
+        #expect(kept.compactValue == "Hellothere")
+        kept.reading.value = "a b"
+        #expect(kept.compactValue == "ab")
+        #expect(V.Baseline(reading: FieldReading(), input: 7).compactValue == nil)
+    }
+
+    @Test func aWindowsSelectionIsReadAgainstItsOwnText() {
+        let window = FieldReading(value: "abc", length: 9000, selection: NSRange(location: 112, length: 4), windowed: true, origin: 100)
+        #expect(window.valueSelection == NSRange(location: 12, length: 4))
+        #expect(FieldReading(value: "abc", selection: NSRange(location: 3, length: 0)).valueSelection == NSRange(location: 3, length: 0))
+        #expect(FieldReading(value: "abc", selection: NSRange(location: 50, length: 0), origin: 100).valueSelection == nil)
+    }
+
+    private static let head = String(repeating: "x", count: 200)
+    private static let windowBefore = FieldReading(
+        value: head + "lorem ipsum" + String(repeating: "y", count: 40), length: 9000,
+        selection: NSRange(location: 4800 + 211, length: 0), windowed: true, origin: 4800)
+
+    private func landed(
+        caret: Int = 4800 + 211 + 6, length: Int? = 9006, input: UInt64? = 7, tail: String = String(repeating: "y", count: 40)
+    ) -> V.Observation {
+        let now = FieldReading(
+            value: Self.head + "lorem ipsum" + " world" + tail, length: length, selection: NSRange(location: caret, length: 0),
+            windowed: true, origin: 4800)
+        return obs(now, input: input)
+    }
+
+    @Test func aWindowIsConfirmedOnlyWhenTheCaretMovedPastThePasteAndTheFieldGrewByIt() {
+        let windowed = V.Baseline(reading: Self.windowBefore, input: 7, unchangedProvesFailure: false)
+        #expect(V.confirms(landed(), baseline: windowed, pasted: " world"))
+        // The caret never moved: the window's tail changing says nothing.
+        #expect(!V.confirms(landed(caret: 4800 + 211), baseline: windowed, pasted: " world"))
+        // The field's length didn't change by what was pasted.
+        #expect(!V.confirms(landed(length: 9000), baseline: windowed, pasted: " world"))
+        #expect(!V.confirms(landed(length: 9100), baseline: windowed, pasted: " world"))
+        // A key or click since the paste.
+        #expect(!V.confirms(landed(input: 8), baseline: windowed, pasted: " world"))
+        #expect(!V.confirms(landed(input: nil), baseline: windowed, pasted: " world"))
+        // A whole reading against a window never compares.
+        #expect(!V.confirms(obs(FieldReading(value: "x", length: 9006, selection: NSRange(location: 5017, length: 0))), baseline: windowed, pasted: " world"))
+    }
+
+    @Test func aWindowWithAnUnknownLengthStillNeedsTheCaret() {
+        let before = FieldReading(
+            value: Self.windowBefore.value, length: nil, selection: Self.windowBefore.selection, windowed: true, origin: 4800)
+        let windowed = V.Baseline(reading: before, input: 7, unchangedProvesFailure: false)
+        #expect(V.confirms(landed(length: nil), baseline: windowed, pasted: " world"))
+        #expect(!V.confirms(landed(caret: 4800 + 211, length: nil), baseline: windowed, pasted: " world"))
+    }
+
+    @Test func aWindowNeverProvesAPasteWasLost() {
+        let windowed = V.Baseline(reading: Self.windowBefore, input: 7, unchangedProvesFailure: false)
+        let same = obs(Self.windowBefore)
+        #expect(V.judge(baseline: windowed, pasted: " world", observations: [same, same, same], expected: 3) == .unknown)
+    }
+
     @Test func onlyNotLandedHasACard() {
         #expect(DeliveryCard.forVerdict(.notLanded, transcript: "x") == .notLanded("x"))
         #expect(DeliveryCard.forVerdict(.confirmed, transcript: "x") == nil)

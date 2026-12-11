@@ -29,6 +29,22 @@ private final class FakePasteboard: PasteboardAccess {
         return contents
     }
 
+    /// What the last bounded read was told it could spend.
+    var limitsSeen: PasteboardSnapshotLimits?
+    /// Parks the bounded read until the test opens it, as a source app that is slow to hand over its data would.
+    var snapshotGate: SnapshotGate?
+    /// Replaces what the bounded read reports, to stand in for a timeout.
+    var forcedOutcome: PasteboardSnapshotOutcome?
+
+    func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
+        limitsSeen = limits
+        // What the read saw is what was there when it started, however long the wait that follows.
+        let taken = snapshot()
+        await snapshotGate?.wait()
+        if let forcedOutcome { return forcedOutcome }
+        return taken.byteCount > limits.maxBytes ? .tooLarge : .snapshot(taken)
+    }
+
     func restore(_ snapshot: PasteboardSnapshot) {
         contents = snapshot
         changeCount += 1
@@ -51,6 +67,23 @@ private final class FakePasteboard: PasteboardAccess {
     func externalCopy(_ string: String) {
         contents = PasteboardSnapshot(items: [[text(string)]])
         changeCount += 1
+    }
+}
+
+/// Holds a read until the test lets it go.
+@MainActor
+private final class SnapshotGate {
+    private(set) var parked = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        parked = true
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        continuation?.resume()
+        continuation = nil
     }
 }
 
@@ -116,6 +149,20 @@ private final class FakeFocus: FocusReading {
     }
 
     func recheck() -> FocusSnapshot { rechecks += 1; return recheckResult ?? current }
+
+    /// The read-back's cheap check: no role, ownership or window title, so not a snapshot.
+    var probes = 0
+    func probe() -> FocusProbe {
+        probes += 1
+        return FocusProbe(pid: current.pid, element: current.element, isSecure: current.isSecure)
+    }
+
+    /// The frontmost app alone, which takes no Accessibility call and so isn't a snapshot.
+    var applicationReads = 0
+    func snapshotApplication() -> FocusSnapshot {
+        applicationReads += 1
+        return FocusSnapshot(pid: current.pid, bundleID: current.bundleID, appName: current.appName)
+    }
 
     func insertionContext(of element: FocusedElement) -> InsertionContext? { contexts += 1; return context }
 
@@ -268,7 +315,8 @@ private struct Rig {
 
     init(
         restrictedToPID: pid_t? = nil, chunks: Bool = false, sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false }, gated: Bool = false,
-        observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { _ in }, advancesSleepClock: Bool = false
+        observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { _ in }, advancesSleepClock: Bool = false,
+        reader: (any FocusReading)? = nil, snapshotLimits: PasteboardSnapshotLimits = .standard
     ) {
         let pauses = pauses
         let gate = gate
@@ -278,7 +326,7 @@ private struct Rig {
         let clock = clock
         let input = input
         inserter = TextInserter(
-            focus: focus, pasteboard: pasteboard, poster: poster, keys: keys,
+            focus: reader ?? focus, pasteboard: pasteboard, poster: poster, keys: keys,
             schedule: { delay, work in
                 pending.add(delay, work)
             },
@@ -287,7 +335,8 @@ private struct Rig {
                 if chunks { await pauses.pause(delay) }
                 if advancesSleepClock { await clock.advance(delay) }
             }, now: { clock.instant }, inputGeneration: { input.value },
-            restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, observeBoundary: observeBoundary)
+            restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, observeBoundary: observeBoundary,
+            snapshotLimits: snapshotLimits)
     }
 }
 
@@ -3291,5 +3340,364 @@ private struct Rig {
             settings.remove("com.apple.Terminal")
             #expect(!SendAfterInsertSettings(defaults: defaults).isEnabled(bundleID: "com.apple.Terminal"))
         }
+    }
+}
+
+// MARK: - Cheaper reads around the paste
+
+/// Accessibility answers for one large field, recording every request so a test can see what was asked of the app.
+private final class LargeFieldAX: AccessibilityBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+    private var text: NSString
+    private var selection: NSRange
+    private let reportsCount: Bool
+    private let field: pid_t = 2000
+
+    init(text: String, selection: NSRange, reportsCount: Bool) {
+        self.text = text as NSString
+        self.selection = selection
+        self.reportsCount = reportsCount
+    }
+
+    var requests: [String] { lock.withLock { log } }
+    func count(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
+
+    /// The paste lands: the text goes in over the selection and the caret ends after it.
+    func applyPaste(_ pasted: String) {
+        lock.withLock {
+            text = text.replacingCharacters(in: selection, with: pasted) as NSString
+            selection = NSRange(location: selection.location + (pasted as NSString).length, length: 0)
+        }
+    }
+
+    var frontmostApplication: (pid: pid_t, bundleID: String?, name: String?)? { (100, "com.example.app", "Example") }
+    var isSecureInputEnabled: Bool { false }
+    func systemWide() -> AXUIElement { AXUIElementCreateApplication(1) }
+    func application(pid: pid_t) -> AXUIElement { AXUIElementCreateApplication(pid) }
+    func setTimeout(_ element: AXUIElement, _ seconds: Float) {}
+
+    private func pid(_ element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid
+    }
+
+    func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
+        let owner = pid(element)
+        lock.withLock { log.append("\(owner):\(attribute)") }
+        switch (owner, attribute) {
+        case (1, kAXFocusedUIElementAttribute): return (.success, AXUIElementCreateApplication(field))
+        case (field, kAXRoleAttribute): return (.success, "AXTextArea" as CFString)
+        case (field, kAXValueAttribute): return lock.withLock { (.success, text as CFString) }
+        case (field, kAXNumberOfCharactersAttribute):
+            return reportsCount ? lock.withLock { (.success, NSNumber(value: text.length)) } : (.attributeUnsupported, nil)
+        case (field, kAXSelectedTextRangeAttribute):
+            var range = lock.withLock { CFRange(location: selection.location, length: selection.length) }
+            return (.success, AXValueCreate(.cfRange, &range))
+        case (field, kAXWindowAttribute): return (.success, AXUIElementCreateApplication(3000))
+        case (3000, kAXTitleAttribute): return (.success, "Document" as CFString)
+        default: return (.noValue, nil)
+        }
+    }
+
+    /// A read that reaches past the end of the text fails, as it does in an app that doesn't clip.
+    func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?) {
+        var range = CFRange()
+        guard AXValueGetValue(parameter as! AXValue, .cfRange, &range) else { return (.illegalArgument, nil) }
+        lock.withLock { log.append("range:\(range.location),\(range.length)") }
+        return lock.withLock {
+            guard range.location >= 0, range.length >= 0, range.location + range.length <= text.length else { return (.illegalArgument, nil) }
+            return (.success, text.substring(with: NSRange(location: range.location, length: range.length)) as CFString)
+        }
+    }
+
+    func pid(of element: AXUIElement) -> (AXError, pid_t) {
+        let owner = pid(element)
+        return (.success, owner == field ? 100 : owner)
+    }
+
+    func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool) { (.attributeUnsupported, false) }
+}
+
+extension TextInserterTests {
+    private static let line = "lorem ipsum "
+
+    /// A field of a million characters with the caret right after an "m", so the spacing before " world" is known.
+    private func bigField(reportsCount: Bool, caretAtEnd: Bool = false) -> LargeFieldAX {
+        var body = String(repeating: Self.line, count: 83_333)
+        var caret = 12 * 40_000 + 11
+        if caretAtEnd {
+            body += "ipsum"
+            caret = (body as NSString).length
+        }
+        return LargeFieldAX(text: body, selection: NSRange(location: caret, length: 0), reportsCount: reportsCount)
+    }
+
+    private func readBack(_ ax: LargeFieldAX, lands: Bool) async -> (verdicts: [PasteVerdict], atChord: [String]) {
+        let rig = Rig(reader: AccessibilityFocusReader(backend: ax))
+        var verdicts: [PasteVerdict] = []
+        var atChord: [String] = []
+        rig.inserter.observeVerification { verdicts.append($0.verdict) }
+        rig.poster.onPost = {
+            atChord = ax.requests
+            if lands { ax.applyPaste(" world") }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.method == .paste && result.finalText == " world")
+        await rig.inserter.waitForVerification()
+        return (verdicts, atChord)
+    }
+
+    @Test(arguments: [true, false]) func aLargeFieldIsVerifiedByRangeWithoutAnyWholeValueRead(reportsCount: Bool) async {
+        let ax = bigField(reportsCount: reportsCount)
+        let (verdicts, _) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+        #expect(ax.count("2000:AXValue") == 0)
+        #expect(ax.requests.filter { $0.hasPrefix("range:") }.allSatisfy { Int($0.split(separator: ",")[1])! < 1000 })
+    }
+
+    @Test func aLargeFieldWithoutACountStillReadsOnlyByRangeWhenTheCaretIsAtTheEnd() async {
+        let ax = bigField(reportsCount: false, caretAtEnd: true)
+        let (verdicts, _) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+        #expect(ax.count("2000:AXValue") == 0)
+    }
+
+    @Test(arguments: [true, false]) func aPasteTheLargeFieldIgnoredIsNeitherConfirmedNorReportedLost(reportsCount: Bool) async {
+        let ax = bigField(reportsCount: reportsCount)
+        let (verdicts, _) = await readBack(ax, lands: false)
+        #expect(verdicts == [.unknown])
+        #expect(ax.count("2000:AXValue") == 0)
+    }
+
+    @Test func aFieldOfRepeatedTextThatIgnoredThePasteIsNotConfirmedFromWhatFollowsTheCaret() async {
+        // "ha ha ha ..." after the caret reads as the pasted "ha ha" in the window's tail; the caret never moved.
+        let body = String(repeating: "ha ", count: 400_000)
+        let ax = LargeFieldAX(text: body, selection: NSRange(location: 3 * 1000 + 2, length: 0), reportsCount: true)
+        let rig = Rig(reader: AccessibilityFocusReader(backend: ax))
+        var verdicts: [PasteVerdict] = []
+        rig.inserter.observeVerification { verdicts.append($0.verdict) }
+        _ = await rig.inserter.deliver("ha ha", startFocus: nil)
+        await rig.inserter.waitForVerification()
+        #expect(verdicts == [.unknown])
+    }
+
+    @Test func aSmallFieldIsStillReadWholeAndCanBeReportedLost() async {
+        let ax = LargeFieldAX(text: "Hello", selection: NSRange(location: 5, length: 0), reportsCount: true)
+        let (verdicts, _) = await readBack(ax, lands: false)
+        #expect(verdicts == [.notLanded])
+        #expect(ax.count("2000:AXValue") == 5)
+    }
+
+    @Test func aSmallFieldThatTookThePasteIsConfirmed() async {
+        let ax = LargeFieldAX(text: "Hello", selection: NSRange(location: 5, length: 0), reportsCount: true)
+        let (verdicts, _) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+    }
+
+    @Test func theReadBackAsksOnlyForTheAppElementAndSecureFlagAndJudgesAFirstReadOnce() async {
+        let rig = Rig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: "com.example.app", role: "AXTextArea", element: element(100))
+        rig.focus.readings = [Self.before, FieldReading(value: "Hello world", length: 11, selection: NSRange(location: 11, length: 0))]
+        var seen: [PasteVerification] = []
+        rig.inserter.observeVerification { seen.append($0) }
+        _ = await rig.inserter.deliver("world", startFocus: nil)
+        await rig.inserter.waitForVerification()
+        #expect(seen.map(\.verdict) == [.confirmed])
+        // The baseline and the one read that confirmed; the later reads never happen.
+        #expect(rig.focus.reads == 2 && rig.focus.probes == 1)
+        #expect(rig.focus.snapshots == 1)
+    }
+
+    @Test func theReadBackOfALargeFieldAsksNothingButTheAppElementAndSecureFlag() async {
+        let ax = bigField(reportsCount: true)
+        let (verdicts, atChord) = await readBack(ax, lands: true)
+        #expect(verdicts == [.confirmed])
+        // One full read of the field's role and window before the chord, none after it.
+        #expect(atChord.filter { $0 == "2000:AXRole" }.count == 1)
+        #expect(ax.count("2000:AXRole") == 1 && ax.count("2000:AXWindow") == 1 && ax.count("3000:AXTitle") == 1)
+    }
+
+    // MARK: Key-up focus
+
+    @Test func aSteadyDeliveryComparedWithTheKeyUpFocusReadsTheFocusFullyOnceBeforeTheChord() async {
+        let rig = Rig()
+        primed(rig)
+        var snapshotsAtChord = -1
+        rig.poster.onPost = { snapshotsAtChord = rig.focus.snapshots }
+        let keyUp = FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(100))
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && result.finalText == " world")
+        #expect(snapshotsAtChord == 1)
+    }
+
+    @Test(arguments: ["app", "element"]) func aTakeTypedAfterTheUserMovedOnIsHeldForTheCopyCardWithoutTouchingTheClipboard(change: String) async {
+        let rig = Rig()
+        primed(rig)
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        let original = rig.pasteboard.contents
+        let keyUp =
+            change == "app"
+            ? FocusSnapshot(pid: 101, bundleID: "com.example.other", element: element(101))
+            : FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(101))
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp)
+        #expect(result.method == .none && result.focusMoved)
+        #expect(result.outcome == .failed("Focus changed before the text was typed"))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.snapshots == 0)
+        #expect(rig.pasteboard.contents == original)
+        #expect(rig.focus.snapshots == 1)
+        #expect(rig.inserter.lastDelivered == "world")
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+    }
+
+    // MARK: Chunked paste polling
+
+    @Test func fiftyMissedReceiptPollsPostOneChordWithoutFiftyFullSnapshots() async {
+        let rig = Rig(chunks: true)
+        let result = await rig.inserter.deliver(String(repeating: "word ", count: 600), startFocus: nil)
+        #expect(rig.poster.posts == 1 && result.outcome == .partialPaste)
+        // Delivery's own read and the one full check before the chord; every poll after it was the cheap one.
+        #expect(rig.focus.snapshots == 2)
+        #expect(rig.focus.applicationReads >= 50)
+    }
+
+    @Test func changingOnlyTheWindowTitleStopsTheNextChordAfterItsOwnFullCheck() async {
+        let rig = Rig(chunks: true)
+        rig.poster.onPost = {
+            Task { @MainActor in
+                rig.pasteboard.read()
+                rig.focus.current.windowTitle = "Another tab"
+            }
+        }
+        let result = await rig.inserter.deliver(String(repeating: "word ", count: 600), startFocus: nil)
+        #expect(rig.poster.posts == 1 && result.outcome == .partialPaste)
+        // Delivery, the first chord's check, and the second chord's check that refused it.
+        #expect(rig.focus.snapshots == 3)
+    }
+
+    // MARK: Saving the user's clipboard
+
+    private func parked(_ rig: Rig, text: String = "keep this") -> (SnapshotGate, Task<DeliveryResult, Never>) {
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        return (gate, Task { await rig.inserter.deliver(text, startFocus: nil) })
+    }
+
+    private func untouched(_ rig: Rig, _ result: DeliveryResult, _ original: PasteboardSnapshot, changeCount: Int) {
+        #expect(result.method == .none)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.pasteboard.contents == original && rig.pasteboard.changeCount == changeCount)
+        #expect(!rig.inserter.isRestorePending)
+        #expect(rig.inserter.lastDelivered == "keep this")
+        #expect(DeliveryCard.forDelivery(result, transcript: "keep this")?.kind == .pasteFailed)
+    }
+
+    @Test func aStalledClipboardReadLeavesTheMainActorFreeAndTheClipboardUntouched() async {
+        let rig = Rig()
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        rig.pasteboard.forcedOutcome = .timedOut
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        // The main actor keeps running other work while the read is parked.
+        var ran = false
+        await Task { @MainActor in ran = true }.value
+        #expect(ran && rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        gate.open()
+        untouched(rig, await delivery.value, original, changeCount: 0)
+    }
+
+    @Test func aClipboardOverTheByteLimitIsLeftAlone() async {
+        let rig = Rig(snapshotLimits: PasteboardSnapshotLimits(budget: 1, maxBytes: 16))
+        let big = PasteboardSnapshot(items: [[PasteboardRepresentation(type: "public.tiff", data: Data(repeating: 7, count: 64))]])
+        rig.pasteboard.contents = big
+        let result = await rig.inserter.deliver("keep this", startFocus: nil)
+        untouched(rig, result, big, changeCount: 0)
+        #expect(rig.pasteboard.limitsSeen?.maxBytes == 16)
+    }
+
+    @Test func richClipboardItemsComeBackByteForByteAfterAPreparedPaste() async {
+        let rig = Rig()
+        let rich = PasteboardSnapshot(items: [
+            [text("styled"), PasteboardRepresentation(type: "public.rtf", data: Data("{\\rtf1 styled}".utf8))],
+            [PasteboardRepresentation(type: "app.mouthtype.bytes", data: Data([0, 1, 255, 0, 42]))],
+        ])
+        rig.pasteboard.contents = rich
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.method == .paste && rig.pasteboard.snapshots == 1)
+        #expect(rig.pasteboard.limitsSeen == .standard)
+        rig.pasteboard.read()
+        await pollUntil { rig.pending.delays.contains(PasteboardSession.receiptSettle) }
+        rig.pending.run(PasteboardSession.receiptSettle)
+        #expect(rig.pasteboard.contents == rich)
+    }
+
+    @Test func aCopyMadeWhileTheClipboardWasBeingSavedWinsAndNothingIsPasted() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        rig.pasteboard.externalCopy("a newer copy")
+        let newer = rig.pasteboard.contents, count = rig.pasteboard.changeCount
+        gate.open()
+        untouched(rig, await delivery.value, newer, changeCount: count)
+    }
+
+    @Test func aNewerCopyAfterAPreparedPasteStillWinsTheRestore() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        _ = await rig.inserter.deliver("hello", startFocus: nil)
+        rig.pasteboard.externalCopy("a newer copy")
+        rig.pending.runAll()
+        #expect(rig.pasteboard.contents.items == [[text("a newer copy")]])
+    }
+
+    @Test func focusThatMovedWhileTheClipboardWasBeingSavedStopsThePaste() async {
+        let rig = Rig()
+        primed(rig)
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        rig.focus.current.pid = 101
+        gate.open()
+        let result = await delivery.value
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
+    }
+
+    @Test func aPasteLastWhoseTakeIsForgottenWhileTheClipboardIsBeingSavedPastesNothing() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        _ = await rig.inserter.deliver("secret take", startFocus: nil)
+        rig.pending.runAll()
+        let before = rig.poster.posts, writes = rig.pasteboard.writes.count
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let again = Task { await rig.inserter.pasteLast() }
+        await pollUntil { gate.parked }
+        // Clear History lands while the clipboard is being saved.
+        rig.inserter.forgetLast(from: nil)
+        gate.open()
+        let result = await again.value
+        #expect(result?.method == DeliveryResult.Method.none && result?.finalText == "")
+        #expect(result.flatMap { DeliveryCard.forDelivery($0, transcript: "") } == nil)
+        #expect(rig.poster.posts == before && rig.pasteboard.writes.count == writes)
+        #expect(rig.inserter.lastDelivered == nil)
+    }
+
+    @Test func aDeliveryCancelledWhileTheClipboardWasBeingSavedPastesNothing() async {
+        let rig = Rig()
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        let (gate, delivery) = parked(rig)
+        await pollUntil { gate.parked }
+        delivery.cancel()
+        gate.open()
+        let result = await delivery.value
+        #expect(result.outcome == .failed("Paste canceled"))
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
     }
 }
