@@ -443,7 +443,7 @@ private struct Rig {
         #expect(rig.focus.reads == 0)
     }
 
-    @Test func noAccessibilityReadBetweenTheGuardsSkipsTheRecheck() async {
+    @Test func noAccessibilityElementOnEitherSideStillPastes() async {
         let rig = Rig()
         primed(rig, bundleID: "com.apple.Terminal")
         rig.focus.current.element = nil
@@ -451,7 +451,59 @@ private struct Rig {
         rig.inserter.cancelVerification()
         #expect(result.method == .paste)
         #expect(rig.focus.reads == 0 && rig.focus.beforeReads == 0)
-        #expect(rig.focus.snapshots == 1 && rig.focus.rechecks == 0)
+        // The recheck still reads the focused element, finds none, and keeps to app identity.
+        #expect(rig.focus.snapshots == 1 && rig.focus.rechecks == 1)
+    }
+
+    @Test(arguments: [false, true]) func anElementThatAppearsAfterNoneWasReadStopsThePaste(secure: Bool) async {
+        let rig = Rig()
+        primed(rig, bundleID: "com.apple.Terminal")
+        rig.focus.current.element = nil
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.element = element(101)
+            rig.focus.current.isSecure = secure
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.method == .none)
+        if secure {
+            #expect(result.outcome == .secureDiscard)
+        } else {
+            #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+            #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+        }
+    }
+
+    @Test func aDifferentElementAtTheRecheckStopsThePasteEvenWhenTheStartHadOne() async {
+        let rig = Rig()
+        primed(rig)
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.element = element(101)
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+    }
+
+    @Test func aDiscardedTakeDoesNotForgetAnEarlierTakeWithTheSameText() async {
+        let rig = Rig()
+        primed(rig)
+        let a = LastTranscriptTake(id: "take-a", startedAt: Date(timeIntervalSince1970: 1_000), text: "yes")
+        let b = LastTranscriptTake(id: "take-b", startedAt: Date(timeIntervalSince1970: 2_000), text: "yes")
+        _ = await rig.inserter.deliver("yes", startFocus: nil, releaseFocus: nil, take: a)
+        rig.pasteboard.read()
+        rig.pending.runAll()
+        rig.inserter.cancelVerification()
+        #expect(rig.inserter.lastDeliveredTakeID == "take-a")
+        rig.keys.onResolve = {
+            rig.keys.onResolve = nil
+            rig.focus.current.isSecure = true
+        }
+        let result = await rig.inserter.deliver("yes", startFocus: nil, releaseFocus: nil, take: b)
+        #expect(result.outcome == .secureDiscard)
+        #expect(rig.inserter.lastDelivered == "yes" && rig.inserter.lastDeliveredTakeID == "take-a")
     }
 
     @Test(arguments: [0, 1, 2]) func focusGuardsStillHoldAfterTheBoundaryRead(change: Int) async {

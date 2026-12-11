@@ -433,7 +433,6 @@ final class TextInserter {
             if let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor) { return failed }
             let reliableReadBack = PasteTargetPolicy.unchangedProvesFailure(bundleID: now.bundleID)
             // Read fresh here: the cleanup pass awaited since its read, and the field can change without any key or click.
-            var axReads = now.element != nil
             var before = now.element.map { element in focus.prePaste { focus.textBeforeCursor(of: element) } } ?? .unknown
             var continuation = PasteBoundaryDiagnostic.Continuation.notNeeded
             if !reliableReadBack || before == .unknown {
@@ -453,11 +452,10 @@ final class TextInserter {
                 ? now.element.map { element in
                     focus.prePaste { focus.readField(of: element, plan: FieldReadPlan(pasteUnits: spaced.utf16.count, baseline: nil)) }
                 } : nil
-            axReads = axReads || fieldBefore != nil
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
-            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now, axReads: axReads) { return failed }
+            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             guard let keyCode else {
                 clipboard.copy(spaced)
                 Log.app.error("no key types v in this keyboard layout; transcript left on the clipboard")
@@ -473,7 +471,7 @@ final class TextInserter {
                     return failed
                 }
                 // The read suspended: the field and Secure Input checks above are stale, so they run again.
-                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now, axReads: axReads) { return failed }
+                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
@@ -536,31 +534,32 @@ final class TextInserter {
 
     /// The focused-field, secure-field and Secure Input checks that run right before the chord, and again after a second
     /// clipboard read suspended. Nil means the paste may go ahead; otherwise the delivery ends with the returned result.
-    private func recheckBeforePaste(text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, axReads: Bool) -> DeliveryResult? {
+    private func recheckBeforePaste(text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot) -> DeliveryResult? {
         let checkedSecureInput = focus.isSecureInputEnabled
         var checked = now
-        if axReads {
-            let light = focus.prePaste { focus.recheck() }
-            let steady =
-                light.pid == now.pid && light.bundleID == now.bundleID && light.element == now.element
-                && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !checkedSecureInput
-            // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot.
-            if !steady {
-                checked = focus.snapshot()
-                // The full read can only add detail. A secure field or owner mismatch the light read saw stands
-                // even if the full read's secure or ancestry lookups fail.
-                checked.isSecure = checked.isSecure || light.isSecure
-                if light.focusOwnerDiffersFromFrontmost {
-                    checked.focusedOwnerPID = light.focusedOwnerPID
-                    checked.focusedApplicationPID = light.focusedApplicationPID
-                }
+        // Read even when the first snapshot had no element: an app that exposes none at the start can expose one by now,
+        // and nil to non-nil is a focus move. Nil on both sides leaves app identity as the only check there is.
+        let light = focus.prePaste { focus.recheck() }
+        let steady =
+            light.pid == now.pid && light.bundleID == now.bundleID && light.element == now.element
+            && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !checkedSecureInput
+        // Anything unsteady gets the full read, so the guards and the reported target see the whole snapshot.
+        if !steady {
+            checked = focus.snapshot()
+            // The full read can only add detail. A secure field or owner mismatch the light read saw stands
+            // even if the full read's secure or ancestry lookups fail.
+            checked.isSecure = checked.isSecure || light.isSecure
+            if light.focusOwnerDiffersFromFrontmost {
+                checked.focusedOwnerPID = light.focusedOwnerPID
+                checked.focusedApplicationPID = light.focusedApplicationPID
             }
         }
         if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
             let blockedBySecureInput = checkedSecureInput && !checked.isSecure
             // A first recheck that passed already remembered this take; a discard on the second must not leave it to Copy
             // Last or Paste Last.
-            if lastText == text { adopt(nil) }
+            let takeID = take?.text == text ? take?.id : nil
+            if lastText == text, lastTake?.id == takeID { adopt(nil) }
             return DeliveryResult(
                 method: .none, outcome: .secureDiscard,
                 focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
