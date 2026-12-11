@@ -113,7 +113,9 @@ final class DictationController {
     @ObservationIgnored private var deferredVerdictCard: (card: DeliveryCard, takeID: String)?
     /// Takes deleted from History, newest last. A take whose delete began before its card existed must not raise one.
     @ObservationIgnored private var discardedTakeIDs: [String] = []
-    private static let discardedTakeCap = 32
+    /// Generous because an id has to outlive the longest suspended delivery that might still raise a card, and an id is a few
+    /// dozen bytes: eviction by count can't drop one in use short of a thousand deletes during a single take.
+    private static let discardedTakeCap = 1024
     /// The capture's stop for the last release. The next press waits for it before the capture starts again.
     @ObservationIgnored private var stopping: Task<CapturedAudio, Error>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -848,8 +850,9 @@ final class DictationController {
         try Task.checkCancellation()
         // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
         // elsewhere is pasted nowhere and waits on a Copy card.
-        let result = await inserter.deliver(cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus)
-        inserter.noteTake(id: session.id, startedAt: session.startedAt, text: cleaned.text)
+        let result = await inserter.deliver(
+            cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus,
+            take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
@@ -1145,7 +1148,24 @@ final class DictationController {
         for (key, pending) in verifying where pending.session.id == id { verifying[key] = nil }
     }
 
-    private func wasDiscarded(_ id: String) -> Bool { discardedTakeIDs.contains(id) }
+    func wasDiscarded(_ id: String) -> Bool { discardedTakeIDs.contains(id) }
+
+    /// Raises the card for a Paste Last that just finished, owned by the take whose text it shows so deleting that take
+    /// takes it down. A take whose delete began while the paste was suspended has already had its cards taken down, so it
+    /// raises none.
+    func presentPasteLastCard(for result: DeliveryResult, transcript: String, takeID: String?) {
+        if let takeID, wasDiscarded(takeID) { return }
+        if let card = DeliveryCard.forDelivery(result, transcript: transcript) {
+            cards.present(card, takeID: takeID)
+        } else if result.transcriptStaysOnClipboard {
+            showNotice(Self.clipboardKeptNotice)
+        }
+    }
+
+    /// The delete that `discardPending` announced failed, so the take is still in History and its card may be raised.
+    func restoreDiscarded(_ id: String) {
+        discardedTakeIDs.removeAll { $0 == id }
+    }
 
     /// The pending interruption goes without a retry job to end its archive mark.
     private func dropInterruption() {

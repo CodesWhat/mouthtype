@@ -358,7 +358,10 @@ private final class FakeInserter: DictationInserting {
     private(set) var remembered: [String] = []
     func remember(_ text: String) { remembered.append(text) }
     private(set) var notedTakes: [(id: String, text: String)] = []
-    func noteTake(id: String, startedAt: Date, text: String) { notedTakes.append((id, text)) }
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
+        if let take { notedTakes.append((take.id, take.text)) }
+        return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus)
+    }
     private(set) var pendingReturnCancels = 0
     func cancelPendingReturn() { pendingReturnCancels += 1 }
 
@@ -3713,6 +3716,42 @@ private final class SlowCapture: DictationCapturing {
         #expect(dismissals() == before)
         rig.controller.discardPending(for: "other")
         #expect(dismissals() == before + 1)
+    }
+
+    @Test func aFailedDeleteLiftsTheSuppressionSoTheTakesCardIsStillRaised() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        #expect(rig.controller.wasDiscarded(id))
+        // The row delete threw: the take is still in History.
+        rig.controller.restoreDiscarded(id)
+        #expect(!rig.controller.wasDiscarded(id))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.cards.presented.contains { $0.transcript != nil })
+    }
+
+    @Test func aDeletedTakeStaysRememberedThroughManyLaterDeletes() {
+        let rig = Rig()
+        rig.controller.discardPending(for: "first")
+        for n in 0..<100 { rig.controller.discardPending(for: "later-\(n)") }
+        #expect(rig.controller.wasDiscarded("first"))
+        // Still bounded: the oldest goes only past the cap.
+        for n in 100..<1100 { rig.controller.discardPending(for: "later-\(n)") }
+        #expect(!rig.controller.wasDiscarded("first") && rig.controller.wasDiscarded("later-1099"))
+    }
+
+    @Test func pasteLastRaisesNoCardForATakeBeingDeletedButDoesForOthers() async throws {
+        let rig = Rig()
+        let result = copyCardResult()
+        rig.controller.discardPending(for: "gone")
+        rig.controller.presentPasteLastCard(for: result, transcript: "Hello world.", takeID: "gone")
+        #expect(rig.cards.presented.isEmpty)
+        rig.controller.presentPasteLastCard(for: result, transcript: "Hello world.", takeID: "kept")
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.cards.owner == "kept")
     }
 
     @Test func aSuppressedCardStillBringsThePillDown() async throws {

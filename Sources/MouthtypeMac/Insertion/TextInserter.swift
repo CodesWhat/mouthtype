@@ -62,7 +62,17 @@ final class TextInserter {
     /// arrived any other way (a transform, a restored line) never counts as a take.
     private var lastTake: LastTranscriptTake?
     /// What `forgetLast` dropped and what replaced it, with a counter a delivery can compare against.
-    private var forgotten: (text: String, fallback: LastTranscriptTake?)?
+    /// Every take forgotten while a delivery was in flight, so a second delete can't hide the first from a waiting paste.
+    /// Emptied once no delivery is pending, and capped.
+    private struct Forgotten {
+        let text: String
+        let takeID: String?
+        let fallback: LastTranscriptTake?
+        let epoch: Int
+    }
+    private var forgottenTakes: [Forgotten] = []
+    private var deliveriesInFlight = 0
+    private static let forgottenCap = 64
     private var forgetEpoch = 0
     private var lastPaste: LastPaste?
     /// Bumped by every delivery. A verification that finds it moved on is stale and says nothing.
@@ -163,11 +173,11 @@ final class TextInserter {
         adopt(try store.lastTranscriptTake())
     }
 
-    /// Ties the transcript just handed to `deliver` (or `remember`) to the dictation it came from, so deleting or pruning
-    /// that take can tell whether Paste Last is holding it. Ignored when `text` isn't the current last transcript.
-    func noteTake(id: String, startedAt: Date, text: String) {
-        guard lastText == text else { return }
-        lastTake = LastTranscriptTake(id: id, startedAt: startedAt, text: text)
+    /// Makes `text` the last transcript, with the dictation it came from (nil for text that isn't a take, which also drops
+    /// the previous take so identical text from elsewhere can't inherit its id).
+    private func setLast(_ text: String, take: LastTranscriptTake?) {
+        lastText = text
+        lastTake = take?.text == text ? take : nil
     }
 
     /// The remembered dictation, while it is still the one Paste Last holds.
@@ -205,8 +215,12 @@ final class TextInserter {
             Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)")
             fallback = nil
         }
-        forgotten = lastText.map { (text: $0, fallback: fallback) }
+        let forgottenID = currentTake?.id
         forgetEpoch += 1
+        if let text = lastText, deliveriesInFlight > 0 {
+            forgottenTakes.append(Forgotten(text: text, takeID: forgottenID, fallback: fallback, epoch: forgetEpoch))
+            if forgottenTakes.count > Self.forgottenCap { forgottenTakes.removeFirst(forgottenTakes.count - Self.forgottenCap) }
+        }
         adopt(fallback)
     }
 
@@ -273,22 +287,43 @@ final class TextInserter {
     /// With `releaseFocus`, what had focus when the key came up: delivery's own first read is compared against it, and a
     /// take typed after the user went elsewhere is held back for a Copy card without a second full read of the focus.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult {
-        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, droppedIfForgotten: false)
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: nil)
+    }
+
+    /// With `take`, the dictation `text` came from: it becomes the last transcript's take at the moment the text does, so a
+    /// later delivery of identical text can't borrow or lose the id.
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, droppedIfForgotten: false)
     }
 
     /// With `droppedIfForgotten`, text that Clear History, a delete or text retention forgot while this waited for the
     /// clipboard lease is dropped without a paste, a clipboard write or a card: the result is empty, like an empty delivery.
-    private func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, droppedIfForgotten: Bool) async -> DeliveryResult {
+    private func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, droppedIfForgotten: Bool
+    ) async -> DeliveryResult {
         let epoch = forgetEpoch
+        deliveriesInFlight += 1
+        defer {
+            deliveriesInFlight -= 1
+            if deliveriesInFlight == 0 { forgottenTakes.removeAll() }
+        }
         var result = await performDelivery(
-            text, startFocus: startFocus, releaseFocus: releaseFocus, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
-        if epoch != forgetEpoch, let forgotten, forgotten.text == text, lastText == text { adopt(forgotten.fallback) }
+            text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, forgetEpochToHonor: droppedIfForgotten ? epoch : nil)
+        // Ids, not text: a newly recorded take with identical text must keep its own id.
+        if lastText == text, let forgotten = forgottenMatch(text, takeID: currentTake?.id, since: epoch) {
+            adopt(forgotten.fallback)
+        }
         result.startTargetKnown = startFocus?.element != nil
         return result
     }
 
+    /// The newest forget after `epoch` that took this text and take id.
+    private func forgottenMatch(_ text: String, takeID: String?, since epoch: Int) -> Forgotten? {
+        forgottenTakes.last { $0.epoch > epoch && $0.text == text && $0.takeID == takeID }
+    }
+
     private func performDelivery(
-        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, forgetEpochToHonor: Int? = nil
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, forgetEpochToHonor: Int? = nil
     ) async -> DeliveryResult {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
@@ -296,7 +331,7 @@ final class TextInserter {
         var now = focus.snapshot()
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
             // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
-            lastText = text
+            setLast(text, take: take)
             return DeliveryResult(
                 method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil,
                 finalText: text)
@@ -332,11 +367,11 @@ final class TextInserter {
             let settled = await waitForPreviousPaste(previous)
             // The history was cleared (or this take deleted or pruned) while waiting: nothing may paste, be written to the
             // clipboard, or reach a card, and the last transcript stays what the forget left it as.
-            if let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+            if let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if Task.isCancelled {
-                lastText = text
+                setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Paste canceled"),
                     focusMoved: moved, target: now, finalText: text)
@@ -350,7 +385,7 @@ final class TextInserter {
                     focusMoved: moved || now.hasChanged(to: checked), target: checked, finalText: "",
                     secureInputBlocked: blockedBySecureInput)
             }
-            lastText = text
+            setLast(text, take: take)
             guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
                 return DeliveryResult(
                     method: .none, outcome: .failed("Focus changed before paste"),
@@ -377,16 +412,16 @@ final class TextInserter {
                 method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "",
                 secureInputBlocked: blockedBySecureInput)
         case .clipboardOnly:
-            lastText = text
+            setLast(text, take: take)
             clipboard.copy(text)
             Log.app.info("nothing frontmost; transcript left on the clipboard")
             return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text)
         case .paste:
             if now.focusOwnerDiffersFromFrontmost {
-                return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now)
+                return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now, take: take)
             }
             if PasteTargetPolicy.refuses(role: now.role, textSettable: now.isTextSettable) {
-                lastText = text
+                setLast(text, take: take)
                 clipboard.copy(text)
                 Log.app.info("focused \(now.role ?? "element", privacy: .public) can't take text; transcript left on the clipboard")
                 return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text)
@@ -397,12 +432,12 @@ final class TextInserter {
             let prepared = await clipboard.prepareForPaste()
             // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
             // be written to the clipboard, or reach a card.
-            if prepared != .ready, let forgetEpochToHonor, forgetEpochToHonor != forgetEpoch, forgotten?.text == text {
+            if prepared != .ready, let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
             if case let .unavailable(reason) = prepared {
                 Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
-                lastText = text
+                setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
                     focusMoved: moved, target: now, finalText: text)
@@ -411,14 +446,14 @@ final class TextInserter {
                 // Focus can move while that read waits. The cheap read needs no Accessibility call; the element and
                 // secure checks below still run against `now` before the chord.
                 if Task.isCancelled {
-                    lastText = text
+                    setLast(text, take: take)
                     return DeliveryResult(
                         method: .none, outcome: .failed("Paste canceled"), focusMoved: moved, target: now, finalText: text)
                 }
                 let frontmost = focus.snapshotApplication()
                 guard frontmost.pid == now.pid, frontmost.bundleID == now.bundleID else {
                     Log.app.info("focus changed while the clipboard was read; no paste or clipboard write")
-                    lastText = text
+                    setLast(text, take: take)
                     return DeliveryResult(
                         method: .none, outcome: .failed("Focus changed before paste"), focusMoved: true, target: frontmost,
                         finalText: text)
@@ -479,9 +514,9 @@ final class TextInserter {
             if checked.focusOwnerDiffersFromFrontmost {
                 return leaveOnClipboard(
                     text, because: "focus moved to another process during paste preparation",
-                    moved: moved || now.hasChanged(to: checked), target: checked)
+                    moved: moved || now.hasChanged(to: checked), target: checked, take: take)
             }
-            lastText = text
+            setLast(text, take: take)
             guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
                 Log.app.info("focus changed during paste preparation; no paste or clipboard write")
                 return DeliveryResult(
@@ -542,8 +577,10 @@ final class TextInserter {
         }
     }
 
-    private func leaveOnClipboard(_ text: String, because reason: String, moved: Bool, target: FocusSnapshot) -> DeliveryResult {
-        lastText = text
+    private func leaveOnClipboard(
+        _ text: String, because reason: String, moved: Bool, target: FocusSnapshot, take: LastTranscriptTake?
+    ) -> DeliveryResult {
+        setLast(text, take: take)
         clipboard.copy(text)
         Log.app.info("\(reason, privacy: .public); transcript left on the clipboard")
         return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: target, finalText: text)
@@ -724,7 +761,16 @@ final class TextInserter {
     /// Pastes the last delivered transcript again, at the current focus. Nil when nothing was delivered yet.
     func pasteLast() async -> DeliveryResult? {
         guard let lastText else { return nil }
-        return await deliver(lastText, startFocus: nil, releaseFocus: nil, droppedIfForgotten: true)
+        return await deliver(lastText, startFocus: nil, releaseFocus: nil, take: currentTake, droppedIfForgotten: true)
+    }
+
+    /// `pasteLast`, with the text and take id it started with. A delete mid-paste can move the remembered take, but the
+    /// result (and any card for it) belongs to the take that was pasted.
+    func pasteLastCapturingTake() async -> (result: DeliveryResult, transcript: String, takeID: String?)? {
+        guard let startedText = lastText else { return nil }
+        let startedTakeID = currentTake?.id
+        guard let result = await pasteLast() else { return nil }
+        return (result, startedText, startedTakeID)
     }
 
     /// Queues a Return for the app `result` was just pasted into, when the user opted that app in. It goes out only

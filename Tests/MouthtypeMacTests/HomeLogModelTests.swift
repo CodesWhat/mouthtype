@@ -394,6 +394,27 @@ import Testing
         #expect(try store.recentTakes(limit: 10).map(\.id) == [busy])
     }
 
+    @Test func aDeleteThatFailsTellsTheOwnerSoItCanLiftTheCardSuppression() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "stays")
+        let archive = AudioArchive(supportDirectory: dir)
+        try archive.write(samples: [0.1, 0.2], id: id)
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        var announced: [String] = [], failed: [String] = []
+        model.beforeDelete = { announced.append($0) }
+        model.deleteFailed = { failed.append($0) }
+        await model.reload()
+        // The audio can't be removed from a read-only folder, so the delete throws before the row goes.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: archive.directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: archive.directory.path) }
+        #expect(await model.delete(id) == false)
+        #expect(announced == [id] && failed == [id])
+        #expect(model.deleteError != nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [id])
+    }
+
     @Test func aReadStartedBeforeALoadOlderCantReplaceTheLongerList() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

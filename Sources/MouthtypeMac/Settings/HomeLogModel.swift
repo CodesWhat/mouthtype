@@ -107,6 +107,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var isInserting: @MainActor (String) -> Bool = { _ in false }
     /// Runs when a delete starts, before the row goes, so a waiting card can't act on the take's audio any more.
     @ObservationIgnored var beforeDelete: @MainActor (String) -> Void = { _ in }
+    /// The delete `beforeDelete` announced didn't go: the take is still here.
+    @ObservationIgnored var deleteFailed: @MainActor (String) -> Void = { _ in }
     /// Runs after a take is deleted, so Paste Last can't bring its text back.
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
@@ -580,6 +582,7 @@ struct HomeTake: Identifiable, Equatable {
             try await OffPool.run { try store.delete(id, archive: archive) }
         } catch {
             deleteError = "Couldn’t delete this take: \(error.localizedDescription)"
+            deleteFailed(id)
             return false
         }
         if lastCopiedID == id { lastCopiedID = nil }

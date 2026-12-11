@@ -184,6 +184,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.archive = settingsArchive
         model.home.isInserting = { [weak self] id in self?.dictation?.isInserting(id) == true }
         model.home.beforeDelete = { [weak self] id in self?.dictation?.discardPending(for: id) }
+        model.home.deleteFailed = { [weak self] id in self?.dictation?.restoreDiscarded(id) }
         model.home.afterDelete = { [weak self] id in
             self?.recovery?.forgetOffer(id: id)
             self?.inserter?.forgetLast(from: self?.settingsStore, deleted: id)
@@ -912,18 +913,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func pasteLast() {
         guard !isTerminating else { return }
-        guard let inserter, let cardPresenter else { return }
+        guard let inserter else { return }
         Task {
-            guard let result = await inserter.pasteLast() else {
+            guard let pasted = await inserter.pasteLastCapturingTake() else {
                 showNotice(PillMessage("Nothing to paste yet"))
                 return
             }
-            if let card = DeliveryCard.forDelivery(result, transcript: inserter.lastDelivered ?? "") {
-                // Owned by the take whose text it shows, so deleting that take takes the card down.
-                cardPresenter.present(card, takeID: inserter.lastDeliveredTakeID, actions: [:])
-            } else if result.transcriptStaysOnClipboard {
-                showNotice(DictationController.clipboardKeptNotice)
-            }
+            guard let dictation else { return }
+            dictation.presentPasteLastCard(for: pasted.result, transcript: pasted.transcript, takeID: pasted.takeID)
         }
     }
 

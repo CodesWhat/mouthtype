@@ -131,6 +131,9 @@ protocol DictationInserting: AnyObject {
     /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
     /// differs from `releaseFocus`, what had focus when the key came up.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
+    /// Like the release-focus delivery, also telling the inserter which dictation `text` came from so Paste Last can tie the
+    /// two together and deleting that take can tell whether it is holding it.
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
     /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
@@ -147,8 +150,6 @@ protocol DictationInserting: AnyObject {
     func cancelPendingReturn()
     /// Records a transcript as the last one for Paste Last when it is held back without going through `deliver`.
     func remember(_ text: String)
-    /// Ties the last transcript to the dictation it came from, so deleting an unrelated take leaves Paste Last alone.
-    func noteTake(id: String, startedAt: Date, text: String)
 }
 
 extension DictationInserting {
@@ -163,13 +164,15 @@ extension DictationInserting {
         }
         return await deliver(text, startFocus: startFocus)
     }
+    func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus)
+    }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
     func pressReturnAfterInsert(for result: DeliveryResult) async {}
     func cancelPendingReturn() {}
     func remember(_ text: String) {}
-    func noteTake(id: String, startedAt: Date, text: String) {}
     func insertionContext() -> InsertionContext? { nil }
     func clipboardReader() -> @Sendable () -> String? { { nil } }
     /// The clipboard's text, read off the main actor. Nil when it is empty or the read misses `budget`.

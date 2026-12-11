@@ -116,7 +116,7 @@ final class CrashRecovery {
                 session: session, cleaned: cleaned
             )
             pill.hide()
-            cards.present(.recovered(cleaned.text))
+            cards.present(.recovered(cleaned.text), takeID: session.id)
         } catch {
             Log.app.error("recovery failed: \(String(describing: error), privacy: .public)")
             await pipeline.finish(session, .failed, errorMessage: DictationRecovery.interruptedMessage)
