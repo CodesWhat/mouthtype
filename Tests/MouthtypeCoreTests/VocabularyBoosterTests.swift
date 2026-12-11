@@ -226,6 +226,52 @@ private let maya = VocabularyBias(terms: ["Maya"])
         #expect(clock.now - start < TextTestSupport.budget(.seconds(2)))
     }
 
+    @Test func timeoutScalesWithAudioLengthBetweenTheFloorAndTheCap() {
+        func limit(_ seconds: Double) -> Duration {
+            VocabularyBooster.timeout(
+                forAudioSeconds: seconds, floor: VocabularyBooster.defaultTimeout,
+                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap)
+        }
+        #expect(limit(0) == .milliseconds(1500))
+        #expect(limit(5) == .milliseconds(1500) + .milliseconds(12.5))
+        #expect(limit(60) == .milliseconds(1650))
+        #expect(limit(300) == .milliseconds(2250))
+        #expect(limit(1200) == .milliseconds(4500))
+        #expect(limit(3600) == .seconds(6))
+        #expect(limit(1_000_000) == .seconds(6))
+        #expect(limit(-3) == .milliseconds(1500))
+    }
+
+    @Test func aFloorAboveTheCapIsKept() {
+        let limit = VocabularyBooster.timeout(
+            forAudioSeconds: 600, floor: .seconds(10), perMinute: .seconds(1), cap: .seconds(6))
+        #expect(limit == .seconds(10))
+    }
+
+    @Test func aLongTakeGetsMoreTimeThanAShortOne() async {
+        let long = [Float](repeating: 0.1, count: SilenceTrimmer.sampleRate * 60)
+        let b = VocabularyBooster(
+            timeout: .milliseconds(50), timeoutPerMinute: .seconds(2), timeoutCap: .seconds(10),
+            prepare: { _, _ in
+                FakeRescorer(
+                    result: VocabularyRescore(text: "hi Maya", wasModified: true, appliedTerms: ["Maya"]),
+                    delay: .milliseconds(400))
+            }, report: { _ in })
+        await b.setBias(maya)
+        await b.waitUntilSettled()
+        #expect(await b.boost(text: "hi Maia", tokenTimings: timings, samples: samples) == nil)
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(await b.boost(text: "hi Maia", tokenTimings: timings, samples: long)?.text == "hi Maya")
+    }
+
+    @Test func timeoutMessageHasDurationsAndNoText() {
+        let message = VocabularyBooster.timeoutMessage(
+            audioSeconds: 1200, limit: .milliseconds(4500), elapsed: .milliseconds(4510))
+        #expect(message.contains("1200 s of audio"))
+        #expect(message.contains("limit"))
+        #expect(message.contains("using the plain transcript"))
+    }
+
     @Test func rescorerThatChangesNothingOrReturnsNothingKeepsTheText() async {
         for result in [
             nil, VocabularyRescore(text: "hi", wasModified: false, appliedTerms: []),
