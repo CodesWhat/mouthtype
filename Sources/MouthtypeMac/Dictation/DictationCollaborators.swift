@@ -83,11 +83,16 @@ protocol DictationStoring: Sendable {
     func reopen(_ id: String) async throws
     func finish(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     func appendEdits(_ id: String, _ edits: [EditOp]) async throws
+    /// Ends a take that started in a secure field without an insertion and scrubs it in one transaction.
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     /// Records a secure-field take's outcome and scrubs it in one transaction.
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws
 }
 
 extension DictationStoring {
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
+        try await finish(id, status: status, errorMessage: errorMessage)
+    }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {}
 }
 
@@ -422,6 +427,9 @@ struct TranscriptStoreWriter: DictationStoring {
         try store.finish(id, status: status, errorMessage: errorMessage)
     }
     func appendEdits(_ id: String, _ edits: [EditOp]) async throws { try store.appendEdits(id, edits) }
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
+        try store.finishSecure(id, status: status, errorMessage: errorMessage)
+    }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws { try store.finishSecureTake(id, record) }
 }
 

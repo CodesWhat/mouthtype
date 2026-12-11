@@ -200,6 +200,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.dictation?.discardHistoryState()
             self?.cardPresenter?.dismiss()
             self?.inserter?.forgetLast(from: self?.settingsStore)
+            self?.correctionLedger?.forgetOffers()
         }
         model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
@@ -309,6 +310,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cardPresenter: DeliveryCardPresenter?
     private var inserter: TextInserter?
     private var correctionWatcher: CorrectionWatcher?
+    private var correctionLedger: CorrectionLedger?
     private var dictation: DictationController?
     /// The same Click cues the dictation path plays, kept for the trophy toast.
     private var cueSounds: ClickSoundPlayer?
@@ -554,8 +556,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         draftOffer = DraftOffer(recovery: .standard, cards: presenter)
+        let ledger = CorrectionLedger()
+        correctionLedger = ledger
         let watcher = CorrectionWatcher(
-            reader: AccessibilityFieldReader(), dictionary: dictionary, ledger: CorrectionLedger(),
+            reader: AccessibilityFieldReader(), dictionary: dictionary, ledger: ledger,
             store: store.map(CorrectionStoreWriter.init), cards: presenter, clock: SystemDictationClock(),
             input: { [weak self] in self?.hotkeyService?.userInputGeneration },
             canOffer: { [weak dictation] in dictation?.phase == .idle }
@@ -889,6 +893,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
+            }
+            // Offered pairs hold dictated words, so they age out with the text whether or not any take lost its text.
+            if let cutoff = textAge.cutoff(at: now) {
+                await MainActor.run { [weak self] in self?.correctionLedger?.pruneOffers(olderThan: cutoff) }
             }
             do {
                 let removed = try AudioRetentionMaintenance.prune(archive: archive, store: store, policy: policy, now: now)

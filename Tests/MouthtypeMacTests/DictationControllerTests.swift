@@ -228,6 +228,11 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func finish(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
         try run("finish") { storedFinishes.append((status, errorMessage)) }
     }
+    private var storedSecureFinishes: [DictationStatus] = []
+    var secureFinishes: [DictationStatus] { lock.withLock { storedSecureFinishes } }
+    func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
+        try run("finishSecure") { storedSecureFinishes.append(status) }
+    }
 }
 
 private struct FakeArchive: DictationArchiving {
@@ -1240,6 +1245,33 @@ private struct Rig {
         #expect(rig.store.insertion?.cleanup?.outcome == "timeout")
         #expect(rig.store.transcription?.rawText == "[MUSIC] ship it")
         #expect(rig.store.insertion?.detText == "ship it")
+    }
+
+    @Test func aSecureFieldDictationThatEndsEmptyIsFinishedThroughTheScrubbingPath() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.engine.result.text = "um uh"
+        await rig.dictate()
+        #expect(rig.store.secureFinishes == [.empty])
+        #expect(rig.store.finishes.isEmpty)
+    }
+
+    @Test func aSecureFieldDictationCancelledAfterTranscribeIsFinishedThroughTheScrubbingPath() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.engine.error = Boom()
+        await rig.dictate()
+        #expect(rig.store.secureFinishes == [.failed])
+        #expect(rig.store.finishes.isEmpty)
+    }
+
+    @Test func aSecureFieldEscapeCancelIsFinishedThroughTheScrubbingPath() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(rig.store.secureFinishes == [.cancelled])
+        #expect(rig.store.finishes.isEmpty)
     }
 
     @Test func aDictationOfOnlyFillersEndsAsEmpty() async {
@@ -3527,6 +3559,61 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.undoCancel()
         #expect(rig.inserter.delivered.isEmpty)
         #expect(!rig.log.contains("engine.transcribe"))
+    }
+
+    private func pastedResult(id: Int? = 1) -> DeliveryResult {
+        DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: " Hello world.",
+            verificationID: id
+        )
+    }
+
+    private func copyCardResult() -> DeliveryResult {
+        DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: false, target: nil, finalText: "Hello world.")
+    }
+
+    @Test func deletingATakeDismissesItsCopyCardButAnotherIDLeavesIt() async throws {
+        let rig = Rig()
+        rig.inserter.result = copyCardResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        #expect(rig.cards.presented.last?.transcript != nil)
+        let dismissals = { rig.log.all.filter { $0 == "card.dismiss" }.count }
+        let before = dismissals()
+        rig.controller.discardPending(for: "someone-else")
+        #expect(dismissals() == before)
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before + 1)
+        rig.controller.discardPending(for: id)
+        #expect(dismissals() == before + 1)
+    }
+
+    @Test func deletingATakeDropsItsDeferredVerdictCardSoItIsNeverShown() async throws {
+        let rig = Rig()
+        rig.inserter.result = pastedResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        await rig.controller.handle(.pressed(at: keyDown + 1))
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.until { rig.store.verdicts.map(\.outcome) == ["not landed"] }
+        rig.controller.discardPending(for: id)
+        rig.inserter.result = pastedResult(id: 2)
+        await rig.controller.handle(.released(at: keyUp + 1))
+        await rig.controller.waitForProcessing()
+        await rig.settle()
+        #expect(!rig.cards.presented.contains(.notLanded(" Hello world.")))
+    }
+
+    @Test func aReadBackThatEndsAfterTheTakeWasDeletedPresentsNothing() async throws {
+        let rig = Rig()
+        rig.inserter.result = pastedResult()
+        await rig.dictate()
+        let id = try #require(rig.store.start?.id)
+        rig.controller.discardPending(for: id)
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty)
+        #expect(rig.store.verdicts.isEmpty)
     }
 
     @Test func aTakeIsMarkedInsertingFromTheCardsInsertUntilItsJobEnds() async throws {

@@ -76,6 +76,21 @@ final class CorrectionLedger {
         }
     }
 
+    /// Drops every remembered pair, which holds words the user dictated. The rules Mouthtype learned stay.
+    func forgetOffers() {
+        guard !file.pairs.isEmpty else { return }
+        file.pairs = [:]
+        save()
+    }
+
+    /// Drops pairs last offered before `cutoff`, so the ledger doesn't outlive the text retention it follows.
+    func pruneOffers(olderThan cutoff: Date) {
+        let kept = file.pairs.filter { $0.value.lastOffered >= cutoff.timeIntervalSince1970 }
+        guard kept.count != file.pairs.count else { return }
+        file.pairs = kept
+        save()
+    }
+
     private func save() {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -363,6 +363,23 @@ public final class TranscriptStore: Sendable {
         try update(id, [("status", status), ("error_message", errorMessage)])
     }
 
+    /// Ends a take that started in a secure field without an insertion (cancelled, too_short, empty or failed) and
+    /// scrubs what it said in the same transaction, so a terminal row never keeps a transcript, timings or edits.
+    public func finishSecure(_ id: String, status: DictationStatus, errorMessage: String? = nil) throws {
+        switch status {
+        case .cancelled, .tooShort, .empty, .failed: break
+        default: throw TranscriptStoreError.notTerminal(status)
+        }
+        try writing { db in
+            try db.execute(
+                sql: "UPDATE dictation SET status = ?, error_message = ? WHERE id = ?",
+                arguments: [status, errorMessage, id])
+            if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
+            try Self.scrub(db, id)
+        }
+        inputsChanged(notify: true)
+    }
+
     /// Puts a cancelled dictation back to `started`, for an Undo that runs it after all. Only a cancelled row can be
     /// reopened; the staged writes then carry on from the capture.
     public func reopen(_ id: String) throws {

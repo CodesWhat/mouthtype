@@ -110,7 +110,9 @@ final class DictationController {
     @ObservationIgnored var onProcessingChanged: (@MainActor (Bool) -> Void)?
     @ObservationIgnored private var reportedProcessing = false
     /// A "paste didn't land" card whose verdict arrived while a newer take was recording. Shown once the take ends.
-    @ObservationIgnored private var deferredVerdictCard: DeliveryCard?
+    @ObservationIgnored private var deferredVerdictCard: (card: DeliveryCard, takeID: String)?
+    /// The take whose transcript the card on screen carries, so deleting that take from History can take the card down.
+    @ObservationIgnored private var cardTakeID: String?
     /// The capture's stop for the last release. The next press waits for it before the capture starts again.
     @ObservationIgnored private var stopping: Task<CapturedAudio, Error>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -327,7 +329,7 @@ final class DictationController {
         // card holding a saved recording stays up: its Insert is the only way back to that audio this session.
         undo?.timer.cancel()
         undo = nil
-        if interrupted == nil { cards.dismiss() }
+        if interrupted == nil { dismissCard() }
         limitCardUp = false
         // An earlier take still in flight must not press Return into this recording.
         recordingEpoch += 1
@@ -619,6 +621,7 @@ final class DictationController {
     private func warnOfLimit(stopsAfter: TimeInterval) {
         guard phase == .recording else { return }
         limitCardUp = true
+        cardTakeID = nil
         cards.present(.limitWarning(stopsAfter: stopsAfter))
     }
 
@@ -637,7 +640,7 @@ final class DictationController {
         capTimer = nil
         if limitCardUp {
             limitCardUp = false
-            cards.dismiss()
+            dismissCard()
         }
         let saving = flusher
         saving?.cancel()
@@ -843,6 +846,7 @@ final class DictationController {
             deliveringOwnCard = true
             cards.present(card)
             deliveringOwnCard = false
+            cardTakeID = session.id
         } else if result.transcriptStaysOnClipboard {
             showNotice(Self.clipboardKeptNotice)
         }
@@ -892,6 +896,7 @@ final class DictationController {
     /// The take heard nothing: say which microphone was listening and offer the Sound pane. The card's detail line keeps
     /// the pill up under it, like any card that carries one.
     private func presentSilentMic(_ kind: SilentTakeKind, micName: String?) {
+        cardTakeID = nil
         deliveringOwnCard = true
         cards.present(
             .silentMic(kind, micName: micName),
@@ -928,8 +933,9 @@ final class DictationController {
         corrections?.pasteDidNotLand(dictationID: session.id)
         guard let card = DeliveryCard.forVerdict(verification.verdict, transcript: pending.text) else { return }
         // A newer take owns the screen. The miss waits for it to end.
-        if phase == .recording || pendingJobs > 0 { deferredVerdictCard = card; return }
+        if phase == .recording || pendingJobs > 0 { deferredVerdictCard = (card, session.id); return }
         cards.present(card)
+        cardTakeID = session.id
     }
 
     // MARK: Discard and cancel
@@ -992,6 +998,7 @@ final class DictationController {
             self?.undoExpired()
         }
         undo = PendingUndo(session: session, audio: audio, cancelledAt: cancelledAt, timer: timer)
+        cardTakeID = nil
         cards.present(.cancelled())
     }
 
@@ -999,14 +1006,14 @@ final class DictationController {
         guard undo != nil else { return }
         undo?.timer.cancel()
         undo = nil
-        cards.dismiss()
+        dismissCard()
     }
 
     /// Throws the kept audio away and takes any card down.
     private func discardPendingUndo() {
         undo?.timer.cancel()
         undo = nil
-        cards.dismiss()
+        dismissCard()
     }
 
     /// The card's Undo: runs the normal pipeline on the kept audio and delivers wherever focus is now. While an earlier
@@ -1085,6 +1092,7 @@ final class DictationController {
         interrupted = PendingInterruption(session: current, audio: audio, features: features, keyUpAt: keyUpAt)
         Log.app.info("microphone lost mid-recording; kept \(audio.samples.count, privacy: .public) samples")
         guard !shuttingDown else { finished(); return }
+        cardTakeID = nil
         cards.present(
             .micDisconnected(seconds: audio.audioMs / 1000),
             actions: [
@@ -1111,9 +1119,19 @@ final class DictationController {
         if interrupted?.session.id == id {
             dropInterruption()
             unsavedQueuedAudio[id] = nil
-            cards.dismiss()
+            dismissCard()
         }
         if undo?.session.id == id { discardPendingUndo() }
+        if cardTakeID == id { dismissCard() }
+        if deferredVerdictCard?.takeID == id { deferredVerdictCard = nil }
+        // A read-back still running for the take ends with nothing to show.
+        for (key, pending) in verifying where pending.session.id == id { verifying[key] = nil }
+    }
+
+    /// Takes the card down and forgets which take it belonged to.
+    private func dismissCard() {
+        cardTakeID = nil
+        cards.dismiss()
     }
 
     /// The pending interruption goes without a retry job to end its archive mark.
@@ -1254,9 +1272,10 @@ final class DictationController {
     }
 
     private func presentDeferredVerdict() {
-        guard phase == .idle, let card = deferredVerdictCard else { return }
+        guard phase == .idle, let (card, takeID) = deferredVerdictCard else { return }
         deferredVerdictCard = nil
         cards.present(card)
+        cardTakeID = takeID
     }
 
     /// A queued job ended, whatever the outcome. A recording started meanwhile keeps the phase.

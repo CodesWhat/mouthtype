@@ -527,6 +527,42 @@ private struct Rig {
         #expect(ledger(clock, url: url).canOffer(.remember, heard: "Hove", corrected: "Hov"))
     }
 
+    @Test func forgettingOffersClearsPairsOnDiskButKeepsLearnedRules() {
+        let clock = LedgerClock()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = ledger(clock, url: url)
+        for _ in 1...3 {
+            first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
+            first.recordDecline(.remember, heard: "Hove", corrected: "Hov")
+        }
+        first.recordLearned(heard: "praya", written: "Priya")
+        first.forgetOffers()
+        let reloaded = ledger(clock, url: url)
+        #expect(reloaded.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+        #expect(reloaded.learned(in: [DictionaryRule(heard: "praya", written: "Priya")]).count == 1)
+        #expect(!(try! String(contentsOf: url, encoding: .utf8)).localizedCaseInsensitiveContains("hove"))
+    }
+
+    @Test func pruningOffersDropsOnlyPairsOfferedBeforeTheCutoff() {
+        let clock = LedgerClock()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = ledger(clock, url: url)
+        first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
+        first.recordDecline(.remember, heard: "Hove", corrected: "Hov")
+        clock.date.addTimeInterval(86_400 * 10)
+        first.recordOffer(.remember, heard: "praya", corrected: "Priya")
+        first.recordDecline(.remember, heard: "praya", corrected: "Priya")
+        first.recordLearned(heard: "kept", written: "Kept")
+        first.pruneOffers(olderThan: clock.date.addingTimeInterval(-86_400 * 5))
+        let reloaded = ledger(clock, url: url)
+        #expect(reloaded.canOffer(.remember, heard: "Hove", corrected: "Hov"))
+        // The recent pair survived: still inside its cooldown.
+        #expect(!reloaded.canOffer(.remember, heard: "praya", corrected: "Priya"))
+        #expect(reloaded.learned(in: [DictionaryRule(heard: "kept", written: "Kept")]).count == 1)
+    }
+
     @Test func savingAPairClearsItsDeclines() {
         let clock = LedgerClock()
         let ledger = ledger(clock)
