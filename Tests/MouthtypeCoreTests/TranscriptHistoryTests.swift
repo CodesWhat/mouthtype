@@ -55,7 +55,7 @@ import Testing
         #expect(try TranscriptHistory.entries(at: url, since: Date(timeIntervalSince1970: 501)).isEmpty)
     }
 
-    @Test func opensReadOnlyAndFailsForAMissingDatabase() throws {
+    @Test func readingLeavesTheDatabaseUnchangedAndFailsForAMissingDatabase() throws {
         let url = try makeDatabase(rows)
         defer { try? FileManager.default.removeItem(at: url) }
         let before = try Data(contentsOf: url)
