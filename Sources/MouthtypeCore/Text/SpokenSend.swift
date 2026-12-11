@@ -2,24 +2,29 @@ import Foundation
 
 /// Finds a spoken send phrase ("send it") at the very end of a take and cuts it off.
 ///
-/// The phrase counts only as the last words of the text, matched case-insensitively on whole words, with any trailing
-/// punctuation ignored ("Sounds good, send it." matches; "send it to Dana" and "resend it" don't). The text before it
-/// loses whatever the cut leaves dangling: a trailing comma, colon, semicolon or dash goes, and the sentence ending the
-/// phrase carried ("." "!" "?") moves onto the remaining words when they have none of their own. A take that is only the
-/// phrase strips to an empty string.
+/// It runs on the engine's transcript, before snippets, spoken commands and cleanup, so only words the user actually said
+/// can ask for a send. The phrase counts only as the last words of the text, matched on whole words with a
+/// case-insensitive comparison, with only punctuation and spaces after it ("Sounds good, send it." matches; "send it to
+/// Dana", "resend it" and "send it 👍" don't). Any Unicode whitespace may separate its words. The text before it loses
+/// whatever the cut leaves dangling: a trailing comma, colon, semicolon or dash goes, and the sentence ending the phrase
+/// carried ("." "!" "?") moves onto the remaining words when they have none of their own. A take left with nothing but
+/// whitespace and punctuation strips to an empty string; a symbol or emoji counts as content.
+///
+/// A phrase is made of letters and numbers separated by whitespace. One with any other character ("C++") is dropped,
+/// never shortened, so a list with no usable phrase matches nothing.
 public struct SpokenSend: Sendable, Equatable {
-    /// The phrases, lowercased, split into words, longest first.
+    /// The usable phrases as lists of words, longest first.
     private let phrases: [[String]]
 
     public init(phrases: [String]) {
         var seen = Set<[String]>()
         self.phrases =
             phrases
-            .map { phrase in
-                let chars = Array(phrase)
-                return TextScan.words(chars, TextScan.lowered(chars)).map(\.lower)
+            .map { $0.split(whereSeparator: \.isWhitespace).map(String.init) }
+            .filter { words in
+                !words.isEmpty && words.allSatisfy { $0.allSatisfy { $0.isLetter || $0.isNumber } }
             }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .filter { seen.insert($0.map { $0.lowercased() }).inserted }
             .sorted { $0.count > $1.count }
     }
 
@@ -27,17 +32,22 @@ public struct SpokenSend: Sendable, Equatable {
     public func strip(_ text: String) -> String? {
         let chars = Array(text)
         guard !phrases.isEmpty, !chars.isEmpty else { return nil }
-        let words = TextScan.words(chars, TextScan.lowered(chars))
+        let words = TextScan.words(chars, chars)
         guard let last = words.last else { return nil }
         // Only punctuation and spaces may follow the phrase.
         let tail = chars[last.end...]
-        guard tail.allSatisfy({ !TextScan.isWordChar($0) }) else { return nil }
+        guard tail.allSatisfy({ $0.isWhitespace || $0.isPunctuation }) else { return nil }
 
         for phrase in phrases where phrase.count <= words.count {
-            let span = words[(words.count - phrase.count)...]
-            guard span.map(\.lower) == phrase else { continue }
-            let gapsAreSpaces = zip(span, span.dropFirst()).allSatisfy { TextScan.onlySpaces(chars, $0.end, $1.start) }
-            guard gapsAreSpaces, let first = span.first else { continue }
+            let span = Array(words[(words.count - phrase.count)...])
+            let sameWords = zip(span, phrase).allSatisfy { word, expected in
+                String(chars[word.start..<word.end]).compare(expected, options: .caseInsensitive) == .orderedSame
+            }
+            guard sameWords else { continue }
+            let gapsAreSpace = zip(span, span.dropFirst()).allSatisfy { a, b in
+                chars[a.end..<b.start].allSatisfy(\.isWhitespace)
+            }
+            guard gapsAreSpace, let first = span.first else { continue }
             return Self.remainder(Array(chars[..<first.start]), tail: tail)
         }
         return nil
@@ -47,13 +57,14 @@ public struct SpokenSend: Sendable, Equatable {
     private static let sentenceEnds: Set<Character> = [".", "!", "?"]
 
     private static func remainder(_ head: [Character], tail: ArraySlice<Character>) -> String {
+        // Nothing but whitespace and punctuation before the phrase means nothing was dictated.
+        guard head.contains(where: { !$0.isWhitespace && !$0.isPunctuation }) else { return "" }
         var end = head.count
         var droppedDangling = false
         while end > 0 {
             let c = head[end - 1]
             if c.isWhitespace { end -= 1 } else if dangling.contains(c) { end -= 1; droppedDangling = true } else { break }
         }
-        guard head[..<end].contains(where: TextScan.isWordChar) else { return "" }
         var result = String(head[..<end])
         if let ending = tail.last(where: { sentenceEnds.contains($0) }),
             droppedDangling || head[end - 1].isLetter || head[end - 1].isNumber

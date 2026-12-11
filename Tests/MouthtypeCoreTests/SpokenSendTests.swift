@@ -43,6 +43,48 @@ import Testing
         #expect(SpokenSend(phrases: ["", "  ", "..."]).strip("send it") == nil)
     }
 
+    @Test(arguments: ["send it 👍", "Send it ✅.", "send it $", "send it +", "send it 👍 !"])
+    func aSymbolOrEmojiAfterThePhraseMeansNoMatch(_ text: String) {
+        #expect(send.strip(text) == nil)
+    }
+
+    @Test func aPhraseWithOtherCharactersIsDroppedNotShortened() {
+        let spoken = SpokenSend(phrases: ["C++", "go go!", "don't", "send-it", "ship it"])
+        #expect(spoken.strip("I like C++") == nil)
+        #expect(spoken.strip("let's go go!") == nil)
+        #expect(spoken.strip("go go") == nil)
+        #expect(spoken.strip("no, don't") == nil)
+        #expect(spoken.strip("Done, ship it") == "Done")
+        #expect(SpokenSend(phrases: ["C++", "a/b"]).strip("send it") == nil)
+        #expect(SpokenSend(phrases: ["C++"]).strip("C") == nil)
+    }
+
+    @Test func emojiAndSymbolsBeforeThePhraseCountAsContent() {
+        #expect(send.strip("👍 send it") == "👍")
+        #expect(send.strip("$5 send it") == "$5")
+        #expect(send.strip("- send it") == "")
+        #expect(send.strip("... send it.") == "")
+        #expect(send.strip(" , send it") == "")
+    }
+
+    @Test func wordsMatchWithAProperCaseInsensitiveComparison() {
+        let greek = SpokenSend(phrases: ["στείλε το", "ΟΔΟΣ"])
+        #expect(greek.strip("Εντάξει ΣΤΕΊΛΕ ΤΟ") == "Εντάξει")
+        #expect(greek.strip("Εντάξει στείλε το") == "Εντάξει")
+        // Final sigma and capital sigma are the same letter.
+        #expect(greek.strip("Εντάξει οδος") == "Εντάξει")
+        #expect(greek.strip("Εντάξει οδός") == nil)
+        #expect(SpokenSend(phrases: ["strasse"]).strip("Hello STRASSE") == "Hello")
+    }
+
+    @Test func anyUnicodeWhitespaceSeparatesThePhraseWords() {
+        #expect(send.strip("Okay send\u{00A0}it") == "Okay")
+        #expect(send.strip("Okay send\u{2003}\u{3000}it.") == "Okay.")
+        #expect(send.strip("Okay send\tit") == "Okay")
+        #expect(send.strip("Okay send\nit") == "Okay")
+        #expect(send.strip("Okay send, it") == nil)
+    }
+
     @Test func phrasesAreMatchedCaseInsensitivelyAndTheLongestWins() {
         let spoken = SpokenSend(phrases: ["It", "Please Send It"])
         #expect(spoken.strip("Done. Please send it.") == "Done.")

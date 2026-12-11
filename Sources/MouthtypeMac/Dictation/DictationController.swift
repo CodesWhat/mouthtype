@@ -812,12 +812,32 @@ final class DictationController {
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
         try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
-        guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
+        guard var transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs) else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
             } else {
                 hidePill()
             }
+            return
+        }
+
+        // A spoken send phrase is looked for in what the engine heard, before snippets, spoken commands and cleanup can
+        // write one the user never said. Only a normal take, the kind that may press Return, can ask. The phrase is cut
+        // here, so it never reaches the field or the history, and a take that was only the phrase delivers nothing.
+        var sendRequested = false
+        if returnEpoch != nil, let spoken = spokenSend() {
+            if let stripped = spoken.strip(transcribed.text) {
+                transcribed.rawText = spoken.strip(transcribed.rawText) ?? stripped
+                transcribed.text = stripped
+                sendRequested = true
+            }
+        }
+        if sendRequested, transcribed.text.isEmpty {
+            let nothing = CleanedDictation(
+                text: "", edits: [],
+                cleanup: CleanupRecord(cleanerID: DictationPipeline.cleanerID, level: CleanupLevel.off.rawValue, outcome: "skipped"))
+            await pipeline.finishEmpty(nothing, session: session)
+            hidePill()
             return
         }
 
@@ -842,13 +862,6 @@ final class DictationController {
             hintNames: hintNames)
         if cleaned.cleanup.ms != nil { cleaned.cleanup.doneMs = pipeline.elapsedMs(since: session) }
         releasePrewarm(session)
-        // A spoken send phrase ends only a normal take, the kind that may press Return. It is cut before delivery, so it
-        // never reaches the field or the history, and a take that was only the phrase delivers nothing.
-        var sendRequested = false
-        if returnEpoch != nil, let stripped = spokenSend()?.strip(cleaned.text) {
-            cleaned.text = stripped
-            sendRequested = true
-        }
         guard !cleaned.text.isEmpty else {
             await pipeline.finishEmpty(cleaned, session: session)
             hidePill()

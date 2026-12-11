@@ -4485,6 +4485,26 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.isEmpty)
     }
 
+    @Test func aSnippetThatExpandsToThePhraseNeverAsksForASend() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.expansions = [Snippet(trigger: "wrap up", expansion: "All done, send it")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["wrap up"]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["All done, send it"])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func thePhraseIsCutBeforeCleanupSoOtherTextStillGoesThroughIt() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.expansions = [Snippet(trigger: "wrap up", expansion: "All done")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["wrap up send it"]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["All done"])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
     @Test func aSalvagedTakeKeepsThePhraseAndNeverSends() async {
         let rig = Rig(spokenSend: phrases)
         rig.capture.audio.wasInterrupted = true

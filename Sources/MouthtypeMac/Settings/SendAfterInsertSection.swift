@@ -28,7 +28,7 @@ struct SendAfterInsertSection: View {
                 isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {
-                DesignRow(title: "Phrases", detail: "Separate them with commas.") {
+                DesignRow(title: "Phrases", detail: "Separate them with commas. Use words and numbers only; a phrase with anything else is ignored.") {
                     TextField("send it, send message", text: phraseBinding)
                         .textFieldStyle(.roundedBorder).frame(width: 220).focused($phrasesFocused)
                         .onSubmit(commitPhrases).onChange(of: phrasesFocused) { _, focused in if !focused { commitPhrases() } }
