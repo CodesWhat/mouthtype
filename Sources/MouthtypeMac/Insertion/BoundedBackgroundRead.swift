@@ -47,9 +47,9 @@ enum BoundedBackgroundRead {
     }
 }
 
-/// The one queue every off-main pasteboard read and write runs on. The pasteboard is not safe to enter from two threads
-/// at once, and a read abandoned at its budget can still be inside AppKit waiting on the copying app. Serial, so a write
-/// never starts under such a read.
+/// The one queue every off-main pasteboard read runs on. A read abandoned at its budget can still be inside AppKit
+/// waiting on the copying app, and serial keeps the next read from starting beside it. Writes stay off it: a hung
+/// provider must never stall the main actor.
 enum PasteboardQueue {
     static let shared = DispatchQueue(label: "app.mouthtype.pasteboard", qos: .userInitiated)
 }

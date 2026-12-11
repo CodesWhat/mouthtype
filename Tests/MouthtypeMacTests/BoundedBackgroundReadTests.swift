@@ -62,7 +62,7 @@ import Testing
         #expect(events.list == ["first-start", "first-end"])
     }
 
-    @Test func aWriteWaitsForAnAbandonedReadOnTheSameQueue() async {
+    @Test func aWriteProceedsImmediatelyWhileAReadIsStalledOnTheQueue() async {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let queue = DispatchQueue(label: "test.pasteboard.write")
@@ -79,12 +79,13 @@ import Testing
         }
         await pollUntil { events.list.contains("read-start") }
         #expect(await read.value == "late")
-        // The read was abandoned at its budget but is still inside the pasteboard. Release it shortly after the write starts.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.signal() }
+        // The read was abandoned at its budget but still holds the queue. The write doesn't wait for it.
         access.write("hello", markers: [])
         events.add("write-done")
-        #expect(events.list == ["read-start", "read-end", "write-done"])
+        #expect(events.list == ["read-start", "write-done"])
         #expect(board.string(forType: .string) == "hello")
+        gate.signal()
+        await pollUntil { events.list.contains("read-end") }
     }
 
     private final class Events: @unchecked Sendable {

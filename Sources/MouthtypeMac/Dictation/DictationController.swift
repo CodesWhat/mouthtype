@@ -345,14 +345,6 @@ final class DictationController {
         let cleanupLevel = appStyles.resolveLevel(bundleID: startFocus.bundleID)
         let cleanupInstructions = appStyles.resolveInstructions(bundleID: startFocus.bundleID)
         let languageRequest = pipeline.languageRequest()
-        // The reader for `{clipboard}` is taken here, at key-down, because it pins the clipboard's change count: one taken
-        // after the awaits below would call a copy made while the microphone started the clipboard of this take.
-        var keyDownClipboardReader: (@Sendable () -> String?)?
-        let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
-        let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
-        if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
-            keyDownClipboardReader = inserter.clipboardReader()
-        }
         // The last release's capture stop finishes first; the audio unit takes one recording at a time.
         _ = try? await stopping?.value
         var current = DictationSession(
@@ -393,8 +385,11 @@ final class DictationController {
             // waits overlap. A page's own cleanup level isn't known yet, so a browser with website rules snapshots for any
             // {clipboard} phrase and drops the copy once the level is.
             var clipboardRead: Task<String?, Never>?
-            if let read = keyDownClipboardReader {
-                let budget = clipboardBudget, queue = inserter.clipboardQueue ?? .global(qos: .userInitiated)
+            let startInputs = pipeline.cleanupInputs(style: cleanupStyle, level: cleanupLevel, instructions: cleanupInstructions)
+            let websiteMayRetune = appStyles.hasWebsiteRules && WebsiteContext.supports(bundleID: startFocus.bundleID)
+            if startInputs.needsClipboard || (websiteMayRetune && startInputs.usesClipboardPhrase) {
+                let read = inserter.clipboardReader(), budget = clipboardBudget
+                let queue = inserter.clipboardQueue ?? .global(qos: .userInitiated)
                 clipboardRead = Task { await BoundedBackgroundRead.run(budget: budget, timedOut: nil, queue: queue) { _ in read() } }
             }
             // Role, field ownership and window title are read off the main actor under a budget. The app seen at key-down is

@@ -1487,9 +1487,7 @@ final class SystemPasteboard: PasteboardAccess {
     /// folder the receiver names, so there is nothing to read now and nothing a restore could offer later. The other
     /// representations riding with it (the image bytes, a URL) still come back.
     func snapshot() -> PasteboardSnapshot {
-        let pasteboard = pasteboard
-        let outcome = queue.sync { Self.read(pasteboard, maxBytes: nil, cancelled: { false }) }
-        guard case let .snapshot(snapshot) = outcome else { return PasteboardSnapshot(items: []) }
+        guard case let .snapshot(snapshot) = Self.read(pasteboard, maxBytes: nil, cancelled: { false }) else { return PasteboardSnapshot(items: []) }
         return snapshot
     }
 
@@ -1499,7 +1497,8 @@ final class SystemPasteboard: PasteboardAccess {
         init(_ pasteboard: NSPasteboard) { self.pasteboard = pasteboard }
     }
 
-    /// Where every off-main read of this pasteboard runs, and where a main-actor write waits its turn.
+    /// Where every off-main read of this pasteboard runs, so reads don't overlap each other. Writes never use it: a hung
+    /// pasteboard provider must never stall the main actor (C7), so a write that overlaps an abandoned read is accepted.
     let queue: DispatchQueue
     var serialQueue: DispatchQueue? { queue }
 
@@ -1550,12 +1549,8 @@ final class SystemPasteboard: PasteboardAccess {
         }
     }
 
-    // The writes below run on the main actor and callers read `changeCount` right after, so they stay synchronous. Each
-    // takes its turn on `queue` first: while an abandoned read is still inside AppKit, the write waits for it to return
-    // instead of entering the pasteboard beside it. With nothing queued the wait is a hop.
-
     func restore(_ snapshot: PasteboardSnapshot) {
-        let pasteboard = pasteboard
+        pasteboard.clearContents()
         provider = nil
         let items = snapshot.items.map { representations -> NSPasteboardItem in
             let item = NSPasteboardItem()
@@ -1564,30 +1559,24 @@ final class SystemPasteboard: PasteboardAccess {
             }
             return item
         }
-        queue.sync {
-            pasteboard.clearContents()
-            if !items.isEmpty {
-                pasteboard.writeObjects(items)
-            }
+        if !items.isEmpty {
+            pasteboard.writeObjects(items)
         }
     }
 
     func write(_ text: String, markers: [String]) {
-        let pasteboard = pasteboard
+        pasteboard.clearContents()
         provider = nil
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
         for marker in markers {
             item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
         }
-        queue.sync {
-            pasteboard.clearContents()
-            pasteboard.writeObjects([item])
-        }
+        pasteboard.writeObjects([item])
     }
 
     func writePromise(_ text: String, markers: [String], onRead: @escaping @Sendable () -> Void) {
-        let pasteboard = pasteboard
+        pasteboard.clearContents()
         let provider = PromiseProvider(text: text, onRead: onRead)
         self.provider = provider
         let item = NSPasteboardItem()
@@ -1595,10 +1584,7 @@ final class SystemPasteboard: PasteboardAccess {
             item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
         }
         item.setDataProvider(provider, forTypes: [.string])
-        queue.sync {
-            pasteboard.clearContents()
-            pasteboard.writeObjects([item])
-        }
+        pasteboard.writeObjects([item])
     }
 }
 
