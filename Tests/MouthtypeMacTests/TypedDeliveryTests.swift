@@ -720,6 +720,24 @@ private struct TypingRig {
         #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
     }
 
+    @Test func aPasswordFieldAtThePasteLastFirstChunkTypesNothingAndKeepsTheRememberedTake() async {
+        let rig = TypingRig()
+        let text = "The quick brown fox"
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: text)
+        _ = await rig.inserter.deliver(text, startFocus: nil, releaseFocus: nil, take: take)
+        let before = rig.poster.events.count
+        let normal = rig.focus.current
+        var secure = normal
+        secure.isSecure = true
+        rig.focus.recheckQueue = [normal, secure]
+        let pasted = await rig.inserter.pasteLast()
+        #expect(rig.poster.events.count == before)
+        #expect(pasted?.outcome != .secureDiscard)
+        guard case .failed? = pasted?.outcome else { Issue.record("expected a failure, got \(String(describing: pasted?.outcome))"); return }
+        // The remembered take and its Copy fallback are still there.
+        #expect(rig.inserter.lastDelivered == text && rig.inserter.lastDeliveredTakeID == "take-1")
+    }
+
     @Test func secureInputAloneAtTheFirstChunkCheckKeepsTheTakeOnTheCopyCard() async {
         let rig = TypingRig()
         let normal = rig.focus.current

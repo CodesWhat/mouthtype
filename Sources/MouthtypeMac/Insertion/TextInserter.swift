@@ -43,7 +43,19 @@ final class TextInserter {
     var liveScreenAway: @MainActor () -> Bool = { false }
     private func screenHeldLive() -> Bool { screenHeld() || liveScreenAway() }
 
-    private func heldResult(_ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot?) -> DeliveryResult {
+    /// With `meantSecure`, the take started or was released in a password field: the hold doesn't outrank the secure discard,
+    /// so nothing is remembered and the card carries no text.
+    private func heldResult(
+        _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot?, meantSecure: Bool = false
+    ) -> DeliveryResult {
+        if meantSecure {
+            // An earlier check in this delivery may already have remembered the take; keyed on the take, so an earlier take
+            // with identical text stays.
+            let takeID = take?.text == text ? take?.id : nil
+            if lastText == text, lastTake?.id == takeID { adopt(nil) }
+            return DeliveryResult(
+                method: .none, outcome: .secureDiscard, focusMoved: moved, target: target, finalText: "", withholdsTranscript: true)
+        }
         setLast(text, take: take)
         return DeliveryResult(
             method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: moved, target: target, finalText: text)
@@ -384,10 +396,12 @@ final class TextInserter {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
         }
+        // Whether the take started or was released in a positively identified password field.
+        let meantSecure = startFocus?.isSecure == true || releaseFocus?.isSecure == true
         // Before delivery starts: a screen that is away, or went away since the take was released, gets nothing.
         if screenAway() || hold?() == true {
             // A password field outranks the hold: nothing of the take is remembered for it.
-            if let secure = secureDestination() {
+            if let secure = meantSecure ? (startFocus ?? releaseFocus) : secureDestination() {
                 return DeliveryResult(
                     method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
             }
@@ -399,7 +413,7 @@ final class TextInserter {
         var now = focus.snapshot()
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
             // A take meant for a password field keeps nothing, wherever focus went.
-            if startFocus?.isSecure == true || releaseFocus.isSecure {
+            if meantSecure {
                 return DeliveryResult(
                     method: .none, outcome: .secureDiscard, focusMoved: true, target: nil, finalText: "", withholdsTranscript: true)
             }
@@ -539,7 +553,7 @@ final class TextInserter {
             let holdForField = fieldBefore?.value != nil
             if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             // Before any clipboard write: the no-paste-key fallback below puts the transcript on the clipboard.
-            if keyCode == nil, screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now) }
+            if keyCode == nil, screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             guard let keyCode else {
                 clipboard.copy(spaced)
                 Log.app.error("no key types v in this keyboard layout; transcript left on the clipboard")
@@ -558,7 +572,7 @@ final class TextInserter {
                 if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             }
             // Every await above has returned: the last look before the chord.
-            if screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now) }
+            if screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
                 guard let parts = PasteChunks.parts(spaced), inputGeneration() != nil else {
@@ -577,7 +591,9 @@ final class TextInserter {
                 case let .held(rest):
                     lastPaste = nil
                     // Some chunks may already be in the field: only the unpasted rest goes to the Copy card.
-                    var held = heldResult(spaced, take: take, moved: moved, target: now)
+                    // Chunks already in the field can't be taken back, so only a hold before the first one is a discard.
+                    var held = heldResult(
+                        spaced, take: take, moved: moved, target: now, meantSecure: meantSecure && rest.utf8.count == spaced.utf8.count)
                     if rest.utf8.count < spaced.utf8.count {
                         held.method = .paste
                         held.untypedText = rest
@@ -596,7 +612,9 @@ final class TextInserter {
                 spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField, proceed: { [unowned self] in !screenHeldLive() })
             {
                 if let reason = clipboard.takeRefusal() {
-                    if reason == PasteboardSession.heldRefusal { return heldResult(spaced, take: take, moved: moved, target: now) }
+                    if reason == PasteboardSession.heldRefusal {
+                        return heldResult(spaced, take: take, moved: moved, target: now, meantSecure: meantSecure)
+                    }
                     Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
                     return DeliveryResult(
                         method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
@@ -801,7 +819,9 @@ final class TextInserter {
         Log.app.info("typed delivery stopped: \(stop.reason, privacy: .public)")
         lastPaste = nil
         guard typed > 0 else {
-            if stop.reason == Self.secureStopReason {
+            // Paste Last re-delivers a take that is already remembered and in History: it stops with nothing typed and leaves
+            // that take, and its Copy fallback, alone.
+            if stop.reason == Self.secureStopReason, forgetEpochToHonor == nil {
                 // A field confirmed secure took focus before anything was typed: like a secure field at the start, the take
                 // is dropped, not left to Copy Last or Paste Last, and its History row is scrubbed.
                 let takeID = take?.text == text ? take?.id : nil

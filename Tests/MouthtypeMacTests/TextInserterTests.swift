@@ -1440,6 +1440,30 @@ private struct Rig {
         #expect(card?.transcript == parts.last && card?.actions == [.copy])
     }
 
+    @Test func aHoldJustBeforeTheChordForATakeStartedInAPasswordFieldIsDiscarded() async {
+        let rig = Rig()
+        var away = false
+        // The hold turns true after the first read, so it lands at the last check before the chord.
+        rig.focus.onSnapshot = { away = true }
+        let start = FocusSnapshot(pid: 100, bundleID: "com.example.app", role: "AXTextField", isSecure: true)
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: start, releaseFocus: nil, take: take, hold: { away })
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(rig.poster.posts == 0 && rig.inserter.lastDelivered == nil)
+        #expect(DeliveryResult.screenAwayReason == "Screen locked or asleep")
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aHoldJustBeforeTheChordForAnOrdinaryTakeStillWaitsOnTheCopyCard() async {
+        let rig = Rig()
+        var away = false
+        rig.focus.onSnapshot = { away = true }
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "world")
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: nil, take: take, hold: { away })
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(rig.poster.posts == 0 && rig.inserter.lastDelivered == "world")
+    }
+
     @Test func aScreenInterruptionDuringTheLastChunksReceiptWaitCountsItAsSent() async {
         let rig = Rig(chunks: true)
         let passage = String(repeating: "word ", count: 600)
