@@ -77,6 +77,8 @@ import UniformTypeIdentifiers
     /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
     private(set) var sendAfterInsertBundleIDs: [String] = []
     private(set) var sendAfterInsertError: String?
+    private(set) var typedDeliveryBundleIDs: [String] = []
+    private(set) var typedDeliveryError: String?
     private(set) var spokenSendEnabled = false
     private(set) var spokenSendPhrases = SendAfterInsertSettings.defaultSpokenSendPhrases
     private(set) var appStyles = AppCleanupStyles()
@@ -350,6 +352,7 @@ import UniformTypeIdentifiers
         historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
         sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
+        typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
         spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
         spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
@@ -595,6 +598,42 @@ import UniformTypeIdentifiers
         let settings = SendAfterInsertSettings(defaults: defaults)
         settings.remove(bundleID)
         sendAfterInsertBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func addTypedDelivery(bundleID: String) {
+        let settings = TypedDeliverySettings(defaults: defaults)
+        settings.add(bundleID)
+        typedDeliveryBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func removeTypedDelivery(bundleID: String) {
+        let settings = TypedDeliverySettings(defaults: defaults)
+        settings.remove(bundleID)
+        typedDeliveryBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func chooseTypedDeliveryApplication() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an application"
+        panel.prompt = "Add application"
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.addTypedDeliveryApplication(at: url)
+        }
+    }
+
+    func addTypedDeliveryApplication(at url: URL) {
+        guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
+            typedDeliveryError = "That application has no readable bundle identifier."
+            return
+        }
+        typedDeliveryError = nil
+        addTypedDelivery(bundleID: bundleID)
     }
 
     func setSpokenSendEnabled(_ enabled: Bool) {
