@@ -22,6 +22,10 @@ extension SettingsView {
                 title: "Language",
                 detail: model.dictationLanguageDetail
             ) {
+                Toggle("Match keyboard", isOn: Binding(get: { model.matchKeyboardLanguage }, set: { model.setMatchKeyboardLanguage($0) }))
+                    .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.caption)).fixedSize()
+                    .help("Use the language of your current keyboard for each take, when Mouthtype supports it.")
+                    .accessibilityIdentifier("settings-match-keyboard-language")
                 DesignPopup(
                     title: "Language",
                     selection: Binding(
@@ -33,11 +37,6 @@ extension SettingsView {
                 DesignInfoButton(title: "Language", text: DictationLanguageSetting.infoText)
                     .accessibilityIdentifier("settings-dictation-language-info")
             }
-            ModalToggleRow(
-                title: "Match keyboard language",
-                detail: "Use the language of your current keyboard for each take, when Mouthtype supports it. Otherwise the setting above applies.",
-                isOn: Binding(get: { model.matchKeyboardLanguage }, set: { model.setMatchKeyboardLanguage($0) }),
-                identifier: "settings-match-keyboard-language")
             if model.dictationLanguage == .auto {
                 DesignRow(title: "Auto-detect languages", detail: "The languages Auto-detect chooses among.") {
                     Menu(model.autoDetectSummary) {

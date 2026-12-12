@@ -105,7 +105,7 @@ To send a message as soon as you stop talking, open **Settings > Advanced > Pres
 
 ## Match keyboard language
 
-If you switch keyboards to write in different languages, turn on **Settings > General > Match keyboard language**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
+If you switch keyboards to write in different languages, tick **Match keyboard** next to the Language picker in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
 
 ## Type instead of paste
 
