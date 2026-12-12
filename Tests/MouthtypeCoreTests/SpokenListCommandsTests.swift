@@ -139,8 +139,38 @@ import Testing
         #expect(run("bullet milk next eggs") == "- Milk\n- Eggs")
     }
 
-    @Test func adjacentListCommandsShareALine() {
-        #expect(run("numbered list bullet eggs") == "1. - Eggs")
-        #expect(run("bullet milk new line end list bullet eggs") == "- Milk\n\n- Eggs")
+    @Test func switchingListTypeStartsAFreshItemOfTheNewType() {
+        #expect(run("numbered list bullet eggs") == "- Eggs")
+        #expect(run("bullet numbered list eggs") == "1. Eggs")
+        #expect(run("bullet new bullet eggs") == "- Eggs")
+        #expect(run("milk numbered list bullet eggs") == "milk\n- Eggs")
+    }
+
+    @Test func switchingListTypeMidListStartsANewLine() {
+        #expect(run("bullet milk numbered list eggs") == "- Milk\n1. Eggs")
+        #expect(run("numbered list milk bullet eggs next item flour") == "1. Milk\n- Eggs\n- Flour")
+    }
+
+    @Test func aClosedListAndANewOneAreNotSeparatedByABlankLine() {
+        #expect(run("bullet milk new line end list bullet eggs") == "- Milk\n- Eggs")
+        #expect(run("bullet milk end list bullet eggs") == "- Milk\n- Eggs")
+        #expect(run("bullet milk new line end list numbered list eggs") == "- Milk\n1. Eggs")
+    }
+
+    @Test func newParagraphStillLeavesABlankLineBeforeTheNextList() {
+        #expect(run("bullet milk new paragraph bullet eggs") == "- Milk\n\n- Eggs")
+    }
+
+    @Test func listCommandsMergeOnlyAcrossWhitespace() {
+        #expect(run("intro new line numbered list bullet eggs") == "intro\n- Eggs")
+        #expect(run("bullet \u{2705}\nnumbered list eggs") == "- \u{2705}\n1. Eggs")
+        #expect(run("intro new line Bullet numbered list bullet eggs") == "intro\n- Eggs")
+        #expect(run("bullet milk new line end list \u{2705} bullet eggs") == "- Milk\n\u{2705}\n- Eggs")
+    }
+
+    @Test func touchingCommandsNeverBuildAReversedRange() {
+        #expect(run("new line, bullet eggs") == "\n- Eggs")
+        #expect(run("bullet, numbered list eggs") == "1. Eggs")
+        #expect(run("bullet. numbered list eggs") == "1. Eggs")
     }
 }
