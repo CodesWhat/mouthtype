@@ -1308,6 +1308,41 @@ private struct Rig {
         #expect(rig.pasteboard.contents == original)
     }
 
+    @Test func aHeldPasteIntoAReadableFieldRestoresTheClipboardAtOnceAndTheNextPasteGoesThrough() async {
+        let rig = Rig()
+        primed(rig)
+        rig.pasteboard.contents = original
+        var live = true
+        rig.inserter.liveScreenAway = { live }
+        let held = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(held.outcome == .failed(DeliveryResult.screenAwayReason) && rig.poster.posts == 0)
+        // No timer or read-back is needed to get the user's clipboard back.
+        #expect(rig.pasteboard.contents == original)
+        #expect(!rig.inserter.clipboard.holdsPaste(rig.inserter.clipboard.pasteGeneration))
+        live = false
+        let next = await rig.inserter.deliver("again", startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(next.method == .paste && next.outcome == .unknown && rig.poster.posts == 1)
+    }
+
+    @Test func aSplitPasteHeldOnItsSecondChunkLeavesNoChunkOnTheClipboardAndTheNextPasteGoesThrough() async {
+        let rig = Rig(chunks: true)
+        rig.pasteboard.contents = original
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.poster.onPost = { Task { @MainActor in rig.pasteboard.read() } }
+        rig.focus.onSnapshot = { if rig.poster.posts == 1 { live = true } }
+        let passage = String(repeating: "word ", count: 600)
+        let held = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == 1 && held.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(rig.pasteboard.contents == original)
+        live = false
+        rig.focus.onSnapshot = nil
+        let next = await rig.inserter.deliver("again", startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(next.method == .paste && next.outcome == .unknown && rig.poster.posts == 2)
+    }
+
     @Test func aSplitPasteThatStopsOnFocusWithTheSystemSayingAwayGetsTheScreenAwayOutcome() async {
         let rig = Rig(chunks: true)
         var live = false

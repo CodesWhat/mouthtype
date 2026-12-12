@@ -1711,7 +1711,11 @@ final class PasteboardSession {
         pasteboard.writePromise(text, markers: Self.transientMarkers, onRead: Self.readHandler(receipts, session: self, generation: current))
         ourChangeCount = pasteboard.changeCount
         if let proceed, !proceed() {
-            restore(ifGeneration: current)
+            // Nothing was posted, so no receipt or field read will ever release this lease: put the clipboard back now,
+            // past the field and batch holds.
+            fieldHold = false
+            restoreDeferred = false
+            restore(ifGeneration: current, force: true)
             refusal = Self.heldRefusal
             return false
         }
@@ -1803,10 +1807,11 @@ final class PasteboardSession {
         restoredGeneration = nil
     }
 
-    private func restore(ifGeneration expected: Int, receiptCount expectedCount: Int? = nil) {
-        guard !holdingRestore, expected == generation, leased else { return }
+    /// `force` is for a lease nothing was posted under: it restores even inside a batch or a field hold.
+    private func restore(ifGeneration expected: Int, receiptCount expectedCount: Int? = nil, force: Bool = false) {
+        guard force || !holdingRestore, expected == generation, leased else { return }
         if let expectedCount, expectedCount != receiptCount { return }
-        if fieldHold {
+        if fieldHold, !force {
             restoreDeferred = true
             return
         }
