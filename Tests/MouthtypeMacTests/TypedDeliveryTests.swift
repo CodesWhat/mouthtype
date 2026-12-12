@@ -263,9 +263,11 @@ private final class TypingFocus: FocusReading {
 
     func recheck() -> FocusSnapshot {
         rechecks += 1
+        onRecheck?()
         return recheckQueue.isEmpty ? current : recheckQueue.removeFirst()
     }
     var onSnapshot: (() -> Void)?
+    var onRecheck: (() -> Void)?
     /// What the next rechecks answer, first to last, before falling back to `current`.
     var recheckQueue: [FocusSnapshot] = []
     var afterBeforeRead: (() -> Void)?
@@ -479,6 +481,28 @@ private struct TypingRig {
         #expect(rig.poster.pastes == 0 && rig.poster.events.isEmpty)
         #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
         #expect(result.finalText == "hello")
+    }
+
+    @Test func theScreenGoingAwayDuringAChunksFocusReadStopsBeforeTheEvent() async {
+        let rig = TypingRig()
+        let away = AwayBox()
+        rig.inserter.screenAway = { away.value }
+        // The first chunk's guard passes on cached state; the screen goes away during its Accessibility read, the second
+        // recheck (the first is the preflight).
+        rig.focus.onRecheck = { if rig.focus.rechecks == 2 { away.value = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
+    }
+
+    @Test func theSystemSayingTheScreenIsAwayStopsTypingEvenBeforeTheNotificationRuns() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.focus.onRecheck = { if rig.focus.rechecks == 2 { live = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
     }
 
     @Test func aTypedDeliveryStopsWhenTheTakesGateTurnsTrueMidTake() async {

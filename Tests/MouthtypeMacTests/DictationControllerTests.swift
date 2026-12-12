@@ -4843,6 +4843,20 @@ private final class SlowCapture: DictationCapturing {
         #expect(gate())
     }
 
+    @Test func theLiveReadSeesALockOrSleepTheNotificationHasNotDeliveredYet() {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        #expect(!observer.liveIsAway() && !observer.isAway)
+        rig.screenState.locked = true
+        #expect(observer.liveIsAway() && !observer.isAway)
+        rig.screenState.locked = nil
+        rig.screenState.asleep = true
+        #expect(observer.liveIsAway())
+        rig.screenState.asleep = false
+        #expect(!observer.liveIsAway())
+    }
+
     @Test func aMissedUnlockIsClearedByTheNextWakeOrDeliveryCheck() async {
         let rig = Rig()
         let observer = ScreenInterruptionObserver(

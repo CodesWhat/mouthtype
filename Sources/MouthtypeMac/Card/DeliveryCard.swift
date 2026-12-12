@@ -95,11 +95,18 @@ struct DeliveryCard: Equatable, Sendable {
     }
 
     /// A take that ended because the screen locked or the Mac slept. Nothing was pasted; the text is here to copy.
-    static func screenAway(_ text: String) -> DeliveryCard {
+    /// `partial` is a split paste that stopped partway: `text` is only the part that never went in.
+    static func screenAway(_ text: String, partial: Bool = false) -> DeliveryCard {
         DeliveryCard(
-            kind: .pasteFailed, header: "Screen locked or asleep\nThe text wasn't pasted. Copy it from here.", transcript: text,
+            kind: .pasteFailed,
+            header: "Screen locked or asleep\n\(partial ? "The rest wasn't pasted" : "The text wasn't pasted"). Copy it from here.",
+            transcript: text,
             actions: [.copy], countdown: nil)
     }
+
+    /// Every part of a split paste went in, but the last one couldn't be confirmed. Nothing is left to copy.
+    static let pastedUnconfirmed = DeliveryCard(
+        kind: .pasteFailed, header: "Pasted\nCouldn't confirm the last part", transcript: nil, actions: [], countdown: offerWindow)
 
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
@@ -196,9 +203,10 @@ struct DeliveryCard: Equatable, Sendable {
             return DeliveryCard(
                 kind: .pasteFailed, header: "Typing stopped\nThe rest is here to copy", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
+        case (_, .partialPaste) where result.untypedText == "": return pastedUnconfirmed
         case (_, .partialPaste):
             return DeliveryCard(
-                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: text,
+                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
         case (_, .failed): return .pasteFailed(text)
         case (.clipboardOnly, _): return .nowhere(text)
