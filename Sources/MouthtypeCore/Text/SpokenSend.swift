@@ -15,6 +15,9 @@ import Foundation
 public struct SpokenSend: Sendable, Equatable {
     /// The usable phrases as lists of words, longest first.
     private var phrases: [[String]]
+    /// Rules' heard texts as lists of words (see `excluding`). A phrase that shares words with an occurrence of one of
+    /// these in the transcript never asks for a send.
+    private var heardRules: [[String]] = []
 
     public init(phrases: [String]) {
         var seen = Set<[String]>()
@@ -31,8 +34,8 @@ public struct SpokenSend: Sendable, Equatable {
     /// The text without its closing phrase, or nil when it doesn't end with one. Empty when nothing else was said.
     public func strip(_ text: String) -> String? { match(text)?.text }
 
-    /// `strip`, with how many words the phrase took.
-    public func match(_ text: String) -> (text: String, phraseWords: Int)? {
+    /// `strip`, with how many words the phrase took and the Character offset in `text` where the phrase begins.
+    public func match(_ text: String) -> (text: String, phraseWords: Int, cut: Int)? {
         let chars = Array(text)
         guard !phrases.isEmpty, !chars.isEmpty else { return nil }
         let words = TextScan.words(chars, chars)
@@ -50,10 +53,64 @@ public struct SpokenSend: Sendable, Equatable {
             let gapsAreSpace = zip(span, span.dropFirst()).allSatisfy { a, b in
                 chars[a.end..<b.start].allSatisfy(\.isWhitespace)
             }
-            guard gapsAreSpace, let first = span.first else { continue }
-            return (Self.remainder(Array(chars[..<first.start]), tail: tail), phrase.count)
+            guard gapsAreSpace, let first = span.first, let last = span.last else { continue }
+            guard !overlapsHeardRule(chars, phrase: first.start..<last.end) else { continue }
+            return (Self.remainder(Array(chars[..<first.start]), tail: tail), phrase.count, first.start)
         }
         return nil
+    }
+
+    /// Whether a rule's heard words occur in `chars` as a run of whole words, case-insensitively, at a span that overlaps
+    /// `phrase` (Character offsets). "please send" overlaps the "send it" of "Okay, please send it".
+    private func overlapsHeardRule(_ chars: [Character], phrase: Range<Int>) -> Bool {
+        guard !heardRules.isEmpty else { return false }
+        let tokens = Self.alphanumericWords(chars)
+        for rule in heardRules where rule.count <= tokens.count {
+            for start in 0...(tokens.count - rule.count) {
+                let run = tokens[start..<(start + rule.count)]
+                guard zip(run, rule).allSatisfy({ Self.sameWord(String(chars[$0]), $1) }) else { continue }
+                if run.first!.lowerBound < phrase.upperBound && run.last!.upperBound > phrase.lowerBound { return true }
+            }
+        }
+        return false
+    }
+
+    /// Runs of letters and numbers, as Character ranges.
+    private static func alphanumericWords(_ chars: [Character]) -> [Range<Int>] {
+        var result: [Range<Int>] = []
+        var i = 0
+        while i < chars.count {
+            guard chars[i].isLetter || chars[i].isNumber else { i += 1; continue }
+            var j = i + 1
+            while j < chars.count, chars[j].isLetter || chars[j].isNumber { j += 1 }
+            result.append(i..<j)
+            i = j
+        }
+        return result
+    }
+
+    private static func sameWord(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
+
+    /// The word timings left once the text from Character offset `cut` on is stripped. Each timing is located in `text`
+    /// by its word, in order; one that lies entirely inside the stripped part goes, and one that starts before the cut
+    /// (ASR glued "good-send" into one word) stays as the engine gave it. A timing whose word can't be found stays.
+    public static func trimmed(_ words: [WordTiming], in text: String, cut: Int) -> [WordTiming] {
+        let chars = Array(text)
+        var cursor = 0
+        return words.filter { timing in
+            let word = Array(timing.word.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard !word.isEmpty, let start = locate(word, in: chars, from: cursor) else { return true }
+            cursor = start + word.count
+            return start < cut
+        }
+    }
+
+    private static func locate(_ word: [Character], in chars: [Character], from cursor: Int) -> Int? {
+        var begin = cursor
+        while begin < chars.count, chars[begin].isWhitespace { begin += 1 }
+        func matches(at i: Int) -> Bool { i + word.count <= chars.count && chars[i..<(i + word.count)].elementsEqual(word) }
+        if matches(at: begin) { return begin }
+        return (begin..<max(begin, chars.count)).first(where: matches(at:))
     }
 
     /// A Character is punctuation only when it is one scalar. A keycap or flag sequence starts with a punctuation or
@@ -66,13 +123,19 @@ public struct SpokenSend: Sendable, Equatable {
     /// "nothing was said", used on the words before the phrase and on the cleaned text.
     public static func hasContent(_ text: String) -> Bool {
         for line in text.split(whereSeparator: \.isNewline) {
-            var rest = Substring(line.drop(while: \.isWhitespace))
-            let digits = rest.prefix(while: { $0.isASCII && $0.isNumber })
-            if !digits.isEmpty {
-                let after = rest.dropFirst(digits.count)
-                if let mark = after.first, mark == "." || mark == ")", after.dropFirst().first?.isWhitespace ?? true {
-                    rest = after.dropFirst()
+            var rest = Substring(line)
+            // Any run of list markers ("1. ", "2) ", "- ", "* ", "• ") separated by whitespace is nothing said.
+            while true {
+                rest = Substring(rest.drop(while: \.isWhitespace))
+                if let bullet = rest.first, "-*\u{2022}".contains(bullet), rest.dropFirst().first?.isWhitespace ?? true {
+                    rest = rest.dropFirst()
+                    continue
                 }
+                let digits = rest.prefix(while: { $0.isASCII && $0.isNumber })
+                guard !digits.isEmpty else { break }
+                let after = rest.dropFirst(digits.count)
+                guard let mark = after.first, mark == "." || mark == ")", after.dropFirst().first?.isWhitespace ?? true else { break }
+                rest = after.dropFirst()
             }
             if rest.contains(where: { !$0.isWhitespace && !isPlainPunctuation($0) }) { return true }
         }
@@ -92,6 +155,7 @@ public struct SpokenSend: Sendable, Equatable {
             }
         }
         var kept = self
+        kept.heardRules = heardRules + heardWords.filter { !$0.isEmpty }
         kept.phrases = phrases.filter { phrase in
             !heardWords.contains { contains($0, phrase) || contains(phrase, $0) }
         }

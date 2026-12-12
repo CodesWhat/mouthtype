@@ -4524,6 +4524,35 @@ private final class SlowCapture: DictationCapturing {
         }
     }
 
+    @Test func aRuleThatOverlapsOnlyPartOfThePhraseStopsTheSend() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "please send", written: "Please Send")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Okay, please send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+        #expect(rig.inserter.delivered.count == 1)
+    }
+
+    @Test func theStoredTimingsKeepAGluedWordAndDropThePhrase() async throws {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.result = Transcription(
+            text: "Okay good\u{2014}send it.",
+            words: [
+                WordTiming(word: "Okay", start: 0.1, end: 0.4, confidence: 0.9),
+                WordTiming(word: "good\u{2014}send", start: 0.5, end: 0.9, confidence: 0.8),
+                WordTiming(word: "it.", start: 0.9, end: 1.2, confidence: 0.8),
+            ],
+            processingSeconds: 0.2, engineID: "fake"
+        )
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [true])
+        let stored = try #require(rig.store.transcription)
+        #expect(stored.rawText == "Okay good.")
+        #expect(stored.transcription.words.map(\.word) == ["Okay", "good\u{2014}send"])
+        #expect(stored.transcription.words.map(\.confidence) == [0.9, 0.8])
+    }
+
     @Test func aRuleThatSharesOnlyPartOfAWordDoesNotTurnThePhraseOff() async {
         var vocabulary = FakeVocabulary()
         vocabulary.rules = [DictionaryRule(heard: "sending it", written: "Sending It")]
