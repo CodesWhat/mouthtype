@@ -128,6 +128,9 @@ protocol DictationInserting: AnyObject {
     /// See `FocusReading.websiteHostReader`. The returned closure blocks, so it is run off the main actor.
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)?
     func deliver(_ text: String, startFocus: FocusSnapshot?) async -> DeliveryResult
+    /// The focused field when it is positively a secure (password) field and the screen is back to be read. A failed read, or
+    /// Secure Input alone, is not that. Nil when the screen is away, since the field can't be told apart from the lock screen.
+    func secureDestination() -> FocusSnapshot?
     /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
     /// differs from `releaseFocus`, what had focus when the key came up.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
@@ -184,6 +187,7 @@ extension DictationInserting {
     ) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
+    func secureDestination() -> FocusSnapshot? { nil }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
