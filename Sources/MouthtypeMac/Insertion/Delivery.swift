@@ -21,8 +21,12 @@ enum DeliveryDecision: Equatable {
 }
 
 struct DeliveryResult: Sendable {
-    enum Method: Sendable, Equatable { case paste, clipboardOnly, none }
+    /// `typed` is key events posted into the app, with no clipboard. It is never confirmed, so no Return follows it.
+    enum Method: Sendable, Equatable { case paste, typed, clipboardOnly, none }
     enum Outcome: Sendable, Equatable { case unknown, secureDiscard, failed(String), partialPaste }
+
+    /// Why a delivery was held back because the screen was locked or asleep.
+    static let screenAwayReason = "Screen locked or asleep"
 
     var method: Method
     var outcome: Outcome
@@ -42,14 +46,20 @@ struct DeliveryResult: Sendable {
     /// A secure discard caused by system Secure Input being on while the field wasn't confirmed as ordinary text, not
     /// by the field itself being secure.
     var secureInputBlocked: Bool = false
+    /// A secure discard whose card must not carry the text: the take was meant for, or ended up at, a password field, so
+    /// no transcript and no Copy reach the user. Only meaningful with `.secureDiscard`.
+    var withholdsTranscript: Bool = false
     /// The clipboard held only a file promise (a copied Photos picture, a Mail attachment), which can't be put back
     /// once borrowed, so the transcript stays on the clipboard after the paste.
     var transcriptStaysOnClipboard: Bool = false
+    /// When typing stopped early, the text that was never typed: what the Copy card offers. Nil otherwise.
+    var untypedText: String? = nil
 
     /// The store's `insert_method` vocabulary.
     var storeMethod: String {
         switch method {
         case .paste: "paste"
+        case .typed: "typed"
         case .clipboardOnly: "clipboard only"
         case .none: "none"
         }

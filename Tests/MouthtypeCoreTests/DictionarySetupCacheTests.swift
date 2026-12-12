@@ -1,3 +1,5 @@
+import Dispatch
+import Foundation
 import Testing
 @testable import MouthtypeCore
 
@@ -43,6 +45,59 @@ import Testing
         rules[0] = DictionaryRule(heard: "cache probe eta", written: "Eta")
         #expect(DictionaryReplacer.introducedAlias(input: "cache probe eta", output: "Eta", rules: rules) == nil)
         #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Eta", rules: rules) == "Eta")
+    }
+
+    private func rules(_ name: String) -> [DictionaryRule] {
+        [DictionaryRule(heard: "cache probe \(name)", written: name)]
+    }
+
+    // Other suites build replacers in parallel and share the same four slots, so a cached setup can be evicted
+    // between two calls here. Each cache test retries a bounded number of times and passes on one clean attempt;
+    // a cache that is broken fails every attempt. Every lookup builds its rule array fresh, so a cache keyed on
+    // array storage identity would miss.
+
+    @Test func sameRulesShareOneSetup() {
+        let shared = (0..<200).contains { _ in
+            DictionarySetup.shared(for: rules("Shared")) === DictionarySetup.shared(for: rules("Shared"))
+        }
+        #expect(shared)
+    }
+
+    @Test func theLeastRecentlyUsedListIsTheOneEvicted() {
+        let kept = (0..<200).contains { _ in
+            let a = DictionarySetup.shared(for: rules("A"))
+            let b = DictionarySetup.shared(for: rules("B"))
+            for name in ["C", "D", "A", "E"] { _ = DictionarySetup.shared(for: rules(name)) }
+            return DictionarySetup.shared(for: rules("A")) === a && DictionarySetup.shared(for: rules("B")) !== b
+        }
+        #expect(kept)
+    }
+
+    @Test func concurrentLookupsStaySafe() {
+        let consistent = (0..<50).contains { _ in
+            let seen = NSLock()
+            nonisolated(unsafe) var byKey: [Int: [ObjectIdentifier]] = [:]
+            DispatchQueue.concurrentPerform(iterations: 300) { i in
+                let key = i % 3
+                let setup = DictionarySetup.shared(for: rules("Race\(key)"))
+                #expect(setup.source == rules("Race\(key)"))
+                seen.lock()
+                byKey[key, default: []].append(ObjectIdentifier(setup))
+                seen.unlock()
+            }
+            return byKey.values.allSatisfy { Set($0).count == 1 }
+        }
+        #expect(consistent)
+    }
+
+    @Test func aRuleWithABlankHeardIsNotAnAlias() {
+        let valid = DictionaryRule(heard: "vp probe", written: "Valid Probe")
+        let blankHeard = [DictionaryRule(heard: "", written: "Blank Probe"), valid]
+        #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Blank Probe", rules: blankHeard) == nil)
+        #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Valid Probe", rules: blankHeard) == "Valid Probe")
+        let blankBoth = [DictionaryRule(heard: "  ", written: "Spaced Probe"), valid]
+        #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Spaced Probe", rules: blankBoth) == nil)
+        #expect(DictionaryReplacer.introducedAlias(input: "hello", output: "Valid Probe", rules: blankBoth) == "Valid Probe")
     }
 
     @Test func ordinaryWordsHandlesNonAsciiAndPunctuation() {

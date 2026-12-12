@@ -6,9 +6,13 @@ import os
 
 /// Downloads model snapshots from the Hugging Face Hub, and serves a complete cached snapshot without touching the network.
 struct HubDownloader: MLXLMCommon.Downloader {
-    private let client = HubClient()
     /// Serve a complete cached snapshot or fail; never touch the network.
     var offline = false
+    typealias Cache = HubCache
+    /// Where snapshots are looked up. Tests point this at a temporary directory.
+    var cache = HubCache.default
+    /// Downloads into the same cache the lookups read.
+    private var client: HubClient { HubClient(cache: cache) }
 
     func download(
         id: String,
@@ -21,7 +25,7 @@ struct HubDownloader: MLXLMCommon.Downloader {
             throw CleanerError.failed("Invalid Hugging Face repository id '\(id)'")
         }
         let ref = revision ?? "main"
-        if !useLatest || offline, let snapshot = Self.completeSnapshot(repo: repo, ref: ref) {
+        if !useLatest || offline, let snapshot = Self.completeSnapshot(repo: repo, ref: ref, cache: cache) {
             return snapshot
         }
         if offline { throw CleanerError.unavailable(reason: "\(id) is not downloaded") }
@@ -37,33 +41,32 @@ struct HubDownloader: MLXLMCommon.Downloader {
         )
     }
 
-    static func cacheDirectory(for id: String) -> URL? {
-        Repo.ID(rawValue: id).map { HubCache.default.repoDirectory(repo: $0, kind: .model) }
+    static func cacheDirectory(for id: String, cache: HubCache = .default) -> URL? {
+        Repo.ID(rawValue: id).map { cache.repoDirectory(repo: $0, kind: .model) }
     }
 
     /// The commit the cached snapshot is at, or nil when nothing is cached.
-    static func cachedRevision(id: String, revision: String) -> String? {
-        Repo.ID(rawValue: id).flatMap { resolveCommit(repo: $0, ref: revision) }
+    static func cachedRevision(id: String, revision: String, cache: HubCache = .default) -> String? {
+        Repo.ID(rawValue: id).flatMap { resolveCommit(repo: $0, ref: revision, cache: cache) }
     }
 
-    static func isCached(id: String, revision: String) -> Bool {
+    static func isCached(id: String, revision: String, cache: HubCache = .default) -> Bool {
         guard let repo = Repo.ID(rawValue: id) else { return false }
-        return completeSnapshot(repo: repo, ref: revision) != nil
+        return completeSnapshot(repo: repo, ref: revision, cache: cache) != nil
     }
 
     /// A 40-hex ref is a commit, so it names its snapshot directory directly. The hub cache only keeps ref files for branch names.
-    static func resolveCommit(repo: Repo.ID, ref: String) -> String? {
+    static func resolveCommit(repo: Repo.ID, ref: String, cache: HubCache = .default) -> String? {
         if isCommitHash(ref) { return ref }
-        return HubCache.default.resolveRevision(repo: repo, kind: .model, ref: ref)
+        return cache.resolveRevision(repo: repo, kind: .model, ref: ref)
     }
 
     static func isCommitHash(_ ref: String) -> Bool {
         ref.count == 40 && ref.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
     }
 
-    private static func completeSnapshot(repo: Repo.ID, ref: String) -> URL? {
-        let cache = HubCache.default
-        guard let commit = resolveCommit(repo: repo, ref: ref),
+    private static func completeSnapshot(repo: Repo.ID, ref: String, cache: HubCache) -> URL? {
+        guard let commit = resolveCommit(repo: repo, ref: ref, cache: cache),
             let snapshot = try? cache.snapshotPath(repo: repo, kind: .model, commitHash: commit)
         else { return nil }
         let fm = FileManager.default

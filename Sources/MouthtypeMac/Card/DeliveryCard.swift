@@ -79,6 +79,10 @@ struct DeliveryCard: Equatable, Sendable {
         DeliveryCard(kind: .secure, header: "Secure field, not pasted", transcript: text, actions: [.copy], countdown: nil)
     }
 
+    /// A take that was meant for a password field and was dropped whole: nothing is shown and nothing is offered to copy.
+    static let secureDiscarded = DeliveryCard(
+        kind: .secure, header: "Secure field, not pasted\nNothing was kept", transcript: nil, actions: [], countdown: offerWindow)
+
     /// Secure Input is on and the field couldn't be confirmed as ordinary text, so nothing was pasted.
     static func secureInput(_ text: String) -> DeliveryCard {
         DeliveryCard(
@@ -93,6 +97,20 @@ struct DeliveryCard: Equatable, Sendable {
     static func pasteFailed(_ text: String) -> DeliveryCard {
         DeliveryCard(kind: .pasteFailed, header: "Paste failed", transcript: text, actions: [.copy], countdown: nil)
     }
+
+    /// A take that ended because the screen locked or the Mac slept. Nothing was pasted; the text is here to copy.
+    /// `partial` is a split paste that stopped partway: `text` is only the part that never went in.
+    static func screenAway(_ text: String, partial: Bool = false) -> DeliveryCard {
+        DeliveryCard(
+            kind: .pasteFailed,
+            header: "Screen locked or asleep\n\(partial ? "The rest wasn't pasted" : "The text wasn't pasted"). Copy it from here.",
+            transcript: text,
+            actions: [.copy], countdown: nil)
+    }
+
+    /// Every part of a split paste went in, but the last one couldn't be confirmed. Nothing is left to copy.
+    static let pastedUnconfirmed = DeliveryCard(
+        kind: .pasteFailed, header: "Pasted\nCouldn't confirm the last part", transcript: nil, actions: [], countdown: offerWindow)
 
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
@@ -184,11 +202,20 @@ struct DeliveryCard: Equatable, Sendable {
     static func forDelivery(_ result: DeliveryResult, transcript: String) -> DeliveryCard? {
         let text = result.finalText.isEmpty ? transcript : result.finalText
         switch (result.method, result.outcome) {
+        case (_, .secureDiscard) where result.withholdsTranscript && !result.secureInputBlocked: return .secureDiscarded
         case (_, .secureDiscard): return result.secureInputBlocked ? .secureInput(text) : .secure(text)
+        case (.typed, .partialPaste):
+            return DeliveryCard(
+                kind: .pasteFailed, header: "Typing stopped\nThe rest is here to copy", transcript: result.untypedText ?? text,
+                actions: [.copy], countdown: nil)
+        case (_, .partialPaste) where result.untypedText == "": return pastedUnconfirmed
         case (_, .partialPaste):
             return DeliveryCard(
-                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: text,
+                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
+        case (_, .failed(DeliveryResult.screenAwayReason)):
+            // Held by the screen: nothing sent copies the clean transcript, not the field-formatted text. An empty rest means every part went in, a partial rest offers only what never did.
+            return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? transcript, partial: result.untypedText != nil)
         case (_, .failed): return .pasteFailed(text)
         case (.clipboardOnly, _): return .nowhere(text)
         default: return nil
