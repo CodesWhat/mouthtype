@@ -466,6 +466,31 @@ private struct TypingRig {
         #expect(rig.pasteboard.touches == 0)
     }
 
+    @Test func aPasteIsHeldIfTheScreenWentAwayJustBeforeTheChord() async {
+        let rig = TypingRig(listed: [])
+        var checks = 0
+        // Clear at the start of delivery, away by the last look before the chord.
+        let result = await rig.inserter.deliver(
+            "hello", startFocus: nil, releaseFocus: nil, take: nil,
+            hold: {
+                checks += 1
+                return checks > 1
+            })
+        #expect(rig.poster.pastes == 0 && rig.poster.events.isEmpty)
+        #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(result.finalText == "hello")
+    }
+
+    @Test func aTypedDeliveryStopsWhenTheTakesGateTurnsTrueMidTake() async {
+        let rig = TypingRig()
+        var chunks = 0
+        rig.poster.afterEvent = { chunks = $0 }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(
+            text, startFocus: nil, releaseFocus: nil, take: nil, hold: { chunks >= 1 })
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
     @Test func aScreenAlreadyAwayTypesNothing() async {
         let rig = TypingRig()
         rig.inserter.screenAway = { true }

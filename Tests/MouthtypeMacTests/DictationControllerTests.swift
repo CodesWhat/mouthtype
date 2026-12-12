@@ -359,7 +359,19 @@ private final class FakeInserter: DictationInserting {
         delivered.append(text)
         startFocusSeen = startFocus
         await deliverGate?.wait()
+        afterDeliver?()
         return result
+    }
+    /// Runs as `deliver` returns, to stand in for the screen changing while a paste is under way.
+    var afterDeliver: (@MainActor () -> Void)?
+    /// The hold check the controller handed the last delivery.
+    private(set) var holdCheck: (@MainActor () -> Bool)?
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        hold: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult {
+        holdCheck = hold
+        return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
     var deliverGate: StartGate?
@@ -655,6 +667,15 @@ private final class CaptureLanguageChoice: @unchecked Sendable {
     func change() { lock.withLock { value = .explicit(.japanese) } }
 }
 
+/// The session's real screen state, unknown unless a test says otherwise.
+@MainActor
+final class FakeScreenState: ScreenStateReading {
+    var locked: Bool?
+    var asleep = false
+    func sessionIsLocked() -> Bool? { locked }
+    func displayIsAsleep() -> Bool { asleep }
+}
+
 @MainActor
 private struct Rig {
     let log = CallLog()
@@ -673,6 +694,7 @@ private struct Rig {
     let soundSettingsOpened = Counter()
     let preparedTargets = PreparedTargets()
     let workspaceCenter = NotificationCenter()
+    let screenState = FakeScreenState()
     let distributedCenter = NotificationCenter()
 
     final class PreparedTargets {
@@ -717,7 +739,8 @@ private struct Rig {
         let opened = soundSettingsOpened
         let prepared = preparedTargets
         let log = log
-        let screenObserver = ScreenInterruptionObserver(workspaceCenter: workspaceCenter, distributedCenter: distributedCenter)
+        let screenObserver = ScreenInterruptionObserver(
+            workspaceCenter: workspaceCenter, distributedCenter: distributedCenter, state: screenState)
         controller = DictationController(
             capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
             cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil,
@@ -4719,7 +4742,8 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func theScreenStartsAvailableAndTracksLockSleepAndWake() {
         let rig = Rig()
-        let observer = ScreenInterruptionObserver(workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter)
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
         #expect(!observer.isAway)
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         #expect(observer.isAway)
@@ -4778,6 +4802,78 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented.last?.transcript == "Hello world.")
         #expect(rig.cards.presented.allSatisfy { $0.kind != .micDisconnected })
         #expect(rig.store.insertion?.method == "none")
+    }
+
+    @Test func aTakeThatSleptDuringProcessingAndWokeBeforeDeliveryIsStillHeld() async {
+        let rig = Rig()
+        rig.capture.duringStop = {
+            rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+            rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func aReturnIsNeverPressedWhenTheScreenWentAwayDuringTheDelivery() async {
+        let control = Rig()
+        await control.dictate()
+        #expect(control.inserter.returnsPressed.count == 1)
+
+        let rig = Rig()
+        rig.inserter.afterDeliver = {
+            // The screen goes away and comes back after the paste, before the Return would be armed.
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func theDeliveryGateTheControllerHandsTheInserterTurnsTrueWhenTheScreenGoesAway() async throws {
+        let rig = Rig()
+        await rig.dictate()
+        let gate = try #require(rig.inserter.holdCheck)
+        #expect(!gate())
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        // Awake again, but it slept after this take was released.
+        #expect(gate())
+    }
+
+    @Test func aMissedUnlockIsClearedByTheNextWakeOrDeliveryCheck() async {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        #expect(observer.isAway)
+        // The session still says locked: a wake doesn't bring anyone back.
+        rig.screenState.locked = true
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(observer.isAway)
+        // The unlock notification was missed. The next wake sees the real state.
+        rig.screenState.locked = false
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(!observer.isAway)
+        // A display that is still asleep isn't back.
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        rig.screenState.asleep = true
+        #expect(observer.isAway)
+        // A delivery check alone clears it once the session is unlocked and the display awake.
+        rig.screenState.asleep = false
+        #expect(!observer.isAway)
+    }
+
+    @Test func everyLockOrSleepBumpsTheEpoch() {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        #expect(observer.awayEpoch == 2)
     }
 
     @Test func aHeldTakeKeepsTheSendPhraseInItsText() async {

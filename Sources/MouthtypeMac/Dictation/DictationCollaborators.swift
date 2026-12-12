@@ -134,6 +134,12 @@ protocol DictationInserting: AnyObject {
     /// Like the release-focus delivery, also telling the inserter which dictation `text` came from so Paste Last can tie the
     /// two together and deleting that take can tell whether it is holding it.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult
+    /// Like the take delivery, also asking `hold` at every point text could leave the app. When it answers true the delivery
+    /// stops there and the text waits on a Copy card.
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        hold: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
     /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
@@ -171,6 +177,12 @@ extension DictationInserting {
     }
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus)
+    }
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        hold: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}

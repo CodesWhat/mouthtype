@@ -712,19 +712,27 @@ final class DictationController {
         showProcessing()
         captureFinalizations += 1
         let epoch = recordingEpoch
+        let awayEpoch = screenInterruptions?.awayEpoch
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         let releaseFocus = inserter.snapshotIdentity()
         enqueue { [self] previous in
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
-                returnEpoch: epoch, holdDelivery: holdDelivery)
+                returnEpoch: epoch, holdDelivery: holdDelivery, awayEpoch: awayEpoch)
         }
     }
 
     // MARK: Screen lock and sleep
 
-    private var screenIsAway: Bool { screenInterruptions?.isAway == true }
+    /// Whether text must not leave the app for a take released at `epoch`: the screen is away now, or went away at some point
+    /// since, even if it is back.
+    private func screenHeld(since epoch: Int?) -> Bool {
+        guard let screen = screenInterruptions else { return false }
+        if screen.isAway { return true }
+        guard let epoch else { return false }
+        return screen.awayEpoch != epoch
+    }
 
     /// The screen locked, the display slept or the Mac is about to sleep. A recording in progress ends the way a stop does, so
     /// its audio is archived and transcribed, but nothing is delivered: with nobody at the screen the text goes to History and
@@ -789,7 +797,8 @@ final class DictationController {
 
     private func process(
         _ session: DictationSession, releasedAt: UInt64, releaseFocus: FocusSnapshot?, stopped: Task<CapturedAudio, Error>,
-        saving: Task<Void, Never>?, after previous: Task<Void, Never>?, returnEpoch: Int, holdDelivery: Bool = false
+        saving: Task<Void, Never>?, after previous: Task<Void, Never>?, returnEpoch: Int, holdDelivery: Bool = false,
+        awayEpoch: Int? = nil
     ) async {
         var savingCapture = true
         defer {
@@ -812,7 +821,7 @@ final class DictationController {
             try await transcribeAndDeliver(
                 audio, features: features, session: session, holdMs: keyUpMs,
                 returnEpoch: audio.wasInterrupted ? nil : returnEpoch, releasedAt: releasedAt, releaseFocus: releaseFocus,
-                holdDelivery: holdDelivery)
+                holdDelivery: holdDelivery, awayEpoch: awayEpoch)
         } catch {
             await failJob(session, error)
         }
@@ -846,7 +855,8 @@ final class DictationController {
     /// checked against the focus right before paste, whatever it waited on in between.
     private func transcribeAndDeliver(
         _ audio: CapturedAudio, features: AudioFeatures, session: DictationSession, holdMs: Int? = nil,
-        returnEpoch: Int? = nil, releasedAt: UInt64? = nil, releaseFocus: FocusSnapshot? = nil, holdDelivery: Bool = false
+        returnEpoch: Int? = nil, releasedAt: UInt64? = nil, releaseFocus: FocusSnapshot? = nil, holdDelivery: Bool = false,
+        awayEpoch: Int? = nil
     ) async throws {
         defer {
             releasePrewarm(session)
@@ -858,7 +868,7 @@ final class DictationController {
         // Only a normal take, the kind that may press Return, can ask for a send. A saved spelling or rule that overlaps a
         // phrase takes that phrase out of play.
         // A held take never sends, so its phrase stays in the text.
-        let phrases = returnEpoch == nil || holdDelivery || screenIsAway ? nil : spokenSend()?.excluding(heard: pipeline.vocabulary.dictionary().flatMap { [$0.heard, $0.written] })
+        let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(heard: pipeline.vocabulary.dictionary().flatMap { [$0.heard, $0.written] })
         guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases)
         else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
@@ -916,18 +926,21 @@ final class DictationController {
         // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
         // elsewhere is pasted nowhere and waits on a Copy card.
         // Read now, after every wait: a take queued behind others, or one that waited on the engine, is held too.
-        let holdDelivery = holdDelivery || screenIsAway
+        let hold = holdDelivery || screenHeld(since: awayEpoch)
         let result: DeliveryResult
-        if holdDelivery {
+        if hold {
             // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card.
             inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
             result = DeliveryResult(
-                method: .none, outcome: .failed("Screen locked or asleep"), focusMoved: true, target: nil, finalText: cleaned.text)
+                method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: true, target: nil, finalText: cleaned.text)
         } else {
             result = await inserter.deliver(
                 cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus,
-                take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
+                take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text),
+                hold: { [weak self] in self?.screenHeld(since: awayEpoch) == true })
         }
+        // The inserter may have stopped it at one of its own checks.
+        let held = hold || result.outcome == .failed(DeliveryResult.screenAwayReason)
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
@@ -938,7 +951,7 @@ final class DictationController {
         // A deleted take raises no card, so nothing is left to hold the pill up.
         let card =
             wasDiscarded(session.id)
-            ? nil : holdDelivery ? DeliveryCard.screenAway(cleaned.text) : DeliveryCard.forDelivery(result, transcript: cleaned.text)
+            ? nil : held ? DeliveryCard.screenAway(cleaned.text) : DeliveryCard.forDelivery(result, transcript: cleaned.text)
         // A card with a detail line keeps the pill up under it, so the pill only comes down here without one.
         if card?.pillMessage == nil { hidePill() }
         if let card {
@@ -952,7 +965,7 @@ final class DictationController {
             verifying[id]?.wrappedUp = true
             if let arrived = verifying[id]?.arrived { verificationEnded(arrived) }
         }
-        if !holdDelivery, let returnEpoch, returnEpoch == recordingEpoch, phase != .recording, !Task.isCancelled, !shuttingDown {
+        if !held, !screenHeld(since: awayEpoch), let returnEpoch, returnEpoch == recordingEpoch, phase != .recording, !Task.isCancelled, !shuttingDown {
             await inserter.pressReturnAfterInsert(for: result, sendRequested: sendRequested)
         }
     }

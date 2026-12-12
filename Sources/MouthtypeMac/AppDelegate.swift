@@ -519,6 +519,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let inserter = TextInserter(syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration })
         let screenObserver = ScreenInterruptionObserver()
         inserter.screenAway = { screenObserver.isAway }
+        inserter.screenEpoch = { screenObserver.awayEpoch }
         if let store {
             // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
             // Last restored before it finishes is checked against the same cutoff when it does.
