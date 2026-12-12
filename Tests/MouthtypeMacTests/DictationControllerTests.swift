@@ -3818,6 +3818,15 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented.last == DeliveryCard.screenAway("Hello world."))
     }
 
+    @Test func aFullyHeldTakeCopiesTheCleanTranscriptNotTheFieldFormattedText() async throws {
+        let rig = Rig()
+        let held = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "\n- Hello world.")
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.cards.presented.last?.transcript?.hasPrefix("\n") == false)
+    }
+
     @Test func pasteLastOffersOnlyTheRestOfAPartiallyHeldPaste() async throws {
         let rig = Rig()
         var held = DeliveryResult(
