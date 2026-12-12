@@ -309,8 +309,11 @@ private final class FakeInserter: DictationInserting {
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
         log.add("inserter.identity")
-        return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, element: focus.element)
+        return FocusSnapshot(
+            pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element)
     }
+    /// Whether the key-up read found a password field.
+    var identitySecure = false
 
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
@@ -4895,7 +4898,7 @@ private final class SlowCapture: DictationCapturing {
         await rig.dictate()
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.inserter.remembered.isEmpty)
-        #expect(rig.cards.presented.last == DeliveryCard.secure("Hello world."))
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
         #expect(rig.store.secureFinishes.isEmpty == false || rig.store.insertion?.finalText.isEmpty != false)
     }
 
@@ -4908,7 +4911,20 @@ private final class SlowCapture: DictationCapturing {
         await rig.dictate()
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.inserter.remembered.isEmpty)
-        #expect(rig.cards.presented.last == DeliveryCard.secure("Hello world."))
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aTakeWhoseKeyUpFoundAPasswordFieldIsDiscardedWhenHeld() async {
+        let rig = Rig()
+        rig.inserter.identitySecure = true
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+        #expect(rig.cards.presented.last?.transcript == nil && rig.cards.presented.last?.actions == [])
     }
 
     @Test func aTakeHeldForTheScreenInAnOrdinaryFieldStillWaitsOnTheCopyCard() async {

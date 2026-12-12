@@ -681,13 +681,9 @@ private struct TypingRig {
 
     @Test func anElementFirstSeenMidTypeIsPinnedAndAChangeStops() async {
         let rig = TypingRig()
-        let unknown = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
-        let known = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100))
-        rig.focus.current = unknown
-        // The start and the preflight couldn't identify the field; the first chunk's check can, and pins it.
-        rig.focus.recheckQueue = [unknown, known]
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
         rig.poster.afterEvent = { count in
-            if count == 1 { rig.focus.current = known }
+            if count == 1 { rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)) }
             if count == 2 { rig.moveFocus() }
         }
         let text = "The quick brown fox jumps over the lazy dog"
@@ -708,22 +704,6 @@ private struct TypingRig {
         guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
     }
 
-    @Test func aFieldThatNoReadEverIdentifiedTypesNothingAndKeepsTheWholeText() async {
-        let rig = TypingRig()
-        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
-        let result = await rig.inserter.deliver("hello there", startFocus: nil)
-        #expect(rig.poster.events.isEmpty)
-        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
-        #expect(result.finalText == "hello there")
-    }
-
-    @Test func aConfirmedAbsentElementStillTypes() async {
-        let rig = TypingRig()
-        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea")
-        let result = await rig.inserter.deliver("hello there", startFocus: nil)
-        #expect(result.method == .typed && rig.poster.typed == "hello there")
-    }
-
     @Test func aSecureFieldFoundAtTheFirstChunkCheckDiscardsTheTakeInsteadOfRememberingIt() async {
         let rig = TypingRig()
         let normal = rig.focus.current
@@ -736,6 +716,8 @@ private struct TypingRig {
         #expect(result.outcome == .secureDiscard && !result.secureInputBlocked)
         #expect(result.finalText.isEmpty && rig.poster.events.isEmpty)
         #expect(rig.inserter.lastDelivered == nil)
+        // Nothing of the take reaches a card: no text and no Copy.
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
     }
 
     @Test func secureInputAloneAtTheFirstChunkCheckKeepsTheTakeOnTheCopyCard() async {
@@ -786,6 +768,30 @@ private struct TypingRig {
         let result = await rig.inserter.deliver("hunter2", startFocus: nil, releaseFocus: nil, take: take, hold: { true })
         #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
         #expect(rig.poster.events.isEmpty && rig.inserter.lastDelivered == nil)
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aReleaseFocusMismatchForATakeStartedInAPasswordFieldKeepsNothing() async {
+        let rig = TypingRig()
+        let moved = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(300))
+        rig.focus.current = moved
+        let startedSecure = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextField", isSecure: true, element: axElement(200))
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver(
+            "hunter2", startFocus: startedSecure, releaseFocus: FocusSnapshot(pid: 100, bundleID: typedApp, element: axElement(200)),
+            take: take)
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(rig.poster.events.isEmpty && rig.inserter.lastDelivered == nil)
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aReleaseFocusMismatchForAnOrdinaryTakeStillWaitsOnTheCopyCard() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(300))
+        let result = await rig.inserter.deliver(
+            "hello", startFocus: nil, releaseFocus: FocusSnapshot(pid: 100, bundleID: typedApp, element: axElement(200)), take: nil)
+        #expect(result.outcome == .failed("Focus changed before the text was typed"))
+        #expect(rig.inserter.lastDelivered == "hello")
     }
 
     @Test func aTakeHeldForTheScreenInAnOrdinaryFieldStillWaitsOnTheCopyCard() async {

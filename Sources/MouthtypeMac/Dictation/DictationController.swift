@@ -941,8 +941,10 @@ final class DictationController {
         if hold {
             // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card. A
             // take meant for a password field, or back at one, keeps nothing at all: the hold doesn't outrank the secure discard.
-            if let secure = session.startFocus?.isSecure == true ? session.startFocus : inserter.secureDestination() {
-                result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "")
+            let meant = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }
+            if let secure = meant ?? inserter.secureDestination() {
+                result = DeliveryResult(
+                    method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
             } else {
                 inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
                 result = DeliveryResult(

@@ -1440,6 +1440,27 @@ private struct Rig {
         #expect(card?.transcript == parts.last && card?.actions == [.copy])
     }
 
+    @Test func aScreenInterruptionDuringTheLastChunksReceiptWaitCountsItAsSent() async {
+        let rig = Rig(chunks: true)
+        let passage = String(repeating: "word ", count: 600)
+        let parts = PasteChunks.parts(passage) ?? []
+        #expect(parts.count > 1)
+        var away = false
+        rig.inserter.screenAway = { away }
+        rig.poster.onPost = {
+            if rig.poster.posts < parts.count {
+                Task { @MainActor in rig.pasteboard.read() }
+            } else {
+                // The last chord is out; the screen goes away before its promise is read.
+                away = true
+            }
+        }
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == parts.count)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(result.untypedText == "")
+    }
+
     @Test func aSplitPasteThatStopsOnFocusOffersOnlyTheUnsentRest() async {
         let rig = Rig(chunks: true)
         rig.poster.onPost = {

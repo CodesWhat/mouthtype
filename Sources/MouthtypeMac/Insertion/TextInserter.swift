@@ -388,7 +388,8 @@ final class TextInserter {
         if screenAway() || hold?() == true {
             // A password field outranks the hold: nothing of the take is remembered for it.
             if let secure = secureDestination() {
-                return DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "")
+                return DeliveryResult(
+                    method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
             }
             return heldResult(text, take: take, moved: false, target: nil)
         }
@@ -397,6 +398,11 @@ final class TextInserter {
         let typingEpochAtStart = typingEpoch
         var now = focus.snapshot()
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
+            // A take meant for a password field keeps nothing, wherever focus went.
+            if startFocus?.isSecure == true || releaseFocus.isSecure {
+                return DeliveryResult(
+                    method: .none, outcome: .secureDiscard, focusMoved: true, target: nil, finalText: "", withholdsTranscript: true)
+            }
             // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
             setLast(text, take: take)
             return DeliveryResult(
@@ -801,7 +807,8 @@ final class TextInserter {
                 let takeID = take?.text == text ? take?.id : nil
                 if lastText == text, lastTake?.id == takeID { adopt(nil) }
                 return DeliveryResult(
-                    method: .none, outcome: .secureDiscard, focusMoved: moved || stop.focusMoved, target: target, finalText: "")
+                    method: .none, outcome: .secureDiscard, focusMoved: moved || stop.focusMoved, target: target, finalText: "",
+                    withholdsTranscript: true)
             }
             return DeliveryResult(
                 method: .none, outcome: .failed(stop.reason), focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
@@ -839,9 +846,6 @@ final class TextInserter {
             guard fresh.element == known else { return ("Couldn't confirm focus stayed in the field", true) }
         } else if let found = fresh.element {
             pinned = found
-        } else if fresh.elementLookup == .unknown {
-            // Nothing identified the field yet and this read can't either: an app that answered "none" is a different case.
-            return ("Couldn't identify the focused field", true)
         }
         // The very last reads, so time spent in the Accessibility calls above counts.
         guard now() <= deadline else { return ("Typing took too long", false) }
@@ -1002,6 +1006,12 @@ final class TextInserter {
             let rest = parts[next...].joined()
             return screenHeldLive() ? .held(rest: rest) : .partial(rest: rest)
         }
+        /// A posted chunk the target never read goes back into the rest, unless the screen went away: that interrupts the
+        /// wait like any other, and the chord is already on its way.
+        func unread(_ index: Int) -> PartsOutcome {
+            if !screenHeldLive() { next = index }
+            return stop()
+        }
         for (index, part) in parts.enumerated() {
             if screenHeld() { return stop() }
             guard mayPost() else { return stop() }
@@ -1029,12 +1039,12 @@ final class TextInserter {
             // (it may already be in the field).
             var read = false
             for _ in 0..<50 {
-                guard mayWait() else { return stop() }
-                guard clipboard.holdsPaste(lease) else { next = index; return stop() }
+                guard mayWait(), !screenHeld() else { return stop() }
+                guard clipboard.holdsPaste(lease) else { return unread(index) }
                 if clipboard.firstReceiptMs != nil { read = true; break }
                 do { try await sleep(0.02) } catch { return stop() }
             }
-            guard read else { next = index; return stop() }
+            guard read else { return unread(index) }
             var settled = false
             for _ in 0..<40 {
                 let reads = clipboard.readCount

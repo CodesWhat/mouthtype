@@ -79,6 +79,10 @@ struct DeliveryCard: Equatable, Sendable {
         DeliveryCard(kind: .secure, header: "Secure field, not pasted", transcript: text, actions: [.copy], countdown: nil)
     }
 
+    /// A take that was meant for a password field and was dropped whole: nothing is shown and nothing is offered to copy.
+    static let secureDiscarded = DeliveryCard(
+        kind: .secure, header: "Secure field, not pasted\nNothing was kept", transcript: nil, actions: [], countdown: offerWindow)
+
     /// Secure Input is on and the field couldn't be confirmed as ordinary text, so nothing was pasted.
     static func secureInput(_ text: String) -> DeliveryCard {
         DeliveryCard(
@@ -198,6 +202,7 @@ struct DeliveryCard: Equatable, Sendable {
     static func forDelivery(_ result: DeliveryResult, transcript: String) -> DeliveryCard? {
         let text = result.finalText.isEmpty ? transcript : result.finalText
         switch (result.method, result.outcome) {
+        case (_, .secureDiscard) where result.withholdsTranscript && !result.secureInputBlocked: return .secureDiscarded
         case (_, .secureDiscard): return result.secureInputBlocked ? .secureInput(text) : .secure(text)
         case (.typed, .partialPaste):
             return DeliveryCard(

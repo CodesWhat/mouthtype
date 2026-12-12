@@ -46,6 +46,9 @@ struct DeliveryResult: Sendable {
     /// A secure discard caused by system Secure Input being on while the field wasn't confirmed as ordinary text, not
     /// by the field itself being secure.
     var secureInputBlocked: Bool = false
+    /// A secure discard whose card must not carry the text: the take was meant for, or ended up at, a password field, so
+    /// no transcript and no Copy reach the user. Only meaningful with `.secureDiscard`.
+    var withholdsTranscript: Bool = false
     /// The clipboard held only a file promise (a copied Photos picture, a Mail attachment), which can't be put back
     /// once borrowed, so the transcript stays on the clipboard after the paste.
     var transcriptStaysOnClipboard: Bool = false
