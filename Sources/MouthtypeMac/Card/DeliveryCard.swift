@@ -95,9 +95,12 @@ struct DeliveryCard: Equatable, Sendable {
     }
 
     /// A take that ended because the screen locked or the Mac slept. Nothing was pasted; the text is here to copy.
-    static func screenAway(_ text: String) -> DeliveryCard {
+    /// `partial` is a split paste that stopped partway: `text` is only the part that never went in.
+    static func screenAway(_ text: String, partial: Bool = false) -> DeliveryCard {
         DeliveryCard(
-            kind: .pasteFailed, header: "Screen locked or asleep\nThe text wasn't pasted. Copy it from here.", transcript: text,
+            kind: .pasteFailed,
+            header: "Screen locked or asleep\n\(partial ? "The rest wasn't pasted" : "The text wasn't pasted"). Copy it from here.",
+            transcript: text,
             actions: [.copy], countdown: nil)
     }
 

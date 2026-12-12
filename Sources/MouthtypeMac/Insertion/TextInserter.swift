@@ -513,6 +513,8 @@ final class TextInserter {
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
             if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
+            // Before any clipboard write: the no-paste-key fallback below puts the transcript on the clipboard.
+            if keyCode == nil, screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now) }
             guard let keyCode else {
                 clipboard.copy(spaced)
                 Log.app.error("no key types v in this keyboard layout; transcript left on the clipboard")
@@ -547,6 +549,15 @@ final class TextInserter {
                     return DeliveryResult(
                         method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
                         focusMoved: moved, target: now, finalText: spaced)
+                case let .held(rest):
+                    lastPaste = nil
+                    // Some chunks may already be in the field: only the unpasted rest goes to the Copy card.
+                    var held = heldResult(spaced, take: take, moved: moved, target: now)
+                    if rest.utf8.count < spaced.utf8.count {
+                        held.method = .paste
+                        held.untypedText = rest
+                    }
+                    return held
                 case .partial:
                     lastPaste = nil
                     return DeliveryResult(
@@ -788,6 +799,8 @@ final class TextInserter {
         guard now() <= deadline else { return ("Typing took too long", false) }
         guard let input = inputGeneration() else { return ("Mouthtype can't watch for your typing here", false) }
         guard input == startInput else { return ("You typed or clicked while Mouthtype was typing", true) }
+        // After the last Accessibility read, immediately before the event.
+        guard !screenHeld() else { return (DeliveryResult.screenAwayReason, false) }
         return nil
     }
 
@@ -903,6 +916,8 @@ final class TextInserter {
         case partial
         /// The clipboard refused the first chunk before any chord went out: nothing landed and nothing was written.
         case notLanded(String)
+        /// The screen went away before a chord; the associated text is the part not yet pasted.
+        case held(rest: String)
     }
 
     private func pasteInParts(_ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot) async -> PartsOutcome {
@@ -932,8 +947,12 @@ final class TextInserter {
                 && current.windowTitle == target.windowTitle && current.element == target.element
         }
         var posted = false
-        for part in parts {
+        for (index, part) in parts.enumerated() {
+            let rest = { parts[index...].joined() }
+            if screenHeld() { return .held(rest: rest()) }
             guard mayPost() else { return .partial }
+            // After the last Accessibility read, immediately before the chord.
+            if screenHeld() { return .held(rest: rest()) }
             guard clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else {
                 // A refusal means nothing was written or posted for this chunk; only the first leaves nothing behind.
                 let reason = clipboard.takeRefusal()
@@ -1182,6 +1201,8 @@ final class TextInserter {
         // Matching text in the field doesn't show the user left it alone; a key or click since the paste does.
         // The very last read, so a key pressed during any read above counts.
         guard inputGeneration() == armed.input else { return "the user typed or clicked after the paste" }
+        // After the last Accessibility read, immediately before the Return.
+        guard !screenAway(), armed.awayEpoch == screenEpoch() else { return "the screen locked or the Mac slept after the paste" }
         return nil
     }
 
