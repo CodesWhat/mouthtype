@@ -682,7 +682,7 @@ private struct Rig {
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
-        spokenSend: SpokenSend? = nil
+        spokenSend: SpokenSend? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil }
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -730,7 +730,7 @@ private struct Rig {
                 )
             },
             spokenSend: { spokenSend },
-            screenInterruptions: screenObserver
+            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -4703,5 +4703,42 @@ private final class SlowCapture: DictationCapturing {
         await rig.until { rig.controller.phase == .idle }
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct KeyboardLanguageTakeTests {
+    @Test func aMatchedKeyboardLanguageIsUsedForTheTake() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, keyboardLanguage: { .german })
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.german)])
+        #expect(rig.store.capture?.language == DictationLanguage.german.code)
+    }
+
+    @Test func noMatchKeepsTheSavedLanguage() async {
+        let rig = Rig(languageRequest: { .explicit(.french) }, keyboardLanguage: { nil })
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.french)])
+    }
+
+    @Test func aMatchWhoseEngineIsNotLoadedFallsBackToTheSavedLanguage() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, keyboardLanguage: { .japanese })
+        rig.engine.preparedOverride = false
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.english)])
+    }
+
+    @Test func eachTakeReadsTheKeyboardAgain() async {
+        let current = Box<DictationLanguage?>(.german)
+        let rig = Rig(languageRequest: { .explicit(.english) }, keyboardLanguage: { current.value })
+        await rig.dictate()
+        current.value = nil
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.german), .explicit(.english)])
+    }
+
+    @MainActor private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
     }
 }

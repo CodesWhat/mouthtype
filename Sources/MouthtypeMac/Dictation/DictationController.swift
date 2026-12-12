@@ -100,6 +100,8 @@ final class DictationController {
     /// The screen locked or the Mac went to sleep while the capture was still coming up. The recording ends, undelivered, once it can.
     @ObservationIgnored private var screenAwayDuringStart = false
     @ObservationIgnored private let screenInterruptions: ScreenInterruptionObserver?
+    /// The language of the keyboard in use when "Match keyboard language" is on and it is one Mouthtype transcribes, else nil.
+    @ObservationIgnored private let keyboardLanguage: @MainActor () -> DictationLanguage?
     /// Bumped by every recording start. A take may press Return only if no recording started since it was released.
     @ObservationIgnored private var recordingEpoch = 0
     @ObservationIgnored private var undo: PendingUndo?
@@ -167,8 +169,10 @@ final class DictationController {
         openSoundSettings: @escaping @MainActor () -> Void = DictationController.openSystemSoundSettings,
         prepareSendTarget: @escaping @MainActor (FocusSnapshot) -> SendTargetReadiness? = SendTargetPreparation.prepareSystem,
         spokenSend: @escaping @MainActor () -> SpokenSend? = { SendAfterInsertSettings().spokenSend },
-        screenInterruptions: ScreenInterruptionObserver? = nil
+        screenInterruptions: ScreenInterruptionObserver? = nil,
+        keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil }
     ) {
+        self.keyboardLanguage = keyboardLanguage
         self.screenInterruptions = screenInterruptions
         self.spokenSend = spokenSend
         self.prepareSendTarget = prepareSendTarget
@@ -354,7 +358,12 @@ final class DictationController {
         let cleanupStyle = appStyles.resolve(bundleID: startFocus.bundleID, fallback: pipeline.settings().style)
         let cleanupLevel = appStyles.resolveLevel(bundleID: startFocus.bundleID)
         let cleanupInstructions = appStyles.resolveInstructions(bundleID: startFocus.bundleID)
-        let languageRequest = pipeline.languageRequest()
+        var languageRequest = pipeline.languageRequest()
+        // The keyboard's language wins for this take only, and only when its engine is already loaded: a live take never
+        // starts a download. Otherwise the saved setting applies.
+        if let matched = keyboardLanguage(), engine.hasPreparedEngine(for: .explicit(matched)) {
+            languageRequest = .explicit(matched)
+        }
         // The last release's capture stop finishes first; the audio unit takes one recording at a time.
         _ = try? await stopping?.value
         var current = DictationSession(

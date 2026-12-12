@@ -51,6 +51,7 @@ import UniformTypeIdentifiers
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
     private(set) var quietOtherAudio = true
+    private(set) var matchKeyboardLanguage = false
     private(set) var skin: PillSkinKind
     private(set) var pillSize: PillSize
     private(set) var pillPosition: PillPosition
@@ -143,6 +144,7 @@ import UniformTypeIdentifiers
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
         dictationLanguage = DictationLanguageSetting.load(defaults)
+        matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
@@ -332,6 +334,7 @@ import UniformTypeIdentifiers
         font = TextFontPreference.current(defaults)
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
+        matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
         if savedLanguage != dictationLanguage {
             dictationLanguage = savedLanguage
@@ -534,6 +537,11 @@ import UniformTypeIdentifiers
     /// Menu label for the Auto-detect list: the language itself when there is one, otherwise a count.
     var autoDetectSummary: String {
         autoDetectLanguages.count == 1 ? autoDetectLanguages[0].englishName : "\(autoDetectLanguages.count) languages"
+    }
+
+    func setMatchKeyboardLanguage(_ value: Bool) {
+        MatchKeyboardLanguageSetting.set(value, in: defaults)
+        matchKeyboardLanguage = value
     }
 
     func setDictationLanguage(_ value: DictationLanguageSetting) {

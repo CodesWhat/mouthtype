@@ -103,6 +103,10 @@ Replacements expand after cleanup, so their spelling, capitalization, spaces, an
 
 To send a message as soon as you stop talking, open **Settings > Advanced > Press Return after inserting** and add the app. After a normal dictation pastes there, Mouthtype presses Return once. It does that when it can confirm the text landed in a text field, and not if you typed or clicked after the paste, started another recording, or the take was recovered. It never sends in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste. The list starts empty, so nothing is sent until you add an app.
 
+## Match keyboard language
+
+If you switch keyboards to write in different languages, turn on **Settings > General > Match keyboard language**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
+
 ## Type instead of paste
 
 Some apps ignore a paste, like some Chromium and Electron apps. Open **Settings > Advanced > Type instead of paste** and add the app. From then on Mouthtype types your dictation into it as key presses, about 20 characters at a time. Each line break is typed as Shift+Return, so a chat box starts a new line instead of sending. It never uses the clipboard for these apps, so your clipboard stays as it was. The list starts empty, so every app pastes until you add one.

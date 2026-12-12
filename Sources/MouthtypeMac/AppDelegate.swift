@@ -546,7 +546,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             capture: micCapture, engine: engine, pipeline: pipeline,
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
             audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
-            screenInterruptions: ScreenInterruptionObserver()
+            screenInterruptions: ScreenInterruptionObserver(),
+            keyboardLanguage: { KeyboardLanguageMatcher().language() }
         )
         self.pill = pill
         self.inserter = inserter
