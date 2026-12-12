@@ -63,6 +63,11 @@ final class TextInserter {
     private var closing = false
     private var termination: Task<Void, Never>?
     private var batchGeneration = 0
+    /// Bumped when a new recording starts (`cancelPendingReturn`), so typing in flight stops. Apart from `batchGeneration`
+    /// on purpose: a split paste isn't meant to end when a recording starts.
+    private var typingEpoch = 0
+    /// The element the last typed preflight recheck identified, for `typeDelivery` to pin.
+    private var typedPreflightElement: FocusedElement?
     private var lastText: String?
     /// The dictation `lastText` came from. Only trusted while its text is still `lastText`, so a transcript that
     /// arrived any other way (a transform, a restored line) never counts as a take.
@@ -338,6 +343,9 @@ final class TextInserter {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
         }
+        // Before the first Accessibility read, which can block: a key pressed during it must still count against typing.
+        let inputAtStart = inputGeneration()
+        let typingEpochAtStart = typingEpoch
         var now = focus.snapshot()
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
             // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
@@ -429,7 +437,8 @@ final class TextInserter {
         case .paste:
             // A listed app gets key events and never the clipboard, so every refusal below is a Copy card, not a clipboard write.
             if let bundleID = now.bundleID, typesInsteadOfPaste(bundleID) {
-                return await typeDelivery(text, take: take, moved: moved, target: now)
+                return await typeDelivery(
+                    text, take: take, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart)
             }
             if now.focusOwnerDiffersFromFrontmost {
                 return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now, take: take)
@@ -621,6 +630,7 @@ final class TextInserter {
                 method: .none, outcome: .failed("Focus changed before paste"),
                 focusMoved: true, target: checked, finalText: text)
         }
+        if typed { typedPreflightElement = checked.element ?? light.element }
         return nil
     }
 
@@ -635,9 +645,11 @@ final class TextInserter {
     ///
     /// The read-back verdict is built on a paste's clipboard lease and receipt, so it does not apply here. A typed delivery
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
-    private func typeDelivery(_ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot) async -> DeliveryResult {
-        // Before every Accessibility read below, which can block: a key pressed during one must still count.
-        guard let startInput = inputGeneration() else {
+    private func typeDelivery(
+        _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int
+    ) async -> DeliveryResult {
+        // The baseline came from the very start of the delivery, before any Accessibility read.
+        guard let startInput else {
             Log.app.info("typed delivery skipped: the real-input count is unavailable")
             setLast(text, take: take)
             return DeliveryResult(
@@ -660,7 +672,11 @@ final class TextInserter {
         let spaced = Spacing.spaced(text, before: before)
         observeBoundary(PasteBoundaryDiagnostic(before: before, continuation: continuation, original: text, spaced: spaced, target: target))
         // The text-before read can wait on another app, so the guards run after it.
+        typedPreflightElement = nil
         if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: target, typed: true) { return failed }
+        // The first element any check identifies is the one every later chunk must match.
+        var pinned = target.element ?? typedPreflightElement
+        typedPreflightElement = nil
         guard let pid = target.pid, pid > 0 else {
             return DeliveryResult(
                 method: .none, outcome: .failed("No app to type into"), focusMoved: moved, target: target, finalText: spaced)
@@ -671,7 +687,7 @@ final class TextInserter {
         var typed = 0
         var stop: (reason: String, focusMoved: Bool)?
         while typed < segments.count {
-            if let blocked = typingBlocker(target, startInput: startInput, batch: batch, deadline: deadline) {
+            if let blocked = typingBlocker(target, pinned: &pinned, startInput: startInput, batch: batch, epoch: epoch, deadline: deadline) {
                 stop = blocked
                 break
             }
@@ -712,20 +728,23 @@ final class TextInserter {
     /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
     /// chunk, the first included.
     private func typingBlocker(
-        _ target: FocusSnapshot, startInput: UInt64, batch: Int, deadline: ContinuousClock.Instant
+        _ target: FocusSnapshot, pinned: inout FocusedElement?, startInput: UInt64, batch: Int, epoch: Int,
+        deadline: ContinuousClock.Instant
     ) -> (reason: String, focusMoved: Bool)? {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
-        guard !Task.isCancelled, batchGeneration == batch else { return ("Typing was canceled", false) }
+        guard !Task.isCancelled, batchGeneration == batch, typingEpoch == epoch else { return ("Typing was canceled", false) }
         guard !closing else { return ("Mouthtype is quitting", false) }
         let fresh = focus.prePaste { focus.recheck() }
         guard !fresh.isSecure, !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {
             return ("Focus moved while typing", true)
         }
-        // An element that was known must still answer as the same element. A lookup that failed or timed out can't show
+        // An element that was identified must still answer as the same element; one first seen now becomes the one to match. A lookup that failed or timed out can't show
         // focus stayed put, so it stops typing (fail closed).
-        if target.elementLookup == .element, fresh.element != target.element {
-            return ("Couldn't confirm focus stayed in the field", true)
+        if let known = pinned {
+            guard fresh.element == known else { return ("Couldn't confirm focus stayed in the field", true) }
+        } else if let found = fresh.element {
+            pinned = found
         }
         // The very last reads, so time spent in the Accessibility calls above counts.
         guard now() <= deadline else { return ("Typing took too long", false) }
@@ -1028,6 +1047,7 @@ final class TextInserter {
 
     /// A new recording drops any Return still waiting on a verdict.
     func cancelPendingReturn() {
+        typingEpoch += 1
         armedReturn = nil
         cancelUnconfirmedSend()
     }

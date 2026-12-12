@@ -256,8 +256,18 @@ private final class TypingFocus: FocusReading {
     var isSecureInputEnabled = false
     var rechecks = 0
     init(_ current: FocusSnapshot) { self.current = current }
-    func snapshot() -> FocusSnapshot { current }
-    func recheck() -> FocusSnapshot { rechecks += 1; return current }
+    func snapshot() -> FocusSnapshot {
+        onSnapshot?()
+        return current
+    }
+
+    func recheck() -> FocusSnapshot {
+        rechecks += 1
+        return recheckQueue.isEmpty ? current : recheckQueue.removeFirst()
+    }
+    var onSnapshot: (() -> Void)?
+    /// What the next rechecks answer, first to last, before falling back to `current`.
+    var recheckQueue: [FocusSnapshot] = []
     var afterBeforeRead: (() -> Void)?
     func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor {
         afterBeforeRead?()
@@ -576,6 +586,49 @@ private struct TypingRig {
         let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
         await box.quit?.value
         #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func aNewRecordingStartingBetweenChunksStopsTyping() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in if count == 1 { rig.inserter.cancelPendingReturn() } }
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func aKeyPressedDuringTheFirstDeliveryReadTypesNothing() async {
+        let input = InputBox()
+        let rig = TypingRig(input: { input.value })
+        rig.focus.onSnapshot = { input.value += 1 }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+    }
+
+    @Test func anElementFirstSeenMidTypeIsPinnedAndAChangeStops() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        rig.poster.afterEvent = { count in
+            if count == 1 { rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)) }
+            if count == 2 { rig.moveFocus() }
+        }
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 2)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func theElementThePreflightIdentifiedMustMatchTheFirstChunkCheck() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        rig.focus.recheckQueue = [
+            FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)),
+            FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(200)),
+        ]
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
     }
 
     @Test func theCopyCardKeepsTheExactUntypedSuffixIncludingCRLF() async {
