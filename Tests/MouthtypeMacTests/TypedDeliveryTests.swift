@@ -1,0 +1,521 @@
+import ApplicationServices
+import Foundation
+import Testing
+@testable import MouthtypeMac
+
+// MARK: - Chunking
+
+@Suite struct TypedChunksTests {
+    private func units(_ piece: TypedPiece) -> Int {
+        if case let .text(chunk) = piece { chunk.utf16.count } else { 0 }
+    }
+
+    private func joined(_ pieces: [TypedPiece]) -> String {
+        pieces.map { piece -> String in
+            switch piece {
+            case let .text(chunk): chunk
+            case .newline: "\n"
+            }
+        }.joined()
+    }
+
+    @Test func shortTextIsOneChunk() {
+        #expect(TypedChunks.pieces("hello") == [.text("hello")])
+    }
+
+    @Test func emptyTextHasNoPieces() {
+        #expect(TypedChunks.pieces("").isEmpty)
+    }
+
+    @Test func eachChunkHoldsAtMostTwentyUnits() {
+        let text = String(repeating: "abcdefghij", count: 7)
+        let pieces = TypedChunks.pieces(text)
+        #expect(pieces.map(units) == [20, 20, 20, 10])
+        #expect(joined(pieces) == text)
+    }
+
+    @Test func aSurrogatePairIsNeverSplit() {
+        // 19 units, then a 2-unit emoji: it can't fit in the 20th slot, so it starts the next chunk.
+        let text = String(repeating: "a", count: 19) + "😀" + "b"
+        let pieces = TypedChunks.pieces(text)
+        #expect(pieces == [.text(String(repeating: "a", count: 19)), .text("😀b")])
+        for case let .text(chunk) in pieces { #expect(String(utf16CodeUnits: Array(chunk.utf16), count: chunk.utf16.count) == chunk) }
+    }
+
+    @Test func combiningMarksStayWithTheirBase() {
+        // "e" plus a combining acute is one grapheme of 2 units.
+        let accented = "e\u{0301}"
+        let text = String(repeating: "a", count: 19) + accented
+        let pieces = TypedChunks.pieces(text)
+        #expect(pieces == [.text(String(repeating: "a", count: 19)), .text(accented)])
+    }
+
+    @Test func aZeroWidthJoinerEmojiSequenceStaysWhole() {
+        let family = "👨‍👩‍👧‍👦"
+        #expect(family.utf16.count == 11)
+        let text = family + family + family
+        let pieces = TypedChunks.pieces(text)
+        #expect(pieces == [.text(family), .text(family), .text(family)])
+    }
+
+    @Test func aFlagIsOneGrapheme() {
+        let flag = "🇺🇸"
+        let text = String(repeating: "a", count: 17) + flag
+        #expect(TypedChunks.pieces(text) == [.text(String(repeating: "a", count: 17)), .text(flag)])
+    }
+
+    @Test func everyChunkRoundTripsAsWholeGraphemes() {
+        let text = "Café 😀 naïve 👍🏽 日本語 e\u{0301}e\u{0301}e\u{0301} 🇯🇵🇫🇷 done"
+        let pieces = TypedChunks.pieces(text)
+        #expect(joined(pieces) == text)
+        for piece in pieces {
+            guard case let .text(chunk) = piece else { continue }
+            #expect(chunk.utf16.count <= 20)
+            #expect(String(decoding: Array(chunk.utf16), as: UTF16.self) == chunk)
+        }
+        // No grapheme was cut: re-splitting the pieces' characters gives the same characters.
+        let characters = pieces.flatMap { piece -> [Character] in
+            if case let .text(chunk) = piece { Array(chunk) } else { [] }
+        }
+        #expect(String(characters) == text)
+    }
+
+    @Test func aGraphemeLongerThanTheLimitIsCutBetweenScalarsNotSurrogates() {
+        let stack = "a" + String(repeating: "\u{0301}", count: 30)
+        let pieces = TypedChunks.pieces(stack)
+        #expect(joined(pieces) == stack)
+        for piece in pieces {
+            guard case let .text(chunk) = piece else { continue }
+            #expect(chunk.utf16.count <= 20)
+        }
+        let emoji = String(repeating: "😀\u{200D}", count: 12)
+        for piece in TypedChunks.pieces(emoji) {
+            guard case let .text(chunk) = piece else { continue }
+            #expect(chunk.utf16.count <= 20)
+            #expect(String(decoding: Array(chunk.utf16), as: UTF16.self) == chunk)
+        }
+    }
+
+    @Test func newlinesBecomeReturnPieces() {
+        #expect(TypedChunks.pieces("one\ntwo") == [.text("one"), .newline, .text("two")])
+        #expect(TypedChunks.pieces("one\r\ntwo") == [.text("one"), .newline, .text("two")])
+        #expect(TypedChunks.pieces("one\rtwo") == [.text("one"), .newline, .text("two")])
+        #expect(TypedChunks.pieces("a\n\nb") == [.text("a"), .newline, .newline, .text("b")])
+        #expect(TypedChunks.pieces("\nstart") == [.newline, .text("start")])
+        #expect(TypedChunks.pieces("end\n") == [.text("end"), .newline])
+    }
+
+    @Test func aNewlineEndsTheChunkBeforeIt() {
+        let text = String(repeating: "a", count: 15) + "\n" + String(repeating: "b", count: 15)
+        #expect(TypedChunks.pieces(text) == [.text(String(repeating: "a", count: 15)), .newline, .text(String(repeating: "b", count: 15))])
+    }
+}
+
+// MARK: - The event poster
+
+@MainActor
+@Suite struct TypedEventPosterTests {
+    @Test func textEventsCarryTheUnicodeStringAndNoModifiers() {
+        var events: [(CGEvent, pid_t)] = []
+        let poster = SystemPasteEventPoster(stamp: 42, post: { events.append(($0, $1)) })
+        #expect(poster.postText("Hi 😀", targetPID: 123))
+        #expect(events.count == 2)
+        #expect(events.map(\.1) == [123, 123])
+        #expect(events.map { $0.0.type } == [.keyDown, .keyUp])
+        for (event, _) in events {
+            var length = 0
+            var buffer = [UniChar](repeating: 0, count: 20)
+            event.keyboardGetUnicodeString(maxStringLength: 20, actualStringLength: &length, unicodeString: &buffer)
+            #expect(String(decoding: buffer.prefix(length), as: UTF16.self) == "Hi 😀")
+            #expect(event.flags.isEmpty)
+            #expect(event.getIntegerValueField(.eventSourceUserData) == 42)
+        }
+    }
+
+    @Test func noDestinationOrNoTextPostsNothing() {
+        var count = 0
+        let poster = SystemPasteEventPoster(stamp: 1, post: { _, _ in count += 1 })
+        #expect(!poster.postText("x", targetPID: nil))
+        #expect(!poster.postText("", targetPID: 5))
+        #expect(count == 0)
+    }
+}
+
+// MARK: - Fakes
+
+@MainActor
+private final class RecordingPasteboard: PasteboardAccess {
+    var changeCount = 0
+    var touches = 0
+    func snapshot() -> PasteboardSnapshot { touches += 1; return PasteboardSnapshot(items: []) }
+    func snapshot(limits: PasteboardSnapshotLimits) async -> PasteboardSnapshotOutcome {
+        touches += 1
+        return .snapshot(PasteboardSnapshot(items: []))
+    }
+    func restore(_ snapshot: PasteboardSnapshot) { touches += 1 }
+    func write(_ text: String, markers: [String]) { touches += 1 }
+    func writePromise(_ text: String, markers: [String], onRead: @escaping @Sendable () -> Void) { touches += 1 }
+}
+
+@MainActor
+private final class TypingPoster: PasteEventPosting {
+    enum Event: Equatable { case text(String), returnKey }
+    var events: [Event] = []
+    var pastes = 0
+    var pids: [pid_t?] = []
+    /// Runs after each event, with how many have been posted.
+    var afterEvent: ((Int) -> Void)?
+    var failFrom: Int?
+
+    func postPaste(keyCode: CGKeyCode, targetPID: pid_t?) -> Bool { pastes += 1; return true }
+
+    func postReturn(targetPID: pid_t?) -> Bool {
+        if let failFrom, events.count >= failFrom { return false }
+        pids.append(targetPID)
+        events.append(.returnKey)
+        afterEvent?(events.count)
+        return true
+    }
+
+    func postText(_ text: String, targetPID: pid_t?) -> Bool {
+        if let failFrom, events.count >= failFrom { return false }
+        pids.append(targetPID)
+        events.append(.text(text))
+        afterEvent?(events.count)
+        return true
+    }
+
+    var typed: String {
+        events.map { event -> String in
+            switch event {
+            case let .text(chunk): chunk
+            case .returnKey: "\n"
+            }
+        }.joined()
+    }
+}
+
+@MainActor
+private final class FixedKeys: PasteKeyResolving {
+    func pasteKeyCode() -> CGKeyCode? { 9 }
+}
+
+@MainActor
+private final class TypingFocus: FocusReading {
+    var current: FocusSnapshot
+    var before: TextBeforeCursor = .unknown
+    var isSecureInputEnabled = false
+    var rechecks = 0
+    init(_ current: FocusSnapshot) { self.current = current }
+    func snapshot() -> FocusSnapshot { current }
+    func recheck() -> FocusSnapshot { rechecks += 1; return current }
+    var afterBeforeRead: (() -> Void)?
+    func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor {
+        afterBeforeRead?()
+        return before
+    }
+}
+
+@MainActor
+private final class Ticker {
+    var instant = ContinuousClock.now
+    var sleeps: [TimeInterval] = []
+}
+
+private func axElement(_ pid: pid_t) -> FocusedElement {
+    FocusedElement(AXUIElementCreateApplication(pid))
+}
+
+private let typedApp = "com.example.remote"
+
+@MainActor
+private struct TypingRig {
+    let pasteboard = RecordingPasteboard()
+    let poster = TypingPoster()
+    let focus = TypingFocus(
+        FocusSnapshot(pid: 100, bundleID: typedApp, appName: "Remote", role: "AXTextArea", element: axElement(100)))
+    let ticker: Ticker
+    let inserter: TextInserter
+
+    init(listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) {
+        self.ticker = ticker
+        inserter = TextInserter(
+            focus: focus, pasteboard: pasteboard, poster: poster, keys: FixedKeys(),
+            schedule: { _, _ in },
+            sleep: sleep ?? { delay in await MainActor.run { ticker.sleeps.append(delay) } },
+            now: { ticker.instant }, typesInsteadOfPaste: { listed.contains($0) })
+    }
+
+    /// Another element in the same app, as when focus moves to a different field.
+    func moveFocus() {
+        focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, appName: "Remote", role: "AXTextArea", element: axElement(200))
+    }
+}
+
+// MARK: - Delivery
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct TypedDeliveryTests {
+    @Test func aListedAppIsTypedInChunksOfTwentyUnitsAndNeverPasted() async {
+        let rig = TypingRig()
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .unknown)
+        #expect(result.finalText == text)
+        #expect(rig.poster.typed == text)
+        #expect(rig.poster.events.count == 3)
+        for case let .text(chunk) in rig.poster.events { #expect(chunk.utf16.count <= 20) }
+        #expect(rig.poster.pastes == 0)
+        #expect(rig.poster.pids.allSatisfy { $0 == 100 })
+        // A short pause between chunks, none after the last.
+        #expect(rig.ticker.sleeps == [TextInserter.typedChunkDelay, TextInserter.typedChunkDelay])
+    }
+
+    @Test func anUnlistedAppStillPastes() async {
+        let rig = TypingRig(listed: [])
+        _ = await rig.inserter.deliver("hello", startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(rig.poster.events.isEmpty)
+        #expect(rig.poster.pastes == 1)
+    }
+
+    @Test func emojiAndCombiningMarksReachTheAppIntact() async {
+        let rig = TypingRig()
+        let text = "Café 😀 naïve 👍🏽 e\u{0301} 👨‍👩‍👧‍👦 日本語 🇯🇵 done"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .unknown)
+        #expect(rig.poster.typed == text)
+        for case let .text(chunk) in rig.poster.events { #expect(chunk.utf16.count <= 20) }
+    }
+
+    @Test func newlinesGoAsReturnKeyEvents() async {
+        let rig = TypingRig()
+        let result = await rig.inserter.deliver("one\ntwo\r\nthree", startFocus: nil)
+        #expect(result.outcome == .unknown)
+        #expect(rig.poster.events == [.text("one"), .returnKey, .text("two"), .returnKey, .text("three")])
+    }
+
+    @Test func theClipboardIsNeverTouched() async {
+        let rig = TypingRig()
+        _ = await rig.inserter.deliver("hello there, a take long enough for two chunks\nand a second line", startFocus: nil)
+        #expect(rig.pasteboard.touches == 0 && rig.pasteboard.changeCount == 0)
+        #expect(!rig.inserter.clipboard.holdsPaste(rig.inserter.clipboard.pasteGeneration))
+    }
+
+    @Test func typedDeliveryIsUnconfirmedSoNoReturnFollows() async {
+        let rig = TypingRig()
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.verificationID == nil)
+        rig.inserter.armReturn(after: result, sendRequested: true)
+        #expect(rig.poster.events == [.text("hello")])
+        #expect(rig.inserter.unconfirmedSend == nil)
+    }
+
+    @Test func aSecureFieldIsDiscardedBeforeAnythingIsTyped() async {
+        let rig = TypingRig()
+        rig.focus.current.isSecure = true
+        let result = await rig.inserter.deliver("hunter2", startFocus: nil)
+        #expect(result.outcome == .secureDiscard)
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+    }
+
+    @Test func secureInputWithoutAConfirmedFieldIsDiscarded() async {
+        let rig = TypingRig()
+        rig.focus.current.role = "AXGroup"
+        rig.focus.isSecureInputEnabled = true
+        let result = await rig.inserter.deliver("secret", startFocus: nil)
+        #expect(result.outcome == .secureDiscard && result.secureInputBlocked)
+        #expect(rig.poster.events.isEmpty)
+    }
+
+    @Test func focusOwnedByAnotherProcessIsRefusedWithoutTheClipboard() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(
+            pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100), focusedOwnerPID: 200, focusedApplicationPID: 200)
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(result.method == .none && result.finalText == "hello")
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+    }
+
+    @Test func aFieldThatCantTakeTextGetsACardNotTypedKeys() async {
+        let rig = TypingRig()
+        rig.focus.current.role = "AXButton"
+        rig.focus.current.isTextSettable = false
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+    }
+
+    @Test func focusThatMovedDuringPreparationTypesNothing() async {
+        let rig = TypingRig()
+        // The text-before read sits between the start snapshot and the recheck, so focus moves in that gap.
+        rig.focus.afterBeforeRead = { rig.moveFocus() }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.method == .none && result.focusMoved)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+    }
+
+    @Test func focusMovingMidTypeStopsAndSendsTheRestToTheCopyCard() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in if count == 2 { rig.moveFocus() } }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste && result.focusMoved)
+        #expect(rig.poster.events.count == 2)
+        let rest = String(text.dropFirst(rig.poster.typed.count))
+        #expect(!rest.isEmpty)
+        #expect(result.untypedText == rest)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+        let card = DeliveryCard.forDelivery(result, transcript: text)
+        #expect(card?.transcript == rest && card?.actions == [.copy])
+        #expect(rig.pasteboard.touches == 0)
+    }
+
+    @Test func aSecureFieldTakingFocusMidTypeStops() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in if count == 1 { rig.focus.current.isSecure = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste)
+        #expect(rig.poster.events.count == 1)
+        #expect(result.untypedText?.isEmpty == false)
+    }
+
+    @Test func secureInputTurningOnMidTypeStops() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in if count == 1 { rig.focus.isSecureInputEnabled = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func theUserTypingMidTypeStops() async {
+        let input = InputBox()
+        let ticker = Ticker()
+        let poster = TypingPoster()
+        let focus = TypingFocus(FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)))
+        let inserter = TextInserter(
+            focus: focus, pasteboard: RecordingPasteboard(), poster: poster, keys: FixedKeys(), schedule: { _, _ in },
+            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true })
+        poster.afterEvent = { count in if count == 1 { input.value += 1 } }
+        let result = await inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste && poster.events.count == 1)
+    }
+
+    @Test func aCancelDuringTypingStopsFurtherChunks() async {
+        let rig = TypingRig()
+        let box = TaskBox()
+        rig.poster.afterEvent = { count in if count == 1 { box.task?.cancel() } }
+        box.task = Task { @MainActor in await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil) }
+        let result = await box.task!.value
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(result.untypedText == String("The quick brown fox jumps over the lazy dog".dropFirst(rig.poster.typed.count)))
+    }
+
+    @Test func aCancelledSleepBetweenChunksStopsTyping() async {
+        let rig = TypingRig(sleep: { _ in throw CancellationError() })
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func theDeadlineStopsTypingAndKeepsTheRest() async {
+        let ticker = Ticker()
+        let rig = TypingRig(
+            ticker: ticker,
+            sleep: { _ in
+                await MainActor.run { ticker.instant = ticker.instant + .seconds(TextInserter.typedDeadline + 1) }
+            })
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func aPostFailureAtTheStartLeavesTheTextForTheCard() async {
+        let rig = TypingRig()
+        rig.poster.failFrom = 0
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(result.method == .none && result.finalText == "hello" && rig.pasteboard.touches == 0)
+    }
+
+    @Test func aPostFailureMidwayReportsOnlyTheUntypedRest() async {
+        let rig = TypingRig()
+        rig.poster.failFrom = 1
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func spacingFollowsTheTextBeforeTheCursor() async {
+        let rig = TypingRig()
+        rig.focus.before = .character("o")
+        let result = await rig.inserter.deliver("world", startFocus: nil)
+        #expect(result.finalText == " world" && rig.poster.typed == " world")
+    }
+}
+
+@MainActor
+private final class InputBox {
+    var value: UInt64 = 0
+}
+
+@MainActor
+private final class TaskBox {
+    var task: Task<DeliveryResult, Never>?
+}
+
+// MARK: - The setting
+
+@Suite struct TypedDeliverySettingsTests {
+    private func isolated(_ body: (UserDefaults) -> Void) {
+        let name = "TypedDeliverySettingsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        body(defaults)
+    }
+
+    @Test func theListStartsEmpty() {
+        isolated { defaults in
+            #expect(TypedDeliverySettings(defaults: defaults).bundleIDs.isEmpty)
+            #expect(!TypedDeliverySettings(defaults: defaults).isEnabled(bundleID: "com.example.remote"))
+        }
+    }
+
+    @Test func appsPersistAcrossInstances() {
+        isolated { defaults in
+            TypedDeliverySettings(defaults: defaults).add("com.example.remote")
+            TypedDeliverySettings(defaults: defaults).add("com.example.vm")
+            TypedDeliverySettings(defaults: defaults).add("")
+            #expect(TypedDeliverySettings(defaults: defaults).isEnabled(bundleID: "com.example.remote"))
+            #expect(defaults.stringArray(forKey: "typedDeliveryBundleIDs") == ["com.example.remote", "com.example.vm"])
+            TypedDeliverySettings(defaults: defaults).remove("com.example.remote")
+            #expect(!TypedDeliverySettings(defaults: defaults).isEnabled(bundleID: "com.example.remote"))
+            #expect(TypedDeliverySettings(defaults: defaults).isEnabled(bundleID: "com.example.vm"))
+        }
+    }
+
+    @Test func itIsIndependentOfPressReturn() {
+        isolated { defaults in
+            TypedDeliverySettings(defaults: defaults).add("com.example.remote")
+            #expect(!SendAfterInsertSettings(defaults: defaults).isEnabled(bundleID: "com.example.remote"))
+        }
+    }
+
+    @MainActor @Test func theModelAddsRemovesAndReloads() {
+        isolated { defaults in
+            let model = SettingsModel(defaults: defaults)
+            #expect(model.typedDeliveryBundleIDs.isEmpty)
+            model.addTypedDelivery(bundleID: "com.example.vm")
+            model.addTypedDelivery(bundleID: "com.example.remote")
+            #expect(model.typedDeliveryBundleIDs == ["com.example.remote", "com.example.vm"])
+            #expect(SettingsModel(defaults: defaults).typedDeliveryBundleIDs == model.typedDeliveryBundleIDs)
+            model.removeTypedDelivery(bundleID: "com.example.vm")
+            #expect(SettingsModel(defaults: defaults).typedDeliveryBundleIDs == ["com.example.remote"])
+            model.addTypedDeliveryApplication(at: URL(fileURLWithPath: "/tmp/NotAnApp.txt"))
+            #expect(model.typedDeliveryError != nil)
+            #expect(model.typedDeliveryBundleIDs == ["com.example.remote"])
+        }
+    }
+}

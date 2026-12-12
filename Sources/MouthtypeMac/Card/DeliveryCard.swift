@@ -185,6 +185,10 @@ struct DeliveryCard: Equatable, Sendable {
         let text = result.finalText.isEmpty ? transcript : result.finalText
         switch (result.method, result.outcome) {
         case (_, .secureDiscard): return result.secureInputBlocked ? .secureInput(text) : .secure(text)
+        case (.typed, .partialPaste):
+            return DeliveryCard(
+                kind: .pasteFailed, header: "Typing stopped\nThe rest is here to copy", transcript: result.untypedText ?? text,
+                actions: [.copy], countdown: nil)
         case (_, .partialPaste):
             return DeliveryCard(
                 kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: text,
