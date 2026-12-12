@@ -96,6 +96,28 @@ import Testing
         }
     }
 
+    @Test func segmentRangesCoverTheOriginalSoEverySuffixIsExact() {
+        let text = "Café 😀 one\r\ntwo\rthree 👨‍👩‍👧‍👦 e\u{0301}e\u{0301} " + String(repeating: "x", count: 45) + "\nend"
+        let segments = TypedChunks.segments(text)
+        #expect(segments.map(\.piece) == TypedChunks.pieces(text))
+        var cursor = text.startIndex
+        for segment in segments {
+            #expect(segment.range.lowerBound == cursor)
+            cursor = segment.range.upperBound
+            if case let .text(chunk) = segment.piece { #expect(String(text[segment.range]) == chunk) }
+            if case .newline = segment.piece { #expect(text[segment.range].allSatisfy { $0.isNewline }) }
+        }
+        #expect(cursor == text.endIndex)
+        #expect(text[segments[0].range.lowerBound...] == text[...])
+    }
+
+    @Test func aCRLFRangeIsKeptWhole() {
+        let segments = TypedChunks.segments("a\r\nb")
+        #expect(segments.count == 3)
+        #expect(segments[1].piece == .newline)
+        #expect("a\r\nb"[segments[1].range] == "\r\n")
+    }
+
     @Test func newlinesBecomeReturnPieces() {
         #expect(TypedChunks.pieces("one\ntwo") == [.text("one"), .newline, .text("two")])
         #expect(TypedChunks.pieces("one\r\ntwo") == [.text("one"), .newline, .text("two")])
@@ -132,6 +154,25 @@ import Testing
         }
     }
 
+    @Test func everyEventSetsItsFlagsExplicitlyAndUsesKeyCodeZeroForText() {
+        var events: [(CGEvent, pid_t)] = []
+        let poster = SystemPasteEventPoster(stamp: 7, post: { events.append(($0, $1)) })
+        #expect(poster.postText("abc", targetPID: 1))
+        #expect(poster.postShiftReturn(targetPID: 1))
+        #expect(poster.postReturn(targetPID: 1))
+        #expect(events.count == 6)
+        for (event, _) in events[0..<2] {
+            #expect(event.flags.isEmpty)
+            #expect(event.getIntegerValueField(.keyboardEventKeycode) == 0)
+        }
+        for (event, _) in events[2..<4] {
+            #expect(event.flags == .maskShift)
+            #expect(event.getIntegerValueField(.keyboardEventKeycode) == 0x24)
+        }
+        for (event, _) in events[4..<6] { #expect(event.flags.isEmpty) }
+        #expect(SystemPasteEventPoster.textKeyCode == 0)
+    }
+
     @Test func noDestinationOrNoTextPostsNothing() {
         var count = 0
         let poster = SystemPasteEventPoster(stamp: 1, post: { _, _ in count += 1 })
@@ -159,7 +200,7 @@ private final class RecordingPasteboard: PasteboardAccess {
 
 @MainActor
 private final class TypingPoster: PasteEventPosting {
-    enum Event: Equatable { case text(String), returnKey }
+    enum Event: Equatable { case text(String), returnKey, shiftReturn }
     var events: [Event] = []
     var pastes = 0
     var pids: [pid_t?] = []
@@ -177,6 +218,14 @@ private final class TypingPoster: PasteEventPosting {
         return true
     }
 
+    func postShiftReturn(targetPID: pid_t?) -> Bool {
+        if let failFrom, events.count >= failFrom { return false }
+        pids.append(targetPID)
+        events.append(.shiftReturn)
+        afterEvent?(events.count)
+        return true
+    }
+
     func postText(_ text: String, targetPID: pid_t?) -> Bool {
         if let failFrom, events.count >= failFrom { return false }
         pids.append(targetPID)
@@ -189,7 +238,7 @@ private final class TypingPoster: PasteEventPosting {
         events.map { event -> String in
             switch event {
             case let .text(chunk): chunk
-            case .returnKey: "\n"
+            case .returnKey, .shiftReturn: "\n"
             }
         }.joined()
     }
@@ -237,13 +286,15 @@ private struct TypingRig {
     let ticker: Ticker
     let inserter: TextInserter
 
-    init(listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) {
+    init(
+        listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), input: @escaping @MainActor () -> UInt64? = { 0 }, sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil
+    ) {
         self.ticker = ticker
         inserter = TextInserter(
             focus: focus, pasteboard: pasteboard, poster: poster, keys: FixedKeys(),
             schedule: { _, _ in },
             sleep: sleep ?? { delay in await MainActor.run { ticker.sleeps.append(delay) } },
-            now: { ticker.instant }, typesInsteadOfPaste: { listed.contains($0) })
+            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) })
     }
 
     /// Another element in the same app, as when focus moves to a different field.
@@ -288,11 +339,12 @@ private struct TypingRig {
         for case let .text(chunk) in rig.poster.events { #expect(chunk.utf16.count <= 20) }
     }
 
-    @Test func newlinesGoAsReturnKeyEvents() async {
+    @Test func newlinesGoAsShiftReturnKeyEvents() async {
         let rig = TypingRig()
         let result = await rig.inserter.deliver("one\ntwo\r\nthree", startFocus: nil)
         #expect(result.outcome == .unknown)
-        #expect(rig.poster.events == [.text("one"), .returnKey, .text("two"), .returnKey, .text("three")])
+        #expect(rig.poster.events == [.text("one"), .shiftReturn, .text("two"), .shiftReturn, .text("three")])
+        #expect(!rig.poster.events.contains(.returnKey))
     }
 
     @Test func theClipboardIsNeverTouched() async {
@@ -448,6 +500,94 @@ private struct TypingRig {
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
     }
 
+    @Test func aKeyPressedDuringTheReadsBeforeTheFirstChunkTypesNothing() async {
+        let input = InputBox()
+        let rig = TypingRig(input: { input.value })
+        rig.focus.afterBeforeRead = { input.value += 1 }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(result.finalText == "hello")
+    }
+
+    @Test func aCancelBeforeTheFirstChunkTypesNothing() async {
+        let rig = TypingRig()
+        let box = TaskBox()
+        rig.focus.afterBeforeRead = { box.task?.cancel() }
+        box.task = Task { @MainActor in await rig.inserter.deliver("hello", startFocus: nil) }
+        let result = await box.task!.value
+        #expect(rig.poster.events.isEmpty)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+    }
+
+    @Test func aFocusLookupThatFailsAfterAChunkStops() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in
+            if count == 1 { rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true) }
+        }
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func aFocusLookupThatAnswersNoElementAfterAChunkStops() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in
+            if count == 1 { rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea") }
+        }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func anUnavailableInputCounterTypesNothingAndKeepsTheWholeText() async {
+        let rig = TypingRig(input: { nil })
+        let result = await rig.inserter.deliver("hello there", startFocus: nil)
+        #expect(rig.poster.events.isEmpty && rig.pasteboard.touches == 0)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(result.method == .none && result.finalText == "hello there")
+        #expect(DeliveryCard.forDelivery(result, transcript: "hello there")?.transcript == "hello there")
+    }
+
+    @Test func theInputCounterGoingUnavailableMidTypeStops() async {
+        let input = InputBox()
+        let flag = FlagBox()
+        let rig = TypingRig(input: { flag.off ? nil : input.value })
+        rig.poster.afterEvent = { count in if count == 1 { flag.off = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func aBatchCancelStopsFurtherChunks() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in if count == 1 { rig.inserter.cancelVerification() } }
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func quittingStopsFurtherChunks() async {
+        let rig = TypingRig()
+        let box = QuitBox()
+        rig.poster.afterEvent = { count in
+            if count == 1 { box.quit = Task { @MainActor in await rig.inserter.prepareForTermination() } }
+        }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        await box.quit?.value
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func theCopyCardKeepsTheExactUntypedSuffixIncludingCRLF() async {
+        let rig = TypingRig()
+        rig.poster.afterEvent = { count in if count == 1 { rig.moveFocus() } }
+        let text = "abc\r\ndef\rghi"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events == [.text("abc")])
+        #expect(result.untypedText == "\r\ndef\rghi")
+        #expect(DeliveryCard.forDelivery(result, transcript: text)?.transcript == "\r\ndef\rghi")
+    }
+
     @Test func spacingFollowsTheTextBeforeTheCursor() async {
         let rig = TypingRig()
         rig.focus.before = .character("o")
@@ -459,6 +599,16 @@ private struct TypingRig {
 @MainActor
 private final class InputBox {
     var value: UInt64 = 0
+}
+
+@MainActor
+private final class FlagBox {
+    var off = false
+}
+
+@MainActor
+private final class QuitBox {
+    var quit: Task<Void, Never>?
 }
 
 @MainActor

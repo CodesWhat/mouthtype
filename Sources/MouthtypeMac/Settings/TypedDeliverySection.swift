@@ -8,7 +8,7 @@ struct TypedDeliverySection: View {
         DesignSection(
             eyebrow: "TYPE INSTEAD OF PASTE",
             footer:
-                "For apps where paste doesn't work, like some Electron apps and remote desktop or VM windows. Mouthtype types the text in short bursts and never uses the clipboard. It can't confirm typed text landed, so Press Return after inserting doesn't follow it."
+                "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't confirm typed text landed, so Press Return after inserting doesn't follow it."
         ) {
             if model.typedDeliveryBundleIDs.isEmpty {
                 DesignRow(title: "Off", detail: "No apps yet. Every app gets a paste.") { addButton }

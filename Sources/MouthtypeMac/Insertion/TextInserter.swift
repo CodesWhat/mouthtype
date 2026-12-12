@@ -627,12 +627,24 @@ final class TextInserter {
     /// Types `text` into the focused field as Unicode key events, never touching the clipboard.
     ///
     /// Every guard the paste runs runs here: the secure-field and Secure Input checks, the focus and owner recheck, and the
-    /// monotonic deadline. The same recheck then runs before every later chunk, plus a cancel and a user-input check, so
-    /// typing stops the moment focus leaves the field and the rest goes to the Copy card (`untypedText`).
+    /// monotonic deadline. The same recheck then runs before every chunk, the first included, plus the cancel, batch and
+    /// user-input checks, so typing stops the moment focus leaves the field and the rest goes to the Copy card
+    /// (`untypedText`, the exact suffix of the delivered string).
+    ///
+    /// Line breaks go as Shift+Return, so a chat composer gets a new line instead of a send.
     ///
     /// The read-back verdict is built on a paste's clipboard lease and receipt, so it does not apply here. A typed delivery
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
     private func typeDelivery(_ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot) async -> DeliveryResult {
+        // Before every Accessibility read below, which can block: a key pressed during one must still count.
+        guard let startInput = inputGeneration() else {
+            Log.app.info("typed delivery skipped: the real-input count is unavailable")
+            setLast(text, take: take)
+            return DeliveryResult(
+                method: .none, outcome: .failed("Mouthtype can't watch for your typing here, so it didn't type"),
+                focusMoved: moved, target: target, finalText: text)
+        }
+        let batch = batchGeneration
         if PasteTargetPolicy.refuses(role: target.role, textSettable: target.isTextSettable) {
             setLast(text, take: take)
             return DeliveryResult(
@@ -654,21 +666,23 @@ final class TextInserter {
                 method: .none, outcome: .failed("No app to type into"), focusMoved: moved, target: target, finalText: spaced)
         }
 
-        let pieces = TypedChunks.pieces(spaced)
-        let startInput = inputGeneration()
+        let segments = TypedChunks.segments(spaced)
         let deadline = self.now().advanced(by: .seconds(Self.typedDeadline))
         var typed = 0
         var stop: (reason: String, focusMoved: Bool)?
-        while typed < pieces.count {
-            if typed > 0, let blocked = typingBlocker(target, startInput: startInput, deadline: deadline) { stop = blocked; break }
+        while typed < segments.count {
+            if let blocked = typingBlocker(target, startInput: startInput, batch: batch, deadline: deadline) {
+                stop = blocked
+                break
+            }
             let posted: Bool
-            switch pieces[typed] {
+            switch segments[typed].piece {
             case let .text(chunk): posted = clipboard.postText(chunk, targetPID: pid)
-            case .newline: posted = clipboard.pressReturn(targetPID: pid)
+            case .newline: posted = clipboard.postShiftReturn(targetPID: pid)
             }
             guard posted else { stop = ("A key event could not be posted", false); break }
             typed += 1
-            if typed < pieces.count {
+            if typed < segments.count {
                 do { try await sleep(Self.typedChunkDelay) } catch { stop = ("Typing was canceled", false); break }
             }
         }
@@ -687,32 +701,36 @@ final class TextInserter {
             return DeliveryResult(
                 method: .none, outcome: .failed(stop.reason), focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
         }
-        let rest = pieces[typed...].map { piece -> String in
-            switch piece {
-            case let .text(chunk): chunk
-            case .newline: "\n"
-            }
-        }.joined()
         var result = DeliveryResult(
             method: .typed, outcome: .partialPaste, focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
-        result.untypedText = rest
+        // The exact rest of the delivered string, so a \r\n that wasn't reached is still \r\n.
+        result.untypedText = String(spaced[segments[typed].range.lowerBound...])
         return result
     }
 
-    /// Why typing must not continue now, or nil when every guard holds. The same checks as `returnBlocker` plus the deadline.
+    /// Why typing must not continue now, or nil when every guard holds. The cancel, quit and batch checks come first, then
+    /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
+    /// chunk, the first included.
     private func typingBlocker(
-        _ target: FocusSnapshot, startInput: UInt64?, deadline: ContinuousClock.Instant
+        _ target: FocusSnapshot, startInput: UInt64, batch: Int, deadline: ContinuousClock.Instant
     ) -> (reason: String, focusMoved: Bool)? {
-        guard !Task.isCancelled else { return ("Typing was canceled", false) }
+        // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
+        guard !Task.isCancelled, batchGeneration == batch else { return ("Typing was canceled", false) }
         guard !closing else { return ("Mouthtype is quitting", false) }
         let fresh = focus.prePaste { focus.recheck() }
         guard !fresh.isSecure, !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {
             return ("Focus moved while typing", true)
         }
+        // An element that was known must still answer as the same element. A lookup that failed or timed out can't show
+        // focus stayed put, so it stops typing (fail closed).
+        if target.elementLookup == .element, fresh.element != target.element {
+            return ("Couldn't confirm focus stayed in the field", true)
+        }
         // The very last reads, so time spent in the Accessibility calls above counts.
         guard now() <= deadline else { return ("Typing took too long", false) }
-        guard inputGeneration() == startInput else { return ("You typed or clicked while Mouthtype was typing", true) }
+        guard let input = inputGeneration() else { return ("Mouthtype can't watch for your typing here", false) }
+        guard input == startInput else { return ("You typed or clicked while Mouthtype was typing", true) }
         return nil
     }
 
@@ -1125,9 +1143,13 @@ protocol PasteEventPosting: AnyObject {
     /// Posts one key-down and key-up pair carrying `text` as its Unicode string, with no modifiers. False when the events
     /// could not be created.
     func postText(_ text: String, targetPID: pid_t?) -> Bool
+    /// Posts one Return with only Shift held: a line break in a chat composer, where a plain Return would send. False when
+    /// the events could not be created.
+    func postShiftReturn(targetPID: pid_t?) -> Bool
 }
 
 extension PasteEventPosting {
+    func postShiftReturn(targetPID: pid_t?) -> Bool { false }
     func postReturn(targetPID: pid_t?) -> Bool { false }
     func postText(_ text: String, targetPID: pid_t?) -> Bool { false }
 }
@@ -1181,15 +1203,37 @@ final class SystemPasteEventPoster: PasteEventPosting {
         return true
     }
 
-    /// The same private source, stamp and destination as the paste. The key code is a placeholder: the target reads the
-    /// attached Unicode string, so the layout and any held modifier can't change what is typed.
+    /// Return with Shift set and nothing else, so a held hotkey modifier can't leak in and a chat composer gets a line
+    /// break, not a send. Same private source, stamp and destination as the paste.
+    func postShiftReturn(targetPID requestedPID: pid_t?) -> Bool {
+        guard let destination = targetPID ?? requestedPID, destination > 0 else { return false }
+        let source = CGEventSource(stateID: .privateState)
+        guard
+            let down = CGEvent(keyboardEventSource: source, virtualKey: Self.returnKeyCode, keyDown: true),
+            let up = CGEvent(keyboardEventSource: source, virtualKey: Self.returnKeyCode, keyDown: false)
+        else { return false }
+        for event in [down, up] {
+            event.flags = .maskShift
+            event.setIntegerValueField(.eventSourceUserData, value: stamp)
+            post(event, destination)
+        }
+        return true
+    }
+
+    /// Key code 0 for every typed chunk. No key code is right for arbitrary Unicode: the target reads the attached
+    /// Unicode string, so the layout can't change what is typed, but a client that forwards physical key codes (some VM and
+    /// remote desktop clients) will see this one and type the wrong thing.
+    static let textKeyCode: CGKeyCode = 0
+
+    /// The same private source, stamp and destination as the paste, with the flags cleared so a held modifier can't turn
+    /// the text into a shortcut. See `textKeyCode` for the key code.
     func postText(_ text: String, targetPID requestedPID: pid_t?) -> Bool {
         guard let destination = targetPID ?? requestedPID, destination > 0, !text.isEmpty else { return false }
         let units = Array(text.utf16)
         let source = CGEventSource(stateID: .privateState)
         guard
-            let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-            let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+            let down = CGEvent(keyboardEventSource: source, virtualKey: Self.textKeyCode, keyDown: true),
+            let up = CGEvent(keyboardEventSource: source, virtualKey: Self.textKeyCode, keyDown: false)
         else { return false }
         for event in [down, up] {
             event.flags = []
@@ -1461,6 +1505,7 @@ final class PasteboardSession {
 
     func pressReturn(targetPID: pid_t?) -> Bool { poster.postReturn(targetPID: targetPID) }
     func postText(_ text: String, targetPID: pid_t?) -> Bool { poster.postText(text, targetPID: targetPID) }
+    func postShiftReturn(targetPID: pid_t?) -> Bool { poster.postShiftReturn(targetPID: targetPID) }
 
     var pasteGeneration: Int { generation }
     var readCount: Int { receipts?.readCount ?? 0 }

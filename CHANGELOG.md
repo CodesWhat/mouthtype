@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Type instead of paste: in **Settings > Advanced**, add an app where paste doesn't work, like some Electron apps and remote desktop or VM windows, and Mouthtype types your dictation into it as key presses and never touches the clipboard. The list starts empty. It stops and leaves the rest on the Copy card if focus moves or you start typing, and it never types into password fields. Typed text can't be confirmed, so Press Return after inserting and the spoken send phrase don't follow it.
+- Type instead of paste: in **Settings > Advanced**, add an app where paste doesn't work, like some Chromium and Electron apps, and Mouthtype types your dictation into it as key presses and never touches the clipboard. Line breaks are typed as Shift+Return so a chat box doesn't send. Remote desktop and VM clients may need paste instead. The list starts empty. It stops and leaves the rest on the Copy card if focus moves, can't be confirmed, or you start typing, and it never types into password fields. Typed text can't be confirmed, so Press Return after inserting and the spoken send phrase don't follow it.
 - Say "send it" or "send message" at the end of a dictation to paste it and press Return, in any app. It is off by default, the phrases can be changed in Settings > Advanced, and it follows the same safety checks as Press Return after inserting.
 
 ## [0.13.3] - 2026-12-11
