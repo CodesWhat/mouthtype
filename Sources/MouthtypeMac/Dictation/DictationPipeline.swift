@@ -339,10 +339,11 @@ struct DictationPipeline: Sendable {
 
     /// Nil when nothing was voiced or the engine heard nothing; the row is then already finished as `.empty`.
     /// `voicedMs` is the capture's voiced audio, for the guard against empty and stray output. `prepareEngine` loads the
-    /// take's engine once the audio is known to hold speech, for recovery of a take the loaded engine can't read.
+    /// take's engine once the audio is known to hold speech, for recovery of a take the loaded engine can't read. `rules` is
+    /// the saved dictionary a caller already read for its own use, so the boost terms come from the same snapshot.
     func transcribe(
         _ audio: CapturedAudio, session: DictationSession, voicedMs: Double? = nil, prepareEngine: Bool = false,
-        spokenSend: SpokenSend? = nil
+        spokenSend: SpokenSend? = nil, rules suppliedRules: [DictionaryRule]? = nil
     ) async throws -> TranscribedDictation? {
         await transcribing.enter()
         defer { transcribing.leave() }
@@ -358,7 +359,7 @@ struct DictationPipeline: Sendable {
         let trimInterval = takeSignposter.beginInterval("trim")
         let trimmed = SilenceTrimmer.trim(audio.samples, to: voiced)
         takeSignposter.endInterval("trim", trimInterval)
-        let rules = vocabulary.dictionary()
+        let rules = suppliedRules ?? vocabulary.dictionary()
         let editorTerms = await session.editorHints?.value ?? []
         // Only a take with editor names waits for the model rebuild they cause. Saved words alone build in the background.
         // The boost model is English, so a take that can't be English gets no bias.

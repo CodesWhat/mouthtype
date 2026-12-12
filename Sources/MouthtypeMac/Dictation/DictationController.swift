@@ -365,7 +365,15 @@ final class DictationController {
         let cleanupLevel = appStyles.resolveLevel(bundleID: startFocus.bundleID)
         let cleanupInstructions = appStyles.resolveInstructions(bundleID: startFocus.bundleID)
         // The last release's capture stop finishes first; the audio unit takes one recording at a time.
+        let awayEpochAtPress = screenInterruptions?.awayEpoch
         _ = try? await stopping?.value
+        // The screen can go away during that wait, while nothing is recording for the interruption to end. A start that
+        // already waited must not open the microphone once the screen went away, even if it is back. A press made after
+        // that starts normally, and one made while the screen was already away still records and is held at delivery.
+        if let awayEpochAtPress, screenInterruptions?.awayEpoch != awayEpochAtPress {
+            finished()
+            return
+        }
         var current = DictationSession(
             id: UUID().uuidString, startedAt: clock.date(atNanos: nanos), keyDownAt: nanos, startFocus: startFocus,
             cleanupStyle: cleanupStyle, cleanupLevel: cleanupLevel, cleanupInstructions: cleanupInstructions,
@@ -868,8 +876,10 @@ final class DictationController {
         // Only a normal take, the kind that may press Return, can ask for a send. A saved spelling or rule that overlaps a
         // phrase takes that phrase out of play.
         // A held take never sends, so its phrase stays in the text.
-        let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(heard: pipeline.vocabulary.dictionary().flatMap { [$0.heard, $0.written] })
-        guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases)
+        // The rules are read once: the same ones exclude phrases here and build the boost terms in the pipeline.
+        let rules = pipeline.vocabulary.dictionary()
+        let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(heard: rules.flatMap { [$0.heard, $0.written] })
+        guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases, rules: rules)
         else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
@@ -929,10 +939,15 @@ final class DictationController {
         let hold = holdDelivery || screenHeld(since: awayEpoch)
         let result: DeliveryResult
         if hold {
-            // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card.
-            inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
-            result = DeliveryResult(
-                method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: true, target: nil, finalText: cleaned.text)
+            // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card. A
+            // take meant for a password field, or back at one, keeps nothing at all: the hold doesn't outrank the secure discard.
+            if let secure = session.startFocus?.isSecure == true ? session.startFocus : inserter.secureDestination() {
+                result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "")
+            } else {
+                inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
+                result = DeliveryResult(
+                    method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: true, target: nil, finalText: cleaned.text)
+            }
         } else {
             result = await inserter.deliver(
                 cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus,
