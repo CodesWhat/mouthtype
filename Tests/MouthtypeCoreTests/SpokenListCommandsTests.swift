@@ -167,4 +167,10 @@ import Testing
         #expect(run("intro new line Bullet numbered list bullet eggs") == "intro\n- Eggs")
         #expect(run("bullet milk new line end list \u{2705} bullet eggs") == "- Milk\n\u{2705}\n- Eggs")
     }
+
+    @Test func touchingCommandsNeverBuildAReversedRange() {
+        #expect(run("new line, bullet eggs") == "\n- Eggs")
+        #expect(run("bullet, numbered list eggs") == "1. Eggs")
+        #expect(run("bullet. numbered list eggs") == "1. Eggs")
+    }
 }

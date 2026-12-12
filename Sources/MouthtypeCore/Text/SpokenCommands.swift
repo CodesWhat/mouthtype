@@ -136,7 +136,7 @@ struct SpokenCommands: Sendable {
                 // takes the old one's place, and a chain of them collapses the same way.
                 if [.bullet, .newBullet, .numbered].contains(action), let prev = accepted.last,
                     let prevAction = prev.match.entry.list, prevAction != .end,
-                    chars[prev.coreEnd..<first.start].allSatisfy(\.isWhitespace)
+                    Self.onlyWhitespace(chars, from: prev.coreEnd, to: first.start)
                 {
                     coreStart = prev.coreStart
                     merged.firstWord = prev.match.firstWord
@@ -145,7 +145,7 @@ struct SpokenCommands: Sendable {
                 // The comma the engine put before the command only separated the previous item.
                 var j = coreStart - 1
                 while j >= 0, TextScan.isSpace(chars[j]) { j -= 1 }
-                if j >= 0, chars[j] == "," { coreStart = j }
+                if j >= (accepted.last?.coreEnd ?? 0), chars[j] == "," { coreStart = j }
                 replacement = listState.apply(
                     action, atLineStart: atLineStart(chars, coreStart, accepted), hasText: m.lastWord + 1 < words.count
                 )
@@ -267,6 +267,12 @@ struct SpokenCommands: Sendable {
 
     /// Whether the command starts a line: the start of the text, a newline before it, or a command just before it
     /// that left the cursor at the start of a line.
+    /// Whether only whitespace lies between two commands. Commands that touch or overlap (one absorbed the
+    /// punctuation the next one pulled back over) have nothing between them.
+    private static func onlyWhitespace(_ chars: [Character], from: Int, to: Int) -> Bool {
+        from >= to || chars[from..<to].allSatisfy(\.isWhitespace)
+    }
+
     private func atLineStart(
         _ chars: [Character], _ start: Int,
         _ accepted: [(match: Match, coreStart: Int, coreEnd: Int, replacement: String?)]
@@ -278,7 +284,7 @@ struct SpokenCommands: Sendable {
         // separates them from what follows.
         var pos = start
         for last in accepted.reversed() {
-            guard chars[last.coreEnd..<pos].allSatisfy(\.isWhitespace) else { return false }
+            guard Self.onlyWhitespace(chars, from: last.coreEnd, to: pos) else { return false }
             let out = last.replacement ?? last.match.entry.output
             if out.isEmpty { pos = last.coreStart; continue }
             return out.hasSuffix("\n") || (last.match.entry.list != nil && (out.hasSuffix("- ") || out.hasSuffix(". ")))
