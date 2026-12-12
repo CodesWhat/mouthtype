@@ -87,11 +87,15 @@ private final class FakeEngine: DictationEngine {
     var languages: [DictationLanguageRequest] = []
     /// When set, the answer to `hasPreparedEngine`; otherwise the engine is prepared once it is ready.
     var preparedOverride: Bool?
+    /// When set, decides `hasPreparedEngine` per language, ahead of `preparedOverride`.
+    var preparedFor: ((DictationLanguageRequest) -> Bool)?
     /// When set, the answer to `selectionIsLoadingEngine`; otherwise the selection loads whatever engine a take reads with.
     var selectionLoadsOverride: Bool?
     /// A live take never starts a load of its own, so a test expects this to stay zero.
     var ensurePreparedCalls = 0
-    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { preparedOverride ?? (readiness == .ready) }
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
+        preparedFor?(language) ?? preparedOverride ?? (readiness == .ready)
+    }
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool { selectionLoadsOverride ?? (readiness == .loading) }
     func ensurePrepared(for language: DictationLanguageRequest) async throws { ensurePreparedCalls += 1 }
     func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
@@ -361,6 +365,11 @@ private final class FakeInserter: DictationInserting {
     var deliverGate: StartGate?
     private(set) var remembered: [String] = []
     func remember(_ text: String) { remembered.append(text) }
+    private(set) var rememberedTakes: [LastTranscriptTake?] = []
+    func remember(_ text: String, take: LastTranscriptTake?) {
+        rememberedTakes.append(take)
+        remember(text)
+    }
     private(set) var notedTakes: [(id: String, text: String)] = []
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
         if let take { notedTakes.append((take.id, take.text)) }
@@ -4679,7 +4688,9 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.controller.phase == .idle)
         #expect(!rig.log.contains("capture.stop"))
         #expect(rig.cards.presented.isEmpty)
-        // The next take still delivers.
+        // Once the screen is back, the next take delivers.
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Hello world."])
     }
@@ -4701,8 +4712,90 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.handle(.pressed(at: keyDown))
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         await rig.until { rig.controller.phase == .idle }
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func theScreenStartsAvailableAndTracksLockSleepAndWake() {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter)
+        #expect(!observer.isAway)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        #expect(observer.isAway)
+        // The display waking onto the lock screen doesn't bring anyone back.
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(observer.isAway)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        #expect(!observer.isAway)
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(observer.isAway)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(!observer.isAway)
+    }
+
+    @Test func aTakeReachingDeliveryWhileTheScreenIsAwayIsHeldThenDeliveryResumesOnUnlock() async {
+        let rig = Rig()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aTakeAlreadyReleasedWhenTheScreenLocksIsHeldAtDelivery() async {
+        let rig = Rig()
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.store.insertion?.method == "none")
+    }
+
+    @Test func goingAwayCancelsAPendingReturnEvenWithNoRecording() async {
+        let rig = Rig()
+        let before = rig.inserter.pendingReturnCancels
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(rig.inserter.pendingReturnCancels == before + 1)
+    }
+
+    @Test func aLostMicrophoneAndALockDuringStartupTakeTheScreenAwayEnding() async {
+        let rig = Rig()
+        rig.capture.duringStart = {
+            rig.capture.interrupt()
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.cards.presented.allSatisfy { $0.kind != .micDisconnected })
+        #expect(rig.store.insertion?.method == "none")
+    }
+
+    @Test func aHeldTakeKeepsTheSendPhraseInItsText() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["Sounds good, send it."]
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty && rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Sounds good, send it.")
+        #expect(rig.inserter.remembered == ["Sounds good, send it."])
+    }
+
+    @Test func aHeldTakeIsRememberedWithItsTakeID() async throws {
+        let rig = Rig()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.dictate()
+        let take = try #require(rig.inserter.rememberedTakes.first ?? nil)
+        #expect(take.id == rig.store.start?.id && take.text == "Hello world.")
     }
 }
 
@@ -4740,5 +4833,24 @@ private final class SlowCapture: DictationCapturing {
     @MainActor private final class Box<T> {
         var value: T
         init(_ value: T) { self.value = value }
+    }
+
+    @Test func admissionChecksTheMatchedKeyboardLanguage() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, historyPaused: true, keyboardLanguage: { .german })
+        rig.engine.readiness = .loading
+        // Only German is loaded: the saved English alone would have refused this press.
+        rig.engine.preparedFor = { $0 == .explicit(.german) }
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording)
+        #expect(rig.pill.messages.isEmpty)
+    }
+
+    @Test func admissionStillRefusesWhenNeitherLanguageIsLoaded() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, historyPaused: true, keyboardLanguage: { .german })
+        rig.engine.readiness = .loading
+        rig.engine.preparedFor = { _ in false }
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .idle)
+        #expect(rig.pill.messages == [DictationController.engineLoadingPausedMessage])
     }
 }

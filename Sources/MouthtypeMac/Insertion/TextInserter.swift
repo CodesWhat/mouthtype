@@ -31,6 +31,8 @@ final class TextInserter {
     private let sendsReturn: @MainActor (String) -> Bool
     /// Whether the user opted this app (by bundle ID) into "Type instead of paste".
     private let typesInsteadOfPaste: @MainActor (String) -> Bool
+    /// True while the screen is locked or asleep. Typing stops before the next chunk.
+    var screenAway: @MainActor () -> Bool = { false }
     /// A Return waiting on the read-back's verdict for one delivery.
     private struct ArmedReturn {
         var generation: Int
@@ -181,6 +183,11 @@ final class TextInserter {
     /// last transcript: Paste Last and Copy Last must offer it rather than an earlier take.
     func remember(_ text: String) {
         lastText = text
+    }
+
+    /// Like `remember(_:)`, tying the text to its take the way a delivery does.
+    func remember(_ text: String, take: LastTranscriptTake?) {
+        setLast(text, take: take)
     }
 
     func restoreLast(from store: TranscriptStore) throws {
@@ -734,6 +741,7 @@ final class TextInserter {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
         guard !Task.isCancelled, batchGeneration == batch, typingEpoch == epoch else { return ("Typing was canceled", false) }
         guard !closing else { return ("Mouthtype is quitting", false) }
+        guard !screenAway() else { return ("The screen locked or the Mac went to sleep", false) }
         let fresh = focus.prePaste { focus.recheck() }
         guard !fresh.isSecure, !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {

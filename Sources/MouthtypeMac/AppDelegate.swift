@@ -517,6 +517,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let level = micCapture.capture
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration })
+        let screenObserver = ScreenInterruptionObserver()
+        inserter.screenAway = { screenObserver.isAway }
         if let store {
             // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
             // Last restored before it finishes is checked against the same cutoff when it does.
@@ -546,7 +548,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             capture: micCapture, engine: engine, pipeline: pipeline,
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
             audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
-            screenInterruptions: ScreenInterruptionObserver(),
+            screenInterruptions: screenObserver,
             keyboardLanguage: { KeyboardLanguageMatcher().language() }
         )
         self.pill = pill
