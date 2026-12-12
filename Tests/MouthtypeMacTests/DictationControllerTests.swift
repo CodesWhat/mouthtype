@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -662,6 +663,8 @@ private struct Rig {
     let handsFreeChanges = Counter()
     let soundSettingsOpened = Counter()
     let preparedTargets = PreparedTargets()
+    let workspaceCenter = NotificationCenter()
+    let distributedCenter = NotificationCenter()
 
     final class PreparedTargets {
         var focuses: [FocusSnapshot] = []
@@ -705,6 +708,7 @@ private struct Rig {
         let opened = soundSettingsOpened
         let prepared = preparedTargets
         let log = log
+        let screenObserver = ScreenInterruptionObserver(workspaceCenter: workspaceCenter, distributedCenter: distributedCenter)
         controller = DictationController(
             capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
             cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil,
@@ -725,7 +729,8 @@ private struct Rig {
                     now: { now }
                 )
             },
-            spokenSend: { spokenSend }
+            spokenSend: { spokenSend },
+            screenInterruptions: screenObserver
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -4624,5 +4629,79 @@ private final class SlowCapture: DictationCapturing {
         await rig.settle()
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct ScreenLockTakeTests {
+    private static func post(_ name: String, on rig: Rig) {
+        switch name {
+        case "willSleep": rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        case "screensDidSleep": rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        default: rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+    }
+
+    @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])
+    func anActiveRecordingIsKeptButNeverDelivered(name: String) async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording)
+        Self.post(name, on: rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(rig.log.contains("engine.transcribe"))
+        #expect(rig.log.contains("archive.write"))
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.store.insertion?.method == "none")
+        let card = try #require(rig.cards.presented.last)
+        #expect(card.kind == .pasteFailed && card.transcript == "Hello world." && card.actions == [.copy])
+    }
+
+    @Test func aHandsFreeRecordingEndsToo() async {
+        let rig = Rig()
+        await rig.lockIn()
+        #expect(rig.controller.isHandsFree)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        #expect(!rig.controller.isHandsFree)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func nothingHappensWithoutARecording() async {
+        let rig = Rig()
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.settle()
+        #expect(rig.controller.phase == .idle)
+        #expect(!rig.log.contains("capture.stop"))
+        #expect(rig.cards.presented.isEmpty)
+        // The next take still delivers.
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aLockWhileTheCaptureIsStartingEndsTheRecordingOnceItIsUp() async {
+        let rig = Rig()
+        rig.capture.duringStart = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.until { rig.controller.phase == .idle }
+        #expect(rig.log.contains("capture.stop"))
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func aTakeAfterTheLockDeliversNormally() async {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 }

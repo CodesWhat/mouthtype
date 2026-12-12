@@ -40,6 +40,8 @@ Mac also has update-check preferences. The menu offers **Check for Updates…**,
 
 <kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, Esc or a click on the pill cancels a take that's still processing, and nothing is pasted.
 
+If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed and kept in History, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Nothing happens if you aren't recording.
+
 ## Permissions and models
 
 Allow Microphone and Accessibility access when macOS asks. Settings > Health has permission repair links; the menu also has **How to Use Mouthtype**. Fn remapping is enabled by default while Mouthtype runs; it hides the emoji picker and preserves Fn navigation combinations.

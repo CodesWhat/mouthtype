@@ -545,7 +545,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let dictation = DictationController(
             capture: micCapture, engine: engine, pipeline: pipeline,
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
-            audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() }
+            audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
+            screenInterruptions: ScreenInterruptionObserver()
         )
         self.pill = pill
         self.inserter = inserter
