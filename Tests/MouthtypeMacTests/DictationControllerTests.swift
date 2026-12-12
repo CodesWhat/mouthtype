@@ -4534,6 +4534,15 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.delivered.count == 1)
     }
 
+    @Test func aRuleWrittenAsThePhraseTurnsItOff() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "Sendit", written: "Send It")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
     @Test func theStoredTimingsKeepAGluedWordAndDropThePhrase() async throws {
         let rig = Rig(spokenSend: phrases)
         rig.engine.result = Transcription(
