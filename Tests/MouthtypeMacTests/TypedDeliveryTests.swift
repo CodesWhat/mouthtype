@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import MouthtypeCore
 import Testing
 @testable import MouthtypeMac
 
@@ -154,13 +155,13 @@ import Testing
         }
     }
 
-    @Test func everyEventSetsItsFlagsExplicitlyAndUsesKeyCodeZeroForText() {
+    @Test func everyEventSetsItsFlagsExplicitlyAndUsesKeyCodeZeroForText() throws {
         var events: [(CGEvent, pid_t)] = []
         let poster = SystemPasteEventPoster(stamp: 7, post: { events.append(($0, $1)) })
         #expect(poster.postText("abc", targetPID: 1))
         #expect(poster.postShiftReturn(targetPID: 1))
         #expect(poster.postReturn(targetPID: 1))
-        #expect(events.count == 6)
+        try #require(events.count == 6)
         for (event, _) in events[0..<2] {
             #expect(event.flags.isEmpty)
             #expect(event.getIntegerValueField(.keyboardEventKeycode) == 0)
@@ -680,9 +681,13 @@ private struct TypingRig {
 
     @Test func anElementFirstSeenMidTypeIsPinnedAndAChangeStops() async {
         let rig = TypingRig()
-        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        let unknown = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        let known = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100))
+        rig.focus.current = unknown
+        // The start and the preflight couldn't identify the field; the first chunk's check can, and pins it.
+        rig.focus.recheckQueue = [unknown, known]
         rig.poster.afterEvent = { count in
-            if count == 1 { rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)) }
+            if count == 1 { rig.focus.current = known }
             if count == 2 { rig.moveFocus() }
         }
         let text = "The quick brown fox jumps over the lazy dog"
@@ -701,6 +706,103 @@ private struct TypingRig {
         let result = await rig.inserter.deliver("hello", startFocus: nil)
         #expect(rig.poster.events.isEmpty)
         guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+    }
+
+    @Test func aFieldThatNoReadEverIdentifiedTypesNothingAndKeepsTheWholeText() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        let result = await rig.inserter.deliver("hello there", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        guard case .failed = result.outcome else { Issue.record("expected a failure, got \(result.outcome)"); return }
+        #expect(result.finalText == "hello there")
+    }
+
+    @Test func aConfirmedAbsentElementStillTypes() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea")
+        let result = await rig.inserter.deliver("hello there", startFocus: nil)
+        #expect(result.method == .typed && rig.poster.typed == "hello there")
+    }
+
+    @Test func aSecureFieldFoundAtTheFirstChunkCheckDiscardsTheTakeInsteadOfRememberingIt() async {
+        let rig = TypingRig()
+        let normal = rig.focus.current
+        var secure = normal
+        secure.isSecure = true
+        // The preflight sees an ordinary field; the first chunk's check sees the password field.
+        rig.focus.recheckQueue = [normal, secure]
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: nil, releaseFocus: nil, take: take)
+        #expect(result.outcome == .secureDiscard && !result.secureInputBlocked)
+        #expect(result.finalText.isEmpty && rig.poster.events.isEmpty)
+        #expect(rig.inserter.lastDelivered == nil)
+    }
+
+    @Test func secureInputAloneAtTheFirstChunkCheckKeepsTheTakeOnTheCopyCard() async {
+        let rig = TypingRig()
+        let normal = rig.focus.current
+        rig.focus.recheckQueue = [normal]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 2 { rig.focus.isSecureInputEnabled = true } }
+        let result = await rig.inserter.deliver("hello there", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.outcome != .secureDiscard)
+        #expect(rig.inserter.lastDelivered == "hello there")
+    }
+
+    @Test func aTakeDeletedFromHistoryBetweenChunksStopsTheTypedPasteLast() async {
+        let rig = TypingRig()
+        let text = "The quick brown fox jumps over the lazy dog"
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: text)
+        _ = await rig.inserter.deliver(text, startFocus: nil, releaseFocus: nil, take: take)
+        let before = rig.poster.events.count
+        rig.poster.afterEvent = { count in
+            if count == before + 1 { rig.inserter.forgetLast(from: nil, deleted: "take-1") }
+        }
+        let pasted = await rig.inserter.pasteLast()
+        #expect(rig.poster.events.count == before + 1)
+        #expect(pasted?.finalText == "" && pasted?.untypedText == nil)
+        #expect(pasted.flatMap { DeliveryCard.forDelivery($0, transcript: text) } == nil)
+    }
+
+    @Test func aDifferentTakeDeletedBetweenChunksDoesNotStopTheTypedPasteLast() async {
+        let rig = TypingRig()
+        let text = "The quick brown fox jumps over the lazy dog"
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: text)
+        _ = await rig.inserter.deliver(text, startFocus: nil, releaseFocus: nil, take: take)
+        let before = rig.poster.events.count
+        rig.poster.afterEvent = { count in
+            if count == before + 1 { rig.inserter.forgetLast(from: nil, deleted: "another-take") }
+        }
+        let pasted = await rig.inserter.pasteLast()
+        #expect(pasted?.method == .typed && pasted?.outcome == .unknown)
+        #expect(rig.poster.events.count == before * 2)
+        #expect(pasted?.finalText.hasSuffix(text) == true)
+    }
+
+    @Test func aTakeHeldForTheScreenIsDiscardedWhenTheFieldItReturnsToIsASecureOne() async {
+        let rig = TypingRig()
+        rig.focus.current.isSecure = true
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: nil, releaseFocus: nil, take: take, hold: { true })
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(rig.poster.events.isEmpty && rig.inserter.lastDelivered == nil)
+    }
+
+    @Test func aTakeHeldForTheScreenInAnOrdinaryFieldStillWaitsOnTheCopyCard() async {
+        let rig = TypingRig()
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hello")
+        let result = await rig.inserter.deliver("hello", startFocus: nil, releaseFocus: nil, take: take, hold: { true })
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(rig.poster.events.isEmpty && rig.inserter.lastDelivered == "hello")
+    }
+
+    @Test func aSecureFieldIsNotLookedForWhileTheScreenIsStillAway() async {
+        let rig = TypingRig()
+        rig.focus.current.isSecure = true
+        rig.inserter.screenAway = { true }
+        #expect(rig.inserter.secureDestination() == nil)
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
     }
 
     @Test func theCopyCardKeepsTheExactUntypedSuffixIncludingCRLF() async {

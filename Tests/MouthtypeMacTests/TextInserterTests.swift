@@ -1424,6 +1424,22 @@ private struct Rig {
         #expect(card == DeliveryCard.pastedUnconfirmed && card?.transcript == nil)
     }
 
+    @Test func aSplitPasteWhoseLastChunkWasNeverReadStillOffersThatChunkToCopy() async {
+        let rig = Rig(chunks: true)
+        let passage = String(repeating: "word ", count: 600)
+        let parts = PasteChunks.parts(passage) ?? []
+        #expect(parts.count > 1)
+        // The target reads every chunk's promise but the last one's.
+        rig.poster.onPost = {
+            if rig.poster.posts < parts.count { Task { @MainActor in rig.pasteboard.read() } }
+        }
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == parts.count && result.outcome == .partialPaste)
+        #expect(result.untypedText == parts.last)
+        let card = DeliveryCard.forDelivery(result, transcript: passage)
+        #expect(card?.transcript == parts.last && card?.actions == [.copy])
+    }
+
     @Test func aSplitPasteThatStopsOnFocusOffersOnlyTheUnsentRest() async {
         let rig = Rig(chunks: true)
         rig.poster.onPost = {

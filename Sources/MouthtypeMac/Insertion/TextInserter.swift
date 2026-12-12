@@ -270,6 +270,14 @@ final class TextInserter {
         focus.snapshot()
     }
 
+    /// The focused field when it is positively a secure (password) field. A failed read, or Secure Input alone, is not that.
+    /// Nil while the screen is away: the read would be of the lock screen, not of a field.
+    func secureDestination() -> FocusSnapshot? {
+        guard !screenAway() else { return nil }
+        let now = focus.recheck()
+        return now.isSecure ? now : nil
+    }
+
     /// The app and focused element only, for the key-up note of where the take was meant to go.
     func snapshotIdentity() -> FocusSnapshot {
         focus.identitySnapshot()
@@ -377,7 +385,13 @@ final class TextInserter {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
         }
         // Before delivery starts: a screen that is away, or went away since the take was released, gets nothing.
-        if screenAway() || hold?() == true { return heldResult(text, take: take, moved: false, target: nil) }
+        if screenAway() || hold?() == true {
+            // A password field outranks the hold: nothing of the take is remembered for it.
+            if let secure = secureDestination() {
+                return DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "")
+            }
+            return heldResult(text, take: take, moved: false, target: nil)
+        }
         // Before the first Accessibility read, which can block: a key pressed during it must still count against typing.
         let inputAtStart = inputGeneration()
         let typingEpochAtStart = typingEpoch
@@ -477,7 +491,8 @@ final class TextInserter {
             // A listed app gets key events and never the clipboard, so every refusal below is a Copy card, not a clipboard write.
             if let bundleID = now.bundleID, typesInsteadOfPaste(bundleID) {
                 return await typeDelivery(
-                    text, take: take, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart)
+                    text, take: take, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart,
+                    forgetEpochToHonor: forgetEpochToHonor)
             }
             if now.focusOwnerDiffersFromFrontmost {
                 return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now, take: take)
@@ -704,7 +719,8 @@ final class TextInserter {
     /// The read-back verdict is built on a paste's clipboard lease and receipt, so it does not apply here. A typed delivery
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
     private func typeDelivery(
-        _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int
+        _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int,
+        forgetEpochToHonor: Int? = nil
     ) async -> DeliveryResult {
         // The baseline came from the very start of the delivery, before any Accessibility read.
         guard let startInput else {
@@ -745,6 +761,13 @@ final class TextInserter {
         var typed = 0
         var stop: (reason: String, focusMoved: Bool)?
         while typed < segments.count {
+            // A take that History deleted (or Clear History or retention forgot) since this began is typed no further, and
+            // nothing of it is offered back. Matched on the take, so identical text from another take still types.
+            if let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
+                Log.app.info("typed delivery stopped: the take was forgotten")
+                lastPaste = nil
+                return DeliveryResult(method: typed > 0 ? .typed : .none, outcome: .unknown, focusMoved: moved, target: target, finalText: "")
+            }
             if let blocked = typingBlocker(target, pinned: &pinned, startInput: startInput, batch: batch, epoch: epoch, deadline: deadline) {
                 stop = blocked
                 break
@@ -772,6 +795,14 @@ final class TextInserter {
         Log.app.info("typed delivery stopped: \(stop.reason, privacy: .public)")
         lastPaste = nil
         guard typed > 0 else {
+            if stop.reason == Self.secureStopReason {
+                // A field confirmed secure took focus before anything was typed: like a secure field at the start, the take
+                // is dropped, not left to Copy Last or Paste Last, and its History row is scrubbed.
+                let takeID = take?.text == text ? take?.id : nil
+                if lastText == text, lastTake?.id == takeID { adopt(nil) }
+                return DeliveryResult(
+                    method: .none, outcome: .secureDiscard, focusMoved: moved || stop.focusMoved, target: target, finalText: "")
+            }
             return DeliveryResult(
                 method: .none, outcome: .failed(stop.reason), focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
         }
@@ -781,6 +812,9 @@ final class TextInserter {
         result.untypedText = String(spaced[segments[typed].range.lowerBound...])
         return result
     }
+
+    /// What `typingBlocker` reports when the focused field is positively a secure field, as distinct from Secure Input alone.
+    private static let secureStopReason = "A password field took focus"
 
     /// Why typing must not continue now, or nil when every guard holds. The cancel, quit and batch checks come first, then
     /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
@@ -794,7 +828,8 @@ final class TextInserter {
         guard !closing else { return ("Mouthtype is quitting", false) }
         guard !screenHeld() else { return (DeliveryResult.screenAwayReason, false) }
         let fresh = focus.prePaste { focus.recheck() }
-        guard !fresh.isSecure, !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
+        guard !fresh.isSecure else { return (Self.secureStopReason, true) }
+        guard !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {
             return ("Focus moved while typing", true)
         }
@@ -804,6 +839,9 @@ final class TextInserter {
             guard fresh.element == known else { return ("Couldn't confirm focus stayed in the field", true) }
         } else if let found = fresh.element {
             pinned = found
+        } else if fresh.elementLookup == .unknown {
+            // Nothing identified the field yet and this read can't either: an app that answered "none" is a different case.
+            return ("Couldn't identify the focused field", true)
         }
         // The very last reads, so time spent in the Accessibility calls above counts.
         guard now() <= deadline else { return ("Typing took too long", false) }
@@ -985,14 +1023,18 @@ final class TextInserter {
             posted = true
             next = index + 1
             let lease = clipboard.pasteGeneration
-            // A receipt only permits advancing the clipboard. It never proves the text was inserted.
+            // A receipt only permits advancing the clipboard. It never proves the text was inserted. An interruption after
+            // the chord leaves the chunk counted as sent: the event is already on its way to the target. A chunk the target
+            // never read, with nothing interrupting the wait, goes back into the rest, so the Copy card still offers it
+            // (it may already be in the field).
             var read = false
             for _ in 0..<50 {
-                guard mayWait(), clipboard.holdsPaste(lease) else { return stop() }
+                guard mayWait() else { return stop() }
+                guard clipboard.holdsPaste(lease) else { next = index; return stop() }
                 if clipboard.firstReceiptMs != nil { read = true; break }
                 do { try await sleep(0.02) } catch { return stop() }
             }
-            guard read else { return stop() }
+            guard read else { next = index; return stop() }
             var settled = false
             for _ in 0..<40 {
                 let reads = clipboard.readCount
