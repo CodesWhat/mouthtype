@@ -495,6 +495,16 @@ private struct TypingRig {
         #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
     }
 
+    @Test func theSystemSayingTheScreenIsAwayStopsTypingEvenBeforeTheNotificationRuns() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.focus.onRecheck = { if rig.focus.rechecks == 2 { live = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+    }
+
     @Test func aTypedDeliveryStopsWhenTheTakesGateTurnsTrueMidTake() async {
         let rig = TypingRig()
         var chunks = 0

@@ -38,6 +38,10 @@ final class TextInserter {
     /// The running delivery's own hold check, set while it owns `deliveryActive`.
     private var activeHold: (@MainActor () -> Bool)?
     private func screenHeld() -> Bool { screenAway() || activeHold?() == true }
+    /// The system's own answer, read now: locked or the display asleep. The notification-driven state above can lag a
+    /// blocking read on the main actor, so only the last step before an event asks this.
+    var liveScreenAway: @MainActor () -> Bool = { false }
+    private func screenHeldLive() -> Bool { screenHeld() || liveScreenAway() }
 
     private func heldResult(_ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot?) -> DeliveryResult {
         setLast(text, take: take)
@@ -533,7 +537,7 @@ final class TextInserter {
                 if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             }
             // Every await above has returned: the last look before the chord.
-            if screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now) }
+            if screenHeldLive() { return heldResult(spaced, take: take, moved: moved, target: now) }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
                 guard let parts = PasteChunks.parts(spaced), inputGeneration() != nil else {
@@ -558,11 +562,14 @@ final class TextInserter {
                         held.untypedText = rest
                     }
                     return held
-                case .partial:
+                case let .partial(rest):
                     lastPaste = nil
-                    return DeliveryResult(
+                    var partial = DeliveryResult(
                         method: .paste, outcome: .partialPaste,
                         focusMoved: moved, target: now, finalText: spaced)
+                    // Only what was never sent: the chunks already in the field aren't offered again.
+                    if !rest.isEmpty { partial.untypedText = rest }
+                    return partial
                 }
             } else if !clipboard.paste(spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField) {
                 if let reason = clipboard.takeRefusal() {
@@ -800,7 +807,7 @@ final class TextInserter {
         guard let input = inputGeneration() else { return ("Mouthtype can't watch for your typing here", false) }
         guard input == startInput else { return ("You typed or clicked while Mouthtype was typing", true) }
         // After the last Accessibility read, immediately before the event.
-        guard !screenHeld() else { return (DeliveryResult.screenAwayReason, false) }
+        guard !screenHeldLive() else { return (DeliveryResult.screenAwayReason, false) }
         return nil
     }
 
@@ -912,8 +919,8 @@ final class TextInserter {
 
     private enum PartsOutcome {
         case complete
-        /// Some chunks were pasted and a later one stopped.
-        case partial
+        /// Some chunks were pasted and a later one stopped; the associated text starts at the first chunk not sent.
+        case partial(rest: String)
         /// The clipboard refused the first chunk before any chord went out: nothing landed and nothing was written.
         case notLanded(String)
         /// The screen went away before a chord; the associated text is the part not yet pasted.
@@ -947,36 +954,43 @@ final class TextInserter {
                 && current.windowTitle == target.windowTitle && current.element == target.element
         }
         var posted = false
+        /// The first chunk not yet sent.
+        var next = 0
+        /// Why the batch stopped: a screen that went away gets its own card, whatever else failed with it.
+        func stop() -> PartsOutcome {
+            let rest = parts[next...].joined()
+            return screenHeld() ? .held(rest: rest) : .partial(rest: rest)
+        }
         for (index, part) in parts.enumerated() {
-            let rest = { parts[index...].joined() }
-            if screenHeld() { return .held(rest: rest()) }
-            guard mayPost() else { return .partial }
-            // After the last Accessibility read, immediately before the chord.
-            if screenHeld() { return .held(rest: rest()) }
+            if screenHeld() { return stop() }
+            guard mayPost() else { return stop() }
+            // After the last Accessibility read, immediately before the chord, read live.
+            if screenHeldLive() { return .held(rest: parts[next...].joined()) }
             guard clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else {
                 // A refusal means nothing was written or posted for this chunk; only the first leaves nothing behind.
                 let reason = clipboard.takeRefusal()
                 if let reason, !posted { return .notLanded(reason) }
-                return .partial
+                return stop()
             }
             posted = true
+            next = index + 1
             let lease = clipboard.pasteGeneration
             // A receipt only permits advancing the clipboard. It never proves the text was inserted.
             var read = false
             for _ in 0..<50 {
-                guard mayWait(), clipboard.holdsPaste(lease) else { return .partial }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return stop() }
                 if clipboard.firstReceiptMs != nil { read = true; break }
-                do { try await sleep(0.02) } catch { return .partial }
+                do { try await sleep(0.02) } catch { return stop() }
             }
-            guard read else { return .partial }
+            guard read else { return stop() }
             var settled = false
             for _ in 0..<40 {
                 let reads = clipboard.readCount
-                do { try await sleep(PasteboardSession.receiptSettle) } catch { return .partial }
-                guard mayWait(), clipboard.holdsPaste(lease) else { return .partial }
+                do { try await sleep(PasteboardSession.receiptSettle) } catch { return stop() }
+                guard mayWait(), clipboard.holdsPaste(lease) else { return stop() }
                 if clipboard.readCount == reads { settled = true; break }
             }
-            guard settled else { return .partial }
+            guard settled else { return stop() }
         }
         return .complete
     }
@@ -1202,7 +1216,9 @@ final class TextInserter {
         // The very last read, so a key pressed during any read above counts.
         guard inputGeneration() == armed.input else { return "the user typed or clicked after the paste" }
         // After the last Accessibility read, immediately before the Return.
-        guard !screenAway(), armed.awayEpoch == screenEpoch() else { return "the screen locked or the Mac slept after the paste" }
+        guard !screenAway(), !liveScreenAway(), armed.awayEpoch == screenEpoch() else {
+            return "the screen locked or the Mac slept after the paste"
+        }
         return nil
     }
 

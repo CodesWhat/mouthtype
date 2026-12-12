@@ -1277,6 +1277,62 @@ private struct Rig {
         #expect(card.transcript == rest && card.header.contains("The rest wasn't pasted"))
     }
 
+    @Test func aSplitPasteAsksTheSystemLiveBeforeEachChord() async {
+        let rig = Rig(chunks: true)
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.poster.onPost = { Task { @MainActor in rig.pasteboard.read() } }
+        // The cached state never changes: the notification hasn't run yet. Only the live read can see it.
+        rig.focus.onSnapshot = { if rig.poster.posts == 1 { live = true } }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == 1)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(rig.pasteboard.writes.map(\.text).joined() + (result.untypedText ?? "") == passage)
+    }
+
+    @Test func aSinglePasteAsksTheSystemLiveBeforeTheChord() async {
+        let rig = Rig()
+        rig.inserter.liveScreenAway = { true }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(rig.poster.posts == 0)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+    }
+
+    @Test func aSplitPasteThatStopsOnFocusOffersOnlyTheUnsentRest() async {
+        let rig = Rig(chunks: true)
+        rig.poster.onPost = {
+            Task { @MainActor in
+                rig.pasteboard.read()
+                rig.focus.current.pid = 101
+            }
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == 1 && result.outcome == .partialPaste)
+        let rest = result.untypedText ?? ""
+        #expect(!rest.isEmpty && rig.pasteboard.writes.map(\.text).joined() + rest == passage)
+        #expect(DeliveryCard.forDelivery(result, transcript: passage)?.transcript == rest)
+    }
+
+    @Test func aSplitPasteWhoseFocusCheckFailsWithTheScreenAwayGetsTheScreenAwayOutcome() async {
+        let rig = Rig(chunks: true)
+        var away = false
+        rig.inserter.screenAway = { away }
+        rig.poster.onPost = {
+            Task { @MainActor in
+                rig.pasteboard.read()
+                rig.focus.current.pid = 101
+                away = true
+            }
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == 1)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(rig.pasteboard.writes.map(\.text).joined() + (result.untypedText ?? "") == passage)
+    }
+
     @Test func aSplitPasteRechecksTheScreenAfterTheLastAccessibilityReadBeforeTheChord() async {
         let rig = Rig(chunks: true)
         var away = false
@@ -3492,6 +3548,18 @@ private struct Rig {
         rig.inserter.armReturn(after: result)
         await finish(rig)
         #expect(rig.poster.posts == 1 && rig.poster.returns.isEmpty)
+    }
+
+    @Test func aReturnIsDroppedWhenTheSystemSaysTheScreenIsAwayBeforeTheNotificationRuns() async {
+        let rig = rig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let start = FocusSnapshot(pid: 100, bundleID: app, role: "AXTextArea", element: element(100))
+        let result = await rig.inserter.deliver("world", startFocus: start)
+        rig.inserter.armReturn(after: result)
+        live = true
+        await finish(rig)
+        #expect(rig.poster.returns.isEmpty)
     }
 
     @Test func aReturnIsDroppedWhenTheScreenGoesAwayDuringItsFocusRead() async {

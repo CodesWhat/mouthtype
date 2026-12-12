@@ -201,7 +201,7 @@ struct DeliveryCard: Equatable, Sendable {
                 actions: [.copy], countdown: nil)
         case (_, .partialPaste):
             return DeliveryCard(
-                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: text,
+                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
         case (_, .failed): return .pasteFailed(text)
         case (.clipboardOnly, _): return .nowhere(text)
