@@ -1308,6 +1308,39 @@ private struct Rig {
         #expect(rig.pasteboard.contents == original)
     }
 
+    @Test func aHeldPasteOverAnUnrestorableClipboardRefusesBeforeWritingAnything() async {
+        let rig = Rig()
+        let promiseOnly = PasteboardSnapshot(items: [], droppedFilePromise: true)
+        rig.pasteboard.contents = promiseOnly
+        var writesWhenAsked: [Int] = []
+        rig.inserter.liveScreenAway = {
+            writesWhenAsked.append(rig.pasteboard.writes.count)
+            return true
+        }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(rig.poster.posts == 0)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        // Asked once, before any write: a restore couldn't bring the file promise back.
+        #expect(writesWhenAsked == [0])
+        #expect(rig.pasteboard.writes.isEmpty)
+        #expect(rig.pasteboard.contents == promiseOnly)
+        #expect(!result.transcriptStaysOnClipboard)
+    }
+
+    @Test func anUnrestorableClipboardThatIsNotHeldStillPastesAndAsksAgainAfterTheWrite() async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [], droppedFilePromise: true)
+        var writesWhenAsked: [Int] = []
+        rig.inserter.liveScreenAway = {
+            writesWhenAsked.append(rig.pasteboard.writes.count)
+            return false
+        }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(writesWhenAsked.first == 0 && writesWhenAsked.contains(1))
+    }
+
     @Test func aHeldPasteIntoAReadableFieldRestoresTheClipboardAtOnceAndTheNextPasteGoesThrough() async {
         let rig = Rig()
         primed(rig)

@@ -1671,7 +1671,8 @@ final class PasteboardSession {
     /// A clipboard holding only a file promise (a copied Photos picture, a Mail attachment) has nothing that can be
     /// put back; the paste goes ahead, the lease runs as usual, and the transcript stays on the clipboard after it.
     /// `proceed` is asked once, after the clipboard is written and right before the chord. False puts the clipboard back
-    /// and refuses with `heldRefusal`; nothing was posted.
+    /// and refuses with `heldRefusal`; nothing was posted. When the clipboard can't be put back, it is asked before the
+    /// write instead (and again after it), so a hold refuses with the clipboard untouched.
     func paste(
         _ text: String, keyCode: CGKeyCode, targetPID: pid_t?, holdForField: Bool = false, transcript: String? = nil,
         proceed: (@MainActor () -> Bool)? = nil
@@ -1690,6 +1691,11 @@ final class PasteboardSession {
             }
             let snapshot = fresh ?? pasteboard.snapshot()
             if snapshot.items.isEmpty, snapshot.droppedFilePromise {
+                // The write below can't be undone, so the hold is asked before it, not after.
+                if let proceed, !proceed() {
+                    refusal = Self.heldRefusal
+                    return false
+                }
                 Log.app.info("clipboard holds only a file promise, which can't be put back; the transcript will stay")
                 saved = nil
             } else {
