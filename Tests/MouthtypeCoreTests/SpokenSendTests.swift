@@ -90,7 +90,7 @@ import Testing
         #expect(!SpokenSend.hasContent(text))
     }
 
-    @Test(arguments: ["- hello", "1. hello", "3", "1.5", "$", "👍", "- 👍"])
+    @Test(arguments: ["- hello", "1. hello", "3", "1.5", "$", "👍", "- 👍", "1. 2. hello", "1. 2", "1. - hello", "1. 2. -", "1. 2.", "- 1.", "1. 42.\n2. 17.\nSend it."])
     func anythingElseIsContent(_ text: String) {
         #expect(SpokenSend.hasContent(text))
     }
@@ -103,6 +103,78 @@ import Testing
         #expect(send.excluding(heard: ["send"]).strip("ok send it") == nil)
         #expect(send.excluding(heard: ["resend it"]).strip("ok send it") == "ok")
         #expect(send.excluding(heard: []).strip("ok send it") == "ok")
+    }
+
+    @Test func aRuleOverlappingThePhraseOnlyPartlyStopsTheSend() {
+        let kept = send.excluding(heard: ["please send"])
+        #expect(kept.strip("Okay, please send it") == nil)
+        #expect(kept.strip("Okay, PLEASE send message.") == nil)
+        // The rule's words are elsewhere in the take, or only part of a word, or on the far side of the phrase.
+        #expect(kept.strip("Please send the draft, then send it") == "Please send the draft, then")
+        #expect(kept.strip("Okay, please sending send it") == "Okay, please sending")
+        #expect(kept.strip("Okay, please resend it") == nil)
+        #expect(kept.strip("Okay send it") == "Okay")
+        #expect(send.excluding(heard: ["it today"]).strip("Okay send it") == "Okay")
+    }
+
+    @Test func aRuleWrittenAsThePhraseTakesItOut() {
+        // Boosting can supply "Send It" from a rule heard as something else.
+        let kept = send.excluding(heard: ["Sendit", "Send It"])
+        #expect(kept.strip("Okay send it") == nil)
+        #expect(kept.strip("Okay send message") == "Okay")
+        let partial = send.excluding(heard: ["Sendit", "Please Send"])
+        #expect(partial.strip("Okay, please send it") == nil)
+    }
+
+    @Test func matchReportsWhereThePhraseBegins() {
+        #expect(send.match("Okay, send it.")?.cut == 6)
+    }
+
+    @Test func trimmingTimingsDropsOnlyWhatLiesInsideTheCut() {
+        let words = [
+            WordTiming(word: "Okay", start: 0.0, end: 0.3, confidence: 1),
+            WordTiming(word: "send", start: 0.4, end: 0.7, confidence: 1),
+            WordTiming(word: "it.", start: 0.7, end: 1.0, confidence: 1),
+        ]
+        let text = "Okay send it."
+        let cut = send.match(text)?.cut ?? -1
+        #expect(SpokenSend.trimmed(words, in: text, cut: cut) == [words[0]])
+    }
+
+    @Test func timingsAlignFromTheEndDespitePunctuationSpacing() {
+        let words = [
+            WordTiming(word: "Book", start: 0.0, end: 0.2, confidence: 1),
+            WordTiming(word: "it", start: 0.2, end: 0.4, confidence: 1),
+            WordTiming(word: ".", start: 0.4, end: 0.45, confidence: 1),
+            WordTiming(word: "Then", start: 0.5, end: 0.7, confidence: 1),
+            WordTiming(word: "send", start: 0.7, end: 0.9, confidence: 1),
+            WordTiming(word: "it.", start: 0.9, end: 1.0, confidence: 1),
+        ]
+        let text = "Book it . Then send it."
+        let cut = send.match(text)?.cut ?? -1
+        #expect(SpokenSend.trimmed(words, in: text, cut: cut) == Array(words[0...3]))
+    }
+
+    @Test func aGluedWordThatStartsBeforeTheCutKeepsItsTiming() {
+        let words = [
+            WordTiming(word: "Okay", start: 0.0, end: 0.3, confidence: 1),
+            WordTiming(word: "good\u{2014}send", start: 0.4, end: 0.8, confidence: 0.7),
+            WordTiming(word: "it.", start: 0.8, end: 1.0, confidence: 1),
+        ]
+        let text = "Okay good\u{2014}send it."
+        #expect(send.strip(text) == "Okay good.")
+        let cut = send.match(text)?.cut ?? -1
+        #expect(SpokenSend.trimmed(words, in: text, cut: cut) == [words[0], words[1]])
+    }
+
+    @Test func aTimingThatCantBeFoundInTheTextStays() {
+        let words = [
+            WordTiming(word: "ok", start: 0.0, end: 0.3, confidence: 1),
+            WordTiming(word: "zzz", start: 0.4, end: 0.5, confidence: 1),
+            WordTiming(word: "send", start: 0.5, end: 0.8, confidence: 1),
+            WordTiming(word: "it", start: 0.8, end: 1.0, confidence: 1),
+        ]
+        #expect(SpokenSend.trimmed(words, in: "ok send it", cut: 3) == [words[0], words[1]])
     }
 
     @Test func matchReportsHowManyWordsThePhraseTook() {

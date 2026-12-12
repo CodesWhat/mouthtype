@@ -814,7 +814,7 @@ final class DictationController {
         try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
         // Only a normal take, the kind that may press Return, can ask for a send. A saved spelling or rule that overlaps a
         // phrase takes that phrase out of play.
-        let phrases = returnEpoch == nil ? nil : spokenSend()?.excluding(heard: pipeline.vocabulary.dictionary().map(\.heard))
+        let phrases = returnEpoch == nil ? nil : spokenSend()?.excluding(heard: pipeline.vocabulary.dictionary().flatMap { [$0.heard, $0.written] })
         guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases)
         else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {

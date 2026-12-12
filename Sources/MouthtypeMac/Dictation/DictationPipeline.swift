@@ -413,7 +413,7 @@ struct DictationPipeline: Sendable {
             storedRaw = raw.text
             guardedText = kept.text
             shifted.text = raw.text
-            shifted.words = Array(shifted.words.dropLast(raw.phraseWords))
+            shifted.words = SpokenSend.trimmed(shifted.words, in: transcription.text, cut: raw.cut)
         }
         await write(session, "recordTranscription") { [shifted, storedRaw] store in
             try await store.recordTranscription(
