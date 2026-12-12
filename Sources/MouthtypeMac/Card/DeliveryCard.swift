@@ -104,6 +104,10 @@ struct DeliveryCard: Equatable, Sendable {
             actions: [.copy], countdown: nil)
     }
 
+    /// Every part of a split paste went in, but the last one couldn't be confirmed. Nothing is left to copy.
+    static let pastedUnconfirmed = DeliveryCard(
+        kind: .pasteFailed, header: "Pasted\nCouldn't confirm the last part", transcript: nil, actions: [], countdown: offerWindow)
+
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
         DeliveryCard(
@@ -199,6 +203,7 @@ struct DeliveryCard: Equatable, Sendable {
             return DeliveryCard(
                 kind: .pasteFailed, header: "Typing stopped\nThe rest is here to copy", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
+        case (_, .partialPaste) where result.untypedText == "": return pastedUnconfirmed
         case (_, .partialPaste):
             return DeliveryCard(
                 kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: result.untypedText ?? text,

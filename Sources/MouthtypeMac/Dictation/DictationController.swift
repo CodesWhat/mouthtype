@@ -949,9 +949,13 @@ final class DictationController {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
         // A deleted take raises no card, so nothing is left to hold the pill up.
+        let heldCard =
+            result.untypedText == ""
+            ? DeliveryCard.pastedUnconfirmed
+            : DeliveryCard.screenAway(result.untypedText ?? cleaned.text, partial: result.untypedText != nil)
         let card =
             wasDiscarded(session.id)
-            ? nil : held ? DeliveryCard.screenAway(result.untypedText ?? cleaned.text, partial: result.untypedText != nil) : DeliveryCard.forDelivery(result, transcript: cleaned.text)
+            ? nil : held ? heldCard : DeliveryCard.forDelivery(result, transcript: cleaned.text)
         // A card with a detail line keeps the pill up under it, so the pill only comes down here without one.
         if card?.pillMessage == nil { hidePill() }
         if let card {

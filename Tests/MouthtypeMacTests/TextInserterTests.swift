@@ -1288,15 +1288,72 @@ private struct Rig {
         let result = await rig.inserter.deliver(passage, startFocus: nil)
         #expect(rig.poster.posts == 1)
         #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
-        #expect(rig.pasteboard.writes.map(\.text).joined() + (result.untypedText ?? "") == passage)
+        // The held chunk's promise was written and taken back; only the first chunk was sent.
+        #expect((rig.pasteboard.writes.first?.text ?? "") + (result.untypedText ?? "") == passage)
     }
 
     @Test func aSinglePasteAsksTheSystemLiveBeforeTheChord() async {
         let rig = Rig()
-        rig.inserter.liveScreenAway = { true }
+        rig.pasteboard.contents = original
+        var writesWhenAsked: Int?
+        rig.inserter.liveScreenAway = {
+            writesWhenAsked = rig.pasteboard.writes.count
+            return true
+        }
         let result = await rig.inserter.deliver("hello", startFocus: nil)
         #expect(rig.poster.posts == 0)
         #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        // Asked after the clipboard write, as the very last step, and the user's clipboard is put back.
+        #expect(writesWhenAsked == 1)
+        #expect(rig.pasteboard.contents == original)
+    }
+
+    @Test func aSplitPasteThatStopsOnFocusWithTheSystemSayingAwayGetsTheScreenAwayOutcome() async {
+        let rig = Rig(chunks: true)
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.poster.onPost = {
+            Task { @MainActor in rig.pasteboard.read() }
+            rig.focus.current.pid = 101
+            live = true
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == 1)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(rig.pasteboard.writes.map(\.text).joined() + (result.untypedText ?? "") == passage)
+    }
+
+    @Test func aFirstChunkClipboardRefusalWithTheSystemSayingAwayGetsTheScreenAwayOutcome() async {
+        let rig = Rig(chunks: true)
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        // The clipboard changes after its save was read, so the first chunk's paste refuses.
+        rig.focus.onSnapshot = {
+            rig.pasteboard.externalCopy("someone else")
+            live = true
+        }
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == 0)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(result.untypedText == nil)
+    }
+
+    @Test func aSplitPasteWhereEveryChunkWentInOffersNoCopyText() async {
+        let rig = Rig(chunks: true)
+        let passage = String(repeating: "word ", count: 600)
+        let count = PasteChunks.parts(passage)?.count ?? 0
+        #expect(count > 1)
+        rig.poster.onPost = {
+            Task { @MainActor in rig.pasteboard.read() }
+            if rig.poster.posts == count { rig.focus.current.pid = 101 }
+        }
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        #expect(rig.poster.posts == count && result.outcome == .partialPaste)
+        #expect(result.untypedText == "")
+        let card = DeliveryCard.forDelivery(result, transcript: passage)
+        #expect(card == DeliveryCard.pastedUnconfirmed && card?.transcript == nil)
     }
 
     @Test func aSplitPasteThatStopsOnFocusOffersOnlyTheUnsentRest() async {
@@ -1344,7 +1401,8 @@ private struct Rig {
         let result = await rig.inserter.deliver(passage, startFocus: nil)
         #expect(rig.poster.posts == 1)
         #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
-        #expect(rig.pasteboard.writes.map(\.text).joined() + (result.untypedText ?? "") == passage)
+        // The held chunk's promise was written and taken back; only the first chunk was sent.
+        #expect((rig.pasteboard.writes.first?.text ?? "") + (result.untypedText ?? "") == passage)
     }
 
     @Test(arguments: ["focus", "window", "input", "clipboard", "secure", "cancel"])

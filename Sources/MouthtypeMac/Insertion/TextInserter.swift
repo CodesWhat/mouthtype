@@ -537,7 +537,7 @@ final class TextInserter {
                 if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             }
             // Every await above has returned: the last look before the chord.
-            if screenHeldLive() { return heldResult(spaced, take: take, moved: moved, target: now) }
+            if screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now) }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
                 guard let parts = PasteChunks.parts(spaced), inputGeneration() != nil else {
@@ -568,11 +568,14 @@ final class TextInserter {
                         method: .paste, outcome: .partialPaste,
                         focusMoved: moved, target: now, finalText: spaced)
                     // Only what was never sent: the chunks already in the field aren't offered again.
-                    if !rest.isEmpty { partial.untypedText = rest }
+                    partial.untypedText = rest
                     return partial
                 }
-            } else if !clipboard.paste(spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField) {
+            } else if !clipboard.paste(
+                spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField, proceed: { [unowned self] in !screenHeldLive() })
+            {
                 if let reason = clipboard.takeRefusal() {
+                    if reason == PasteboardSession.heldRefusal { return heldResult(spaced, take: take, moved: moved, target: now) }
                     Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
                     return DeliveryResult(
                         method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
@@ -959,17 +962,24 @@ final class TextInserter {
         /// Why the batch stopped: a screen that went away gets its own card, whatever else failed with it.
         func stop() -> PartsOutcome {
             let rest = parts[next...].joined()
-            return screenHeld() ? .held(rest: rest) : .partial(rest: rest)
+            return screenHeldLive() ? .held(rest: rest) : .partial(rest: rest)
         }
         for (index, part) in parts.enumerated() {
             if screenHeld() { return stop() }
             guard mayPost() else { return stop() }
-            // After the last Accessibility read, immediately before the chord, read live.
-            if screenHeldLive() { return .held(rest: parts[next...].joined()) }
-            guard clipboard.paste(part, keyCode: keyCode, targetPID: target.pid, transcript: transcript) else {
-                // A refusal means nothing was written or posted for this chunk; only the first leaves nothing behind.
+            // The live screen read runs inside `paste`, after the clipboard write and right before the chord.
+            guard
+                clipboard.paste(
+                    part, keyCode: keyCode, targetPID: target.pid, transcript: transcript, proceed: { [unowned self] in !screenHeldLive() })
+            else {
+                // A refusal means nothing was posted for this chunk; only the first leaves nothing behind.
                 let reason = clipboard.takeRefusal()
-                if let reason, !posted { return .notLanded(reason) }
+                if reason == PasteboardSession.heldRefusal { return .held(rest: parts[next...].joined()) }
+                if let reason, !posted {
+                    let outcome = stop()
+                    if case .held = outcome { return outcome }
+                    return .notLanded(reason)
+                }
                 return stop()
             }
             posted = true
@@ -1559,6 +1569,9 @@ final class PasteboardSession {
         needsSnapshot && prepared.map { $0.changeCount != pasteboard.changeCount } != false
     }
 
+    /// The refusal `paste` reports when its `proceed` check said to hold.
+    static let heldRefusal = "The screen went away before the paste"
+
     /// Why the last `paste` refused to touch the clipboard, once. Nil when it failed for another reason.
     func takeRefusal() -> String? {
         defer { refusal = nil }
@@ -1657,7 +1670,12 @@ final class PasteboardSession {
     ///
     /// A clipboard holding only a file promise (a copied Photos picture, a Mail attachment) has nothing that can be
     /// put back; the paste goes ahead, the lease runs as usual, and the transcript stays on the clipboard after it.
-    func paste(_ text: String, keyCode: CGKeyCode, targetPID: pid_t?, holdForField: Bool = false, transcript: String? = nil) -> Bool {
+    /// `proceed` is asked once, after the clipboard is written and right before the chord. False puts the clipboard back
+    /// and refuses with `heldRefusal`; nothing was posted.
+    func paste(
+        _ text: String, keyCode: CGKeyCode, targetPID: pid_t?, holdForField: Bool = false, transcript: String? = nil,
+        proceed: (@MainActor () -> Bool)? = nil
+    ) -> Bool {
         // Snapshot what someone else put there, or what was left to stay. Never our own promise mid-lease: the parts
         // of a long paste share the one snapshot taken before the first.
         defer { prepared = nil }
@@ -1692,6 +1710,11 @@ final class PasteboardSession {
         self.receipts = receipts
         pasteboard.writePromise(text, markers: Self.transientMarkers, onRead: Self.readHandler(receipts, session: self, generation: current))
         ourChangeCount = pasteboard.changeCount
+        if let proceed, !proceed() {
+            restore(ifGeneration: current)
+            refusal = Self.heldRefusal
+            return false
+        }
         guard poster.postPaste(keyCode: keyCode, targetPID: targetPID) else { return false }
         if receipts.arm() > 0 {
             Log.app.info("clipboard read before the paste chord; restoring on a fixed delay")
