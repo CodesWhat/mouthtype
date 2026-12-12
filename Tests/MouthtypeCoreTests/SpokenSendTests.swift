@@ -17,6 +17,9 @@ import Testing
         TextCase("  send message?! ", ""),
         TextCase("Sounds good - send it...", "Sounds good."),
         TextCase("Thanks, SeNd It.", "Thanks."),
+        TextCase("Ready! \u{2014} send it.", "Ready!"),
+        TextCase("Ready? - send it.", "Ready?"),
+        TextCase("Ready \u{2014} send it.", "Ready."),
     ])
     func stripsAPhraseAtTheEnd(_ c: TextCase) {
         #expect(send.strip(c.input) == c.expected)

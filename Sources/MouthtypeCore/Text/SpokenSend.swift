@@ -175,8 +175,10 @@ public struct SpokenSend: Sendable, Equatable {
             if c.isWhitespace { end -= 1 } else if dangling.contains(c) { end -= 1; droppedDangling = true } else { break }
         }
         var result = String(head[..<end])
+        // A dash that follows an ending ("Ready! - send it.") leaves the ending in place; the period only goes where there is none.
+        let lastKept = end > 0 ? head[end - 1] : nil
         if let ending = tail.last(where: { sentenceEnds.contains($0) }),
-            droppedDangling || head[end - 1].isLetter || head[end - 1].isNumber
+            let lastKept, !sentenceEnds.contains(lastKept) && (droppedDangling || lastKept.isLetter || lastKept.isNumber)
         {
             result.append(ending)
         }

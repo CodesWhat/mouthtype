@@ -84,6 +84,9 @@ private final class FakeEngine: DictationEngine {
         processingSeconds: 0.2, engineID: "fake"
     )
     var previewCalls = 0
+    /// What each take told the engine to bias recognition toward, in order.
+    var biases: [VocabularyBias?] = []
+    func setVocabularyBias(_ bias: VocabularyBias?) async { biases.append(bias) }
     var languages: [DictationLanguageRequest] = []
     /// When set, the answer to `hasPreparedEngine`; otherwise the engine is prepared once it is ready.
     var preparedOverride: Bool?
@@ -306,8 +309,11 @@ private final class FakeInserter: DictationInserting {
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
         log.add("inserter.identity")
-        return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, element: focus.element)
+        return FocusSnapshot(
+            pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element)
     }
+    /// Whether the key-up read found a password field.
+    var identitySecure = false
 
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
@@ -364,6 +370,9 @@ private final class FakeInserter: DictationInserting {
     }
     /// Runs as `deliver` returns, to stand in for the screen changing while a paste is under way.
     var afterDeliver: (@MainActor () -> Void)?
+    /// What the focus is when a held take asks whether it is back at a password field.
+    var secureNow: FocusSnapshot?
+    func secureDestination() -> FocusSnapshot? { secureNow }
     /// The hold check the controller handed the last delivery.
     private(set) var holdCheck: (@MainActor () -> Bool)?
     func deliver(
@@ -436,7 +445,23 @@ private struct FakeVocabulary: VocabularyProviding {
             set { lock.withLock { value = newValue } }
         }
     }
-    func dictionary() -> [DictionaryRule] { rules }
+    /// When set, the first `after` `dictionary()` reads answer `rules` and every later one answers `later.rules`, as when a
+    /// spelling is saved while a take is still being processed.
+    var laterRules: (reads: Reads, after: Int, rules: [DictionaryRule])?
+    final class Reads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
+    }
+    func dictionary() -> [DictionaryRule] {
+        guard let laterRules else { return rules }
+        return laterRules.reads.next() <= laterRules.after ? rules : laterRules.rules
+    }
     func snippets() -> [Snippet] { live?.snippets ?? expansions }
 }
 
@@ -713,7 +738,8 @@ private struct Rig {
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
-        spokenSend: SpokenSend? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil }
+        spokenSend: SpokenSend? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
+        boostSavedWords: Bool = false
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -733,6 +759,7 @@ private struct Rig {
         pipeline.appStyles = appStyles
         pipeline.smart = smart
         pipeline.vocabulary = vocabulary
+        pipeline.boostSavedWords = { boostSavedWords }
         pipeline.textPipeline = textPipeline
         pipeline.audioRetention = { audioRetention }
         pipeline.historyPaused = { historyPaused }
@@ -4602,6 +4629,19 @@ private final class SlowCapture: DictationCapturing {
         }
     }
 
+    @Test func theSameRulesSnapshotDecidesTheSendAndBuildsTheBoost() async {
+        var vocabulary = FakeVocabulary()
+        // A spelling saved while the take is processed. The press's prewarm and the controller each read the rules once before
+        // it lands; any read after that sees it.
+        vocabulary.laterRules = (FakeVocabulary.Reads(), 2, [DictionaryRule(heard: "send it", written: "Send It")])
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases, boostSavedWords: true)
+        rig.engine.texts = ["Sounds good send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [true])
+        // The boost came from the same empty snapshot, so it never carried the newer rule's written form.
+        #expect(rig.engine.biases.count == 1 && rig.engine.biases[0] == nil)
+    }
+
     @Test func aRuleThatOverlapsOnlyPartOfThePhraseStopsTheSend() async {
         var vocabulary = FakeVocabulary()
         vocabulary.rules = [DictionaryRule(heard: "please send", written: "Please Send")]
@@ -4821,6 +4861,80 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.isEmpty)
         #expect(rig.cards.presented.last?.transcript == "Hello world.")
         #expect(rig.store.insertion?.method == "none")
+    }
+
+    @Test func aStartWaitingOnAnEarlierStopNeverOpensTheMicrophoneOnceTheScreenWentAway() async {
+        let rig = Rig()
+        await rig.lockIn()
+        let gate = StartGate()
+        defer { gate.open() }
+        rig.capture.duringStop = { await gate.wait() }
+        rig.controller.stopHandsFree()
+        let starts = rig.log.all.filter { $0 == "capture.start" }.count
+        let next = Task { await rig.controller.handle(.pressed(at: keyDown + 4_000_000_000)) }
+        await rig.until { rig.controller.isStartReserved }
+        // The take is processing, so the interruption has nothing to end: the reserved start must notice it itself.
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.capture.duringStop = nil
+        gate.open()
+        await next.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.log.all.filter { $0 == "capture.start" }.count == starts)
+        #expect(rig.controller.phase == .idle && !rig.controller.isStartReserved)
+        // A press once the screen is back starts normally.
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        await rig.controller.handle(.pressed(at: keyDown + 8_000_000_000))
+        #expect(rig.controller.phase == .recording)
+        #expect(rig.log.all.filter { $0 == "capture.start" }.count == starts + 1)
+    }
+
+    @Test func aTakeHeldForTheScreenThatReturnsToAPasswordFieldKeepsNothing() async {
+        let rig = Rig()
+        rig.inserter.secureNow = FocusSnapshot(pid: 7, bundleID: "com.apple.Safari", role: "AXTextField", isSecure: true)
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+        #expect(rig.store.secureFinishes.isEmpty == false || rig.store.insertion?.finalText.isEmpty != false)
+    }
+
+    @Test func aTakeStartedInAPasswordFieldThenHeldForTheScreenKeepsNothing() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aTakeWhoseKeyUpFoundAPasswordFieldIsDiscardedWhenHeld() async {
+        let rig = Rig()
+        rig.inserter.identitySecure = true
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+        #expect(rig.cards.presented.last?.transcript == nil && rig.cards.presented.last?.actions == [])
+    }
+
+    @Test func aTakeHeldForTheScreenInAnOrdinaryFieldStillWaitsOnTheCopyCard() async {
+        let rig = Rig()
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.remembered == ["Hello world."])
+        #expect(rig.cards.presented.last?.transcript == "Hello world." && rig.cards.presented.last?.actions == [.copy])
     }
 
     @Test func goingAwayCancelsAPendingReturnEvenWithNoRecording() async {
