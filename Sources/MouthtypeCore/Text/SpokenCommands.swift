@@ -130,15 +130,16 @@ struct SpokenCommands: Sendable {
                 if j >= (accepted.last?.coreEnd ?? 0), [",", ";", ":"].contains(chars[j]) { coreStart = j }
             }
             var replacement: String?
-            var lineStartMatch = m
+            var merged = m
             if let action = m.entry.list {
-                // A list command right after an empty marker switches the list. The new marker takes the old one's place.
+                // A starter right after another one, with only whitespace between, switches the list. The new marker
+                // takes the old one's place, and a chain of them collapses the same way.
                 if [.bullet, .newBullet, .numbered].contains(action), let prev = accepted.last,
-                    let prevAction = prev.match.entry.list, prevAction != .end, prev.match.lastWord + 1 == m.firstWord
+                    let prevAction = prev.match.entry.list, prevAction != .end,
+                    chars[prev.coreEnd..<first.start].allSatisfy(\.isWhitespace)
                 {
                     coreStart = prev.coreStart
-                    commandStarts.remove(prev.match.firstWord)
-                    lineStartMatch = prev.match
+                    merged.firstWord = prev.match.firstWord
                     accepted.removeLast()
                 }
                 // The comma the engine put before the command only separated the previous item.
@@ -146,7 +147,7 @@ struct SpokenCommands: Sendable {
                 while j >= 0, TextScan.isSpace(chars[j]) { j -= 1 }
                 if j >= 0, chars[j] == "," { coreStart = j }
                 replacement = listState.apply(
-                    action, atLineStart: atLineStart(chars, coreStart, accepted, lineStartMatch), hasText: m.lastWord + 1 < words.count
+                    action, atLineStart: atLineStart(chars, coreStart, accepted), hasText: m.lastWord + 1 < words.count
                 )
             } else if m.entry.attach == .newline, m.entry.output == "\n\n" {
                 listState.close()
@@ -162,7 +163,7 @@ struct SpokenCommands: Sendable {
                     coreStart = j
                 }
             }
-            accepted.append((m, coreStart, coreEnd, replacement))
+            accepted.append((merged, coreStart, coreEnd, replacement))
             commandStarts.insert(m.firstWord)
         }
 
@@ -268,16 +269,18 @@ struct SpokenCommands: Sendable {
     /// that left the cursor at the start of a line.
     private func atLineStart(
         _ chars: [Character], _ start: Int,
-        _ accepted: [(match: Match, coreStart: Int, coreEnd: Int, replacement: String?)], _ m: Match
+        _ accepted: [(match: Match, coreStart: Int, coreEnd: Int, replacement: String?)]
     ) -> Bool {
         var j = start - 1
         while j >= 0, TextScan.isSpace(chars[j]) { j -= 1 }
         if j < 0 || chars[j].isNewline { return true }
-        // Walk back over adjacent commands that wrote nothing ("end list" after a line break).
-        var next = m.firstWord
-        for last in accepted.reversed() where last.match.lastWord + 1 == next {
+        // Walk back over commands that wrote nothing ("end list" after a line break), as long as only whitespace
+        // separates them from what follows.
+        var pos = start
+        for last in accepted.reversed() {
+            guard chars[last.coreEnd..<pos].allSatisfy(\.isWhitespace) else { return false }
             let out = last.replacement ?? last.match.entry.output
-            if out.isEmpty { next = last.match.firstWord; continue }
+            if out.isEmpty { pos = last.coreStart; continue }
             return out.hasSuffix("\n") || (last.match.entry.list != nil && (out.hasSuffix("- ") || out.hasSuffix(". ")))
         }
         return false

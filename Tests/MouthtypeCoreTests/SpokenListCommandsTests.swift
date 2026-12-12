@@ -160,4 +160,11 @@ import Testing
     @Test func newParagraphStillLeavesABlankLineBeforeTheNextList() {
         #expect(run("bullet milk new paragraph bullet eggs") == "- Milk\n\n- Eggs")
     }
+
+    @Test func listCommandsMergeOnlyAcrossWhitespace() {
+        #expect(run("intro new line numbered list bullet eggs") == "intro\n- Eggs")
+        #expect(run("bullet \u{2705}\nnumbered list eggs") == "- \u{2705}\n1. Eggs")
+        #expect(run("intro new line Bullet numbered list bullet eggs") == "intro\n- Eggs")
+        #expect(run("bullet milk new line end list \u{2705} bullet eggs") == "- Milk\n\u{2705}\n- Eggs")
+    }
 }
