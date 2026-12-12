@@ -124,6 +124,7 @@ enum DictationLanguageSetting: Equatable, Sendable {
         "Auto-detect picks the language from what you said, among the languages in your Auto-detect list (English and your Mac\u{2019}s preferred languages until you change it).\n\n"
         + "English runs every cleanup rule. Other languages get punctuation, capitalization, your dictionary and snippets. Thorough runs in supported languages. "
         + "Fast, spoken commands, number formatting and filler removal are English only for now.\n\n"
+        + "Match keyboard uses the language of your current keyboard layout for each take, when Mouthtype supports it and its speech model is loaded. Otherwise this setting applies, and it is never changed.\n\n"
         + "Japanese, Hindi and Tamil are in Beta. They use Whisper Turbo, a separate on-device speech model of about 1.6 GB. "
         + "Live words aren’t available with this model. These three languages use Basic cleanup."
 

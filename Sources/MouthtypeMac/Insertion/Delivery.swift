@@ -25,6 +25,9 @@ struct DeliveryResult: Sendable {
     enum Method: Sendable, Equatable { case paste, typed, clipboardOnly, none }
     enum Outcome: Sendable, Equatable { case unknown, secureDiscard, failed(String), partialPaste }
 
+    /// Why a delivery was held back because the screen was locked or asleep.
+    static let screenAwayReason = "Screen locked or asleep"
+
     var method: Method
     var outcome: Outcome
     var focusMoved: Bool

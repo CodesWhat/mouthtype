@@ -285,6 +285,8 @@ private func axElement(_ pid: pid_t) -> FocusedElement {
     FocusedElement(AXUIElementCreateApplication(pid))
 }
 
+@MainActor private final class AwayBox { var value = false }
+
 private let typedApp = "com.example.remote"
 
 @MainActor
@@ -449,6 +451,52 @@ private struct TypingRig {
         rig.poster.afterEvent = { count in if count == 1 { rig.focus.isSecureInputEnabled = true } }
         let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
         #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func theScreenGoingAwayMidTypeStopsAndSendsTheRestToTheCopyCard() async {
+        let rig = TypingRig()
+        let away = AwayBox()
+        rig.inserter.screenAway = { away.value }
+        rig.poster.afterEvent = { count in if count == 1 { away.value = true } }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+        #expect(rig.pasteboard.touches == 0)
+    }
+
+    @Test func aPasteIsHeldIfTheScreenWentAwayJustBeforeTheChord() async {
+        let rig = TypingRig(listed: [])
+        var checks = 0
+        // Clear at the start of delivery, away by the last look before the chord.
+        let result = await rig.inserter.deliver(
+            "hello", startFocus: nil, releaseFocus: nil, take: nil,
+            hold: {
+                checks += 1
+                return checks > 1
+            })
+        #expect(rig.poster.pastes == 0 && rig.poster.events.isEmpty)
+        #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
+        #expect(result.finalText == "hello")
+    }
+
+    @Test func aTypedDeliveryStopsWhenTheTakesGateTurnsTrueMidTake() async {
+        let rig = TypingRig()
+        var chunks = 0
+        rig.poster.afterEvent = { chunks = $0 }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(
+            text, startFocus: nil, releaseFocus: nil, take: nil, hold: { chunks >= 1 })
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+    }
+
+    @Test func aScreenAlreadyAwayTypesNothing() async {
+        let rig = TypingRig()
+        rig.inserter.screenAway = { true }
+        let result = await rig.inserter.deliver("hello", startFocus: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.untypedText == nil || result.outcome != .unknown)
     }
 
     @Test func theUserTypingMidTypeStops() async {

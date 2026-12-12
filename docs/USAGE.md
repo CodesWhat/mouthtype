@@ -40,6 +40,8 @@ Mac also has update-check preferences. The menu offers **Check for Updates…**,
 
 <kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, Esc or a click on the pill cancels a take that's still processing, and nothing is pasted.
 
+If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed and kept in History, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending Press Return is cancelled. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take keeps any send phrase in its text and sends nothing.
+
 ## Permissions and models
 
 Allow Microphone and Accessibility access when macOS asks. Settings > Health has permission repair links; the menu also has **How to Use Mouthtype**. Fn remapping is enabled by default while Mouthtype runs; it hides the emoji picker and preserves Fn navigation combinations.
@@ -100,6 +102,10 @@ Replacements expand after cleanup, so their spelling, capitalization, spaces, an
 ## Press Return after inserting
 
 To send a message as soon as you stop talking, open **Settings > Advanced > Press Return after inserting** and add the app. After a normal dictation pastes there, Mouthtype presses Return once. It does that when it can confirm the text landed in a text field, and not if you typed or clicked after the paste, started another recording, or the take was recovered. It never sends in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste. The list starts empty, so nothing is sent until you add an app.
+
+## Match keyboard language
+
+If you switch keyboards to write in different languages, tick **Match keyboard** next to the Language picker in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
 
 ## Type instead of paste
 

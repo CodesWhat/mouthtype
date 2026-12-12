@@ -94,6 +94,13 @@ struct DeliveryCard: Equatable, Sendable {
         DeliveryCard(kind: .pasteFailed, header: "Paste failed", transcript: text, actions: [.copy], countdown: nil)
     }
 
+    /// A take that ended because the screen locked or the Mac slept. Nothing was pasted; the text is here to copy.
+    static func screenAway(_ text: String) -> DeliveryCard {
+        DeliveryCard(
+            kind: .pasteFailed, header: "Screen locked or asleep\nThe text wasn't pasted. Copy it from here.", transcript: text,
+            actions: [.copy], countdown: nil)
+    }
+
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
         DeliveryCard(
