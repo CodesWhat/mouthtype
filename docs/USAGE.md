@@ -6,7 +6,7 @@ Click a text field, hold <kbd>Fn</kbd> and speak, then release to paste. Double-
 
 ## Mac release
 
-The latest published release, 0.13.3, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
+The latest published release, 0.13.4, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
 
 > [!NOTE]
 > Existing alpha.1–3 users need this download once to get the built-in updater.
@@ -39,6 +39,8 @@ Mac also has update-check preferences. The menu offers **Check for Updates…**,
 **Settings → General → Recording behavior** offers **Hold to talk** (the default) or **Press to toggle**. Toggle starts recording with one press and stops with the next; releasing the shortcut keeps recording. This preserves your chosen key or combination.
 
 <kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, Esc or a click on the pill cancels a take that's still processing, and nothing is pasted.
+
+If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed and kept in History, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending Press Return is cancelled. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take keeps any send phrase in its text and sends nothing.
 
 ## Permissions and models
 
@@ -101,6 +103,20 @@ Replacements expand after cleanup, so their spelling, capitalization, spaces, an
 
 To send a message as soon as you stop talking, open **Settings > Advanced > Press Return after inserting** and add the app. After a normal dictation pastes there, Mouthtype presses Return once. It does that when it can confirm the text landed in a text field, and not if you typed or clicked after the paste, started another recording, or the take was recovered. It never sends in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste. The list starts empty, so nothing is sent until you add an app.
 
+## Match keyboard language
+
+If you switch keyboards to write in different languages, tick **Match keyboard** next to the Language picker in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
+
+## Type instead of paste
+
+Some apps ignore a paste, like some Chromium and Electron apps. Open **Settings > Advanced > Type instead of paste** and add the app. From then on Mouthtype types your dictation into it as key presses, about 20 characters at a time. Each line break is typed as Shift+Return, so a chat box starts a new line instead of sending. It never uses the clipboard for these apps, so your clipboard stays as it was. The list starts empty, so every app pastes until you add one.
+
+Typing runs the same checks as a paste: never in password fields or while Secure Input is on without a confirmed text field, and not if focus belongs to another app. It checks again before each burst. If focus moves, Mouthtype can't confirm which field has focus, a password field takes focus, you type or click, you cancel or quit, or it takes longer than 30 seconds, Mouthtype stops and puts exactly what's left on the Copy card. If Mouthtype can't watch for your typing at all, it types nothing and the whole take goes to the Copy card. Mouthtype can't read back typed text to confirm it landed, so Press Return after inserting and the spoken send phrase don't press Return after a typed take. Typed text is sent with a placeholder key code, so remote desktop and VM clients that forward physical key codes can type the wrong characters and may need paste instead. Typed delivery hasn't been tried in live apps yet.
+
+## Say a phrase at the end to send
+
+To send without touching the keyboard, turn on **Settings > Advanced > Say a phrase at the end to send**. It's off by default. End a take with "send it" or "send message" and Mouthtype cuts the phrase off, pastes the rest and presses Return, in any app, listed or not. You can change the phrases in the same place. A phrase can hold only letters, numbers and spaces; one with anything else, like "C++", is ignored. Mouthtype looks for the phrase in what the speech engine heard, so a snippet or a spoken command can't produce one. A phrase that overlaps the heard side of a saved spelling is ignored too. The phrase only counts as the last words of the take, in any case and with or without punctuation after it, so "send it to Dana" is pasted as spoken. If you say only the phrase, nothing is pasted or sent. It sends under the same rules as Press Return after inserting: only after Mouthtype can confirm the text landed (or a terminal read it), never in password fields, and not after a recovered take. An Electron app that isn't on the Press Return list isn't prepared when recording starts, so its first send can be skipped because the paste couldn't be confirmed. It presses plain Return.
+
 ## Pasting into terminals
 
 For a terminal that loses text from large pastes, open **Settings > Advanced > Delivery** and enable split long pastes for that app.
@@ -115,7 +131,7 @@ For a terminal that loses text from large pastes, open **Settings > Advanced > D
 > [!NOTE]
 > Split pastes preserve the text exactly and add no Return between parts. If the app is on the Press Return after inserting list, one Return can follow the whole paste. Mouthtype confirms it first except in terminals, where it can press Return without confirmation under the send policy above. A read permits advancing the clipboard; it does not prove insertion.
 
-Per-app paste shortcut selection and typed delivery are deferred. Per-app cleanup styles are available on the **Style** page. Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
+Per-app paste shortcut selection is deferred. Per-app cleanup styles are available on the **Style** page. Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
 
 Mouthtype also waits for the preceding ordinary paste’s clipboard read before replacing its text. A missing read leaves the next take recoverable instead of overwriting the unread clipboard. A newer user copy remains untouched. Normal Quit first preserves active and queued capture audio, then settles the clipboard change Mouthtype still owns. If preservation fails, the app stays open for a Quit retry. Shutdown blocks late transcription delivery. These checks do not prove that the destination inserted the text; inspect the field before retrying.
 

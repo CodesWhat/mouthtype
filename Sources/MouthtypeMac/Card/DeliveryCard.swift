@@ -94,6 +94,20 @@ struct DeliveryCard: Equatable, Sendable {
         DeliveryCard(kind: .pasteFailed, header: "Paste failed", transcript: text, actions: [.copy], countdown: nil)
     }
 
+    /// A take that ended because the screen locked or the Mac slept. Nothing was pasted; the text is here to copy.
+    /// `partial` is a split paste that stopped partway: `text` is only the part that never went in.
+    static func screenAway(_ text: String, partial: Bool = false) -> DeliveryCard {
+        DeliveryCard(
+            kind: .pasteFailed,
+            header: "Screen locked or asleep\n\(partial ? "The rest wasn't pasted" : "The text wasn't pasted"). Copy it from here.",
+            transcript: text,
+            actions: [.copy], countdown: nil)
+    }
+
+    /// Every part of a split paste went in, but the last one couldn't be confirmed. Nothing is left to copy.
+    static let pastedUnconfirmed = DeliveryCard(
+        kind: .pasteFailed, header: "Pasted\nCouldn't confirm the last part", transcript: nil, actions: [], countdown: offerWindow)
+
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
         DeliveryCard(
@@ -185,10 +199,18 @@ struct DeliveryCard: Equatable, Sendable {
         let text = result.finalText.isEmpty ? transcript : result.finalText
         switch (result.method, result.outcome) {
         case (_, .secureDiscard): return result.secureInputBlocked ? .secureInput(text) : .secure(text)
+        case (.typed, .partialPaste):
+            return DeliveryCard(
+                kind: .pasteFailed, header: "Typing stopped\nThe rest is here to copy", transcript: result.untypedText ?? text,
+                actions: [.copy], countdown: nil)
+        case (_, .partialPaste) where result.untypedText == "": return pastedUnconfirmed
         case (_, .partialPaste):
             return DeliveryCard(
-                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: text,
+                kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
+        case (_, .failed(DeliveryResult.screenAwayReason)):
+            // Held by the screen: nothing sent copies the clean transcript, not the field-formatted text. An empty rest means every part went in, a partial rest offers only what never did.
+            return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? transcript, partial: result.untypedText != nil)
         case (_, .failed): return .pasteFailed(text)
         case (.clipboardOnly, _): return .nowhere(text)
         default: return nil

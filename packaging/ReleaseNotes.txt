@@ -1,4 +1,12 @@
-Mouthtype 0.13.3
+Mouthtype 0.13.4
+
+New: type instead of paste. In Settings, Advanced, add an app where paste doesn't work, like some Chromium and Electron apps, and Mouthtype types your dictation into it as key presses and never touches the clipboard. Say "send it" or "send message" at the end of a dictation to paste it and press Return, in any app. It is off by default and the phrases can be changed in Settings, Advanced. A new Match keyboard checkbox next to Language in Settings, General starts each take in the language of the keyboard you're using.
+
+Safer: a recording now stops when the screen locks or the Mac goes to sleep. The audio is transcribed and saved to History, and the text waits on a Copy card instead of being pasted while nobody is at the screen.
+
+Fixes: switching list type by voice now starts a fresh item, so "numbered list bullet eggs" gives "- Eggs" and no blank line is left between two lists.
+
+Earlier in 0.13.3:
 
 Privacy and safety. A web page can no longer start dictation or get your last transcript through mouthtype:// links when automation is on. Apps that embed web content aren't detected. A take that started in a secure field and was then cancelled, failed or came out empty no longer keeps its text. Clear History also forgets the spelling pairs Mouthtype offered or you declined. Deleting a take also removes its Copy card.
 

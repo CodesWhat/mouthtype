@@ -151,4 +151,29 @@ import Testing
         #expect(run("你好 new line 世界") == "你好\n世界")
         #expect(run("party 😀 comma Then more") == "party 😀, Then more")
     }
+
+    // MARK: Mutation survivors
+
+    @Test func phraseWordsMustBeSeparatedByOnlySpaces() {
+        let apart = "type new, line here"
+        let out = SpokenCommands().apply(apart)
+        #expect(out.text == apart)
+        #expect(out.edits.isEmpty)
+        #expect(run("type new   line here") == "type\nHere")
+    }
+
+    @Test func attachedPunctuationIsAbsorbedAndKeepsAWordApart() {
+        #expect(run("I'm done period.then go") == "I'm done. Then go")
+        #expect(run("I'm done period. then go") == "I'm done. Then go")
+        #expect(run("I'm done period then go") == "I'm done period then go")
+    }
+
+    @Test func capitalSkipsAWordAfterNonWhitespaceGap() {
+        #expect(run("I'm done period - next go") == "I'm done. - next go")
+        #expect(run("I'm done period. next go") == "I'm done. Next go")
+    }
+
+    @Test func clauseEndBeforeALayoutCommandStillCounts() {
+        #expect(run("I'm done period new line ok") == "I'm done.\nOk")
+    }
 }

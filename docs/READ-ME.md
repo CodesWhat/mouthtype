@@ -1,4 +1,4 @@
-# Mouthtype 0.13.3
+# Mouthtype 0.13.4
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,14 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.4
+
+- New: in Settings > Advanced, add an app where paste doesn't work and Mouthtype types your dictation into it as key presses, without touching the clipboard.
+- New: say "send it" or "send message" at the end of a dictation to paste it and press Return. It is off by default.
+- New: a Match keyboard checkbox in Settings > General starts each take in the language of your current keyboard layout.
+- Safer: a recording stops when the screen locks or the Mac goes to sleep, and the text waits on a Copy card.
+- Fixed: switching list type by voice starts a fresh item.
 
 ## What changed in 0.13.3
 

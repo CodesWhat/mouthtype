@@ -97,3 +97,59 @@ import MouthtypeCore
         #expect(!DictationLanguageSetting.fastEnglishOnlyNote.contains("\u{2014}"))
     }
 }
+
+@MainActor @Suite struct KeyboardLanguageMatcherTests {
+    private struct FakeSource: KeyboardInputSourceReading {
+        var codes: [String]
+        func languages() -> [String] { codes }
+    }
+
+    private func matcher(_ codes: [String], enabled: Bool = true) -> KeyboardLanguageMatcher {
+        KeyboardLanguageMatcher(isEnabled: { enabled }, reader: FakeSource(codes: codes))
+    }
+
+    @Test func theSettingIsOffByDefault() {
+        let name = "KeyboardLanguageMatcherTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(!MatchKeyboardLanguageSetting.isEnabled(defaults))
+        MatchKeyboardLanguageSetting.set(true, in: defaults)
+        #expect(MatchKeyboardLanguageSetting.isEnabled(defaults))
+    }
+
+    @Test func thePrimaryLanguageMapsToASupportedLanguage() {
+        #expect(matcher(["de"]).language() == .german)
+        #expect(matcher(["pt-BR", "en"]).language() == .portuguese)
+        #expect(matcher(["ja"]).language() == .japanese)
+    }
+
+    @Test func anUnsupportedOrMissingLanguageGivesNothing() {
+        #expect(matcher(["zh-Hans"]).language() == nil)
+        #expect(matcher([]).language() == nil)
+        // Only the primary language counts, even when a later one is supported.
+        #expect(matcher(["zh-Hans", "en"]).language() == nil)
+    }
+
+    @Test func offMeansNoMatchWhateverTheKeyboard() {
+        #expect(matcher(["de"], enabled: false).language() == nil)
+    }
+
+    @Test func theSettingSavesAndTheSavedLanguageIsUntouched() {
+        let name = "KeyboardLanguageMatcherTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        DictationLanguageSetting.set(.explicit(.french), in: defaults)
+        let model = SettingsModel(defaults: defaults)
+        #expect(!model.matchKeyboardLanguage)
+        model.setMatchKeyboardLanguage(true)
+        #expect(model.matchKeyboardLanguage && MatchKeyboardLanguageSetting.isEnabled(defaults))
+        #expect(DictationLanguageSetting.load(defaults) == .explicit(.french))
+        let reopened = SettingsModel(defaults: defaults)
+        #expect(reopened.matchKeyboardLanguage)
+    }
+
+    @Test func theSystemReaderAnswersWithoutCrashing() {
+        // Whatever the machine's layout, this only checks the Text Input Sources call is safe on the main thread.
+        _ = SystemKeyboardInputSource().languages()
+    }
+}

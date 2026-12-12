@@ -134,6 +134,12 @@ protocol DictationInserting: AnyObject {
     /// Like the release-focus delivery, also telling the inserter which dictation `text` came from so Paste Last can tie the
     /// two together and deleting that take can tell whether it is holding it.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult
+    /// Like the take delivery, also asking `hold` at every point text could leave the app. When it answers true the delivery
+    /// stops there and the text waits on a Copy card.
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        hold: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
     /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
@@ -147,12 +153,14 @@ protocol DictationInserting: AnyObject {
     /// Drops any read-back still waiting.
     func cancelVerification()
     /// Queues a Return for the app `result` was pasted into, sent only if the read-back confirms the paste landed and the user
-    /// opted the app in. Only a normal take asks.
-    func pressReturnAfterInsert(for result: DeliveryResult) async
+    /// opted the app in or the take ended with a spoken send phrase (`sendRequested`). Only a normal take asks.
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async
     /// Drops any Return still waiting on a verdict.
     func cancelPendingReturn()
     /// Records a transcript as the last one for Paste Last when it is held back without going through `deliver`.
     func remember(_ text: String)
+    /// `remember(_:)` with the dictation the text came from, so deleting that take from History clears Paste Last.
+    func remember(_ text: String, take: LastTranscriptTake?)
 }
 
 extension DictationInserting {
@@ -170,12 +178,19 @@ extension DictationInserting {
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus)
     }
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        hold: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult {
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
+    }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
-    func pressReturnAfterInsert(for result: DeliveryResult) async {}
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async {}
     func cancelPendingReturn() {}
     func remember(_ text: String) {}
+    func remember(_ text: String, take: LastTranscriptTake?) { remember(text) }
     func insertionContext() -> InsertionContext? { nil }
     func clipboardReader() -> @Sendable () -> String? { { nil } }
     var clipboardQueue: DispatchQueue? { nil }
@@ -460,7 +475,9 @@ extension AudioArchive: DictationArchiving {
     }
 }
 extension TextInserter: DictationInserting {
-    func pressReturnAfterInsert(for result: DeliveryResult) async { armReturn(after: result) }
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async {
+        armReturn(after: result, sendRequested: sendRequested)
+    }
 }
 extension PillController: DictationPill {}
 

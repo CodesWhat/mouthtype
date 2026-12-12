@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -86,11 +87,15 @@ private final class FakeEngine: DictationEngine {
     var languages: [DictationLanguageRequest] = []
     /// When set, the answer to `hasPreparedEngine`; otherwise the engine is prepared once it is ready.
     var preparedOverride: Bool?
+    /// When set, decides `hasPreparedEngine` per language, ahead of `preparedOverride`.
+    var preparedFor: ((DictationLanguageRequest) -> Bool)?
     /// When set, the answer to `selectionIsLoadingEngine`; otherwise the selection loads whatever engine a take reads with.
     var selectionLoadsOverride: Bool?
     /// A live take never starts a load of its own, so a test expects this to stay zero.
     var ensurePreparedCalls = 0
-    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { preparedOverride ?? (readiness == .ready) }
+    func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
+        preparedFor?(language) ?? preparedOverride ?? (readiness == .ready)
+    }
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool { selectionLoadsOverride ?? (readiness == .loading) }
     func ensurePrepared(for language: DictationLanguageRequest) async throws { ensurePreparedCalls += 1 }
     func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
@@ -354,12 +359,29 @@ private final class FakeInserter: DictationInserting {
         delivered.append(text)
         startFocusSeen = startFocus
         await deliverGate?.wait()
+        afterDeliver?()
         return result
+    }
+    /// Runs as `deliver` returns, to stand in for the screen changing while a paste is under way.
+    var afterDeliver: (@MainActor () -> Void)?
+    /// The hold check the controller handed the last delivery.
+    private(set) var holdCheck: (@MainActor () -> Bool)?
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        hold: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult {
+        holdCheck = hold
+        return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
     var deliverGate: StartGate?
     private(set) var remembered: [String] = []
     func remember(_ text: String) { remembered.append(text) }
+    private(set) var rememberedTakes: [LastTranscriptTake?] = []
+    func remember(_ text: String, take: LastTranscriptTake?) {
+        rememberedTakes.append(take)
+        remember(text)
+    }
     private(set) var notedTakes: [(id: String, text: String)] = []
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
         if let take { notedTakes.append((take.id, take.text)) }
@@ -371,7 +393,11 @@ private final class FakeInserter: DictationInserting {
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) { verificationHandler = handler }
     func cancelVerification() { cancelledVerifications += 1 }
     private(set) var returnsPressed: [DeliveryResult] = []
-    func pressReturnAfterInsert(for result: DeliveryResult) async { returnsPressed.append(result) }
+    private(set) var sendRequests: [Bool] = []
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async {
+        returnsPressed.append(result)
+        sendRequests.append(sendRequested)
+    }
 
     /// The read-back of a paste ends.
     func verify(_ verification: PasteVerification) { verificationHandler?(verification) }
@@ -641,6 +667,15 @@ private final class CaptureLanguageChoice: @unchecked Sendable {
     func change() { lock.withLock { value = .explicit(.japanese) } }
 }
 
+/// The session's real screen state, unknown unless a test says otherwise.
+@MainActor
+final class FakeScreenState: ScreenStateReading {
+    var locked: Bool?
+    var asleep = false
+    func sessionIsLocked() -> Bool? { locked }
+    func displayIsAsleep() -> Bool { asleep }
+}
+
 @MainActor
 private struct Rig {
     let log = CallLog()
@@ -658,6 +693,9 @@ private struct Rig {
     let handsFreeChanges = Counter()
     let soundSettingsOpened = Counter()
     let preparedTargets = PreparedTargets()
+    let workspaceCenter = NotificationCenter()
+    let screenState = FakeScreenState()
+    let distributedCenter = NotificationCenter()
 
     final class PreparedTargets {
         var focuses: [FocusSnapshot] = []
@@ -674,7 +712,8 @@ private struct Rig {
         quietAudio: Bool = false, appStyles: @escaping @Sendable () -> AppCleanupStyles = { AppCleanupStyles() }, previewEnabled: Bool = false,
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
-        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false
+        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
+        spokenSend: SpokenSend? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil }
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -700,6 +739,8 @@ private struct Rig {
         let opened = soundSettingsOpened
         let prepared = preparedTargets
         let log = log
+        let screenObserver = ScreenInterruptionObserver(
+            workspaceCenter: workspaceCenter, distributedCenter: distributedCenter, state: screenState)
         controller = DictationController(
             capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
             cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil,
@@ -719,7 +760,9 @@ private struct Rig {
                     },
                     now: { now }
                 )
-            }
+            },
+            spokenSend: { spokenSend },
+            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -3767,6 +3810,47 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.owner == "kept")
     }
 
+    @Test func pasteLastOffersTheScreenAwayCardForAHeldResult() async throws {
+        let rig = Rig()
+        let held = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "Hello world.")
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last == DeliveryCard.screenAway("Hello world."))
+    }
+
+    @Test func aFullyHeldTakeCopiesTheCleanTranscriptNotTheFieldFormattedText() async throws {
+        let rig = Rig()
+        let held = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "\n- Hello world.")
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.cards.presented.last?.transcript?.hasPrefix("\n") == false)
+    }
+
+    @Test func pasteLastOffersOnlyTheRestOfAPartiallyHeldPaste() async throws {
+        let rig = Rig()
+        var held = DeliveryResult(
+            method: .paste, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "Hello world.")
+        held.untypedText = "world."
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last == DeliveryCard.screenAway("world.", partial: true))
+        #expect(rig.cards.presented.last?.transcript == "world.")
+    }
+
+    @Test func pasteLastOffersNothingToCopyWhenEveryPartWentIn() async throws {
+        let rig = Rig()
+        var held = DeliveryResult(
+            method: .paste, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "Hello world.")
+        held.untypedText = ""
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last == DeliveryCard.pastedUnconfirmed)
+        var partial = DeliveryResult(
+            method: .paste, outcome: .partialPaste, focusMoved: false, target: nil, finalText: "Hello world.")
+        partial.untypedText = ""
+        rig.controller.presentPasteLastCard(for: partial, transcript: "Hello world.", takeID: "b")
+        #expect(rig.cards.presented.last == DeliveryCard.pastedUnconfirmed)
+    }
+
     @Test func aSuppressedCardStillBringsThePillDown() async throws {
         let rig = Rig()
         rig.inserter.result = copyCardResult()
@@ -4444,6 +4528,156 @@ private final class SlowCapture: DictationCapturing {
 }
 
 @MainActor
+@Suite struct SpokenSendControllerTests {
+    private let phrases = SpokenSend(phrases: ["send it", "send message"])
+
+    @Test func aTakeEndingInThePhraseIsCutAndAsksForASend() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good."])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aTakeWithoutThePhraseAsksWithNoSendRequest() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Please send it to Dana."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Please send it to Dana."])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func theSettingOffLeavesThePhraseInTheText() async {
+        let rig = Rig(spokenSend: nil)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func aTakeThatIsOnlyThePhraseDeliversAndSendsNothing() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func aSnippetThatExpandsToThePhraseNeverAsksForASend() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.expansions = [Snippet(trigger: "wrap up", expansion: "All done, send it")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["wrap up"]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["All done, send it"])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func thePhraseIsCutBeforeCleanupSoOtherTextStillGoesThroughIt() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.expansions = [Snippet(trigger: "wrap up", expansion: "All done")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["wrap up send it"]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["All done"])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aPhraseTheGuardUncoveredDoesNotSend() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it [inaudible]"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+        #expect(rig.inserter.delivered.count == 1)
+    }
+
+    @Test func aRuleWhoseHeardTextOverlapsThePhraseTurnsItOff() async {
+        for heard in ["send it", "please send it now", "it"] {
+            var vocabulary = FakeVocabulary()
+            vocabulary.rules = [DictionaryRule(heard: heard, written: "Sendit")]
+            let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+            rig.engine.texts = ["Sounds good send it"]
+            await rig.dictate()
+            #expect(rig.inserter.sendRequests == [false], "heard: \(heard)")
+        }
+    }
+
+    @Test func aRuleThatOverlapsOnlyPartOfThePhraseStopsTheSend() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "please send", written: "Please Send")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Okay, please send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+        #expect(rig.inserter.delivered.count == 1)
+    }
+
+    @Test func aRuleWrittenAsThePhraseTurnsItOff() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "Sendit", written: "Send It")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func theStoredTimingsKeepAGluedWordAndDropThePhrase() async throws {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.result = Transcription(
+            text: "Okay good\u{2014}send it.",
+            words: [
+                WordTiming(word: "Okay", start: 0.1, end: 0.4, confidence: 0.9),
+                WordTiming(word: "good\u{2014}send", start: 0.5, end: 0.9, confidence: 0.8),
+                WordTiming(word: "it.", start: 0.9, end: 1.2, confidence: 0.8),
+            ],
+            processingSeconds: 0.2, engineID: "fake"
+        )
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [true])
+        let stored = try #require(rig.store.transcription)
+        #expect(stored.rawText == "Okay good.")
+        #expect(stored.transcription.words.map(\.word) == ["Okay", "good\u{2014}send"])
+        #expect(stored.transcription.words.map(\.confidence) == [0.9, 0.8])
+    }
+
+    @Test func aRuleThatSharesOnlyPartOfAWordDoesNotTurnThePhraseOff() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "sending it", written: "Sending It")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aTakeThatCleanupTurnsIntoOnlyAListMarkerSendsNothing() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["new bullet send it"]
+        await rig.dictate()
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test func theStoredOriginalNeverHoldsThePhrase() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it."]
+        await rig.dictate()
+        let stored = rig.store.transcription
+        #expect(stored?.rawText == "Sounds good.")
+        #expect(stored?.transcription.text == "Sounds good.")
+        #expect(stored?.transcription.words.count == 0 || stored?.transcription.words.last?.word != "it.")
+    }
+
+    @Test func aSalvagedTakeKeepsThePhraseAndNeverSends() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.capture.audio.wasInterrupted = true
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+}
+
+@MainActor
 @Suite struct SendAfterInsertSalvageTests {
     @Test func aSalvagedTakeNeverAsksForAReturn() async {
         let rig = Rig()
@@ -4468,5 +4702,306 @@ private final class SlowCapture: DictationCapturing {
         await rig.settle()
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct ScreenLockTakeTests {
+    private static func post(_ name: String, on rig: Rig) {
+        switch name {
+        case "willSleep": rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        case "screensDidSleep": rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        default: rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+    }
+
+    @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])
+    func anActiveRecordingIsKeptButNeverDelivered(name: String) async throws {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording)
+        Self.post(name, on: rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(rig.log.contains("engine.transcribe"))
+        #expect(rig.log.contains("archive.write"))
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.store.insertion?.method == "none")
+        let card = try #require(rig.cards.presented.last)
+        #expect(card.kind == .pasteFailed && card.transcript == "Hello world." && card.actions == [.copy])
+    }
+
+    @Test func aHandsFreeRecordingEndsToo() async {
+        let rig = Rig()
+        await rig.lockIn()
+        #expect(rig.controller.isHandsFree)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        #expect(!rig.controller.isHandsFree)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func nothingHappensWithoutARecording() async {
+        let rig = Rig()
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.settle()
+        #expect(rig.controller.phase == .idle)
+        #expect(!rig.log.contains("capture.stop"))
+        #expect(rig.cards.presented.isEmpty)
+        // Once the screen is back, the next take delivers.
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aLockWhileTheCaptureIsStartingEndsTheRecordingOnceItIsUp() async {
+        let rig = Rig()
+        rig.capture.duringStart = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.until { rig.controller.phase == .idle }
+        #expect(rig.log.contains("capture.stop"))
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func aTakeAfterTheLockDeliversNormally() async {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func theScreenStartsAvailableAndTracksLockSleepAndWake() {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        #expect(!observer.isAway)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        #expect(observer.isAway)
+        // The display waking onto the lock screen doesn't bring anyone back.
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(observer.isAway)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        #expect(!observer.isAway)
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(observer.isAway)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(!observer.isAway)
+    }
+
+    @Test func aTakeReachingDeliveryWhileTheScreenIsAwayIsHeldThenDeliveryResumesOnUnlock() async {
+        let rig = Rig()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aTakeAlreadyReleasedWhenTheScreenLocksIsHeldAtDelivery() async {
+        let rig = Rig()
+        rig.capture.duringStop = {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.store.insertion?.method == "none")
+    }
+
+    @Test func goingAwayCancelsAPendingReturnEvenWithNoRecording() async {
+        let rig = Rig()
+        let before = rig.inserter.pendingReturnCancels
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(rig.inserter.pendingReturnCancels == before + 1)
+    }
+
+    @Test func aLostMicrophoneAndALockDuringStartupTakeTheScreenAwayEnding() async {
+        let rig = Rig()
+        rig.capture.duringStart = {
+            rig.capture.interrupt()
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+        #expect(rig.cards.presented.allSatisfy { $0.kind != .micDisconnected })
+        #expect(rig.store.insertion?.method == "none")
+    }
+
+    @Test func aTakeThatSleptDuringProcessingAndWokeBeforeDeliveryIsStillHeld() async {
+        let rig = Rig()
+        rig.capture.duringStop = {
+            rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+            rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func aReturnIsNeverPressedWhenTheScreenWentAwayDuringTheDelivery() async {
+        let control = Rig()
+        await control.dictate()
+        #expect(control.inserter.returnsPressed.count == 1)
+
+        let rig = Rig()
+        rig.inserter.afterDeliver = {
+            // The screen goes away and comes back after the paste, before the Return would be armed.
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func theDeliveryGateTheControllerHandsTheInserterTurnsTrueWhenTheScreenGoesAway() async throws {
+        let rig = Rig()
+        await rig.dictate()
+        let gate = try #require(rig.inserter.holdCheck)
+        #expect(!gate())
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        // Awake again, but it slept after this take was released.
+        #expect(gate())
+    }
+
+    @Test func theLiveReadSeesALockOrSleepTheNotificationHasNotDeliveredYet() {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        #expect(!observer.liveIsAway() && !observer.isAway)
+        rig.screenState.locked = true
+        #expect(observer.liveIsAway() && !observer.isAway)
+        rig.screenState.locked = nil
+        rig.screenState.asleep = true
+        #expect(observer.liveIsAway())
+        rig.screenState.asleep = false
+        #expect(!observer.liveIsAway())
+    }
+
+    @Test func aMissedUnlockIsClearedByTheNextWakeOrDeliveryCheck() async {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        #expect(observer.isAway)
+        // The session still says locked: a wake doesn't bring anyone back.
+        rig.screenState.locked = true
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(observer.isAway)
+        // The unlock notification was missed. The next wake sees the real state.
+        rig.screenState.locked = false
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(!observer.isAway)
+        // A display that is still asleep isn't back.
+        rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        rig.screenState.asleep = true
+        #expect(observer.isAway)
+        // A delivery check alone clears it once the session is unlocked and the display awake.
+        rig.screenState.asleep = false
+        #expect(!observer.isAway)
+    }
+
+    @Test func everyLockOrSleepBumpsTheEpoch() {
+        let rig = Rig()
+        let observer = ScreenInterruptionObserver(
+            workspaceCenter: rig.workspaceCenter, distributedCenter: rig.distributedCenter, state: rig.screenState)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        #expect(observer.awayEpoch == 2)
+    }
+
+    @Test func aHeldTakeKeepsTheSendPhraseInItsText() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["Sounds good, send it."]
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty && rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Sounds good, send it.")
+        #expect(rig.inserter.remembered == ["Sounds good, send it."])
+    }
+
+    @Test func aHeldTakeIsRememberedWithItsTakeID() async throws {
+        let rig = Rig()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.dictate()
+        let take = try #require(rig.inserter.rememberedTakes.first ?? nil)
+        #expect(take.id == rig.store.start?.id && take.text == "Hello world.")
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct KeyboardLanguageTakeTests {
+    @Test func aMatchedKeyboardLanguageIsUsedForTheTake() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, keyboardLanguage: { .german })
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.german)])
+        #expect(rig.store.capture?.language == DictationLanguage.german.code)
+    }
+
+    @Test func noMatchKeepsTheSavedLanguage() async {
+        let rig = Rig(languageRequest: { .explicit(.french) }, keyboardLanguage: { nil })
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.french)])
+    }
+
+    @Test func aMatchWhoseEngineIsNotLoadedFallsBackToTheSavedLanguage() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, keyboardLanguage: { .japanese })
+        rig.engine.preparedOverride = false
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.english)])
+    }
+
+    @Test func eachTakeReadsTheKeyboardAgain() async {
+        let current = Box<DictationLanguage?>(.german)
+        let rig = Rig(languageRequest: { .explicit(.english) }, keyboardLanguage: { current.value })
+        await rig.dictate()
+        current.value = nil
+        await rig.dictate()
+        #expect(rig.engine.languages == [.explicit(.german), .explicit(.english)])
+    }
+
+    @MainActor private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
+    @Test func admissionChecksTheMatchedKeyboardLanguage() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, historyPaused: true, keyboardLanguage: { .german })
+        rig.engine.readiness = .loading
+        // Only German is loaded: the saved English alone would have refused this press.
+        rig.engine.preparedFor = { $0 == .explicit(.german) }
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording)
+        #expect(rig.pill.messages.isEmpty)
+    }
+
+    @Test func admissionStillRefusesWhenNeitherLanguageIsLoaded() async {
+        let rig = Rig(languageRequest: { .explicit(.english) }, historyPaused: true, keyboardLanguage: { .german })
+        rig.engine.readiness = .loading
+        rig.engine.preparedFor = { _ in false }
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .idle)
+        #expect(rig.pill.messages == [DictationController.engineLoadingPausedMessage])
     }
 }
