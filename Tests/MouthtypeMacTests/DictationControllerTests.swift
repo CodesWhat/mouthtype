@@ -3810,6 +3810,38 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.owner == "kept")
     }
 
+    @Test func pasteLastOffersTheScreenAwayCardForAHeldResult() async throws {
+        let rig = Rig()
+        let held = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "Hello world.")
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last == DeliveryCard.screenAway("Hello world."))
+    }
+
+    @Test func pasteLastOffersOnlyTheRestOfAPartiallyHeldPaste() async throws {
+        let rig = Rig()
+        var held = DeliveryResult(
+            method: .paste, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "Hello world.")
+        held.untypedText = "world."
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last == DeliveryCard.screenAway("world.", partial: true))
+        #expect(rig.cards.presented.last?.transcript == "world.")
+    }
+
+    @Test func pasteLastOffersNothingToCopyWhenEveryPartWentIn() async throws {
+        let rig = Rig()
+        var held = DeliveryResult(
+            method: .paste, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: nil, finalText: "Hello world.")
+        held.untypedText = ""
+        rig.controller.presentPasteLastCard(for: held, transcript: "Hello world.", takeID: "a")
+        #expect(rig.cards.presented.last == DeliveryCard.pastedUnconfirmed)
+        var partial = DeliveryResult(
+            method: .paste, outcome: .partialPaste, focusMoved: false, target: nil, finalText: "Hello world.")
+        partial.untypedText = ""
+        rig.controller.presentPasteLastCard(for: partial, transcript: "Hello world.", takeID: "b")
+        #expect(rig.cards.presented.last == DeliveryCard.pastedUnconfirmed)
+    }
+
     @Test func aSuppressedCardStillBringsThePillDown() async throws {
         let rig = Rig()
         rig.inserter.result = copyCardResult()

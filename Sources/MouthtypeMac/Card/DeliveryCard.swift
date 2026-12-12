@@ -208,6 +208,9 @@ struct DeliveryCard: Equatable, Sendable {
             return DeliveryCard(
                 kind: .pasteFailed, header: "Paste stopped\nSome text may already be there", transcript: result.untypedText ?? text,
                 actions: [.copy], countdown: nil)
+        case (_, .failed(DeliveryResult.screenAwayReason)):
+            // Held by the screen: an empty rest means every part went in, a partial rest offers only what never did.
+            return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? text, partial: result.untypedText != nil)
         case (_, .failed): return .pasteFailed(text)
         case (.clipboardOnly, _): return .nowhere(text)
         default: return nil
