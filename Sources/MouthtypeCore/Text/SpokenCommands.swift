@@ -130,13 +130,23 @@ struct SpokenCommands: Sendable {
                 if j >= (accepted.last?.coreEnd ?? 0), [",", ";", ":"].contains(chars[j]) { coreStart = j }
             }
             var replacement: String?
+            var lineStartMatch = m
             if let action = m.entry.list {
+                // A list command right after an empty marker switches the list. The new marker takes the old one's place.
+                if [.bullet, .newBullet, .numbered].contains(action), let prev = accepted.last,
+                    let prevAction = prev.match.entry.list, prevAction != .end, prev.match.lastWord + 1 == m.firstWord
+                {
+                    coreStart = prev.coreStart
+                    commandStarts.remove(prev.match.firstWord)
+                    lineStartMatch = prev.match
+                    accepted.removeLast()
+                }
                 // The comma the engine put before the command only separated the previous item.
                 var j = coreStart - 1
                 while j >= 0, TextScan.isSpace(chars[j]) { j -= 1 }
                 if j >= 0, chars[j] == "," { coreStart = j }
                 replacement = listState.apply(
-                    action, atLineStart: atLineStart(chars, coreStart, accepted, m), hasText: m.lastWord + 1 < words.count
+                    action, atLineStart: atLineStart(chars, coreStart, accepted, lineStartMatch), hasText: m.lastWord + 1 < words.count
                 )
             } else if m.entry.attach == .newline, m.entry.output == "\n\n" {
                 listState.close()
@@ -263,8 +273,11 @@ struct SpokenCommands: Sendable {
         var j = start - 1
         while j >= 0, TextScan.isSpace(chars[j]) { j -= 1 }
         if j < 0 || chars[j].isNewline { return true }
-        if let last = accepted.last, last.match.lastWord + 1 == m.firstWord {
+        // Walk back over adjacent commands that wrote nothing ("end list" after a line break).
+        var next = m.firstWord
+        for last in accepted.reversed() where last.match.lastWord + 1 == next {
             let out = last.replacement ?? last.match.entry.output
+            if out.isEmpty { next = last.match.firstWord; continue }
             return out.hasSuffix("\n") || (last.match.entry.list != nil && (out.hasSuffix("- ") || out.hasSuffix(". ")))
         }
         return false
