@@ -371,7 +371,11 @@ private final class FakeInserter: DictationInserting {
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) { verificationHandler = handler }
     func cancelVerification() { cancelledVerifications += 1 }
     private(set) var returnsPressed: [DeliveryResult] = []
-    func pressReturnAfterInsert(for result: DeliveryResult) async { returnsPressed.append(result) }
+    private(set) var sendRequests: [Bool] = []
+    func pressReturnAfterInsert(for result: DeliveryResult, sendRequested: Bool) async {
+        returnsPressed.append(result)
+        sendRequests.append(sendRequested)
+    }
 
     /// The read-back of a paste ends.
     func verify(_ verification: PasteVerification) { verificationHandler?(verification) }
@@ -674,7 +678,8 @@ private struct Rig {
         quietAudio: Bool = false, appStyles: @escaping @Sendable () -> AppCleanupStyles = { AppCleanupStyles() }, previewEnabled: Bool = false,
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
-        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false
+        listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
+        spokenSend: SpokenSend? = nil
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -719,7 +724,8 @@ private struct Rig {
                     },
                     now: { now }
                 )
-            }
+            },
+            spokenSend: { spokenSend }
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -4439,6 +4445,118 @@ private final class SlowCapture: DictationCapturing {
         await rig.until { rig.controller.phase == .idle }
         await rig.controller.insertInterrupted()
         #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct SpokenSendControllerTests {
+    private let phrases = SpokenSend(phrases: ["send it", "send message"])
+
+    @Test func aTakeEndingInThePhraseIsCutAndAsksForASend() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good."])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aTakeWithoutThePhraseAsksWithNoSendRequest() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Please send it to Dana."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Please send it to Dana."])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func theSettingOffLeavesThePhraseInTheText() async {
+        let rig = Rig(spokenSend: nil)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func aTakeThatIsOnlyThePhraseDeliversAndSendsNothing() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func aSnippetThatExpandsToThePhraseNeverAsksForASend() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.expansions = [Snippet(trigger: "wrap up", expansion: "All done, send it")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["wrap up"]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["All done, send it"])
+        #expect(rig.inserter.sendRequests == [false])
+    }
+
+    @Test func thePhraseIsCutBeforeCleanupSoOtherTextStillGoesThroughIt() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.expansions = [Snippet(trigger: "wrap up", expansion: "All done")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["wrap up send it"]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["All done"])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aPhraseTheGuardUncoveredDoesNotSend() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it [inaudible]"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [false])
+        #expect(rig.inserter.delivered.count == 1)
+    }
+
+    @Test func aRuleWhoseHeardTextOverlapsThePhraseTurnsItOff() async {
+        for heard in ["send it", "please send it now", "it"] {
+            var vocabulary = FakeVocabulary()
+            vocabulary.rules = [DictionaryRule(heard: heard, written: "Sendit")]
+            let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+            rig.engine.texts = ["Sounds good send it"]
+            await rig.dictate()
+            #expect(rig.inserter.sendRequests == [false], "heard: \(heard)")
+        }
+    }
+
+    @Test func aRuleThatSharesOnlyPartOfAWordDoesNotTurnThePhraseOff() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "sending it", written: "Sending It")]
+        let rig = Rig(vocabulary: vocabulary, spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it"]
+        await rig.dictate()
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aTakeThatCleanupTurnsIntoOnlyAListMarkerSendsNothing() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["new bullet send it"]
+        await rig.dictate()
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test func theStoredOriginalNeverHoldsThePhrase() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good send it."]
+        await rig.dictate()
+        let stored = rig.store.transcription
+        #expect(stored?.rawText == "Sounds good.")
+        #expect(stored?.transcription.text == "Sounds good.")
+        #expect(stored?.transcription.words.count == 0 || stored?.transcription.words.last?.word != "it.")
+    }
+
+    @Test func aSalvagedTakeKeepsThePhraseAndNeverSends() async {
+        let rig = Rig(spokenSend: phrases)
+        rig.capture.audio.wasInterrupted = true
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
         #expect(rig.inserter.returnsPressed.isEmpty)
     }
 }

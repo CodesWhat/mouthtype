@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Say "send it" or "send message" at the end of a dictation to paste it and press Return, in any app. It is off by default, the phrases can be changed in Settings > Advanced, and it follows the same safety checks as Press Return after inserting.
+
 ## [0.13.3] - 2026-12-11
 
 ### Security

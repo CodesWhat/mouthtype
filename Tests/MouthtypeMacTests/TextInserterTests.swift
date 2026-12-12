@@ -3462,6 +3462,39 @@ private struct Rig {
         #expect(rig.poster.posts == 1 && rig.poster.returns.isEmpty)
     }
 
+    @Test func aSendRequestSendsInAnAppThatIsNotOnTheList() async {
+        let rig = rig(optedIn: false)
+        let result = await rig.inserter.deliver("world", startFocus: rig.focus.current)
+        rig.inserter.armReturn(after: result, sendRequested: true)
+        await finish(rig)
+        #expect(rig.poster.returns == [100])
+    }
+
+    @Test func anUnlistedAppWithoutASendRequestSendsNothing() async {
+        let rig = rig(optedIn: false)
+        let result = await rig.inserter.deliver("world", startFocus: rig.focus.current)
+        rig.inserter.armReturn(after: result, sendRequested: false)
+        await finish(rig)
+        #expect(rig.poster.returns.isEmpty)
+    }
+
+    @Test func aSendRequestWithoutAConfirmedPasteSendsNothing() async {
+        let rig = rig(optedIn: false, readings: [Self.before, Self.before])
+        let result = await rig.inserter.deliver("world", startFocus: rig.focus.current)
+        rig.inserter.armReturn(after: result, sendRequested: true)
+        await finish(rig)
+        #expect(rig.poster.returns.isEmpty)
+    }
+
+    @Test func aSendRequestInASecureFieldSendsNothing() async {
+        let rig = rig(optedIn: false)
+        let result = await rig.inserter.deliver("world", startFocus: rig.focus.current)
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: app, role: "AXSecureTextField", isSecure: true, element: element(100))
+        rig.inserter.armReturn(after: result, sendRequested: true)
+        await finish(rig)
+        #expect(rig.poster.returns.isEmpty)
+    }
+
     @Test func nothingIsSentWhileTheVerdictIsPendingAndExactlyOneAfterItLands() async {
         let rig = rig()
         defer { rig.gate.open(); rig.inserter.cancelVerification() }
@@ -3761,6 +3794,30 @@ private struct Rig {
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         body(defaults)
+    }
+
+    @Test func spokenSendIsOffByDefaultWithTheTwoStarterPhrases() {
+        isolated { defaults in
+            let settings = SendAfterInsertSettings(defaults: defaults)
+            #expect(!settings.spokenSendEnabled)
+            #expect(settings.spokenSend == nil)
+            #expect(settings.spokenSendPhrases == ["send it", "send message"])
+        }
+    }
+
+    @Test func spokenSendPersistsAndBuildsAMatcherOnlyWhileOn() {
+        isolated { defaults in
+            let settings = SendAfterInsertSettings(defaults: defaults)
+            settings.spokenSendEnabled = true
+            settings.spokenSendPhrases = ["ship it"]
+            let reloaded = SendAfterInsertSettings(defaults: defaults)
+            #expect(reloaded.spokenSendEnabled)
+            #expect(reloaded.spokenSendPhrases == ["ship it"])
+            #expect(reloaded.spokenSend?.strip("Done, ship it") == "Done")
+            #expect(reloaded.spokenSend?.strip("Done, send it") == nil)
+            settings.spokenSendEnabled = false
+            #expect(SendAfterInsertSettings(defaults: defaults).spokenSend == nil)
+        }
     }
 
     @Test func noAppIsOptedInByDefault() {
