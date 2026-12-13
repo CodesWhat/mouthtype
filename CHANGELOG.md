@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Switch tone by voice** on the Style page's Cleanup tab, off by default. Start a take with "formal mode", "casual mode" or "very casual mode" and that one take is cleaned in that tone, with the phrase cut from the text. Your saved tones don't change.
 - **A shortcut per tone** on the Style page's Cleanup tab, off by default. Pick one for Formal, Casual or Very casual. One press starts a take cleaned in that tone and the next press ends it. Hold mode isn't supported for these, and a spoken tone phrase still wins.
 
+### Fixed
+
+- A take started in a password field is discarded, not kept on a Copy card, when the screen locks while Mouthtype is still reading the clipboard. Letting go of the hotkey in a slow app still records which field you were in, so switching fields in that app before the paste lands holds the paste.
+
 ## [0.13.4] - 2026-12-12
 
 ### Added
