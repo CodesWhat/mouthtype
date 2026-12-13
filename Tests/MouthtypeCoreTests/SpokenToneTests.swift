@@ -7,7 +7,9 @@ import Testing
 
     @Test(arguments: [
         ("Formal mode, see you at six.", StylePreset.formal, "see you at six."),
-        ("casual mode see you at six", StylePreset.casual, "see you at six"),
+        ("casual mode, hey", StylePreset.casual, "hey"),
+        ("Formal mode. Dear team", StylePreset.formal, "Dear team"),
+        ("Casual mode! Hi", StylePreset.casual, "Hi"),
         ("Very casual mode: see you at six", StylePreset.veryCasual, "see you at six"),
         ("FORMAL MODE. See you at six", StylePreset.formal, "See you at six"),
         ("  Casual Mode,   running late", StylePreset.casual, "running late"),
@@ -21,6 +23,9 @@ import Testing
 
     @Test(arguments: [
         "Casual Friday is fun",
+        "Casual mode is my favorite setting.",
+        "Formal mode of address is common",
+        "casual mode see you at six",
         "I'm in formal mode now",
         "Say casual mode, then talk",
         "Formal modes are fine",
@@ -46,8 +51,8 @@ import Testing
         let excluded = tone.excluding(heard: ["casual mode", "Hey"])
         #expect(excluded.match("Casual mode, hi") == nil)
         #expect(excluded.match("Formal mode, hi")?.preset == .formal)
-        #expect(tone.excluding(heard: ["mode"]).match("formal mode hi") == nil)
-        #expect(tone.excluding(heard: ["formal"]).match("casual mode hi")?.preset == .casual)
+        #expect(tone.excluding(heard: ["mode"]).match("formal mode, hi") == nil)
+        #expect(tone.excluding(heard: ["formal"]).match("casual mode, hi")?.preset == .casual)
     }
 
     @Test func trimsTheLeadingWordTimings() {

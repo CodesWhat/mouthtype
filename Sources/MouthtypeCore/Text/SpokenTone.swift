@@ -5,8 +5,9 @@ import Foundation
 ///
 /// It runs on the engine's transcript, like `SpokenSend`, so only words the user actually said can switch the tone. The
 /// phrase counts only as the first words of the text, matched on whole words with a case-insensitive comparison, with
-/// only whitespace before it and an optional comma, period or colon after it ("Casual mode, see you at six." matches;
-/// "Casual Friday is fun" and "I'm in formal mode now" don't). Any Unicode whitespace may separate its words. A take
+/// only whitespace before it and a pause after it, shown as a comma, period, colon, exclamation or question mark or the
+/// end of the text ("Casual mode, see you at six." matches; "Casual Friday is fun", "I'm in formal mode now" and
+/// "Casual mode is my favorite setting" don't). Any Unicode whitespace may separate its words. A take
 /// left with nothing but whitespace and punctuation after the cut strips to an empty string.
 public struct SpokenTone: Sendable, Equatable {
     /// What a match hands back.
@@ -47,8 +48,14 @@ public struct SpokenTone: Sendable, Equatable {
                 }),
                 zip(span, span.dropFirst()).allSatisfy({ a, b in chars[a.end..<b.start].allSatisfy(\.isWhitespace) })
             else { continue }
+            // The pause after the phrase shows as a separator, or the text ends there. Without one the words are part of the
+            // sentence ("Casual mode is my favorite setting").
             var rest = last.end
-            if rest < chars.count, Self.separators.contains(chars[rest]) { rest += 1 }
+            while rest < chars.count, chars[rest].isWhitespace { rest += 1 }
+            if rest < chars.count {
+                guard Self.separators.contains(chars[rest]) else { continue }
+                rest += 1
+            }
             let remainder = String(chars[rest...]).drop(while: \.isWhitespace)
             let kept = SpokenSend.hasContent(String(remainder)) ? String(remainder) : ""
             return Match(text: kept, preset: phrase.preset, phrase: phrase.words)
@@ -95,5 +102,5 @@ public struct SpokenTone: Sendable, Equatable {
         return kept
     }
 
-    private static let separators: Set<Character> = [",", ".", ":"]
+    private static let separators: Set<Character> = [",", ".", ":", "!", "?"]
 }

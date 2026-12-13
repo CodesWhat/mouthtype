@@ -4577,7 +4577,7 @@ private final class SlowCapture: DictationCapturing {
         try? styles.set(bundleID: "com.apple.Notes", appName: "Notes", style: StylePreset.casual.options)
         let configured = styles
         let formal = Rig(appStyles: { configured }, spokenTone: tone)
-        formal.engine.texts = ["formal mode see you at six."]
+        formal.engine.texts = ["formal mode, see you at six."]
         await formal.dictate()
         #expect(formal.inserter.delivered == ["See you at six."])
         #expect(formal.store.insertion?.cleanup?.style == "formal")
@@ -4643,7 +4643,7 @@ private final class SlowCapture: DictationCapturing {
         var vocabulary = FakeVocabulary()
         vocabulary.rules = [DictionaryRule(heard: "casual mode", written: "Casual Mode")]
         let rig = Rig(vocabulary: vocabulary, spokenTone: tone)
-        rig.engine.texts = ["casual mode hello"]
+        rig.engine.texts = ["casual mode, hello"]
         await rig.dictate()
         #expect(rig.store.insertion?.cleanup?.style == "formal")
     }
