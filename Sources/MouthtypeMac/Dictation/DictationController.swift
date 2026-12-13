@@ -940,7 +940,13 @@ final class DictationController {
         let result: DeliveryResult
         if hold {
             // A take cut for a send before the screen went away sends nothing, so the words it said go back into the text.
-            if sendRequested, !transcribed.sendPhrase.isEmpty { cleaned.text += " " + transcribed.sendPhrase }
+            if sendRequested, !transcribed.sendPhrase.isEmpty {
+                var phrase = transcribed.sendPhrase
+                if let end = cleaned.text.last, ".!?".contains(end), let first = phrase.first {
+                    phrase = first.uppercased() + phrase.dropFirst()
+                }
+                cleaned.text += " " + phrase
+            }
             // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card. A
             // take meant for a password field, or back at one, keeps nothing at all: the hold doesn't outrank the secure discard.
             let meant = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }

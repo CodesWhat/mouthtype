@@ -5066,9 +5066,9 @@ private final class SlowCapture: DictationCapturing {
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
         #expect(rig.inserter.delivered.isEmpty && rig.inserter.returnsPressed.isEmpty)
-        #expect(rig.cards.presented.last?.transcript == "Sounds good. send it.")
-        #expect(rig.inserter.remembered == ["Sounds good. send it."])
-        #expect(rig.store.insertion?.finalText == "Sounds good. send it.")
+        #expect(rig.cards.presented.last?.transcript == "Sounds good. Send it.")
+        #expect(rig.inserter.remembered == ["Sounds good. Send it."])
+        #expect(rig.store.insertion?.finalText == "Sounds good. Send it.")
     }
 
     @Test func aTakeCutForASendAndNotHeldStillSends() async {
