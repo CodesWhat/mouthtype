@@ -44,11 +44,22 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
 
     func systemWide() -> AXUIElement { Self.element(1) }
     func application(pid: pid_t) -> AXUIElement { Self.element(pid) }
-    func setTimeout(_ element: AXUIElement, _ seconds: Float) {}
+    private var timeoutSet: [pid_t: Float] = [:]
+    /// The timeout in force for each read, as `pid:attribute`, taken from the last `setTimeout` on that element.
+    private var timeoutsUsed: [String: Float] = [:]
+    func timeout(of read: String) -> Float? { lock.withLock { timeoutsUsed[read] } }
+    func setTimeout(_ element: AXUIElement, _ seconds: Float) {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        lock.withLock { timeoutSet[pid] = seconds }
+    }
 
     func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
         let key = key(element, attribute)
-        lock.withLock { asked.append("\(key.pid):\(attribute)") }
+        lock.withLock {
+            asked.append("\(key.pid):\(attribute)")
+            timeoutsUsed["\(key.pid):\(attribute)"] = timeoutSet[key.pid]
+        }
         if let delay = delays[attribute] { Thread.sleep(forTimeInterval: delay) }
         if let error = errors[key] { return (error, nil) }
         guard let value = values[key] else { return (.noValue, nil) }
@@ -462,13 +473,24 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(AccessibilityFocusReader.deadline == nil)
     }
 
-    @Test func identityWithNoBudgetLeftForTheFocusedElementLookupReadsNothingElse() {
+    /// The lookup is the read that decides whether the element is known at all, so it keeps the plain 0.25 s timeout; only
+    /// the secure reads that follow run under the 0.1 s pre-paste cap.
+    @Test func identityLooksUpTheFocusedElementAtTheMessagingTimeoutAndReadsSubroleUnderThePrePasteCap() {
+        let (fake, reader) = make()
+        focus(fake, subrole: "AXTextField")
+        _ = reader.identitySnapshot()
+        #expect(fake.timeout(of: "1:\(focused)") == AccessibilityFocusReader.messagingTimeout)
+        let subroleTimeout = fake.timeout(of: "\(field):\(kAXSubroleAttribute)")
+        #expect(subroleTimeout != nil && subroleTimeout! <= AccessibilityFocusReader.prePasteTimeout)
+        #expect(AccessibilityFocusReader.cap == nil && AccessibilityFocusReader.deadline == nil)
+    }
+
+    @Test func aSlowFocusedElementLookupStillYieldsTheElementAndReadsTheSecureStatus() {
         let (fake, reader) = make()
         focus(fake, subrole: kAXSecureTextFieldSubrole as String)
         fake.delays[focused] = AccessibilityFocusReader.identityBudget + 0.05
         let identity = reader.identitySnapshot()
-        #expect(identity.element != nil && !identity.isSecure && identity.secureUnknown)
-        #expect(fake.requests(kAXSubroleAttribute) == 0)
+        #expect(identity.element != nil && identity.isSecure && !identity.secureUnknown)
     }
 
     @Test func identityWithAFailedSecureReadIsUnreadNotSecure() {

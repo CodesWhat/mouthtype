@@ -919,7 +919,7 @@ final class TextInserter {
             Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
             // The read can outlast a lock or sleep. A held take tied to a password field gets the secure discard here too,
             // not a remembered take and a Copy card.
-            if meantSecure, screenHeld() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
+            if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
             setLast(text, take: take)
             return DeliveryResult(
                 method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
