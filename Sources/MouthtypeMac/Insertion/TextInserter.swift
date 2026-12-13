@@ -929,6 +929,7 @@ final class TextInserter {
             // Focus can move while that read waits. The cheap read needs no Accessibility call; the element and
             // secure checks below still run against `now` before the chord.
             if Task.isCancelled {
+                if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
                 setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Paste canceled"), focusMoved: moved, target: now, finalText: text)
@@ -936,6 +937,7 @@ final class TextInserter {
             let frontmost = focus.snapshotApplication()
             guard frontmost.pid == now.pid, frontmost.bundleID == now.bundleID else {
                 Log.app.info("focus changed while the clipboard was read; no paste or clipboard write")
+                if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
                 setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Focus changed before paste"), focusMoved: true, target: frontmost,
