@@ -409,7 +409,9 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(reading.windowed && reading.value == "window text")
     }
 
-    @Test func identityReadsOnlyTheAppAndTheFocusedElement() {
+    /// Two reads now, not one: the key-up snapshot also reads the element's subrole so `isSecure` is real, which is what lets
+    /// a held take released in a password field get the secure discard. A secure subrole answers without the protected-content read.
+    @Test func identityReadsOnlyTheAppTheFocusedElementAndItsSecureSubrole() {
         let (fake, reader) = make()
         focus(fake, subrole: kAXSecureTextFieldSubrole as String)
         fake.set(field, kAXWindowAttribute, FakeAccessibility.element(3000))
@@ -417,7 +419,64 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         let identity = reader.identitySnapshot()
         #expect(identity.pid == 1000 && identity.element == FocusedElement(FakeAccessibility.element(field)))
         #expect(identity.role == nil && identity.windowTitle == nil && identity.focusedOwnerPID == nil)
-        #expect(fake.requested == ["1:\(focused)"])
+        #expect(identity.isSecure && !identity.secureUnknown)
+        #expect(fake.requested == ["1:\(focused)", "\(field):\(kAXSubroleAttribute)"])
+    }
+
+    /// Three reads for a field that isn't a secure subrole: the protected-content read is the one that can still say secure.
+    @Test func identityReadsProtectedContentWhenTheSubroleIsNotSecure() {
+        let (fake, reader) = make()
+        focus(fake, subrole: "AXSearchField")
+        fake.set(field, NSAccessibility.Attribute.containsProtectedContent.rawValue, kCFBooleanTrue)
+        let identity = reader.identitySnapshot()
+        #expect(identity.isSecure && identity.subrole == "AXSearchField")
+        #expect(
+            fake.requested == [
+                "1:\(focused)", "\(field):\(kAXSubroleAttribute)",
+                "\(field):\(NSAccessibility.Attribute.containsProtectedContent.rawValue)",
+            ])
+    }
+
+    @Test func identityOfAnOrdinaryFieldIsNotSecure() {
+        let (fake, reader) = make()
+        focus(fake)
+        let identity = reader.identitySnapshot()
+        #expect(!identity.isSecure && !identity.secureUnknown)
+    }
+
+    /// The fake ignores per-call timeouts, so a stalled read here takes its whole delay: the first secondary read spends
+    /// the budget, and the protected-content read after it is never issued.
+    @Test func identityStopsReadingOnceItsBudgetIsSpentAndLeavesSecureUnread() {
+        let (fake, reader) = make()
+        focus(fake, subrole: "AXTextField")
+        fake.set(field, NSAccessibility.Attribute.containsProtectedContent.rawValue, kCFBooleanTrue)
+        fake.delays[kAXSubroleAttribute] = AccessibilityFocusReader.identityBudget + 0.05
+        let started = ContinuousClock.now
+        let identity = reader.identitySnapshot()
+        let elapsed = ContinuousClock.now - started
+        #expect(identity.element != nil && !identity.isSecure && identity.secureUnknown)
+        #expect(fake.requests(NSAccessibility.Attribute.containsProtectedContent.rawValue) == 0)
+        // One stalled read, not that read plus another: the budget bounds the whole snapshot.
+        #expect(elapsed < .seconds(AccessibilityFocusReader.identityBudget + 0.05 + 0.15))
+        // The shared deadline is put back for the next read.
+        #expect(AccessibilityFocusReader.deadline == nil)
+    }
+
+    @Test func identityWithNoBudgetLeftForTheFocusedElementLookupReadsNothingElse() {
+        let (fake, reader) = make()
+        focus(fake, subrole: kAXSecureTextFieldSubrole as String)
+        fake.delays[focused] = AccessibilityFocusReader.identityBudget + 0.05
+        let identity = reader.identitySnapshot()
+        #expect(identity.element != nil && !identity.isSecure && identity.secureUnknown)
+        #expect(fake.requests(kAXSubroleAttribute) == 0)
+    }
+
+    @Test func identityWithAFailedSecureReadIsUnreadNotSecure() {
+        let (fake, reader) = make()
+        focus(fake)
+        fake.errors[.init(pid: field, attribute: kAXSubroleAttribute)] = .cannotComplete
+        let identity = reader.identitySnapshot()
+        #expect(!identity.isSecure && identity.secureUnknown)
     }
 
     @Test func probeAsksForNoRoleOwnerOrWindowTitle() {
