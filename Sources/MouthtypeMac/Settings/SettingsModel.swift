@@ -81,6 +81,7 @@ import UniformTypeIdentifiers
     private(set) var typedDeliveryBundleIDs: [String] = []
     private(set) var typedDeliveryError: String?
     private(set) var spokenSendEnabled = false
+    private(set) var spokenToneEnabled = false
     private(set) var spokenSendPhrases = SendAfterInsertSettings.defaultSpokenSendPhrases
     private(set) var appStyles = AppCleanupStyles()
     private(set) var appStylesError: String?
@@ -358,6 +359,7 @@ import UniformTypeIdentifiers
         typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
         spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
         spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
+        spokenToneEnabled = SpokenToneSettings(defaults: defaults).enabled
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
 
@@ -642,6 +644,11 @@ import UniformTypeIdentifiers
         }
         typedDeliveryError = nil
         addTypedDelivery(bundleID: bundleID)
+    }
+
+    func setSpokenToneEnabled(_ enabled: Bool) {
+        SpokenToneSettings(defaults: defaults).enabled = enabled
+        spokenToneEnabled = enabled
     }
 
     func setSpokenSendEnabled(_ enabled: Bool) {

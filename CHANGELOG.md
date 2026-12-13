@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Switch tone by voice** on the Style page's Cleanup tab, off by default. Start a take with "formal mode", "casual mode" or "very casual mode" and that one take is cleaned in that tone, with the phrase cut from the text. Your saved tones don't change.
+
 ## [0.13.4] - 2026-12-12
 
 ### Added

@@ -171,6 +171,21 @@ import MouthtypeCore
         #expect(reloaded.spokenSendPhrases == ["send it", "ship it", "over and out"])
     }
 
+    @Test func spokenToneIsOffByDefaultAndSavesTheToggle() {
+        let name = "MenuCleanTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = SettingsModel(defaults: defaults)
+        #expect(!model.spokenToneEnabled)
+        #expect(SpokenToneSettings(defaults: defaults).spokenTone == nil)
+        model.setSpokenToneEnabled(true)
+        let reloaded = SettingsModel(defaults: defaults)
+        #expect(reloaded.spokenToneEnabled)
+        #expect(SpokenToneSettings(defaults: defaults).spokenTone?.match("Casual mode, hi")?.preset == .casual)
+        reloaded.setSpokenToneEnabled(false)
+        #expect(SpokenToneSettings(defaults: defaults).spokenTone == nil)
+    }
+
     @Test func sendAfterInsertAppsAddRemoveAndPersist() {
         let name = "MenuCleanTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!

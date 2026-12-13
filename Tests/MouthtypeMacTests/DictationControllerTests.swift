@@ -738,7 +738,7 @@ private struct Rig {
         audioRetention: AudioRetentionPolicy = AudioRetentionPolicy(), storeWriter: (any DictationStoring)? = nil,
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
-        spokenSend: SpokenSend? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
+        spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
         boostSavedWords: Bool = false
     ) {
         capture = FakeCapture(log: log, audio: audio)
@@ -789,6 +789,7 @@ private struct Rig {
                 )
             },
             spokenSend: { spokenSend },
+            spokenTone: { spokenTone },
             screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage
         )
         let counter = Counter()
@@ -4551,6 +4552,108 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.insertInterrupted()
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+}
+
+@MainActor
+@Suite struct SpokenToneControllerTests {
+    private let tone = SpokenTone()
+
+    @Test func aLeadingPhraseIsCutAndTheTakeUsesItsTone() async {
+        let rig = Rig(spokenTone: tone)
+        rig.engine.texts = ["Casual mode, See you at six."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["See you at six"])
+        #expect(rig.store.insertion?.cleanup?.style == "casual")
+    }
+
+    @Test func veryCasualAndFormalPhrasesNameTheirTones() async {
+        let loud = Rig(spokenTone: tone)
+        loud.engine.texts = ["Very casual mode: See you at six."]
+        await loud.dictate()
+        #expect(loud.inserter.delivered == ["see you at six"])
+        #expect(loud.store.insertion?.cleanup?.style == "veryCasual")
+        var styles = AppCleanupStyles()
+        try? styles.set(bundleID: "com.apple.Notes", appName: "Notes", style: StylePreset.casual.options)
+        let configured = styles
+        let formal = Rig(appStyles: { configured }, spokenTone: tone)
+        formal.engine.texts = ["formal mode, see you at six."]
+        await formal.dictate()
+        #expect(formal.inserter.delivered == ["See you at six."])
+        #expect(formal.store.insertion?.cleanup?.style == "formal")
+    }
+
+    @Test func theSpokenToneBeatsTheAppsToneForThatTakeOnly() async throws {
+        var styles = AppCleanupStyles()
+        try styles.set(bundleID: "com.apple.Notes", appName: "Notes", style: StylePreset.veryCasual.options)
+        let configured = styles
+        let rig = Rig(appStyles: { configured }, spokenTone: tone)
+        rig.engine.texts = ["Formal mode, See you at six.", "See you at six."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["See you at six."])
+        #expect(rig.store.insertion?.cleanup?.style == "formal")
+        await rig.dictate()
+        #expect(rig.inserter.delivered.last == "see you at six")
+        #expect(rig.store.insertion?.cleanup?.style == "veryCasual")
+        #expect(configured.resolve(bundleID: "com.apple.Notes", websiteHost: nil, fallback: .formal) == StylePreset.veryCasual.options)
+    }
+
+    @Test func theSettingOffLeavesThePhraseInTheText() async {
+        let rig = Rig(spokenTone: nil)
+        rig.engine.texts = ["Casual mode, See you at six."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Casual mode, See you at six."])
+        #expect(rig.store.insertion?.cleanup?.style == "formal")
+    }
+
+    @Test func aPhraseThatIsNotTheStartIsLeftAlone() async {
+        let rig = Rig(spokenTone: tone)
+        rig.engine.texts = ["Casual Friday is fun.", "I'm in formal mode now."]
+        await rig.dictate()
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Casual Friday is fun.", "I'm in formal mode now."])
+    }
+
+    @Test func aTakeThatIsOnlyThePhraseDeliversNothing() async {
+        let rig = Rig(spokenTone: tone)
+        rig.engine.texts = ["Very casual mode."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test func withCleanupOffThePhraseIsStillCutAndNoToneApplies() async {
+        var settings = CleanupSettings()
+        settings.level = .off
+        let rig = Rig(settings: settings, spokenTone: tone)
+        rig.engine.texts = ["Casual mode, see you at six."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["see you at six."])
+        #expect(rig.store.insertion?.cleanup?.outcome == "skipped")
+    }
+
+    @Test func historyKeepsTheTextWithoutThePhrase() async {
+        let rig = Rig(spokenTone: tone)
+        rig.engine.texts = ["Casual mode, See you at six."]
+        await rig.dictate()
+        #expect(rig.store.transcription?.rawText == "See you at six.")
+        #expect(rig.store.insertion?.detText == "See you at six")
+    }
+
+    @Test func aRuleOnThePhraseTurnsItOff() async {
+        var vocabulary = FakeVocabulary()
+        vocabulary.rules = [DictionaryRule(heard: "casual mode", written: "Casual Mode")]
+        let rig = Rig(vocabulary: vocabulary, spokenTone: tone)
+        rig.engine.texts = ["casual mode, hello"]
+        await rig.dictate()
+        #expect(rig.store.insertion?.cleanup?.style == "formal")
+    }
+
+    @Test func aToneAndASendPhraseWorkTogether() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]), spokenTone: tone)
+        rig.engine.texts = ["Casual mode, See you at six, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["See you at six"])
+        #expect(rig.inserter.sendRequests == [true])
     }
 }
 
