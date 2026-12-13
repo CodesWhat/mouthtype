@@ -937,7 +937,7 @@ final class TextInserter {
             let frontmost = focus.snapshotApplication()
             guard frontmost.pid == now.pid, frontmost.bundleID == now.bundleID else {
                 Log.app.info("focus changed while the clipboard was read; no paste or clipboard write")
-                if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
+                if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: true, target: frontmost, meantSecure: true) }
                 setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Focus changed before paste"), focusMoved: true, target: frontmost,
