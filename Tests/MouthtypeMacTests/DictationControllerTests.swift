@@ -5055,6 +5055,31 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.remembered == ["Sounds good, send it."])
     }
 
+    @Test func aTakeCutForASendThenHeldKeepsThePhraseAndSendsNothing() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.holds = 1
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty && rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Sounds good. send it.")
+        #expect(rig.inserter.remembered == ["Sounds good. send it."])
+        #expect(rig.store.insertion?.finalText == "Sounds good. send it.")
+    }
+
+    @Test func aTakeCutForASendAndNotHeldStillSends() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good."])
+        #expect(rig.inserter.sendRequests == [true])
+        #expect(rig.inserter.returnsPressed.count == 1)
+    }
+
     @Test func aHeldTakeIsRememberedWithItsTakeID() async throws {
         let rig = Rig()
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
