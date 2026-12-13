@@ -54,6 +54,8 @@ struct TranscribedDictation: Sendable {
     var language: DictationLanguage?
     /// The take ended with a spoken send phrase. `text` and `rawText` no longer hold it.
     var sendRequested = false
+    /// The words the cut took off the end, as the guard left them ("send it."). A take held for the screen puts them back.
+    var sendPhrase = ""
 }
 
 /// What a dictation's cleanup needs, read once so one dictation sees one set of switches.
@@ -409,8 +411,10 @@ struct DictationPipeline: Sendable {
         var storedRaw = transcription.text
         var guardedText = earlyGuard?.text
         var sendRequested = false
+        var sendPhrase = ""
         if let spokenSend, let early = earlyGuard, let raw = spokenSend.match(transcription.text), let kept = spokenSend.match(early.text) {
             sendRequested = true
+            sendPhrase = String(Array(early.text)[kept.cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
             storedRaw = raw.text
             guardedText = kept.text
             shifted.text = raw.text
@@ -436,7 +440,8 @@ struct DictationPipeline: Sendable {
         }
         return TranscribedDictation(
             text: guardedText ?? guarded.text, rawText: storedRaw, asrDoneMs: asrDoneMs, words: shifted.words,
-            guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested
+            guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested,
+            sendPhrase: sendPhrase
         )
     }
 
