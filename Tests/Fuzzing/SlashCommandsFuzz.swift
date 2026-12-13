@@ -46,10 +46,20 @@ public func fuzzSlashCommands(_ data: UnsafePointer<UInt8>?, _ count: Int) -> In
         precondition(String(chars[edit.position..<(edit.position + from.count)]) == from)
         let spoken = from.lowercased()
         precondition(spoken.hasPrefix("slash") || spoken.hasPrefix("forward"))
-        // Name shape is covered by the stage's unit tests. Generated "-" and "_" can fuse with the next scalar into one
-        // Character, so a per-Character shape check here fails on names the stage legitimately builds.
+        // The name is rebuilt from the spoken words the way the stage builds it, so "-" and "_" fuse with the next scalar
+        // identically. Words are the whole-text tokenization, restricted to the command's span.
         guard let to = edit.toText else { preconditionFailure("a slash command was deleted") }
-        precondition(to.unicodeScalars.first == "/" && to.unicodeScalars.count > 1)
+        var spokenWords = words.filter { $0.start >= edit.position && $0.end <= edit.position + core }
+        if spokenWords.first?.lower == "forward" { spokenWords.removeFirst() }
+        precondition(spokenWords.first?.lower == "slash")
+        spokenWords.removeFirst()
+        precondition(spokenWords.count % 2 == 1)
+        var expected = "/" + spokenWords[0].lower
+        for pair in stride(from: 1, to: spokenWords.count, by: 2) {
+            guard let glue = SlashCommands.joiners[spokenWords[pair].lower] else { preconditionFailure("not a joiner") }
+            expected += glue + spokenWords[pair + 1].lower
+        }
+        precondition(to == expected)
     }
     return 0
 }
