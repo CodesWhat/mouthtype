@@ -20,7 +20,7 @@ struct SlashCommands: Sendable {
         self.matcher = PhraseMatcher.shared(patterns: protectedPhrases)
     }
 
-    private static let joiners: [String: String] = ["dash": "-", "hyphen": "-", "underscore": "_"]
+    static let joiners: [String: String] = ["dash": "-", "hyphen": "-", "underscore": "_"]
 
     /// Words that follow "slash" in ordinary speech ("and slash or", "a slash of paint"), never a command name.
     private static let functionWords: Set<String> = [
