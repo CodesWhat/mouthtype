@@ -124,4 +124,14 @@ import Testing
         #expect(TextPipelineOptions.none.slashCommands == false)
         #expect(TextPipelineInput(text: "x").codingTarget == false)
     }
+
+    @Test func theWordSlashAloneStillBecomesACommand() {
+        #expect(run("slash slash") == "/slash")
+    }
+
+    @Test func aSlashAlreadyTypedBeforeTheWordIsLeftAlone() {
+        #expect(run("/slash research") == "/slash research")
+        #expect(run("see /slash research") == "see /slash research")
+        #expect(run("see /slash research and slash review") == "see /slash research and /review")
+    }
 }

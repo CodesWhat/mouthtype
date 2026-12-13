@@ -156,6 +156,21 @@ import MouthtypeCore
         #expect(Set(PasteSettings.supportedTerminals.map(\.bundleID)).count == 5)
     }
 
+    @Test func spokenSendSavesTheToggleAndSplitsThePhrases() {
+        let name = "MenuCleanTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = SettingsModel(defaults: defaults)
+        #expect(!model.spokenSendEnabled)
+        #expect(model.spokenSendPhrases == ["send it", "send message"])
+        model.setSpokenSendEnabled(true)
+        model.setSpokenSendPhrases("send it,  ship it ,, \n over and out")
+        #expect(model.spokenSendPhrases == ["send it", "ship it", "over and out"])
+        let reloaded = SettingsModel(defaults: defaults)
+        #expect(reloaded.spokenSendEnabled)
+        #expect(reloaded.spokenSendPhrases == ["send it", "ship it", "over and out"])
+    }
+
     @Test func sendAfterInsertAppsAddRemoveAndPersist() {
         let name = "MenuCleanTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!

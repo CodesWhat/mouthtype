@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-12
+
+### Added
+
+- Type instead of paste: in **Settings > Advanced**, add an app where paste doesn't work, like some Chromium and Electron apps, and Mouthtype types your dictation into it as key presses and never touches the clipboard. Line breaks are typed as Shift+Return so a chat box doesn't send. Remote desktop and VM clients may need paste instead. The list starts empty. It stops and leaves the rest on the Copy card if focus moves, can't be confirmed, or you start typing, and it never types into password fields. Typed text can't be confirmed, so Press Return after inserting and the spoken send phrase don't follow it.
+- Say "send it" or "send message" at the end of a dictation to paste it and press Return, in any app. It is off by default, the phrases can be changed in Settings > Advanced, and it follows the same safety checks as Press Return after inserting.
+- A recording now stops when the screen locks or the Mac goes to sleep. The audio is transcribed and saved to History, and the text waits on a Copy card instead of being pasted or typed while nobody is at the screen.
+- **Match keyboard** checkbox next to Language in Settings > General, off by default. Each take starts in the language of the keyboard layout you're using, when Mouthtype supports it. Otherwise your Language setting applies, and that setting is never changed.
+
+### Fixed
+
+- Switching list type by voice now starts a fresh item. "Numbered list bullet eggs" gives "- Eggs" instead of "1. - Eggs", and "bullet milk new line end list bullet eggs" no longer leaves a blank line between the two lists.
+
 ## [0.13.3] - 2026-12-11
 
 ### Security
@@ -414,7 +427,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.4...HEAD
+[0.13.4]: https://github.com/CodesWhat/mouthtype/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/CodesWhat/mouthtype/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/CodesWhat/mouthtype/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/CodesWhat/mouthtype/compare/v0.13.0...v0.13.1

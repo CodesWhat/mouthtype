@@ -51,6 +51,7 @@ import UniformTypeIdentifiers
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
     private(set) var quietOtherAudio = true
+    private(set) var matchKeyboardLanguage = false
     private(set) var skin: PillSkinKind
     private(set) var pillSize: PillSize
     private(set) var pillPosition: PillPosition
@@ -77,6 +78,10 @@ import UniformTypeIdentifiers
     /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
     private(set) var sendAfterInsertBundleIDs: [String] = []
     private(set) var sendAfterInsertError: String?
+    private(set) var typedDeliveryBundleIDs: [String] = []
+    private(set) var typedDeliveryError: String?
+    private(set) var spokenSendEnabled = false
+    private(set) var spokenSendPhrases = SendAfterInsertSettings.defaultSpokenSendPhrases
     private(set) var appStyles = AppCleanupStyles()
     private(set) var appStylesError: String?
 
@@ -139,6 +144,7 @@ import UniformTypeIdentifiers
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
         dictationLanguage = DictationLanguageSetting.load(defaults)
+        matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
@@ -328,6 +334,7 @@ import UniformTypeIdentifiers
         font = TextFontPreference.current(defaults)
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
+        matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
         if savedLanguage != dictationLanguage {
             dictationLanguage = savedLanguage
@@ -348,6 +355,9 @@ import UniformTypeIdentifiers
         historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
         sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
+        typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
+        spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
+        spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
 
@@ -529,6 +539,11 @@ import UniformTypeIdentifiers
         autoDetectLanguages.count == 1 ? autoDetectLanguages[0].englishName : "\(autoDetectLanguages.count) languages"
     }
 
+    func setMatchKeyboardLanguage(_ value: Bool) {
+        MatchKeyboardLanguageSetting.set(value, in: defaults)
+        matchKeyboardLanguage = value
+    }
+
     func setDictationLanguage(_ value: DictationLanguageSetting) {
         guard value != dictationLanguage else { return }
         DictationLanguageSetting.set(value, in: defaults)
@@ -591,6 +606,56 @@ import UniformTypeIdentifiers
         let settings = SendAfterInsertSettings(defaults: defaults)
         settings.remove(bundleID)
         sendAfterInsertBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func addTypedDelivery(bundleID: String) {
+        let settings = TypedDeliverySettings(defaults: defaults)
+        settings.add(bundleID)
+        typedDeliveryBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func removeTypedDelivery(bundleID: String) {
+        let settings = TypedDeliverySettings(defaults: defaults)
+        settings.remove(bundleID)
+        typedDeliveryBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func chooseTypedDeliveryApplication() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an application"
+        panel.prompt = "Add application"
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.addTypedDeliveryApplication(at: url)
+        }
+    }
+
+    func addTypedDeliveryApplication(at url: URL) {
+        guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
+            typedDeliveryError = "That application has no readable bundle identifier."
+            return
+        }
+        typedDeliveryError = nil
+        addTypedDelivery(bundleID: bundleID)
+    }
+
+    func setSpokenSendEnabled(_ enabled: Bool) {
+        SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
+        spokenSendEnabled = enabled
+    }
+
+    /// Takes the phrases as typed, separated by commas or new lines. Blank entries are dropped.
+    func setSpokenSendPhrases(_ text: String) {
+        let phrases = text.split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        SendAfterInsertSettings(defaults: defaults).spokenSendPhrases = phrases
+        spokenSendPhrases = phrases
     }
 
     func chooseSendAfterInsertApplication() {

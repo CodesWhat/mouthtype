@@ -56,6 +56,7 @@ extension SettingsView {
             }
         }
         SendAfterInsertSection(model: model)
+        TypedDeliverySection(model: model)
         AudioRetentionSection(model: model)
         HistoryDataSection(model: model)
         DesignSection(eyebrow: "FILES & KEYS") {
