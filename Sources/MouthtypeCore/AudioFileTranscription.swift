@@ -112,7 +112,7 @@ public actor AudioFileTranscription {
             guard let diarizer else {
                 return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: notice)
             }
-            guard !transcription.words.isEmpty else {
+            guard SpeakerLabeling.words(transcription.words, cover: transcription.text) else {
                 let reason = "This engine gave no word timings, so speakers can't be labeled."
                 return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason)
             }

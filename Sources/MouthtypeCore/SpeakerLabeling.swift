@@ -69,6 +69,13 @@ public enum SpeakerLabeling {
         return turns
     }
 
+    /// True when the words, joined, are the whole transcript text, ignoring case and spacing. Speaker labels are built from the
+    /// words alone, so text the words don't cover would silently drop out of a labeled transcript.
+    public static func words(_ words: [WordTiming], cover text: String) -> Bool {
+        func folded(_ value: String) -> String { String(value.lowercased().filter { !$0.isWhitespace }) }
+        return !words.isEmpty && folded(words.map(\.word).joined()) == folded(text)
+    }
+
     /// "Speaker 1: ..." for each turn, with a blank line between turns.
     public static func text(_ turns: [SpeakerTurn]) -> String {
         turns.map { "\($0.label): \($0.text)" }.joined(separator: "\n\n")

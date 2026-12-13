@@ -119,6 +119,39 @@ private actor Stages {
         #expect(await diarizer.recorder.events == ["prepare"])
     }
 
+    @Test func wordsThatCoverOnlyPartOfTheTextKeepThePlainTranscript() async throws {
+        struct PartialEngine: Transcriber {
+            let id = "partial", displayName = "Partial"
+            func prepare() async throws {}
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                let words = [WordTiming(word: "Hello", start: 0, end: 0.5, confidence: 1)]
+                return Transcription(text: "Hello there. Hi.", words: words, processingSeconds: 0, engineID: id)
+            }
+        }
+        let diarizer = FakeDiarizer()
+        let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: PartialEngine()).run(source, speakers: diarizer)
+        #expect(result.transcription.text == "Hello there. Hi.")
+        #expect(result.speakerTurns.isEmpty)
+        #expect(result.speakerNotice?.contains("no word timings") == true)
+        #expect(await diarizer.recorder.events == ["prepare"])
+    }
+
+    @Test func wordsThatMatchTheTextIgnoringCaseAndSpacingStillGetLabels() async throws {
+        struct SpacedEngine: Transcriber {
+            let id = "spaced", displayName = "Spaced"
+            func prepare() async throws {}
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                let words = [
+                    WordTiming(word: "Hello", start: 0, end: 0.5, confidence: 1), WordTiming(word: "there.", start: 0.5, end: 1, confidence: 1),
+                    WordTiming(word: "Hi.", start: 2, end: 2.5, confidence: 1),
+                ]
+                return Transcription(text: "hello  THERE.\nhi.", words: words, processingSeconds: 0, engineID: id)
+            }
+        }
+        let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: SpacedEngine()).run(source, speakers: FakeDiarizer())
+        #expect(result.speakerTurns.map(\.text) == ["Hello there.", "Hi."])
+    }
+
     @Test func noSpansMeansThePlainTranscriptWithANotice() async throws {
         let diarizer = FakeDiarizer()
         diarizer.result = []

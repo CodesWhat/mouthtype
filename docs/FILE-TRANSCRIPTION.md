@@ -17,7 +17,7 @@ Turn on **Identify speakers** in the window to label who is talking. It is off b
 - **It runs on your Mac.** Mouthtype finds the speakers in the same decoded audio it transcribes, in the background. Nothing is uploaded.
 - **How words get a speaker.** Each word goes to the speaker who is talking at the middle of that word. Words in a pause take the speaker before them. Neighboring words from the same speaker are merged into one turn, and speakers are numbered in the order they first talk.
 - **What you see.** The transcript, Copy and the Text export show `Speaker 1:`, `Speaker 2:` and so on at each change of speaker, with a blank line between turns. In SRT, the first cue of each turn starts with the label. In WebVTT, every cue carries a `<v Speaker 1>` voice tag.
-- **Word timings are needed.** If the speech model gave no word timings, the transcript stays plain and says so.
+- **Word timings are needed.** If the speech model gave no word timings, or the words don't add up to the whole transcript, the transcript stays plain and says so.
 - **Mistakes happen.** Speaker detection can mix up people with similar voices, miss short interruptions or split one person into two. It works best on clear audio with a few people taking turns.
 - **Off means unchanged.** With the checkbox off, the text and every export are exactly what they were before.
 
