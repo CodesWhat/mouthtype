@@ -444,6 +444,33 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(!identity.isSecure && !identity.secureUnknown)
     }
 
+    /// The fake ignores per-call timeouts, so a stalled read here takes its whole delay: the first secondary read spends
+    /// the budget, and the protected-content read after it is never issued.
+    @Test func identityStopsReadingOnceItsBudgetIsSpentAndLeavesSecureUnread() {
+        let (fake, reader) = make()
+        focus(fake, subrole: "AXTextField")
+        fake.set(field, NSAccessibility.Attribute.containsProtectedContent.rawValue, kCFBooleanTrue)
+        fake.delays[kAXSubroleAttribute] = AccessibilityFocusReader.identityBudget + 0.05
+        let started = ContinuousClock.now
+        let identity = reader.identitySnapshot()
+        let elapsed = ContinuousClock.now - started
+        #expect(identity.element != nil && !identity.isSecure && identity.secureUnknown)
+        #expect(fake.requests(NSAccessibility.Attribute.containsProtectedContent.rawValue) == 0)
+        // One stalled read, not that read plus another: the budget bounds the whole snapshot.
+        #expect(elapsed < .seconds(AccessibilityFocusReader.identityBudget + 0.05 + 0.15))
+        // The shared deadline is put back for the next read.
+        #expect(AccessibilityFocusReader.deadline == nil)
+    }
+
+    @Test func identityWithNoBudgetLeftForTheFocusedElementLookupReadsNothingElse() {
+        let (fake, reader) = make()
+        focus(fake, subrole: kAXSecureTextFieldSubrole as String)
+        fake.delays[focused] = AccessibilityFocusReader.identityBudget + 0.05
+        let identity = reader.identitySnapshot()
+        #expect(identity.element != nil && !identity.isSecure && identity.secureUnknown)
+        #expect(fake.requests(kAXSubroleAttribute) == 0)
+    }
+
     @Test func identityWithAFailedSecureReadIsUnreadNotSecure() {
         let (fake, reader) = make()
         focus(fake)
