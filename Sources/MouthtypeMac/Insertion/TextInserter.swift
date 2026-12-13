@@ -433,9 +433,16 @@ final class TextInserter {
                 finalText: text)
         }
         var secureInput = focus.isSecureInputEnabled
-        let moved = startFocus?.hasChanged(to: now) ?? false
+        var moved = startFocus?.hasChanged(to: now) ?? false
         // A first read that found no element can't tell field A from B: every later read still answers to the key-up element.
         let keyUpElement = now.element == nil ? releaseFocus?.element : nil
+        // Whether the start counts as moved once the key-up field is adopted: a start in another field of the app does.
+        let movedOnceAdopted: Bool = {
+            guard let keyUpElement, let startFocus else { return false }
+            var adopted = now
+            adopted.element = keyUpElement
+            return startFocus.hasChanged(to: adopted)
+        }()
         if DeliveryDecision.decide(now: now, secureInput: secureInput) == .discardSecure {
             let blockedBySecureInput = secureInput && !now.isSecure
             return DeliveryResult(
@@ -481,7 +488,10 @@ final class TextInserter {
             let checked = focus.snapshot()
             let checkedSecureInput = focus.isSecureInputEnabled
             // The lookup that found no element has answered by now: the key-up field it finds is the one to hold to.
-            if now.element == nil, let keyUpElement, checked.element == keyUpElement { now.element = keyUpElement }
+            if now.element == nil, let keyUpElement, checked.element == keyUpElement {
+                now.element = keyUpElement
+                moved = moved || movedOnceAdopted
+            }
             if DeliveryDecision.decide(now: checked, secureInput: checkedSecureInput) == .discardSecure {
                 let blockedBySecureInput = checkedSecureInput && !checked.isSecure
                 return DeliveryResult(
@@ -525,7 +535,7 @@ final class TextInserter {
             if let bundleID = now.bundleID, typesInsteadOfPaste(bundleID) {
                 return await typeDelivery(
                     text, take: take, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart,
-                    forgetEpochToHonor: forgetEpochToHonor, keyUpElement: keyUpElement)
+                    forgetEpochToHonor: forgetEpochToHonor, keyUpElement: keyUpElement, movedOnceAdopted: movedOnceAdopted)
             }
             if now.focusOwnerDiffersFromFrontmost {
                 return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now, take: take)
@@ -535,6 +545,14 @@ final class TextInserter {
                 clipboard.copy(text)
                 Log.app.info("focused \(now.role ?? "element", privacy: .public) can't take text; transcript left on the clipboard")
                 return DeliveryResult(method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text)
+            }
+            /// The pre-paste recheck. A key-up field it adopts also settles whether the start counts as moved, which is what
+            /// keeps Return from firing into a field the take didn't start in.
+            func recheckAdopting() -> DeliveryResult? {
+                let blind = now.element == nil
+                let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &now, keyUpElement: keyUpElement)
+                if blind, now.element != nil { moved = moved || movedOnceAdopted }
+                return failed
             }
             // Saving the user's clipboard can wait on the app that copied it, so it is read off the main actor, under a time and
             // size budget, before anything below. Nothing has been written yet: a clipboard that can't be saved in time or
@@ -568,7 +586,7 @@ final class TextInserter {
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
-            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &now, keyUpElement: keyUpElement) { return failed }
+            if let failed = recheckAdopting() { return failed }
             // Before any clipboard write: the no-paste-key fallback below puts the transcript on the clipboard.
             if keyCode == nil, screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             guard let keyCode else {
@@ -588,7 +606,7 @@ final class TextInserter {
                     return failed
                 }
                 // The read suspended: the field and Secure Input checks above are stale, so they run again.
-                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &now, keyUpElement: keyUpElement) { return failed }
+                if let failed = recheckAdopting() { return failed }
             }
             // Every await above has returned: the last look before the chord.
             if screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
@@ -778,9 +796,10 @@ final class TextInserter {
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
     private func typeDelivery(
         _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int,
-        forgetEpochToHonor: Int? = nil, keyUpElement: FocusedElement? = nil
+        forgetEpochToHonor: Int? = nil, keyUpElement: FocusedElement? = nil, movedOnceAdopted: Bool = false
     ) async -> DeliveryResult {
         var target = target
+        var moved = moved
         // The baseline came from the very start of the delivery, before any Accessibility read.
         guard let startInput else {
             Log.app.info("typed delivery skipped: the real-input count is unavailable")
@@ -806,7 +825,11 @@ final class TextInserter {
         observeBoundary(PasteBoundaryDiagnostic(before: before, continuation: continuation, original: text, spaced: spaced, target: target))
         // The text-before read can wait on another app, so the guards run after it.
         typedPreflightElement = nil
-        if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &target, typed: true, keyUpElement: keyUpElement) { return failed }
+        let blind = target.element == nil
+        if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &target, typed: true, keyUpElement: keyUpElement) {
+            return failed
+        }
+        if blind, target.element != nil { moved = moved || movedOnceAdopted }
         // The first element any check identifies is the one every later chunk must match.
         var pinned = target.element ?? typedPreflightElement
         typedPreflightElement = nil
@@ -1062,7 +1085,9 @@ final class TextInserter {
             return !Task.isCancelled && now() < deadline && inputGeneration() == input && !focus.isSecureInputEnabled
                 && !current.isSecure && !current.focusOwnerDiffersFromFrontmost
                 && current.pid == target.pid && current.bundleID == target.bundleID
-                && current.windowTitle == target.windowTitle && current.element == target.element
+                // A title the start never read is unknown, not a mismatch. The element still has to be the one pasted into.
+                && (current.windowTitle == target.windowTitle || target.windowTitle == nil && target.element != nil)
+                && current.element == target.element
         }
         var posted = false
         /// The first chunk not yet sent.

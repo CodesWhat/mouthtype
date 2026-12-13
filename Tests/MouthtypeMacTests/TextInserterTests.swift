@@ -542,6 +542,8 @@ private struct Rig {
             }
         }
         let result = await rig.inserter.deliver("second", startFocus: nil, releaseFocus: keyUp, take: nil)
+        // The wait really ran and was released, so the key-up field came from the post-wait read and not from the recheck.
+        #expect(released)
         #expect(result.method == .paste && rig.poster.posts == 2)
     }
 
@@ -550,6 +552,39 @@ private struct Rig {
         defer { rig.inserter.cancelVerification() }
         primed(rig)
         let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.onRecheck = { rig.focus.current = keyUp }
+        let passage = String(repeating: "word ", count: 600)
+        let count = PasteChunks.parts(passage)?.count ?? 0
+        #expect(count > 1)
+        rig.poster.onPost = { Task { @MainActor in rig.pasteboard.read() } }
+        let result = await rig.inserter.deliver(passage, startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(rig.poster.posts == count && result.method == .paste)
+    }
+
+    @Test func aTakeStartedInAnotherFieldDoesNotReturnIntoTheKeyUpFieldTheRecheckFound() async {
+        let rig = Rig(sendsReturn: { _ in true })
+        defer { rig.inserter.cancelVerification() }
+        primed(rig)
+        let keyUp = rig.focus.current
+        let start = FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(101))
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: keyUp.element)
+        let result = await rig.inserter.deliver("world", startFocus: start, releaseFocus: keyUp, take: nil)
+        #expect(result.method == .paste && result.focusMoved && result.startTargetKnown)
+        rig.inserter.armReturn(after: result)
+        rig.pasteboard.read()
+        #expect(rig.poster.returns.isEmpty && rig.inserter.unconfirmedSend == nil)
+    }
+
+    @Test func aWindowTitleTheTimedOutStartNeverReadDoesNotStopASplitPaste() async {
+        let rig = Rig(chunks: true)
+        defer { rig.inserter.cancelVerification() }
+        primed(rig)
+        var keyUp = rig.focus.current
+        keyUp.windowTitle = "Draft"
         rig.focus.current.element = nil
         rig.focus.current.lookupFailed = true
         rig.focus.onRecheck = { rig.focus.current = keyUp }
