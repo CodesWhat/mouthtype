@@ -498,6 +498,32 @@ private struct Rig {
         #expect(rig.focus.snapshots == 2)
     }
 
+    @Test func aKeyUpFieldStillCountsWhenDeliverysFirstLookupTimedOut() async {
+        let rig = Rig()
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        // The user moved to another field of the same app; the pre-paste read is the first to see it.
+        rig.focus.recheckResult = lightRead(rig, element: element(101))
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test func aKeyUpFieldThatTheRecheckFindsAgainStillPastes() async {
+        let rig = Rig()
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: keyUp.element)
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp, take: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+    }
+
     @Test func aSecureFieldTheLightReadSawStandsWhenTheFullReadTimesOut() async {
         let rig = Rig()
         primed(rig)

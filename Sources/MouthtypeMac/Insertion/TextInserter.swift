@@ -434,6 +434,8 @@ final class TextInserter {
         }
         var secureInput = focus.isSecureInputEnabled
         let moved = startFocus?.hasChanged(to: now) ?? false
+        // A first read that found no element can't tell field A from B: every later read still answers to the key-up element.
+        let keyUpElement = now.element == nil ? releaseFocus?.element : nil
         if DeliveryDecision.decide(now: now, secureInput: secureInput) == .discardSecure {
             let blockedBySecureInput = secureInput && !now.isSecure
             return DeliveryResult(
@@ -521,7 +523,7 @@ final class TextInserter {
             if let bundleID = now.bundleID, typesInsteadOfPaste(bundleID) {
                 return await typeDelivery(
                     text, take: take, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart,
-                    forgetEpochToHonor: forgetEpochToHonor)
+                    forgetEpochToHonor: forgetEpochToHonor, keyUpElement: keyUpElement)
             }
             if now.focusOwnerDiffersFromFrontmost {
                 return leaveOnClipboard(text, because: "focus belongs to another process than the frontmost app", moved: moved, target: now, take: take)
@@ -564,7 +566,7 @@ final class TextInserter {
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
-            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
+            if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now, keyUpElement: keyUpElement) { return failed }
             // Before any clipboard write: the no-paste-key fallback below puts the transcript on the clipboard.
             if keyCode == nil, screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             guard let keyCode else {
@@ -584,7 +586,7 @@ final class TextInserter {
                     return failed
                 }
                 // The read suspended: the field and Secure Input checks above are stale, so they run again.
-                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
+                if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now, keyUpElement: keyUpElement) { return failed }
             }
             // Every await above has returned: the last look before the chord.
             if screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
@@ -673,9 +675,15 @@ final class TextInserter {
     /// The start and each read say whether an element was found, there is none, or the lookup failed. A failed lookup is
     /// never taken for "none", and a transition or secure field seen by any read stands even if a later read fails.
     private func recheckBeforePaste(
-        text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, typed: Bool = false
+        text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, typed: Bool = false,
+        keyUpElement: FocusedElement? = nil
     ) -> DeliveryResult? {
         var checked = now
+        // An element other than the key-up one is a move when the start saw none. No element at all is not: that read just timed out.
+        func leftKeyUpField(_ read: FocusSnapshot) -> Bool {
+            guard now.element == nil, let keyUpElement, let found = read.element else { return false }
+            return found != keyUpElement
+        }
         // Read even when the first snapshot had no element: an app that exposes none at the start can expose one by now.
         let light = focus.prePaste { focus.recheck() }
         // Secure Input is read after the lookups, never before or from the start: it can turn on while they wait.
@@ -683,7 +691,7 @@ final class TextInserter {
         // Every read is compared to the last one that answered, not only to the start, so a change between two reads in
         // the chain can't hide behind a start that never knew the element.
         var anchor = now
-        var transitioned = Self.focusTransition(from: now, to: light)
+        var transitioned = Self.focusTransition(from: now, to: light) || leftKeyUpField(light)
         if light.elementLookup != .unknown { anchor = light }
         // Any read that found an element without finishing its secure-status reads can't rule out a password field.
         var secureUnknown = light.secureUnknown
@@ -695,7 +703,9 @@ final class TextInserter {
         if !steady {
             checked = focus.boundedSnapshot(budget: AccessibilityFocusReader.prePasteBudget)
             secureInput = focus.isSecureInputEnabled
-            transitioned = transitioned || Self.focusTransition(from: now, to: checked) || Self.focusTransition(from: anchor, to: checked)
+            transitioned =
+                transitioned || Self.focusTransition(from: now, to: checked) || Self.focusTransition(from: anchor, to: checked)
+                || leftKeyUpField(checked)
             secureUnknown = secureUnknown || checked.secureUnknown
             // The full read can only add detail. A secure field or owner mismatch the light read saw stands
             // even if the full read's secure or ancestry lookups fail.
@@ -760,7 +770,7 @@ final class TextInserter {
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
     private func typeDelivery(
         _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int,
-        forgetEpochToHonor: Int? = nil
+        forgetEpochToHonor: Int? = nil, keyUpElement: FocusedElement? = nil
     ) async -> DeliveryResult {
         // The baseline came from the very start of the delivery, before any Accessibility read.
         guard let startInput else {
@@ -787,7 +797,7 @@ final class TextInserter {
         observeBoundary(PasteBoundaryDiagnostic(before: before, continuation: continuation, original: text, spaced: spaced, target: target))
         // The text-before read can wait on another app, so the guards run after it.
         typedPreflightElement = nil
-        if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: target, typed: true) { return failed }
+        if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: target, typed: true, keyUpElement: keyUpElement) { return failed }
         // The first element any check identifies is the one every later chunk must match.
         var pinned = target.element ?? typedPreflightElement
         typedPreflightElement = nil
@@ -808,7 +818,9 @@ final class TextInserter {
                 lastPaste = nil
                 return DeliveryResult(method: typed > 0 ? .typed : .none, outcome: .unknown, focusMoved: moved, target: target, finalText: "")
             }
-            if let blocked = typingBlocker(target, pinned: &pinned, startInput: startInput, batch: batch, epoch: epoch, deadline: deadline) {
+            if let blocked = typingBlocker(
+                target, pinned: &pinned, keyUpElement: keyUpElement, startInput: startInput, batch: batch, epoch: epoch, deadline: deadline
+            ) {
                 stop = blocked
                 break
             }
@@ -863,7 +875,7 @@ final class TextInserter {
     /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
     /// chunk, the first included.
     private func typingBlocker(
-        _ target: FocusSnapshot, pinned: inout FocusedElement?, startInput: UInt64, batch: Int, epoch: Int,
+        _ target: FocusSnapshot, pinned: inout FocusedElement?, keyUpElement: FocusedElement?, startInput: UInt64, batch: Int, epoch: Int,
         deadline: ContinuousClock.Instant
     ) -> (reason: String, focusMoved: Bool)? {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
@@ -881,6 +893,8 @@ final class TextInserter {
         if let known = pinned {
             guard fresh.element == known else { return ("Couldn't confirm focus stayed in the field", true) }
         } else if let found = fresh.element {
+            // The start saw no element: the first one seen must still be the field the key came up in.
+            if target.element == nil, let keyUpElement, found != keyUpElement { return ("Focus moved while typing", true) }
             pinned = found
         }
         // The very last reads, so time spent in the Accessibility calls above counts.
