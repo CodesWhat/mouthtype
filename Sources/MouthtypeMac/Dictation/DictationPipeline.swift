@@ -12,6 +12,8 @@ struct DictationSession: Sendable {
     var keyDownAt: UInt64  // host nanoseconds (`HostClock`)
     var startFocus: FocusSnapshot?
     var cleanupStyle: StyleOptions?
+    /// The tone of the shortcut that started this take, for the take only. A spoken tone phrase wins over it.
+    var shortcutTone: StylePreset?
     /// A rule's cleanup level; nil uses the global one.
     var cleanupLevel: CleanupLevel?
     /// A rule's instructions for Thorough; nil uses the global ones.
