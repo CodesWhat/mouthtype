@@ -122,7 +122,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.appUpdater.refreshActivity()
             self?.menuBar?.refresh()
             self?.builtSettingsWindow?.model.home.refreshRecoverability()
-        }, copy: { SystemClipboard().write($0) })
+        },
+        makeSpeakerDiarizer: { [weak self] in self?.speakerDiarizer },
+        copy: { SystemClipboard().write($0) })
+    /// One diarizer for the app's life, so the speaker model loads once.
+    private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(model: fileTranscriptionModel)
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)

@@ -23,10 +23,12 @@ import WhisperKit
         #expect(overrides[Repo.parakeetV2.remotePath] == ModelPins.parakeetV2.revision)
         #expect(overrides[Repo.parakeetCtc110m.remotePath] == ModelPins.ctc110m.revision)
         #expect(overrides[Repo.vad.remotePath] == ModelPins.sileroVAD.revision)
+        #expect(overrides[Repo.diarizer.remotePath] == ModelPins.diarizer.revision)
         #expect(Repo.parakeetV3.remotePath == ModelPins.parakeetV3.repo)
         #expect(Repo.parakeetV2.remotePath == ModelPins.parakeetV2.repo)
         #expect(Repo.parakeetCtc110m.remotePath == ModelPins.ctc110m.repo)
         #expect(Repo.vad.remotePath == ModelPins.sileroVAD.repo)
+        #expect(Repo.diarizer.remotePath == ModelPins.diarizer.repo)
     }
 
     @Test func whisperDownloadPassesThePinnedRevisionToListAndSnapshot() async throws {

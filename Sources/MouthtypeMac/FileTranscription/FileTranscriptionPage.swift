@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -91,6 +92,7 @@ struct FileTranscriptionView: View {
                 title: "Transcribe an audio file.", summary: "WAV, AIFF, M4A, MP3, CAF or FLAC, up to 10 minutes and 512 MB. Drop a file here or choose one. Your original stays unchanged.",
                 titleSize: 26)
             fileCard
+            speakersRow
             transcriptCard
             HStack(spacing: 8) {
                 Button("Copy", action: model.copy).buttonStyle(.designSecondary)
@@ -140,13 +142,31 @@ struct FileTranscriptionView: View {
                         .accessibilityLabel("Choose an audio file").accessibilityIdentifier("file-choose")
                 }
             }.padding(.horizontal, 16).padding(.vertical, 12)
-            if model.isBusy {
+            if model.state == .downloadingSpeakerModel, let progress = model.speakerModelProgress {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: progress.fraction).progressViewStyle(.linear).tint(DesignPalette.accentMark)
+                        .accessibilityLabel("Downloading the speaker model").accessibilityIdentifier("file-speaker-download")
+                    Text("Downloading the speaker model \u{00B7} \(ModelDownloadFormat.caption(progress))")
+                        .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                }.padding(.horizontal, 16).padding(.bottom, 12)
+            } else if model.isBusy {
                 ProgressView().progressViewStyle(.linear).tint(DesignPalette.accentMark)
                     .padding(.horizontal, 16).padding(.bottom, 12).accessibilityLabel("Transcribing")
             }
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
+    }
+
+    private var speakersRow: some View {
+        HStack(spacing: 10) {
+            Toggle("Identify speakers", isOn: Binding(get: { model.identifySpeakers }, set: { model.setIdentifySpeakers($0) }))
+                .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.body)).fixedSize().disabled(model.isBusy)
+                .accessibilityIdentifier("file-speakers")
+            Text("Labels who is talking. The first time, it downloads a \(ModelDownloadFormat.size(FluidSpeakerDiarizer.downloadBytes)) model.")
+                .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 
     private var detail: String {
@@ -174,7 +194,9 @@ struct FileTranscriptionView: View {
         switch model.state {
         case .idle: "No file"
         case .preparing: "Preparing\u{2026}"
+        case .downloadingSpeakerModel: "Downloading speaker model\u{2026}"
         case .transcribing: "Transcribing\u{2026}"
+        case .identifyingSpeakers: "Identifying speakers\u{2026}"
         case .cancelling: "Cancelling\u{2026}"
         case .finished: "Transcript ready"
         case .empty: "No speech found"
@@ -185,7 +207,7 @@ struct FileTranscriptionView: View {
 
     private var chipTone: (dot: Color, text: Color) {
         switch model.state {
-        case .finished, .preparing, .transcribing: (DesignPalette.accentMark, DesignPalette.accentText)
+        case .finished, .preparing, .downloadingSpeakerModel, .transcribing, .identifyingSpeakers: (DesignPalette.accentMark, DesignPalette.accentText)
         case .failed: (DesignPalette.danger, DesignPalette.danger)
         case .idle, .cancelling, .empty, .cancelled: (DesignPalette.ink3, DesignPalette.ink3)
         }
@@ -233,7 +255,8 @@ struct FileTranscriptionView: View {
             let reason = model.errorMessage ?? "The file could not be transcribed. Your original is unchanged."
             let name = model.failedFilename.map { "Couldn\u{2019}t transcribe \($0). " } ?? ""
             return (name + reason + (model.hasResult ? " The previous transcript is still here." : ""), true)
-        case .idle, .preparing, .transcribing, .finished: return nil
+        case .finished: return model.speakerNotice.map { ($0, false) }
+        case .idle, .preparing, .downloadingSpeakerModel, .transcribing, .identifyingSpeakers: return nil
         }
     }
 }
