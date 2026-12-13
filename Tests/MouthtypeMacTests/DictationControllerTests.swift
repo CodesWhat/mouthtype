@@ -4598,6 +4598,49 @@ private final class SlowCapture: DictationCapturing {
         #expect(configured.resolve(bundleID: "com.apple.Notes", websiteHost: nil, fallback: .formal) == StylePreset.veryCasual.options)
     }
 
+    // MARK: Tone shortcuts
+
+    @Test func aTakeStartedFromAToneShortcutUsesThatToneForThatTakeOnly() async throws {
+        var styles = AppCleanupStyles()
+        try styles.set(bundleID: "com.apple.Notes", appName: "Notes", style: StylePreset.veryCasual.options)
+        let configured = styles
+        let rig = Rig(appStyles: { configured })
+        rig.engine.texts = ["See you at six.", "See you at six."]
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        await rig.controller.automationTail?.value
+        #expect(rig.controller.isHandsFree)
+        rig.controller.enqueueAutomation(.toggle, tone: .casual)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.insertion?.cleanup?.style == "formal")
+        await rig.dictate()
+        #expect(rig.store.insertion?.cleanup?.style == "veryCasual")
+    }
+
+    @Test func theVoiceTriggerBeatsTheShortcutsTone() async {
+        let rig = Rig(spokenTone: tone)
+        rig.engine.texts = ["Very casual mode, See you at six."]
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        await rig.controller.automationTail?.value
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["see you at six"])
+        #expect(rig.store.insertion?.cleanup?.style == "veryCasual")
+    }
+
+    @Test func aToggleWithNoToneChangesNothing() async {
+        let rig = Rig()
+        rig.engine.texts = ["See you at six."]
+        rig.controller.enqueueAutomation(.toggle)
+        await rig.controller.automationTail?.value
+        rig.controller.enqueueAutomation(.toggle)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.insertion?.cleanup?.style == "formal")
+        #expect(rig.controller.pendingShortcutTone == nil)
+    }
+
     @Test func theSettingOffLeavesThePhraseInTheText() async {
         let rig = Rig(spokenTone: nil)
         rig.engine.texts = ["Casual mode, See you at six."]

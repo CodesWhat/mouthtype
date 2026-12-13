@@ -81,6 +81,8 @@ final class DictationController {
     @ObservationIgnored var pendingAutomationEnd: AutomationEnd?
     /// The last queued URL command. Each one waits for the one before, so a stop or cancel lands after the start it follows.
     @ObservationIgnored var automationTail: Task<Void, Never>?
+    /// The tone a tone shortcut asked for, held from its press until the session it starts picks it up.
+    @ObservationIgnored var pendingShortcutTone: StylePreset?
     /// How long a queued URL command waits for the one before it. A start that never returns must not hold up a later stop.
     @ObservationIgnored var automationWaitLimit: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     /// Fired when an automation start has become a hands-free recording, so the hotkey side can adopt the lock.
@@ -383,6 +385,8 @@ final class DictationController {
             languageRequest: languageRequest
         )
         current.historyPaused = pipeline.historyPaused()
+        current.shortcutTone = pendingShortcutTone
+        pendingShortcutTone = nil
         pendingCancel = false
         phase = .recording
         captureStarting = true
@@ -908,9 +912,9 @@ final class DictationController {
         }
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        // A spoken tone phrase wins over the app's tone for this take only; no saved setting changes.
+        // A spoken tone phrase wins over a tone shortcut, and either wins over the app's tone, for this take only.
         let inputs = pipeline.cleanupInputs(
-            style: transcribed.toneOverride?.options ?? session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
+            style: transcribed.toneOverride?.options ?? session.shortcutTone?.options ?? session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
         let clipboard: String?
         if !inputs.needsClipboard {
