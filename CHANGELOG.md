@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A shortcut per tone** on the Style page's Cleanup tab, off by default. Pick one for Formal, Casual or Very casual. One press starts a take cleaned in that tone and the next press ends it. Hold mode isn't supported for these, and a spoken tone phrase still wins.
 - **Identify speakers** checkbox in the Transcribe Audio File window, off by default. It labels who is talking as `Speaker 1:`, `Speaker 2:` and so on in the transcript, the Text export, and SRT and WebVTT cues. It runs on your Mac. The first time, it downloads a 22 MB speaker model. If that fails, you still get the plain transcript.
 
+### Fixed
+
+- A take started in a password field is discarded, not kept on a Copy card, when the screen locks while Mouthtype is still reading the clipboard. Letting go of the hotkey in a slow app still records which field you were in, so switching fields in that app before the paste lands holds the paste.
+
 ## [0.13.4] - 2026-12-12
 
 ### Added

@@ -1494,6 +1494,44 @@ private struct Rig {
         #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
     }
 
+    @Test func aClipboardTimeoutAfterALockOnlyTheLiveReadSeesStillDiscardsAPasswordFieldTake() async {
+        let rig = Rig()
+        rig.pasteboard.contents = original
+        rig.pasteboard.forcedOutcome = .timedOut
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        // The lock lands while the clipboard read waits; the notification hasn't run, so the cached state and `hold` stay false.
+        rig.pasteboard.onBoundedRead = { _ in live = true }
+        let start = FocusSnapshot(pid: 100, bundleID: "com.example.app", role: "AXTextField", isSecure: true)
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: start, releaseFocus: nil, take: take, hold: { false })
+        #expect(result.outcome == .secureDiscard && result.withholdsTranscript && result.finalText.isEmpty)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+        #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aFocusChangeAfterALockDuringTheClipboardReadStillDiscardsAPasswordFieldTake() async {
+        let rig = Rig()
+        rig.pasteboard.contents = original
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        // The lock and the app switch land while the clipboard read waits; `hold` and the cached state stay false.
+        rig.pasteboard.onBoundedRead = { [focus = rig.focus] _ in
+            live = true
+            focus.current.pid = 200
+            focus.current.bundleID = "com.example.other"
+        }
+        let start = FocusSnapshot(pid: 100, bundleID: "com.example.app", role: "AXTextField", isSecure: true)
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: start, releaseFocus: nil, take: take, hold: { false })
+        #expect(rig.pasteboard.boundedReads == 1)
+        #expect(result.outcome == .secureDiscard && result.withholdsTranscript && result.finalText.isEmpty)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
+        #expect(rig.inserter.lastDelivered == nil && rig.inserter.lastDeliveredTakeID == nil)
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+    }
+
     @Test func aClipboardTimeoutForAHeldOrdinaryTakeStillWaitsOnTheCopyCard() async {
         let rig = Rig()
         rig.pasteboard.contents = original
