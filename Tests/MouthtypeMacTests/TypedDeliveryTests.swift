@@ -692,6 +692,20 @@ private struct TypingRig {
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
     }
 
+    @Test func aFirstElementSeenMidTypeThatIsNotTheKeyUpFieldStops() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        // The preflight read answers nothing; the first chunk's check is the first to see a field, and it isn't the key-up one.
+        rig.focus.recheckQueue = [
+            FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true),
+            FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(200)),
+        ]
+        let keyUp = FocusSnapshot(pid: 100, bundleID: typedApp, element: axElement(100))
+        let result = await rig.inserter.deliver("hello", startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.outcome == .failed("Focus moved while typing"))
+    }
+
     @Test func theElementThePreflightIdentifiedMustMatchTheFirstChunkCheck() async {
         let rig = TypingRig()
         rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
