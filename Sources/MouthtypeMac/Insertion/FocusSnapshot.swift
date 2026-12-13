@@ -279,13 +279,19 @@ final class AccessibilityFocusReader: FocusReading {
         detailedSnapshot(from: snapshotApplication())
     }
 
-    /// The frontmost app and the focused element: one Accessibility read, not the role, ownership and window title the
-    /// paste path never compares.
+    /// The frontmost app, the focused element and whether it is a secure field: the lookup plus the subrole (and, for a
+    /// field that isn't one, the protected-content) read, each bounded like every other call. Not the role, ownership and
+    /// window title the paste path never compares. The secure read is what lets a held take released in a password field
+    /// be recognised as one.
     func identitySnapshot() -> FocusSnapshot {
         var snapshot = snapshotApplication()
-        if let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) {
-            snapshot.element = FocusedElement(element)
-        }
+        guard let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) else { return snapshot }
+        snapshot.element = FocusedElement(element)
+        let subrole = readString(element, kAXSubroleAttribute)
+        snapshot.subrole = subrole.value
+        let secure = secureStatus(element, subrole: subrole.value)
+        snapshot.isSecure = secure.isSecure
+        snapshot.secureUnread = !(subrole.ok && secure.readable)
         return snapshot
     }
 
