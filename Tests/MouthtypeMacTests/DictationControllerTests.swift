@@ -5279,6 +5279,18 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.store.insertion?.finalText == "Please bring the documents tomorrow. Send it.")
     }
 
+    @Test func theRestEndingInASpaceGetsNoDoubleSpaceBeforeTheRestoredPhrase() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["Please bring the documents tomorrow, send it."]
+        var cut = DeliveryResult(
+            method: .typed, outcome: .partialPaste, focusMoved: false, target: nil, finalText: "Please bring the documents tomorrow. ")
+        cut.untypedText = "documents tomorrow. "
+        cut.stoppedByScreenAway = true
+        rig.inserter.result = cut
+        await rig.dictate()
+        #expect(rig.cards.presented.last?.transcript == "documents tomorrow. Send it.")
+    }
+
     @Test func typingCutShortForAnotherReasonDoesNotGetThePhraseBack() async {
         let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
         rig.engine.texts = ["Please bring the documents tomorrow, send it."]

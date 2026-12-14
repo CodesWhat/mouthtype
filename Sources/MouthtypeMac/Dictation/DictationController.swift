@@ -1003,7 +1003,10 @@ final class DictationController {
             result.finalText = Self.restoringSendPhrase(transcribed.sendPhrase, to: result.finalText)
             if let rest = result.untypedText {
                 let added = String(cleaned.text.dropFirst(before.count))
-                result.untypedText = rest.isEmpty ? added.trimmingCharacters(in: .whitespaces) : rest + added
+                result.untypedText =
+                    rest.isEmpty
+                    ? added.trimmingCharacters(in: .whitespaces)
+                    : rest.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression) + added
             }
         }
         // The inserter may have stopped it at one of its own checks.

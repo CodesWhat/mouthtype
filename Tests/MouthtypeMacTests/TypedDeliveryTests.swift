@@ -672,6 +672,25 @@ private struct TypingRig {
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
     }
 
+    @Test func aLockThatCancelsThePendingReturnFirstStillReadsAsTheScreenGoingAway() async {
+        let rig = TypingRig()
+        let away = AwayBox()
+        rig.inserter.screenAway = { away.value }
+        // The controller's order on a lock: the screen is away, then the pending Return is cancelled (bumping the typing epoch).
+        rig.poster.afterEvent = { count in
+            if count == 1 {
+                away.value = true
+                rig.inserter.cancelPendingReturn()
+            }
+        }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(result.stoppedByScreenAway)
+        #expect(rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
     @Test func aKeyPressedDuringTheFirstDeliveryReadTypesNothing() async {
         let input = InputBox()
         let rig = TypingRig(input: { input.value })
