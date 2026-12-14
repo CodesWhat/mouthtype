@@ -81,6 +81,13 @@ import Testing
         #expect(rule.match("Casual mode, hi , casual_mode")?.preset == .casual)
     }
 
+    @Test func aRuleInADiscardedRemainderBlocksThePhrase() {
+        // "1." is only a list marker, so the tone drops the remainder too and the rule would lose its text.
+        let rule = tone.excluding(heard: ["1."])
+        #expect(rule.match("Casual mode, 1.") == nil)
+        #expect(rule.match("Casual mode, step 1. done")?.preset == .casual)
+    }
+
     @Test func aRuleWithPunctuationAwayFromTheCutDoesNotBlockThePhrase() {
         let rule = tone.excluding(heard: ["see you, soon"])
         #expect(rule.match("Casual mode, see you, soon")?.preset == .casual)

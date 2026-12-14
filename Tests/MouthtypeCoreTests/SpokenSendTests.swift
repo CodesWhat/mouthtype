@@ -138,6 +138,12 @@ import Testing
         #expect(rule.strip("Check send_it. Send it") == "Check send_it.")
     }
 
+    @Test func aRuleOverlappingItselfStillStopsTheSend() {
+        // The dictionary replaces "Check send" then the last two "send"s, which cross the cut.
+        let rule = send.excluding(heard: ["Check send", "send send"])
+        #expect(rule.strip("Check send send send it") == nil)
+    }
+
     @Test func aRuleWithPunctuationAwayFromTheCutDoesNotStopTheSend() {
         let rule = send.excluding(heard: ["check, now"])
         #expect(rule.strip("Check, now send it") == "Check, now")

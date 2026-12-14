@@ -63,9 +63,11 @@ public struct SpokenTone: Sendable, Equatable {
             // The whitespace after the pause goes with the cut too.
             var cutEnd = rest
             while cutEnd < chars.count, chars[cutEnd].isWhitespace { cutEnd += 1 }
-            guard !overlapsHeardRule(chars, cut: first.start..<cutEnd) else { continue }
             let remainder = String(chars[rest...]).drop(while: \.isWhitespace)
             let kept = SpokenSend.hasContent(String(remainder)) ? String(remainder) : ""
+            // A remainder with no content is discarded too, so the removed text then runs to the end.
+            let removedEnd = kept.isEmpty ? chars.count : cutEnd
+            guard !overlapsHeardRule(chars, cut: first.start..<removedEnd) else { continue }
             return Match(text: kept, preset: phrase.preset, phrase: phrase.words)
         }
         return nil
@@ -76,7 +78,11 @@ public struct SpokenTone: Sendable, Equatable {
     /// so it matches whatever the dictionary would, punctuation included.
     private func overlapsHeardRule(_ chars: [Character], cut: Range<Int>) -> Bool {
         guard !heardRules.isEmpty else { return false }
-        let hits = PhraseMatcher.shared(patterns: heardRules).allMatches(chars, lower: TextScan.lowered(chars))
+        let matcher = PhraseMatcher.shared(patterns: heardRules)
+        let lower = TextScan.lowered(chars)
+        // `matches` is what the dictionary replaces, leftmost-longest and non-overlapping. `allMatches` adds the hits it
+        // skips, though a pattern never overlaps its own previous hit there, so neither list alone covers every case.
+        let hits = matcher.matches(chars, lower: lower) + matcher.allMatches(chars, lower: lower)
         return hits.contains { $0.range.lowerBound < cut.upperBound && $0.range.upperBound > cut.lowerBound }
     }
 

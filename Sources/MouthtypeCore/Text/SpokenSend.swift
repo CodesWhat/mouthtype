@@ -68,7 +68,11 @@ public struct SpokenSend: Sendable, Equatable {
     /// please send it".
     private func overlapsHeardRule(_ chars: [Character], cut: Range<Int>) -> Bool {
         guard !heardRules.isEmpty else { return false }
-        let hits = PhraseMatcher.shared(patterns: heardRules).allMatches(chars, lower: TextScan.lowered(chars))
+        let matcher = PhraseMatcher.shared(patterns: heardRules)
+        let lower = TextScan.lowered(chars)
+        // `matches` is what the dictionary replaces, leftmost-longest and non-overlapping. `allMatches` adds the hits it
+        // skips, though a pattern never overlaps its own previous hit there, so neither list alone covers every case.
+        let hits = matcher.matches(chars, lower: lower) + matcher.allMatches(chars, lower: lower)
         return hits.contains { $0.range.lowerBound < cut.upperBound && $0.range.upperBound > cut.lowerBound }
     }
 
