@@ -75,6 +75,21 @@ import Testing
         #expect(ToneShortcut.registrations(dictationShortcut: nil, in: defaults).map(\.tone) == [.formal])
     }
 
+    @Test func aCombinationThatStartsWithAModifierOnlyDictationShortcutIsRejected() {
+        let (defaults, cleanup) = makeDefaults()
+        defer { cleanup() }
+        let held = DictationShortcut(keyCode: 58, modifiers: CGEventFlags.maskControl.rawValue, keyName: "Option")
+        #expect(ToneShortcut.conflict(.controlOption, tone: .formal, dictationShortcut: held, in: defaults) != nil)
+        #expect(ToneShortcut.conflict(.controlOptionCommand, tone: .formal, dictationShortcut: held, in: defaults) != nil)
+        ToneShortcut.set(.controlOption, tone: .formal, in: defaults)
+        #expect(ToneShortcut.registrations(dictationShortcut: held, in: defaults).isEmpty)
+        let fn = DictationShortcut(keyCode: 63, keyName: "Fn")
+        #expect(ToneShortcut.conflict(.controlOption, tone: .formal, dictationShortcut: fn, in: defaults) == nil)
+        let command = DictationShortcut(keyCode: 54, keyName: "Right Command")
+        #expect(ToneShortcut.conflict(.controlOption, tone: .formal, dictationShortcut: command, in: defaults) == nil)
+        #expect(ToneShortcut.conflict(.controlOptionCommand, tone: .formal, dictationShortcut: command, in: defaults) != nil)
+    }
+
     @Test func aCombinationAnotherToneHoldsIsRejected() {
         let (defaults, cleanup) = makeDefaults()
         defer { cleanup() }

@@ -70,10 +70,33 @@ public enum SpeakerLabeling {
     }
 
     /// True when the words, joined, are the whole transcript text, ignoring case and spacing. Speaker labels are built from the
-    /// words alone, so text the words don't cover would silently drop out of a labeled transcript.
+    /// words alone, so text the words don't cover would silently drop out of a labeled transcript. Spacing may differ, but not
+    /// by a word break the transcript doesn't have: timing words "12", "/13", "/2026." would join as "12 /13 /2026." for the
+    /// text "12/13/2026.", so they don't count as covering it.
     public static func words(_ words: [WordTiming], cover text: String) -> Bool {
-        func folded(_ value: String) -> String { String(value.lowercased().filter { !$0.isWhitespace }) }
-        return !words.isEmpty && folded(words.map(\.word).joined()) == folded(text)
+        let spaced = Set(boundaries(of: text))
+        var folded: [Character] = []
+        var joined = ""
+        for word in words {
+            let body = word.word.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { continue }
+            if !folded.isEmpty, !spaced.contains(folded.count), SubtitleFormatter.separator(before: body, after: joined) == " " {
+                return false
+            }
+            folded += body.lowercased().filter { !$0.isWhitespace }
+            joined += body
+        }
+        return !folded.isEmpty && folded == Array(text.lowercased().filter { !$0.isWhitespace })
+    }
+
+    /// The offsets, in the text with its whitespace taken out, at which the text had whitespace.
+    private static func boundaries(of text: String) -> [Int] {
+        var count = 0
+        var result: [Int] = []
+        for character in text.lowercased() {
+            if character.isWhitespace { result.append(count) } else { count += 1 }
+        }
+        return result
     }
 
     /// "Speaker 1: ..." for each turn, with a blank line between turns.

@@ -76,6 +76,11 @@ enum ToneShortcut {
         _ choice: Choice, tone: StylePreset, dictationShortcut: DictationShortcut?, in defaults: UserDefaults = .standard
     ) -> String? {
         guard let combo = shortcut(choice, tone: tone) else { return nil }
+        // A modifier-only dictation shortcut starts a take as soon as its modifiers are down, before the tone's letter key
+        // lands, so a combination that begins with those modifiers would start an ordinary take instead.
+        if let dictationShortcut, let prefix = modifierPrefix(of: dictationShortcut), combo.modifiers & prefix == prefix {
+            return "\(displayName(choice, tone: tone)) starts with \(dictationShortcut.displayName), which starts a take first. Pick another."
+        }
         guard let holder = taken(excluding: tone, dictationShortcut: dictationShortcut, in: defaults).first(where: { $0.shortcut == combo })
         else { return nil }
         return "\(displayName(choice, tone: tone)) is already \(holder.name). Pick another."
@@ -94,14 +99,24 @@ enum ToneShortcut {
         }
     }
 
-    /// The dictation shortcut as a Carbon combination, so the two can be compared.
-    private static func carbon(_ shortcut: DictationShortcut) -> GlobalShortcuts.Shortcut? {
+    private static func carbonModifiers(_ flags: UInt64) -> Int {
         let pairs: [(UInt64, Int)] = [
             (CGEventFlags.maskControl.rawValue, controlKey), (CGEventFlags.maskAlternate.rawValue, optionKey),
             (CGEventFlags.maskCommand.rawValue, cmdKey), (CGEventFlags.maskShift.rawValue, shiftKey),
         ]
+        return pairs.reduce(0) { $0 | (flags & $1.0 != 0 ? $1.1 : 0) }
+    }
+
+    /// The modifiers a modifier-only dictation shortcut needs held, as Carbon flags. Nil for any other shortcut, and for one
+    /// that needs Fn, which no tone combination includes.
+    private static func modifierPrefix(of shortcut: DictationShortcut) -> Int? {
+        guard shortcut.isModifier, shortcut.requiredFlags & CGEventFlags.maskSecondaryFn.rawValue == 0 else { return nil }
+        return carbonModifiers(shortcut.requiredFlags)
+    }
+
+    /// The dictation shortcut as a Carbon combination, so the two can be compared.
+    private static func carbon(_ shortcut: DictationShortcut) -> GlobalShortcuts.Shortcut? {
         guard shortcut.modifiers & CGEventFlags.maskSecondaryFn.rawValue == 0 else { return nil }
-        let modifiers = pairs.reduce(0) { $0 | (shortcut.modifiers & $1.0 != 0 ? $1.1 : 0) }
-        return GlobalShortcuts.Shortcut(keyCode: Int(shortcut.keyCode), modifiers: modifiers)
+        return GlobalShortcuts.Shortcut(keyCode: Int(shortcut.keyCode), modifiers: carbonModifiers(shortcut.modifiers))
     }
 }

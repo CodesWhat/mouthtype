@@ -32,6 +32,9 @@ public struct SpokenTone: Sendable, Equatable {
         Phrase(words: ["casual", "mode"], preset: .casual),
     ]
 
+    /// The words of each saved spelling and rule, set by `excluding(heard:)`. A rule occurring across the cut keeps its phrase out.
+    private var heardRules: [[String]] = []
+
     public init() {}
 
     /// The text without its opening phrase and the tone it names, or nil when the text doesn't start with one.
@@ -56,11 +59,35 @@ public struct SpokenTone: Sendable, Equatable {
                 guard Self.separators.contains(chars[rest]) else { continue }
                 rest += 1
             }
+            guard !overlapsHeardRule(chars, cut: first.start..<rest) else { continue }
             let remainder = String(chars[rest...]).drop(while: \.isWhitespace)
             let kept = SpokenSend.hasContent(String(remainder)) ? String(remainder) : ""
             return Match(text: kept, preset: phrase.preset, phrase: phrase.words)
         }
         return nil
+    }
+
+    /// Whether a saved rule's words occur in `chars` as a run of whole words, case-insensitively, at a span that overlaps the
+    /// cut (Character offsets). The cut text never reaches the dictionary, so a rule across it couldn't run.
+    private func overlapsHeardRule(_ chars: [Character], cut: Range<Int>) -> Bool {
+        guard !heardRules.isEmpty else { return false }
+        var tokens: [Range<Int>] = []
+        var i = 0
+        while i < chars.count {
+            guard chars[i].isLetter || chars[i].isNumber else { i += 1; continue }
+            var j = i + 1
+            while j < chars.count, chars[j].isLetter || chars[j].isNumber { j += 1 }
+            tokens.append(i..<j)
+            i = j
+        }
+        for rule in heardRules where !rule.isEmpty && rule.count <= tokens.count {
+            for start in 0...(tokens.count - rule.count) {
+                let run = tokens[start..<(start + rule.count)]
+                let same = zip(run, rule).allSatisfy { String(chars[$0]).compare($1, options: .caseInsensitive) == .orderedSame }
+                if same, run.first!.lowerBound < cut.upperBound, run.last!.upperBound > cut.lowerBound { return true }
+            }
+        }
+        return false
     }
 
     /// The word timings left once the opening phrase is cut. The leading timings are matched against the phrase's words in
@@ -85,7 +112,8 @@ public struct SpokenTone: Sendable, Equatable {
 
     /// The same phrases without any whose words overlap one of `heard` (the heard and written text of each saved spelling
     /// and rule): one holds the other as a run of whole words, compared case-insensitively. A rewrite rule on a phrase's
-    /// words could change what the take says, so those phrases never switch the tone.
+    /// words could change what the take says, so those phrases never switch the tone. A rule whose words run across the cut
+    /// ("mode, switch" in "Casual mode, switch the lights") also keeps that take's phrase from matching.
     public func excluding(heard: [String]) -> SpokenTone {
         let heardWords = heard.map { $0.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
@@ -96,6 +124,7 @@ public struct SpokenTone: Sendable, Equatable {
             }
         }
         var kept = self
+        kept.heardRules = heardWords
         kept.phrases = phrases.filter { phrase in
             !heardWords.contains { contains($0, phrase.words) || contains(phrase.words, $0) }
         }
