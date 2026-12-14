@@ -993,21 +993,24 @@ final class DictationController {
         }
         // The screen may have gone away inside the delivery, after the check above: nothing was sent, so the cut phrase goes
         // back into the remembered take, the card and History the same way. A split paste that stopped partway adds it to the
-        // tail still to copy. A secure discard stays one.
-        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, result.outcome == .failed(DeliveryResult.screenAwayReason),
-            result.method == .none || result.method == .paste
-        {
+        // tail still to copy, and so does typing that the lock cut short. A secure discard stays one.
+        let lockedDuringDelivery = result.outcome == .failed(DeliveryResult.screenAwayReason) && (result.method == .none || result.method == .paste)
+        let lockedWhileTyping = result.method == .typed && result.outcome == .partialPaste && result.stoppedByScreenAway
+        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, lockedDuringDelivery || lockedWhileTyping {
             let before = cleaned.text
             cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: before)
             inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
             result.finalText = Self.restoringSendPhrase(transcribed.sendPhrase, to: result.finalText)
             if let rest = result.untypedText {
                 let added = String(cleaned.text.dropFirst(before.count))
-                result.untypedText = rest.isEmpty ? added.trimmingCharacters(in: .whitespaces) : rest + added
+                result.untypedText =
+                    rest.isEmpty
+                    ? added.trimmingCharacters(in: .whitespaces)
+                    : String(rest.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed()) + added
             }
         }
         // The inserter may have stopped it at one of its own checks.
-        let held = hold || result.outcome == .failed(DeliveryResult.screenAwayReason)
+        let held = hold || result.outcome == .failed(DeliveryResult.screenAwayReason) || lockedWhileTyping
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
