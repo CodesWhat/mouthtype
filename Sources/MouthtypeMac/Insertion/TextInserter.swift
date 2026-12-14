@@ -897,6 +897,7 @@ final class TextInserter {
             method: .typed, outcome: .partialPaste, focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
         // The exact rest of the delivered string, so a \r\n that wasn't reached is still \r\n.
         result.untypedText = String(spaced[segments[typed].range.lowerBound...])
+        result.stoppedByScreenAway = stop.reason == DeliveryResult.screenAwayReason
         return result
     }
 

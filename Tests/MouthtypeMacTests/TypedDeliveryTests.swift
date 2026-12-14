@@ -430,6 +430,7 @@ private struct TypingRig {
         let text = "The quick brown fox jumps over the lazy dog and keeps running"
         let result = await rig.inserter.deliver(text, startFocus: nil)
         #expect(result.method == .typed && result.outcome == .partialPaste && result.focusMoved)
+        #expect(!result.stoppedByScreenAway)
         #expect(rig.poster.events.count == 2)
         let rest = String(text.dropFirst(rig.poster.typed.count))
         #expect(!rest.isEmpty)
@@ -466,6 +467,7 @@ private struct TypingRig {
         #expect(result.method == .typed && result.outcome == .partialPaste)
         #expect(rig.poster.events.count == 1)
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+        #expect(result.stoppedByScreenAway)
         #expect(rig.pasteboard.touches == 0)
     }
 

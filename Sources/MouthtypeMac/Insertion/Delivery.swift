@@ -54,6 +54,8 @@ struct DeliveryResult: Sendable {
     var transcriptStaysOnClipboard: Bool = false
     /// When typing stopped early, the text that was never typed: what the Copy card offers. Nil otherwise.
     var untypedText: String? = nil
+    /// Typing stopped partway because the screen locked or the Mac slept. Only meaningful with a typed `.partialPaste`.
+    var stoppedByScreenAway: Bool = false
 
     /// The store's `insert_method` vocabulary.
     var storeMethod: String {
