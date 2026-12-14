@@ -24,6 +24,7 @@ struct StyleCleanupTab: View {
                 }
             }
             differences
+            spokenTone
             instructions
             if model.showsFastLanguageNote {
                 Text(DictationLanguageSetting.fastEnglishOnlyNote)
@@ -134,6 +135,44 @@ struct StyleCleanupTab: View {
         case .unloaded: return " \(name) is downloaded and loads when needed."
         case .ready: return " \(name) is ready."
         case .failed(let message): return " \(name): \(message)"
+        }
+    }
+
+    // MARK: Tone by voice
+
+    private var spokenTone: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DesignEyebrow("Tone · by voice")
+            DesignCard {
+                ModalToggleRow(
+                    title: "Switch tone by voice",
+                    detail: "Start a take with \"formal mode\", \"casual mode\" or \"very casual mode\" and that take is cleaned in that tone. The phrase is cut from the text.",
+                    isOn: Binding(get: { model.spokenToneEnabled }, set: { model.setSpokenToneEnabled($0) }),
+                    identifier: "style-spoken-tone")
+                ForEach(ToneShortcut.tones, id: \.rawValue) { tone in toneShortcutRow(tone) }
+            }
+            if let notice = model.toneShortcutNotice {
+                Text(notice).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+                    .accessibilityIdentifier("style-tone-shortcut-notice")
+            }
+        }
+    }
+
+    private func toneShortcutRow(_ tone: StylePreset) -> some View {
+        DesignRow(
+            title: "\(tone.title) shortcut",
+            detail: tone == .formal
+                ? "Optional. One press starts a take in this tone and the next press ends it. Hold mode isn't supported." : ""
+        ) {
+            DesignPopup(
+                title: "\(tone.title) shortcut",
+                selection: Binding(
+                    get: { (model.toneShortcuts[tone] ?? .off).rawValue },
+                    set: { if let value = ToneShortcut.Choice(rawValue: $0) { model.setToneShortcut(value, for: tone) } }),
+                choices: ToneShortcut.Choice.allCases.map { DesignChoice(ToneShortcut.displayName($0, tone: tone), $0.rawValue) }
+            )
+            .accessibilityIdentifier("style-tone-shortcut-\(tone.rawValue)")
         }
     }
 

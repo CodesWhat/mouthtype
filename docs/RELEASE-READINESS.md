@@ -1,7 +1,8 @@
-# Mac 0.13.4 release readiness
+# Mac 0.13.5 release readiness
 
 What each stable release added:
 
+- Stable 0.13.5 (build 38) adds switching tone for one take by voice, a shortcut per tone, and speaker labels in a transcribed file, keeps the spoken send phrase on a take held by a screen lock or sleep, and closes gaps where a take from a password field could survive that hold, including a clipboard timeout, a lock during delivery and the key-up field lookup.
 - Stable 0.13.4 (build 37) adds typing into apps where paste doesn't work, a spoken send phrase that presses Return after a dictation, a Match keyboard setting for the take language, and stopping a recording when the screen locks or the Mac sleeps, and fixes list-type switching by voice.
 - Stable 0.13.3 (build 36) ignores dictation and transcript links from web browsers, scrubs takes that ended without a result in a secure field, forgets offered and declined spelling pairs on Clear History, removes a deleted take's Copy card, reads the clipboard off the main thread with a limit, sends text to the Copy card when focus moves to another field in the same app or the field's secure status is unknown, makes voice edit's Done wait for the microphone, and stops oversized selection ranges and favicon sizes from crashing.
 - Stable 0.13.2 (build 35) makes the time around each take faster (cleanup reuses its prompt work, pasting and History search do less on the main thread, the selected microphone is reused), keeps names on takes over about 17 minutes by growing the vocabulary boost's time limit with the take, keeps the language or Auto-detect list on a take recovered after Mouthtype quit mid-recording, and updates FluidAudio to 0.18.6, mlx-swift to 0.33.1 and swift-huggingface to 1.0.2.
@@ -26,7 +27,7 @@ What each stable release added:
 - Stable 0.2.0 (build 16) added selected-text transforms, optional saved-word boosting during recognition, cleanup levels in app and website rules, the Formal swearing change, Settings keyboard access and the Appearance preview change.
 - Stable 0.1.0 (build 15) was cut from the rc.4 tree plus the quit-recovery fix and a docs correction.
 
-Not verified on a device for stable 0.13.4:
+Not verified on a device for stable 0.13.5:
 
 - Fresh install on a Mac that has never run Mouthtype.
 - VoiceOver.

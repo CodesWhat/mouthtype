@@ -9,6 +9,20 @@ Mouthtype can turn one audio file into a raw transcript using the speech model a
 3. Wait for the status chip to finish. Mouthtype reads and resamples the file in small chunks and shows preparation, transcription and cancellation states.
 4. Use **Copy** to put the transcript on the clipboard, or **Save…** to write a UTF-8 file. The save panel has a Format menu: Text, SRT or WebVTT. SRT and WebVTT are built from the speech model’s word timings (cues break at sentence ends, pauses over 0.6 s, 84 characters or 7 seconds) and are greyed out when the model gave no timings. Times are measured from the start of the file. Neither action runs automatically.
 
+## Identify speakers
+
+Turn on **Identify speakers** in the window to label who is talking. It is off by default and Mouthtype remembers your choice.
+
+- **First use downloads a model.** The speaker model is about 22 MB and downloads once, with a progress bar in the file row. After that it works offline. If the download fails or you have no network, you get the plain transcript and a note saying why.
+- **It runs on your Mac.** Mouthtype finds the speakers in the same decoded audio it transcribes, in the background. Nothing is uploaded.
+- **How words get a speaker.** Each word goes to the speaker who is talking at the middle of that word. Words in a pause take the speaker before them. Neighboring words from the same speaker are merged into one turn, and speakers are numbered in the order they first talk.
+- **What you see.** The transcript, Copy and the Text export show `Speaker 1:`, `Speaker 2:` and so on at each change of speaker, with a blank line between turns. In SRT, the first cue of each turn starts with the label. In WebVTT, every cue carries a `<v Speaker 1>` voice tag.
+- **Word timings are needed.** If the speech model gave no word timings, or the words don't add up to the whole transcript, the transcript stays plain and says so.
+- **Mistakes happen.** Speaker detection can mix up people with similar voices, miss short interruptions or split one person into two. It works best on clear audio with a few people taking turns.
+- **Off means unchanged.** With the checkbox off, the text and every export are exactly what they were before.
+
+The 10-minute and 512 MB limits apply as usual. The model comes from `FluidInference/speaker-diarization-coreml` at a pinned commit in `ModelPins`.
+
 ## Limits
 
 | Limit | Value |

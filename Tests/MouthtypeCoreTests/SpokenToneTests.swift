@@ -1,0 +1,67 @@
+import Foundation
+import Testing
+@testable import MouthtypeCore
+
+@Suite struct SpokenToneTests {
+    private let tone = SpokenTone()
+
+    @Test(arguments: [
+        ("Formal mode, see you at six.", StylePreset.formal, "see you at six."),
+        ("casual mode, hey", StylePreset.casual, "hey"),
+        ("Formal mode. Dear team", StylePreset.formal, "Dear team"),
+        ("Casual mode! Hi", StylePreset.casual, "Hi"),
+        ("Very casual mode: see you at six", StylePreset.veryCasual, "see you at six"),
+        ("FORMAL MODE. See you at six", StylePreset.formal, "See you at six"),
+        ("  Casual Mode,   running late", StylePreset.casual, "running late"),
+        ("Very\u{00A0}casual\tmode, hey", StylePreset.veryCasual, "hey"),
+    ])
+    func cutsALeadingPhraseAndNamesItsTone(_ input: String, _ preset: StylePreset, _ text: String) {
+        let match = tone.match(input)
+        #expect(match?.preset == preset)
+        #expect(match?.text == text)
+    }
+
+    @Test(arguments: [
+        "Casual Friday is fun",
+        "Casual mode is my favorite setting.",
+        "Formal mode of address is common",
+        "casual mode see you at six",
+        "I'm in formal mode now",
+        "Say casual mode, then talk",
+        "Formal modes are fine",
+        "Casualmode hello",
+        "Very mode casual hello",
+        "Mode casual hello",
+        "casual, mode hello",
+        "- casual mode hello",
+        "excited mode hello",
+        "casual",
+        "",
+    ])
+    func ignoresAPhraseThatIsNotTheStart(_ text: String) {
+        #expect(tone.match(text) == nil)
+    }
+
+    @Test(arguments: ["Casual mode", "Casual mode.", "formal mode, ", "Very casual mode:", "  casual mode ...  "])
+    func aTakeThatIsOnlyThePhraseStripsToNothing(_ text: String) {
+        #expect(tone.match(text)?.text == "")
+    }
+
+    @Test func aRuleOnThePhraseTurnsItOff() {
+        let excluded = tone.excluding(heard: ["casual mode", "Hey"])
+        #expect(excluded.match("Casual mode, hi") == nil)
+        #expect(excluded.match("Formal mode, hi")?.preset == .formal)
+        #expect(tone.excluding(heard: ["mode"]).match("formal mode, hi") == nil)
+        #expect(tone.excluding(heard: ["formal"]).match("casual mode, hi")?.preset == .casual)
+    }
+
+    @Test func trimsTheLeadingWordTimings() {
+        func timing(_ word: String) -> WordTiming { WordTiming(word: word, start: 0, end: 0, confidence: 1) }
+        let words = ["Very", "casual", "mode,", "hey", "there"].map(timing)
+        #expect(SpokenTone.trimmed(words, phrase: ["very", "casual", "mode"]).map(\.word) == ["hey", "there"])
+        let apart = ["Casual", "mode", ",", "mode", "x"].map(timing)
+        #expect(SpokenTone.trimmed(apart, phrase: ["casual", "mode"]).map(\.word) == ["mode", "x"])
+        let glued = ["Formal", "hello"].map(timing)
+        #expect(SpokenTone.trimmed(glued, phrase: ["formal", "mode"]).map(\.word) == ["hello"])
+    }
+}

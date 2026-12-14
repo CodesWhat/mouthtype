@@ -24,7 +24,7 @@ body:
     attributes:
       label: Mouthtype version
       description: Shown in About Mouthtype
-      placeholder: "e.g. 0.13.4 (build 37)"
+      placeholder: "e.g. 0.13.5 (build 38)"
     validations:
       required: true
 

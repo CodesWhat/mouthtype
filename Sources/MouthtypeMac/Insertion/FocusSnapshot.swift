@@ -279,13 +279,45 @@ final class AccessibilityFocusReader: FocusReading {
         detailedSnapshot(from: snapshotApplication())
     }
 
-    /// The frontmost app and the focused element: one Accessibility read, not the role, ownership and window title the
-    /// paste path never compares.
+    /// The budget for the secure reads of the key-up identity read, which runs on the main actor as the hotkey comes up. It
+    /// starts once the focused-element lookup has answered. Each call is also capped by `prePaste`, and none starts once it has passed.
+    static let identityBudget: TimeInterval = 0.2
+
+    /// The frontmost app, the focused element and whether it is a secure field: the lookup plus the subrole (and, for a
+    /// field that isn't one, the protected-content) read. Not the role, ownership and window title the paste path never
+    /// compares. The secure read is what lets a held take released in a password field be recognised as one.
+    ///
+    /// The lookup runs first at the plain messaging timeout, outside the budget, so a slow app still yields an element.
+    /// The secure reads then share one deadline and the tighter per-call bound of `prePaste`. The hotkey release is held
+    /// for about 0.25 s plus the budget and one call. A read the budget cut off leaves the status unread, never secure,
+    /// so an ordinary take isn't discarded for it.
     func identitySnapshot() -> FocusSnapshot {
         var snapshot = snapshotApplication()
-        if let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) {
-            snapshot.element = FocusedElement(element)
+        guard let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) else { return snapshot }
+        snapshot.element = FocusedElement(element)
+        snapshot.secureUnread = true
+        let previous = Self.deadline
+        let end = Date().addingTimeInterval(Self.identityBudget)
+        Self.deadline = previous.map { min($0, end) } ?? end
+        defer { Self.deadline = previous }
+        return prePaste { readSecureStatus(of: element, into: snapshot) }
+    }
+
+    private func readSecureStatus(of element: AXUIElement, into base: FocusSnapshot) -> FocusSnapshot {
+        var snapshot = base
+        if timeouts.expired() { return snapshot }
+        let subrole = readString(bounded(element), kAXSubroleAttribute)
+        snapshot.subrole = subrole.value
+        // An explicit secure subrole is a positive answer whatever else the budget cuts off.
+        if subrole.value == kAXSecureTextFieldSubrole as String {
+            snapshot.isSecure = true
+            snapshot.secureUnread = !subrole.ok
+            return snapshot
         }
+        if timeouts.expired() { return snapshot }
+        let secure = secureStatus(bounded(element), subrole: subrole.value)
+        snapshot.isSecure = secure.isSecure
+        snapshot.secureUnread = !(subrole.ok && secure.readable)
         return snapshot
     }
 

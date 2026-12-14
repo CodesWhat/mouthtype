@@ -6,7 +6,7 @@ Click a text field, hold <kbd>Fn</kbd> and speak, then release to paste. Double-
 
 ## Mac release
 
-The latest published release, 0.13.4, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
+The latest published release, 0.13.5, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
 
 > [!NOTE]
 > Existing alpha.1–3 users need this download once to get the built-in updater.
@@ -40,7 +40,7 @@ Mac also has update-check preferences. The menu offers **Check for Updates…**,
 
 <kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, Esc or a click on the pill cancels a take that's still processing, and nothing is pasted.
 
-If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed and kept in History, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending Press Return is cancelled. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take sends nothing. It keeps a send phrase in its text unless the screen went away after transcription had started, when the phrase is already cut. A take meant for a password field is not kept at all, held or not.
+If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed and kept in History, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending Press Return is cancelled. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take sends nothing. It keeps a send phrase in its text, History entry and Copy card, even when the screen went away after transcription had started. A take meant for a password field is not kept at all, held or not.
 
 ## Permissions and models
 
@@ -153,6 +153,10 @@ Open the **Cleanup** tab on the **Style** page to choose the cleanup path: Off k
 > Formal drops exclamations, emphasis and dismissals like "fuck off", and swear nouns and verbs become a plain word ("asshole" becomes "jerk", "fucking around" becomes "messing around").
 
 Questions still keep their question marks. These presets don't add enthusiasm or rewrite your personality.
+
+To change the tone for one take, turn on **Switch tone by voice** on the Cleanup tab. It is off by default. Then start a take with "formal mode", "casual mode" or "very casual mode", and pause after it (the comma or period in the text comes from the pause), and that take is cleaned in that tone instead of the app's. The phrase is cut from the text and History keeps the text without it. Only the start of a take counts, so "Casual Friday is fun" and "I'm in formal mode now" are left alone, and a take that is only the phrase delivers nothing. With cleanup Off the phrase is still cut but no tone applies. Your saved tones don't change.
+
+To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone · by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
 
 ## Microphone, live words and files
 

@@ -17,6 +17,8 @@ enum ModelPins {
     static let ctc110m = Pin(repo: "FluidInference/parakeet-ctc-110m-coreml", revision: "accdafd8cf8a2ff1cabe3c11e54416b405d409aa")
     static let sileroVAD = Pin(repo: "FluidInference/silero-vad-coreml", revision: "b419383c55c110e2c9271fa6ee0ea83d03c70d96")
     static let whisperKit = Pin(repo: "argmaxinc/whisperkit-coreml", revision: "0f63a7800b00dd0226abd051b906c246e1907482")
+    /// The speaker model behind "Identify speakers" in the Transcribe Audio File window. `main` as of 2026-12-13.
+    static let diarizer = Pin(repo: "FluidInference/speaker-diarization-coreml", revision: "7eab74f3463c736418d0eb10296261ae581146c9")
 
     /// The tokenizer files WhisperKit loads for a variant, at an exact commit of the repo it would otherwise resolve at `main`.
     /// The digests are SHA-256 of the files at that commit, reviewed 2026-11-18. To bump one, fetch the repo's
@@ -93,7 +95,7 @@ enum ModelPins {
         "generation_config.json",
     ]
 
-    static let all: [Pin] = [parakeetV3, parakeetV2, ctc110m, sileroVAD, whisperKit]
+    static let all: [Pin] = [parakeetV3, parakeetV2, ctc110m, sileroVAD, whisperKit, diarizer]
 
     /// FluidAudio takes revisions only through the process-wide `ModelRegistry.revisionOverrides`, keyed by repo path.
     /// The keys come from FluidAudio's own `Repo` enum so a renamed upstream repo fails to match loudly in tests.
@@ -102,6 +104,7 @@ enum ModelPins {
         Repo.parakeetV2.remotePath: parakeetV2.revision,
         Repo.parakeetCtc110m.remotePath: ctc110m.revision,
         Repo.vad.remotePath: sileroVAD.revision,
+        Repo.diarizer.remotePath: diarizer.revision,
     ]
 
     private static let installed: Void = {

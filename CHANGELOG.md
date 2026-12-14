@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.5] - 2026-12-14
+
+### Added
+
+- **Switch tone by voice** on the Style page's Cleanup tab, off by default. Start a take with "formal mode", "casual mode" or "very casual mode" and that one take is cleaned in that tone, with the phrase cut from the text. Your saved tones don't change.
+- **A shortcut per tone** on the Style page's Cleanup tab, off by default. Pick one for Formal, Casual or Very casual. One press starts a take cleaned in that tone and the next press ends it. Hold mode isn't supported for these, and a spoken tone phrase still wins.
+- **Identify speakers** checkbox in the Transcribe Audio File window, off by default. It labels who is talking as `Speaker 1:`, `Speaker 2:` and so on in the transcript, the Text export, and SRT and WebVTT cues. It runs on your Mac. The first time, it downloads a 22 MB speaker model. If that fails, you still get the plain transcript.
+
+### Security
+
+- A take tied to a password field can no longer survive a hold when the screen locks or the Mac sleeps. The key-up check now reads whether the field is secure, the secure clear matches the transcript as it was remembered, a clipboard timeout on such a take discards it instead of leaving a Copy card, and a held secure take no longer puts its text back on a promise-only clipboard.
+- A take started in a password field is discarded, not kept on a Copy card, when the screen locks while Mouthtype is still reading the clipboard. Letting go of the hotkey in a slow app still records which field you were in, so switching fields in that app before the paste lands holds the paste.
+
+### Fixed
+
+- A take that was already transcribed when the screen locked or the Mac slept keeps its spoken send phrase in History and on the Copy card. It was being cut, so the words you said were lost. Nothing is sent. A take that isn't held still cuts the phrase and presses Return.
+
 ## [0.13.4] - 2026-12-12
 
 ### Added
@@ -427,7 +444,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.4...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.5...HEAD
+[0.13.5]: https://github.com/CodesWhat/mouthtype/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/CodesWhat/mouthtype/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/CodesWhat/mouthtype/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/CodesWhat/mouthtype/compare/v0.13.1...v0.13.2
