@@ -1,0 +1,34 @@
+# A UI-test-only Xcode project for the CI smoke test (STD-3a). Mouthtype is a SwiftPM package with no Xcode app target, so
+# the tests launch the bundle scripts/build-app.sh produced, by bundle ID, instead of building it here. The generated
+# .xcodeproj is gitignored; CI runs `xcodegen generate --spec Tests/UISmoke/project.yml`. See README.md.
+name: MouthtypeUISmoke
+options:
+  deploymentTarget:
+    macOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    # The runner has no signing identity. Ad-hoc is enough to host the UI test bundle.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: NO
+targets:
+  MouthtypeUISmoke:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: MouthtypeUISmoke
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.codeswhat.mouthtype.uismoke
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MouthtypeUISmoke:
+    build:
+      targets:
+        MouthtypeUISmoke: [test]
+    test:
+      targets:
+        - MouthtypeUISmoke

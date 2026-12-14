@@ -193,6 +193,111 @@ jobs:
       - name: Build and launch the release bundle
         run: scripts/smoke-release-app.sh
 
+  # Launches the real ad-hoc signed bundle and drives it with XCUITest (Tests/UISmoke): the app starts, the first-run Setup
+  # window or the status item appears, and Settings opens and switches pages. Not a required check yet and not in the receipt's
+  # needs, so a flake here never blocks a merge or the tree receipt. Gated like the other macOS jobs.
+  ui-smoke:
+    needs: [changes, verify]
+    if: >-
+      ${{ !cancelled() &&
+      (needs.changes.result != 'success' || needs.changes.outputs.run != 'false') &&
+      (needs.verify.result != 'success' || needs.verify.outputs.reuse != 'true') }}
+    permissions:
+      contents: read
+    runs-on: xcode-27
+    timeout-minutes: 60
+    continue-on-error: false
+    env:
+      # XcodeGen's own release, pinned by SHA-256. Bump both together.
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The smoke bundle is built here, so it is the only Mouthtype.app LaunchServices knows about.
+      - name: App path
+        run: echo "UI_SMOKE_APP_DIR=$RUNNER_TEMP/ui-smoke-app" >> "$GITHUB_ENV"
+
+      - name: Toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          echo "xcode=$(xcodebuild -version | awk '/^Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Metal toolchain
+        run: |
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun metal --version
+
+      # Same key and paths as the build job, which is the one that saves it.
+      - name: Restore SwiftPM dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/artifacts
+            .build/checkouts
+            .build/prebuilts
+            .build/repositories
+            .build/workspace-state.json
+            ~/Library/Caches/org.swift.swiftpm/artifacts
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-
+
+      # No Developer ID on the runner, so build-app.sh signs ad-hoc. It writes straight to the known path.
+      - name: Build the app bundle
+        run: MOUTHTYPE_TIMESTAMP=none MOUTHTYPE_BUILD_DIR="$UI_SMOKE_APP_DIR" bash scripts/build-app.sh
+
+      # The tests find the app by bundle ID, so LaunchServices has to know this copy.
+      - name: Register the app with LaunchServices
+        run: |
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$UI_SMOKE_APP_DIR/Mouthtype.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$UI_SMOKE_APP_DIR/Mouthtype.app/Contents/Info.plist")" = com.codeswhat.mouthtype
+
+      - name: Install XcodeGen
+        run: |
+          mkdir -p "$RUNNER_TEMP/xcodegen-download"
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen-download/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen-download/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen-download/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-download"
+          echo "$RUNNER_TEMP/xcodegen-download/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the UI test project
+        run: xcodegen generate --spec Tests/UISmoke/project.yml --project "$RUNNER_TEMP"
+
+      # Best effort: lets the test runner drive the UI without an authorization dialog. The step never fails the job, because
+      # a runner image that already allows it, or one without passwordless sudo, is fine as long as the tests then run.
+      - name: Allow UI automation
+        run: |
+          sudo -n DevToolsSecurity -enable || true
+          sudo -n automationmodetool enable-automationmode-without-authentication || true
+
+      - name: UI smoke tests
+        run: |
+          xcodebuild test \
+            -project "$RUNNER_TEMP/MouthtypeUISmoke.xcodeproj" \
+            -scheme MouthtypeUISmoke \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/ui-smoke-derived" \
+            -resultBundlePath "$RUNNER_TEMP/ui-smoke.xcresult" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 240 \
+            -maximum-test-execution-time-allowance 300
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: ui-smoke-xcresult
+          path: ${{ runner.temp }}/ui-smoke.xcresult
+          if-no-files-found: ignore
+
   # Headless tests and offscreen Settings renders run on PRs and after merge. Desktop tests run locally.
   test:
     needs: [changes, verify]

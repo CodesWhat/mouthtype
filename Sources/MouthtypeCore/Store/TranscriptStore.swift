@@ -45,7 +45,7 @@ public final class TranscriptStore: Sendable {
     }
 
     public static func defaultURL() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        SupportRoot.url()
             .appendingPathComponent("Mouthtype", isDirectory: true)
             .appendingPathComponent("mouthtype.sqlite")
     }
