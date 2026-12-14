@@ -63,6 +63,17 @@ import Testing
         #expect(tone.excluding(heard: ["switch the"]).match("Casual mode, switch the lights.")?.preset == .casual)
     }
 
+    @Test func aRuleJoinedByAnUnderscoreDoesNotBlockThePhrase() {
+        let across = tone.excluding(heard: ["mode, switch"])
+        // "switch_lights" is one word to the dictionary, so the rule could never have applied there.
+        #expect(across.match("Casual mode, switch_lights on")?.preset == .casual)
+        #expect(across.match("Casual mode, switch the lights") == nil)
+        // A rule written with an underscore stays one word and still blocks when it overlaps the cut.
+        let joined = tone.excluding(heard: ["mode, switch_lights"])
+        #expect(joined.match("Casual mode, switch_lights on") == nil)
+        #expect(joined.match("Casual mode, switch lights on")?.preset == .casual)
+    }
+
     @Test func trimsTheLeadingWordTimings() {
         func timing(_ word: String) -> WordTiming { WordTiming(word: word, start: 0, end: 0, confidence: 1) }
         let words = ["Very", "casual", "mode,", "hey", "there"].map(timing)

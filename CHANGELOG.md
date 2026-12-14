@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - If the screen locks partway through typing a take that ended with your send phrase, the phrase stays on the Copy card and in History.
+- A spoken tone or send phrase is no longer blocked by a dictionary rule that can't apply to the take, such as `mode, switch` next to `switch_lights`. Words joined by an underscore count as one word, the same as in the dictionary.
 
 ## [0.13.5] - 2026-12-14
 

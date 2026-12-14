@@ -64,7 +64,7 @@ public struct SpokenSend: Sendable, Equatable {
     /// `phrase` (Character offsets). "please send" overlaps the "send it" of "Okay, please send it".
     private func overlapsHeardRule(_ chars: [Character], phrase: Range<Int>) -> Bool {
         guard !heardRules.isEmpty else { return false }
-        let tokens = Self.alphanumericWords(chars)
+        let tokens = Self.wordRuns(chars)
         for rule in heardRules where rule.count <= tokens.count {
             for start in 0...(tokens.count - rule.count) {
                 let run = tokens[start..<(start + rule.count)]
@@ -75,14 +75,14 @@ public struct SpokenSend: Sendable, Equatable {
         return false
     }
 
-    /// Runs of letters and numbers, as Character ranges.
-    private static func alphanumericWords(_ chars: [Character]) -> [Range<Int>] {
+    /// Runs of word characters (letters, numbers and `_`, as the dictionary reads them), as Character ranges.
+    private static func wordRuns(_ chars: [Character]) -> [Range<Int>] {
         var result: [Range<Int>] = []
         var i = 0
         while i < chars.count {
-            guard chars[i].isLetter || chars[i].isNumber else { i += 1; continue }
+            guard TextScan.isWordChar(chars[i]) else { i += 1; continue }
             var j = i + 1
-            while j < chars.count, chars[j].isLetter || chars[j].isNumber { j += 1 }
+            while j < chars.count, TextScan.isWordChar(chars[j]) { j += 1 }
             result.append(i..<j)
             i = j
         }
@@ -146,7 +146,7 @@ public struct SpokenSend: Sendable, Equatable {
     /// holds the other as a run of whole words, compared case-insensitively. A rewrite rule on a phrase's words could
     /// change what the take says, so those phrases never ask for a send.
     public func excluding(heard: [String]) -> SpokenSend {
-        let heardWords = heard.map { $0.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init) }
+        let heardWords = heard.map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
         func contains(_ big: [String], _ small: [String]) -> Bool {
             guard !small.isEmpty, small.count <= big.count else { return false }

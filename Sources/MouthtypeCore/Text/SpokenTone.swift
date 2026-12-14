@@ -74,9 +74,9 @@ public struct SpokenTone: Sendable, Equatable {
         var tokens: [Range<Int>] = []
         var i = 0
         while i < chars.count {
-            guard chars[i].isLetter || chars[i].isNumber else { i += 1; continue }
+            guard TextScan.isWordChar(chars[i]) else { i += 1; continue }
             var j = i + 1
-            while j < chars.count, chars[j].isLetter || chars[j].isNumber { j += 1 }
+            while j < chars.count, TextScan.isWordChar(chars[j]) { j += 1 }
             tokens.append(i..<j)
             i = j
         }
@@ -115,7 +115,7 @@ public struct SpokenTone: Sendable, Equatable {
     /// words could change what the take says, so those phrases never switch the tone. A rule whose words run across the cut
     /// ("mode, switch" in "Casual mode, switch the lights") also keeps that take's phrase from matching.
     public func excluding(heard: [String]) -> SpokenTone {
-        let heardWords = heard.map { $0.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init) }
+        let heardWords = heard.map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
         func contains(_ big: [String], _ small: [String]) -> Bool {
             guard !small.isEmpty, small.count <= big.count else { return false }
