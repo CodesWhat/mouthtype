@@ -122,7 +122,6 @@ struct SpokenCommands: Sendable {
                     [",", ";", ":"].contains(prev.match.entry.output), prev.match.lastWord + 1 == m.firstWord
                 {
                     coreStart = prev.coreStart
-                    commandStarts.remove(prev.match.firstWord)
                     accepted.removeLast()
                 }
                 var j = coreStart - 1
