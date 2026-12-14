@@ -8,7 +8,7 @@ Settings window that doesn't open.
 
 - The app launches and stays running.
 - On first run the "Set Up Mouthtype" window appears, or at least the status item does.
-- The Mouthtype window opens (through the `mouthtype://open` link, falling back to the status item's "Open Mouthtype" row),
+- The Mouthtype window opens (through the `mouthtype://open` link, sent with the smoke environment so even a relaunch stays isolated, falling back to the status item's "Open Mouthtype" row),
   and each sidebar page it can select (Home, Stats, Dictionary, Transforms, Style) shows its heading.
 
 It doesn't dictate, insert text, or touch the microphone, speech models, or Accessibility. Mouthtype asks for none of those
@@ -22,7 +22,7 @@ launch the app by bundle ID (`com.codeswhat.mouthtype`) instead of building it h
 `project.yml` is an XcodeGen spec. The generated `.xcodeproj` isn't committed (`*.xcodeproj` is gitignored). SwiftPM never
 sees this folder: `Package.swift` lists its test targets by name, and none of them is `UISmoke`.
 
-The `ui-smoke` job in `.github/workflows/swift.yml`:
+The `ui-smoke` job in `.github/workflows/ui-smoke.yml` (its own workflow, so a flake can't fail the tree receipt that `swift.yml` records):
 
 1. Builds the ad-hoc signed bundle with `scripts/build-app.sh` into a known directory.
 2. Registers it with LaunchServices (`lsregister -f`) so the bundle ID resolves to that copy.
