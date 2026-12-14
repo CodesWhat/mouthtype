@@ -26,7 +26,7 @@ Natural speech in, clean text out.
 <hr>
 
 > [!IMPORTANT]
-> **Not verified on a device for 0.13.5:** fresh installation, VoiceOver (including voice edit, typing calibration and the trophy shelf and toast), voice edit after its final review fixes, FluidAudio 0.18 on real speech and long takes, the Notch pill style on a notched Mac and external displays, the Test microphone row on a real microphone, dropping a file on Transcribe Audio File, Bluetooth and USB microphones, press Return after inserting in a live app, and the Japanese, Hindi and Tamil Beta paths with their 1.6 GB model download. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
+> **Not verified on a device for 0.13.5:** fresh installation, VoiceOver (including voice edit, typing calibration and the trophy shelf and toast), voice edit after its final review fixes, FluidAudio 0.18 on real speech and long takes, the Notch pill style on a notched Mac and external displays, the Test microphone row on a real microphone, dropping a file on Transcribe Audio File, Bluetooth and USB microphones, press Return after inserting, type instead of paste and the spoken send phrase in a live app, and the Japanese, Hindi and Tamil Beta paths with their 1.6 GB model download. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
 
 <h2 align="center">Contents</h2>
 
@@ -145,10 +145,10 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 |---|---|---|
 | 🎙️ | **Hold or Hands-Free Dictation** | Hold Fn, double-tap Fn, or use Fn+Space. Recording behavior and shortcuts are configurable. |
 | 🧹 | **Local Cleanup** | Basic formatting works without a cleanup model. Fast (the default level) and Thorough use optional local models and preserve wording. Until the selected model finishes downloading, dictations use Basic. |
-| 🎚️ | **Writing Rules** | Choose Formal, Casual, Very casual or Excited, with per-app and website rules for tone, cleanup level and your own instructions. |
+| 🎚️ | **Writing Rules** | Choose Formal, Casual, Very casual or Excited, with per-app and website rules for tone, cleanup level and your own instructions. Optionally switch tone for one take by saying "formal mode", "casual mode" or "very casual mode", or with a shortcut per tone. |
 | 📖 | **Saved Spellings and Phrases** | Keep exact local spelling rules and reusable text, including multiline phrases. Optional Boost my saved words favors them while recognizing. |
 | ✍️ | **Transform Selection** | Preview Clean up, Fix grammar, Make shorter, More formal or More casual on text you've selected in another app, then explicitly accept the replacement. Accept only replaces the text if the app, field and selection are unchanged. |
-| 📁 | **File Transcription** | Import or drop one WAV, AIFF, M4A, MP3, CAF or FLAC file, up to 10 minutes and 512 MB, then explicitly copy it or save it as text, SRT or WebVTT. |
+| 📁 | **File Transcription** | Import or drop one WAV, AIFF, M4A, MP3, CAF or FLAC file, up to 10 minutes and 512 MB, then explicitly copy it or save it as text, SRT or WebVTT. Optionally label who is talking as Speaker 1, Speaker 2 and so on. |
 | 🎤 | **Microphone Selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
 | 🛟 | **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |
 | 🏠 | **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Takes from secure fields are never counted. |
