@@ -60,6 +60,9 @@ import Testing
         // Capitals.
         TextCase("it ends question mark and then", "it ends? And then"),
         TextCase("one period Two period Three", "one. Two. Three"),
+        TextCase("new line, period, thanks", "\n. Thanks"),
+        TextCase("new line? question mark thanks", "\n? Thanks"),
+        TextCase("new line comma new line, period, thanks", "\n\n. Thanks"),
     ]
 
     @Test(arguments: commands)
