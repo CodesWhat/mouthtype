@@ -1006,7 +1006,7 @@ final class DictationController {
                 result.untypedText =
                     rest.isEmpty
                     ? added.trimmingCharacters(in: .whitespaces)
-                    : rest.replacingOccurrences(of: "[ \\t]+$", with: "", options: .regularExpression) + added
+                    : String(rest.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed()) + added
             }
         }
         // The inserter may have stopped it at one of its own checks.

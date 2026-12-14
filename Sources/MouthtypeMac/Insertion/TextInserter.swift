@@ -913,10 +913,11 @@ final class TextInserter {
     ) -> (reason: String, focusMoved: Bool)? {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
         guard !closing else { return ("Mouthtype is quitting", false) }
-        // Before the cancel check: a lock cancels the pending Return first, which bumps `typingEpoch`, and the stop must still
+        guard !Task.isCancelled, batchGeneration == batch else { return ("Typing was canceled", false) }
+        // Before the epoch check: a lock cancels the pending Return first, which bumps `typingEpoch`, and the stop must still
         // read as the screen going away so the cut send phrase is kept.
         guard !screenHeld() else { return (DeliveryResult.screenAwayReason, false) }
-        guard !Task.isCancelled, batchGeneration == batch, typingEpoch == epoch else { return ("Typing was canceled", false) }
+        guard typingEpoch == epoch else { return ("Typing was canceled", false) }
         let fresh = focus.prePaste { focus.recheck() }
         guard !fresh.isSecure else { return (Self.secureStopReason, true) }
         guard !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
