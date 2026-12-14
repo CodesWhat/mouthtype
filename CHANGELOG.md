@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.6] - 2026-12-14
+
+### Changed
+
+- Release builds pick the signing certificate by its fingerprint, so two Developer ID certificates with the same name no longer break signing.
+
+### Security
+
+- If a slow app can't report the focused field when the paste starts, Mouthtype still compares against the field you were in when you let go of the hotkey. Moving to another field in that app before the paste lands now holds the paste instead of sending it there.
+
+### Fixed
+
+- Links from browser web apps (Safari web apps, Chrome and Edge app shortcuts) now count as coming from a browser, so they can't start dictation or paste, and neither can a browser inside a folder whose name ends in .app.
+- Saying a punctuation word right after a spoken line break, as in "new line, comma, bullet eggs", no longer leaves the word and a stray comma in the text.
+- If the screen locks partway through typing a take that ended with your send phrase, the phrase stays on the Copy card and in History.
+- A spoken tone or send phrase is no longer blocked by a dictionary rule that can't apply to the take, such as `mode, switch` next to `switch_lights`. Words joined by an underscore count as one word, the same as in the dictionary.
+- A spoken tone or send phrase now checks dictionary rules exactly the way the dictionary applies them, so a rule's written form or a rule with no replacement no longer blocks it, and a cut that would create a new dictionary match keeps the phrase in the text.
+
 ## [0.13.5] - 2026-12-14
 
 ### Added
@@ -444,7 +462,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.5...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.6...HEAD
+[0.13.6]: https://github.com/CodesWhat/mouthtype/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/CodesWhat/mouthtype/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/CodesWhat/mouthtype/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/CodesWhat/mouthtype/compare/v0.13.2...v0.13.3

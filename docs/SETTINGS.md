@@ -14,6 +14,7 @@ The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictio
 | Setting | Default | Where |
 | --- | --- | --- |
 | Recording behavior | Hold to talk | Settings > General |
+| Match keyboard | Off | Settings > General |
 | Live words | Off | Settings > General |
 | Quiet other audio | On (from 0.4.0; stays off if you turned it off before) | Settings > General |
 | Show in Dock | While a window is open | Settings > Mac |
@@ -22,6 +23,11 @@ The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictio
 | Code names from your editor | Off | Settings > Advanced |
 | Names on screen | On (from 0.6.0; stays off if you turned it off before). Still does nothing until Boost saved words is on. Setup's Names model download turns both on | Settings > Advanced |
 | Press Return after inserting | Off | Settings > Advanced |
+| Type instead of paste | Off (no apps listed) | Settings > Advanced |
+| Say a phrase at the end to send | Off | Settings > Advanced |
+| Switch tone by voice | Off | Style > Cleanup |
+| Tone shortcuts (Formal, Casual, Very casual) | Off | Style > Cleanup |
+| Identify speakers | Off | Transcribe Audio File window |
 | Override individual fonts | Off | Appearance |
 
 ## The menu
@@ -95,7 +101,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language (with a Match keyboard checkbox beside it that starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 
@@ -208,6 +214,8 @@ Tone changes capitalization and ending punctuation. Formal removes or softens sw
 
 Excited ends a short message with an exclamation mark instead of a full stop, and Thorough also uses exclamation marks where you sound enthusiastic (English takes only). It never adds or changes a word.
 
+**Switch tone by voice** on the Cleanup tab is off by default. With it on, a take that starts with "formal mode", "casual mode" or "very casual mode" and a pause is cleaned in that tone, and the phrase is cut from the text. The same tab has an optional shortcut for each of Formal, Casual and Very casual. One press starts a take in that tone and the next press ends it. Hold mode isn't supported for these, and a spoken tone phrase wins. Your saved tones don't change. See [usage](USAGE.md#choose-cleanup-strength-and-writing-style).
+
 Cleanup Off bypasses the tone-detail switches, which are under Settings > Advanced. Custom tone combinations remain available. Raw file actions use your Mac's default editor and preserve unreadable originals.
 
 ### Contexts
@@ -266,6 +274,8 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final full stop.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - Press Return after inserting, a list of apps that get one Return after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype presses Return only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never presses Return in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
+- **Type instead of paste**, a list of apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types your dictation into them as key presses and never touches the clipboard. The list starts empty. See [usage](USAGE.md#type-instead-of-paste).
+- **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and presses Return, in any app. It follows the same checks as Press Return after inserting. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
 - Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days or 30 days; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
 - **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
 - **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. See [privacy and data](guides/privacy-and-data.md#clearing-history).

@@ -122,7 +122,6 @@ struct SpokenCommands: Sendable {
                     [",", ";", ":"].contains(prev.match.entry.output), prev.match.lastWord + 1 == m.firstWord
                 {
                     coreStart = prev.coreStart
-                    commandStarts.remove(prev.match.firstWord)
                     accepted.removeLast()
                 }
                 var j = coreStart - 1
@@ -159,7 +158,7 @@ struct SpokenCommands: Sendable {
                 // A comma (or the same symbol) Parakeet put just before the spoken word is a duplicate.
                 var j = coreStart - 1
                 while j >= 0, TextScan.isSpace(chars[j]) { j -= 1 }
-                if j >= 0, chars[j] == "," || String(chars[j]) == m.entry.output {
+                if j >= (accepted.last?.coreEnd ?? 0), chars[j] == "," || String(chars[j]) == m.entry.output {
                     coreStart = j
                 }
             }

@@ -32,6 +32,7 @@ import Testing
         TextCase("bullet milk bullet eggs end list then call Sam", "- Milk\n- Eggs\nThen call Sam"),
         TextCase("numbered list first milk bullet eggs", "1. First milk\n- Eggs"),
         TextCase("bullet milk new line bullet eggs", "- Milk\n- Eggs"),
+        TextCase("new line, comma, bullet eggs", "\n,\n- Eggs"),
     ]
 
     @Test(arguments: commands)

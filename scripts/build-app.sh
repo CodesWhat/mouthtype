@@ -16,13 +16,14 @@
 # metallib through NSBundle.allBundles, which includes the main bundle's
 # resource directory. They are signed first, then the app.
 #
-# Signs with the first "Developer ID Application" identity in the keychain,
-# with the hardened runtime and packaging/Mouthtype.entitlements. The
+# Signs with a "Developer ID Application" identity in the keychain, named by its
+# SHA-1 fingerprint (scripts/sign-identity.py; the latest-expiring one when several
+# share a name, which codesign would reject as ambiguous), with the hardened runtime and packaging/Mouthtype.entitlements. The
 # designated requirement then names the bundle ID and the team, not a
 # cdhash, so macOS keeps privacy grants across builds. Without an identity
 # the app is ad-hoc signed and every build is a new identity; the script says so.
 #
-#   MOUTHTYPE_SIGN_IDENTITY   signing identity (default: the keychain's Developer ID)
+#   MOUTHTYPE_SIGN_IDENTITY   signing identity, a name or SHA-1 (default: the keychain's Developer ID)
 #   MOUTHTYPE_TIMESTAMP=none  skip the secure timestamp (local builds, offline)
 #   MOUTHTYPE_BUILD_DIR       output directory (default: build)
 #   MOUTHTYPE_SCRATCH_PATH    repeatable-build mode. Copies the sources into <path>/mouthtype and builds
@@ -52,8 +53,7 @@ fi
 OUT="${MOUTHTYPE_BUILD_DIR:-build}"
 APP="$OUT/Mouthtype.app"
 
-IDENTITY="${MOUTHTYPE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning \
-    | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
+IDENTITY="${MOUTHTYPE_SIGN_IDENTITY:-$(python3 -I scripts/sign-identity.py)}"
 
 if [ -n "${MOUTHTYPE_SCRATCH_PATH:-}" ]; then
     mkdir -p "$MOUTHTYPE_SCRATCH_PATH"

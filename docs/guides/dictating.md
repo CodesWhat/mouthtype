@@ -80,6 +80,14 @@ If Mouthtype crashes mid-take it can't restore right then. It remembers which ou
 
 Say punctuation, line breaks and lists instead of typing them. That's on by default under **Settings → Advanced**, and it works through the cleanup pass, so Cleanup Off skips it. The full list is in [spoken commands](../SPOKEN-COMMANDS.md).
 
+## Type instead of paste
+
+Some apps ignore a paste, like some Chromium and Electron apps. Add the app under **Settings → Advanced → Type instead of paste** and Mouthtype types your dictation into it as key presses, without touching the clipboard. Line breaks are typed as Shift+Return. It never types into password fields, and if focus moves it stops and leaves the rest on the Copy card. The list starts empty. Details are in [usage](../USAGE.md#type-instead-of-paste).
+
+## Say a phrase to send
+
+Turn on **Settings → Advanced → Say a phrase at the end to send** and end a take with "send it" or "send message". Mouthtype cuts the phrase off, pastes the rest and presses Return. It's off by default and follows the same checks as Press Return after inserting. A typed take and a take held by a screen lock don't send. See [usage](../USAGE.md#say-a-phrase-at-the-end-to-send).
+
 ## When a paste doesn't land
 
 Mouthtype keeps your text when delivery goes wrong.
@@ -89,6 +97,7 @@ Mouthtype keeps your text when delivery goes wrong.
 | "Nothing to paste into" (nothing has focus) | Your text is kept. Focus a field and use Paste Last Take |
 | "Paste didn't land" (the field didn't change after a paste), with the transcript offered to copy | Look at the field before pasting again. Some apps don't report a change even when text arrived |
 | "Secure field, not pasted" (a secure field, like a password box, gets nothing pasted) | Nothing is pasted and the card keeps the text |
+| "Screen locked or asleep" (the screen locked or the Mac slept during or just after the take) | The text waits on the card and isn't pasted or typed. Copy it. A take meant for a password field isn't kept at all |
 | The microphone disconnects mid-take | What was captured is saved. **Insert** or **Discard** it. Dismissing the card releases the microphone and leaves the take in Saved Recordings |
 | "Recover your last dictation?" after a crash or force-quit | Accept the offer on the next launch |
 | Older interrupted or failed recordings | Open **Saved Recordings** in the menu. Recovery pauses new recordings until it finishes. Audio with no history entry is listed too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Recover and Discard stay done |

@@ -430,6 +430,7 @@ private struct TypingRig {
         let text = "The quick brown fox jumps over the lazy dog and keeps running"
         let result = await rig.inserter.deliver(text, startFocus: nil)
         #expect(result.method == .typed && result.outcome == .partialPaste && result.focusMoved)
+        #expect(!result.stoppedByScreenAway)
         #expect(rig.poster.events.count == 2)
         let rest = String(text.dropFirst(rig.poster.typed.count))
         #expect(!rest.isEmpty)
@@ -466,6 +467,7 @@ private struct TypingRig {
         #expect(result.method == .typed && result.outcome == .partialPaste)
         #expect(rig.poster.events.count == 1)
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+        #expect(result.stoppedByScreenAway)
         #expect(rig.pasteboard.touches == 0)
     }
 
@@ -670,6 +672,25 @@ private struct TypingRig {
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
     }
 
+    @Test func aLockThatCancelsThePendingReturnFirstStillReadsAsTheScreenGoingAway() async {
+        let rig = TypingRig()
+        let away = AwayBox()
+        rig.inserter.screenAway = { away.value }
+        // The controller's order on a lock: the screen is away, then the pending Return is cancelled (bumping the typing epoch).
+        rig.poster.afterEvent = { count in
+            if count == 1 {
+                away.value = true
+                rig.inserter.cancelPendingReturn()
+            }
+        }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(result.stoppedByScreenAway)
+        #expect(rig.poster.events.count == 1)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
     @Test func aKeyPressedDuringTheFirstDeliveryReadTypesNothing() async {
         let input = InputBox()
         let rig = TypingRig(input: { input.value })
@@ -690,6 +711,20 @@ private struct TypingRig {
         let result = await rig.inserter.deliver(text, startFocus: nil)
         #expect(result.outcome == .partialPaste && rig.poster.events.count == 2)
         #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func aFirstElementSeenMidTypeThatIsNotTheKeyUpFieldStops() async {
+        let rig = TypingRig()
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        // The preflight read answers nothing; the first chunk's check is the first to see a field, and it isn't the key-up one.
+        rig.focus.recheckQueue = [
+            FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true),
+            FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(200)),
+        ]
+        let keyUp = FocusSnapshot(pid: 100, bundleID: typedApp, element: axElement(100))
+        let result = await rig.inserter.deliver("hello", startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(rig.poster.events.isEmpty)
+        #expect(result.outcome == .failed("Focus moved while typing"))
     }
 
     @Test func theElementThePreflightIdentifiedMustMatchTheFirstChunkCheck() async {
