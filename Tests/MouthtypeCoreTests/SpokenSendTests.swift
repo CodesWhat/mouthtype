@@ -172,12 +172,30 @@ import Testing
         #expect(rule.strip("Okay send it !") == nil)
     }
 
-    @Test func aLosingOverlappingCandidateDoesNotStopTheSend() {
-        // The dictionary takes "Check draft" and skips "draft, send", the one that reaches into the cut.
+    @Test func aLosingOverlappingCandidateAcrossTheCutStillStopsTheSend() {
+        // Later stages can change which candidate wins, so "draft, send" blocks even while "Check draft" beats it here.
         let rules = [DictionaryRule(heard: "Check draft", written: "Review"), DictionaryRule(heard: "draft, send", written: "Ship")]
-        #expect(send.excluding(rules: rules).strip("Check draft, send it") == "Check draft")
+        #expect(send.excluding(rules: rules).strip("Check draft, send it") == nil)
         // With the winner gone from the text, "draft, send" is the match and it runs across the cut.
         #expect(send.excluding(rules: rules).strip("Read the draft, send it") == nil)
+    }
+
+    @Test func fillerRemovalCannotFlipTheWinnerUnderTheGuard() {
+        // Once "um" goes, "draft, send" would beat "Check um draft" and run across the cut.
+        let rules = [DictionaryRule(heard: "Check um draft", written: "Review"), DictionaryRule(heard: "draft, send", written: "Ship")]
+        #expect(send.excluding(rules: rules).strip("Check um draft, send it") == nil)
+    }
+
+    @Test func aHeldBackJoinedSpellingCannotHideARuleAcrossTheCut() {
+        // Cleanup holds "book mark" out of the first dictionary pass, so "mark, send" would apply to the uncut take.
+        let rules = [DictionaryRule(heard: "book mark", written: "bookmark"), DictionaryRule(heard: "mark, send", written: "Ship")]
+        #expect(send.excluding(rules: rules).strip("Check book mark, send it") == nil)
+    }
+
+    @Test func aKeptTextThatMergesGraphemesStopsTheSend() {
+        // The put-back period merges into the U+0600 before it, so the returned string isn't the text that was checked.
+        let rules = [DictionaryRule(heard: ".", written: "!")]
+        #expect(send.excluding(rules: rules).strip("Check \u{0600}\n, send it .") == nil)
     }
 
     @Test func aRulesWrittenFormOrAMissingReplacementDoesNotStopTheSend() {

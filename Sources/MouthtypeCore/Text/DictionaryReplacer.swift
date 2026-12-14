@@ -70,13 +70,21 @@ struct DictionaryReplacer: Sendable {
     /// survives and `keptSource[k]` is the index in `original` of `kept[k]`, strictly increasing. Only the matches `apply`
     /// replaces count (leftmost-longest, non-overlapping). False when one of them touches removed text or spans a gap in
     /// the kept text, or when the kept text matches anything other than those same hits, so a cut that creates a match
-    /// fails too.
+    /// fails too. A candidate that loses to a longer match in the full text still blocks when it touches removed text,
+    /// because stages between the cut and the dictionary (filler removal, joined spellings held back from the first
+    /// pass) can change which candidate wins. False too when `kept` doesn't survive being rebuilt as a String, as when
+    /// a put-back mark merges into the grapheme before it.
     func cutKeepsMatches(original: [Character], kept: [Character], keptSource: [Int]) -> Bool {
         guard !matcher.isEmpty else { return true }
-        let before = matcher.matches(original, lower: TextScan.lowered(original))
+        guard Array(String(kept)) == kept else { return false }
+        let lowered = TextScan.lowered(original)
+        let before = matcher.matches(original, lower: lowered)
         let after = matcher.matches(kept, lower: TextScan.lowered(kept))
         var keptIndex: [Int: Int] = [:]
         for (index, source) in keptSource.enumerated() { keptIndex[source] = index }
+        for hit in matcher.allMatches(original, lower: lowered) {
+            for position in hit.range where keptIndex[position] == nil { return false }
+        }
         var mapped: [PhraseMatcher.Match] = []
         for hit in before {
             guard let first = keptIndex[hit.range.lowerBound] else { return false }
