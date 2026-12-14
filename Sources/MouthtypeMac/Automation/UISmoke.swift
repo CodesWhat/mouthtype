@@ -56,6 +56,12 @@ enum UISmoke {
         return (SmokeCapture(), SmokeEngine())
     }
 
+    /// The focus reader a smoke run delivers with, or nil outside one (the inserter then reads the real Accessibility focus).
+    @MainActor static func focus(environment: [String: String] = ProcessInfo.processInfo.environment) -> FocusReading? {
+        guard isEnabled(environment: environment) else { return nil }
+        return SmokeFocus()
+    }
+
     /// Two seconds of a steady tone at 16 kHz: loud enough to count as speech, so the take goes on to the engine.
     static func tone(seconds: Double = 2) -> [Float] {
         let rate = 16_000.0
@@ -90,4 +96,14 @@ final class SmokeEngine: DictationEngine {
     func transcribe(samples: [Float]) async throws -> Transcription {
         Transcription(text: UISmoke.transcript, processingSeconds: 0, engineID: "ui-smoke")
     }
+}
+
+/// A focus reader that never finds a frontmost app. A smoke run has no paste target, so a take lands on the "Nothing to
+/// paste into" card instead of pasting into whatever is frontmost on the runner.
+@MainActor
+final class SmokeFocus: FocusReading {
+    var isSecureInputEnabled: Bool { false }
+    func snapshot() -> FocusSnapshot { FocusSnapshot() }
+    func probe() -> FocusProbe { FocusProbe(pid: nil, element: nil, isSecure: false) }
+    func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor { .unknown }
 }

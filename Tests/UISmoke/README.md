@@ -12,9 +12,8 @@ Settings window that doesn't open, or a dictation that doesn't get through to it
   and each sidebar page it can select (Home, Stats, Dictionary, Transforms, Style) shows its heading.
 - One dictation end to end (`testFakeDictationLandsOnTheCopyCard`). The test sends `mouthtype://smoke/dictate`, and the app
   runs a start and a stop through the normal controller with a fake capture and a fake engine that returns "Mouthtype smoke
-  test take.". The runner's ad-hoc-signed app has no Accessibility grant, so the paste can't land and the take waits on the
-  Copy card. The test waits up to 60 s for the card to show that text and fails if it doesn't, so a failed paste has to land
-  on the card. It then puts a sentinel on the clipboard, clicks Copy, and waits up to 5 s for the clipboard to equal the
+  test take.". A smoke run reports no paste target, so the take goes to the "Nothing to paste into" card. The test waits
+  up to 60 s for the card to show that text and fails if it doesn't. It then puts a sentinel on the clipboard, clicks Copy, and waits up to 5 s for the clipboard to equal the
   transcript (delivery may already have left the text there, so the sentinel is what makes the check mean something).
 
 It never touches the microphone, a speech model or the cleanup model, and Mouthtype asks for no permission at launch, so no

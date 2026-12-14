@@ -26,6 +26,22 @@ import MouthtypeCore
         }
     }
 
+    // MARK: The focus
+
+    @Test func theSmokeFocusIsOnlyMadeInASmokeRun() {
+        #expect(UISmoke.focus(environment: [:]) == nil)
+        #expect(UISmoke.focus(environment: [SupportRoot.smokeVariable: "0"]) == nil)
+        #expect(UISmoke.focus(environment: on) != nil)
+    }
+
+    @Test func theSmokeFocusHasNoFrontmostAppSoDeliveryIsClipboardOnly() throws {
+        let focus = try #require(UISmoke.focus(environment: on))
+        #expect(focus.snapshot().pid == nil)
+        #expect(focus.probe().pid == nil)
+        #expect(!focus.isSecureInputEnabled)
+        #expect(DeliveryDecision.decide(now: focus.snapshot(), secureInput: false) == .clipboardOnly)
+    }
+
     // MARK: The link
 
     @Test func onlyTheSmokeDictateLinkIsASmokeLink() {

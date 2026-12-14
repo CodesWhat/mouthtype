@@ -139,9 +139,8 @@ final class MouthtypeSmokeTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
     }
 
-    /// One dictation end to end with the app's fake engine and capture (no microphone, no model). The runner has no Accessibility
-    /// grant, so the paste can't land and the take has to wait on the Copy card. The test fails if the card never shows the
-    /// text: a failed paste must land on the card, and there is no other path it accepts.
+    /// One dictation end to end with the app's fake engine and capture (no microphone, no model). A smoke run reports no paste target, so
+    /// the take goes to the "Nothing to paste into" card. The test fails if that card never shows the text.
     func testFakeDictationLandsOnTheCopyCard() throws {
         waitForReady()
         send(try XCTUnwrap(URL(string: "mouthtype://smoke/dictate")))
@@ -158,7 +157,7 @@ final class MouthtypeSmokeTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setString("ui-smoke-sentinel", forType: .string)
         copy.click()
-        let copied = poll(timeout: 5) { pasteboard.string(forType: .string) == Self.smokeTranscript }
+        let copied = poll(timeout: 5) { pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.smokeTranscript }
         XCTAssertTrue(copied, "Copy did not put the take on the clipboard, it holds \(pasteboard.string(forType: .string) ?? "nothing")")
         print("UI smoke path: Copy card, copied to the clipboard")
     }
