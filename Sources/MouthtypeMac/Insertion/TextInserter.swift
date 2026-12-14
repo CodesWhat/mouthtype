@@ -45,14 +45,16 @@ final class TextInserter {
 
     /// With `meantSecure`, the take started or was released in a password field: the hold doesn't outrank the secure discard,
     /// so nothing is remembered and the card carries no text.
+    ///
+    /// `text` is what the card would carry, which on the paste path is the field-formatted string (a leading space or newline
+    /// added). `raw` is the transcript as `setLast` remembered it, which is what the secure clear has to match.
     private func heldResult(
-        _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot?, meantSecure: Bool = false
+        _ text: String, raw: String? = nil, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot?, meantSecure: Bool = false
     ) -> DeliveryResult {
         if meantSecure {
             // An earlier check in this delivery may already have remembered the take; keyed on the take, so an earlier take
             // with identical text stays.
-            let takeID = take?.text == text ? take?.id : nil
-            if lastText == text, lastTake?.id == takeID { adopt(nil) }
+            discardRemembered(raw ?? text, take: take)
             return DeliveryResult(
                 method: .none, outcome: .secureDiscard, focusMoved: moved, target: target, finalText: "", withholdsTranscript: true)
         }
@@ -60,6 +62,13 @@ final class TextInserter {
         return DeliveryResult(
             method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: moved, target: target, finalText: text)
     }
+    /// Forgets `text` as the last transcript when it is this take's, so a take meant for a password field can't be left to
+    /// Copy Last or Paste Last. Keyed on the take, so an earlier take with identical text stays.
+    private func discardRemembered(_ text: String, take: LastTranscriptTake?) {
+        let takeID = take?.text == text ? take?.id : nil
+        if lastText == text, lastTake?.id == takeID { adopt(nil) }
+    }
+
     /// A Return waiting on the read-back's verdict for one delivery.
     private struct ArmedReturn {
         var generation: Int
@@ -526,7 +535,11 @@ final class TextInserter {
             // Saving the user's clipboard can wait on the app that copied it, so it is read off the main actor, under a time and
             // size budget, before anything below. Nothing has been written yet: a clipboard that can't be saved in time or
             // whole is left exactly as it is, and the transcript goes to the Copy card.
-            if let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor) { return failed }
+            if let failed = await prepareClipboard(
+                text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor, meantSecure: meantSecure)
+            {
+                return failed
+            }
             let reliableReadBack = PasteTargetPolicy.unchangedProvesFailure(bundleID: now.bundleID)
             // Read fresh here: the cleanup pass awaited since its read, and the field can change without any key or click.
             var before = now.element.map { element in focus.prePaste { focus.textBeforeCursor(of: element) } } ?? .unknown
@@ -553,7 +566,7 @@ final class TextInserter {
             let holdForField = fieldBefore?.value != nil
             if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             // Before any clipboard write: the no-paste-key fallback below puts the transcript on the clipboard.
-            if keyCode == nil, screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now, meantSecure: meantSecure) }
+            if keyCode == nil, screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             guard let keyCode else {
                 clipboard.copy(spaced)
                 Log.app.error("no key types v in this keyboard layout; transcript left on the clipboard")
@@ -565,14 +578,16 @@ final class TextInserter {
             // The clipboard can change between the read above and the chord (another app copying lazily provided data). The
             // fresh read goes through the same bounded off-main path, never a synchronous one on the main actor.
             if clipboard.needsFreshSnapshot {
-                if let failed = await prepareClipboard(text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor) {
+                if let failed = await prepareClipboard(
+                    text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor, meantSecure: meantSecure)
+                {
                     return failed
                 }
                 // The read suspended: the field and Secure Input checks above are stale, so they run again.
                 if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: now) { return failed }
             }
             // Every await above has returned: the last look before the chord.
-            if screenHeld() { return heldResult(spaced, take: take, moved: moved, target: now, meantSecure: meantSecure) }
+            if screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             if split {
                 guard let parts = PasteChunks.parts(spaced), inputGeneration() != nil else {
@@ -581,7 +596,7 @@ final class TextInserter {
                         method: .clipboardOnly, outcome: .failed("Long paste cannot be split safely"),
                         focusMoved: moved, target: now, finalText: spaced)
                 }
-                switch await pasteInParts(parts, transcript: spaced, keyCode: keyCode, target: now) {
+                switch await pasteInParts(parts, transcript: spaced, keyCode: keyCode, target: now, secure: meantSecure) {
                 case .complete: break
                 case let .notLanded(reason):
                     Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
@@ -593,7 +608,7 @@ final class TextInserter {
                     // Some chunks may already be in the field: only the unpasted rest goes to the Copy card.
                     // Chunks already in the field can't be taken back, so only a hold before the first one is a discard.
                     var held = heldResult(
-                        spaced, take: take, moved: moved, target: now, meantSecure: meantSecure && rest.utf8.count == spaced.utf8.count)
+                        spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure && rest.utf8.count == spaced.utf8.count)
                     if rest.utf8.count < spaced.utf8.count {
                         held.method = .paste
                         held.untypedText = rest
@@ -609,11 +624,12 @@ final class TextInserter {
                     return partial
                 }
             } else if !clipboard.paste(
-                spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField, proceed: { [unowned self] in !screenHeldLive() })
+                spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField, secure: meantSecure,
+                proceed: { [unowned self] in !screenHeldLive() })
             {
                 if let reason = clipboard.takeRefusal() {
                     if reason == PasteboardSession.heldRefusal {
-                        return heldResult(spaced, take: take, moved: moved, target: now, meantSecure: meantSecure)
+                        return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure)
                     }
                     Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
                     return DeliveryResult(
@@ -891,7 +907,7 @@ final class TextInserter {
     /// Saves the user's clipboard off the main actor, then checks nothing moved while it was read. Nil means go ahead;
     /// otherwise the delivery ends with the returned result and the clipboard is as the user left it.
     private func prepareClipboard(
-        text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, forgetEpochToHonor: Int?
+        text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, forgetEpochToHonor: Int?, meantSecure: Bool
     ) async -> DeliveryResult? {
         let prepared = await clipboard.prepareForPaste()
         // The history was cleared (or this take deleted or pruned) while the clipboard was being read: nothing may paste,
@@ -901,6 +917,9 @@ final class TextInserter {
         }
         if case let .unavailable(reason) = prepared {
             Log.app.info("clipboard not borrowed: \(reason, privacy: .public)")
+            // The read can outlast a lock or sleep. A held take tied to a password field gets the secure discard here too,
+            // not a remembered take and a Copy card.
+            if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
             setLast(text, take: take)
             return DeliveryResult(
                 method: .none, outcome: .failed("\(reason). Copy this result to paste it."),
@@ -910,6 +929,7 @@ final class TextInserter {
             // Focus can move while that read waits. The cheap read needs no Accessibility call; the element and
             // secure checks below still run against `now` before the chord.
             if Task.isCancelled {
+                if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now, meantSecure: true) }
                 setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Paste canceled"), focusMoved: moved, target: now, finalText: text)
@@ -917,6 +937,7 @@ final class TextInserter {
             let frontmost = focus.snapshotApplication()
             guard frontmost.pid == now.pid, frontmost.bundleID == now.bundleID else {
                 Log.app.info("focus changed while the clipboard was read; no paste or clipboard write")
+                if meantSecure, screenHeldLive() { return heldResult(text, take: take, moved: true, target: frontmost, meantSecure: true) }
                 setLast(text, take: take)
                 return DeliveryResult(
                     method: .none, outcome: .failed("Focus changed before paste"), focusMoved: true, target: frontmost,
@@ -992,7 +1013,9 @@ final class TextInserter {
         case held(rest: String)
     }
 
-    private func pasteInParts(_ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot) async -> PartsOutcome {
+    private func pasteInParts(
+        _ parts: [String], transcript: String, keyCode: CGKeyCode, target: FocusSnapshot, secure: Bool
+    ) async -> PartsOutcome {
         clipboard.beginBatch()
         defer {
             clipboard.finishBatch()
@@ -1038,7 +1061,8 @@ final class TextInserter {
             // The live screen read runs inside `paste`, after the clipboard write and right before the chord.
             guard
                 clipboard.paste(
-                    part, keyCode: keyCode, targetPID: target.pid, transcript: transcript, proceed: { [unowned self] in !screenHeldLive() })
+                    part, keyCode: keyCode, targetPID: target.pid, transcript: transcript, secure: secure,
+                    proceed: { [unowned self] in !screenHeldLive() })
             else {
                 // A refusal means nothing was posted for this chunk; only the first leaves nothing behind.
                 let reason = clipboard.takeRefusal()
@@ -1745,9 +1769,12 @@ final class PasteboardSession {
     /// `proceed` is asked once, after the clipboard is written and right before the chord. False puts the clipboard back
     /// and refuses with `heldRefusal`; nothing was posted. When the clipboard can't be put back, it is asked before the
     /// write instead (and again after it), so a hold refuses with the clipboard untouched.
+    ///
+    /// With `secure`, the take was meant for a password field: a hold that comes after the write, over a clipboard that had
+    /// nothing to put back, leaves the clipboard empty instead of restoring the transcript onto it.
     func paste(
         _ text: String, keyCode: CGKeyCode, targetPID: pid_t?, holdForField: Bool = false, transcript: String? = nil,
-        proceed: (@MainActor () -> Bool)? = nil
+        secure: Bool = false, proceed: (@MainActor () -> Bool)? = nil
     ) -> Bool {
         // Snapshot what someone else put there, or what was left to stay. Never our own promise mid-lease: the parts
         // of a long paste share the one snapshot taken before the first.
@@ -1793,6 +1820,8 @@ final class PasteboardSession {
             // past the field and batch holds.
             fieldHold = false
             restoreDeferred = false
+            // With nothing to put back, the restore writes the transcript as real data. A secure take's must not stay.
+            if secure, saved == nil { leaseTranscript = "" }
             restore(ifGeneration: current, force: true)
             refusal = Self.heldRefusal
             return false

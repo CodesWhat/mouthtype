@@ -81,6 +81,8 @@ final class DictationController {
     @ObservationIgnored var pendingAutomationEnd: AutomationEnd?
     /// The last queued URL command. Each one waits for the one before, so a stop or cancel lands after the start it follows.
     @ObservationIgnored var automationTail: Task<Void, Never>?
+    /// The tone a tone shortcut asked for, held from its press until the session it starts picks it up.
+    @ObservationIgnored var pendingShortcutTone: StylePreset?
     /// How long a queued URL command waits for the one before it. A start that never returns must not hold up a later stop.
     @ObservationIgnored var automationWaitLimit: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     /// Fired when an automation start has become a hands-free recording, so the hotkey side can adopt the lock.
@@ -89,6 +91,7 @@ final class DictationController {
     @ObservationIgnored private let prepareSendTarget: @MainActor (FocusSnapshot) -> SendTargetReadiness?
     /// The spoken send phrases to look for at the end of a take, nil while "Say a phrase at the end to send" is off.
     @ObservationIgnored private let spokenSend: @MainActor () -> SpokenSend?
+    @ObservationIgnored private let spokenTone: @MainActor () -> SpokenTone?
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var termination: Task<Bool, Never>?
     @ObservationIgnored private var captureFinalizations = 0
@@ -169,12 +172,14 @@ final class DictationController {
         openSoundSettings: @escaping @MainActor () -> Void = DictationController.openSystemSoundSettings,
         prepareSendTarget: @escaping @MainActor (FocusSnapshot) -> SendTargetReadiness? = SendTargetPreparation.prepareSystem,
         spokenSend: @escaping @MainActor () -> SpokenSend? = { SendAfterInsertSettings().spokenSend },
+        spokenTone: @escaping @MainActor () -> SpokenTone? = { SpokenToneSettings().spokenTone },
         screenInterruptions: ScreenInterruptionObserver? = nil,
         keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil }
     ) {
         self.keyboardLanguage = keyboardLanguage
         self.screenInterruptions = screenInterruptions
         self.spokenSend = spokenSend
+        self.spokenTone = spokenTone
         self.prepareSendTarget = prepareSendTarget
         self.openSoundSettings = openSoundSettings
         self.preview = preview
@@ -380,6 +385,8 @@ final class DictationController {
             languageRequest: languageRequest
         )
         current.historyPaused = pipeline.historyPaused()
+        current.shortcutTone = pendingShortcutTone
+        pendingShortcutTone = nil
         pendingCancel = false
         phase = .recording
         captureStarting = true
@@ -604,6 +611,18 @@ final class DictationController {
     /// still coming up there is no recording on screen yet, so the line shows normally. Once the pill is up it counts as live.
     /// After a paste over a clipboard that held only a file promise: the dictation is pasted, and stays on the clipboard
     /// because the copied file can't be put back.
+    /// `text` with the words a send cut off its end put back, starting a new sentence when the text ended one.
+    private static func restoringSendPhrase(_ phrase: String, to text: String) -> String {
+        guard !text.isEmpty else { return capitalizingFirst(phrase) }
+        let restored = if let end = text.last, ".!?".contains(end) { capitalizingFirst(phrase) } else { phrase }
+        return text + " " + restored
+    }
+
+    private static func capitalizingFirst(_ phrase: String) -> String {
+        guard let first = phrase.first else { return phrase }
+        return first.uppercased() + phrase.dropFirst()
+    }
+
     static let clipboardKeptNotice = PillMessage("Dictation left on the clipboard", detail: "The copied file couldn't be put back")
 
     func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5) {
@@ -879,7 +898,10 @@ final class DictationController {
         // The rules are read once: the same ones exclude phrases here and build the boost terms in the pipeline.
         let rules = pipeline.vocabulary.dictionary()
         let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(heard: rules.flatMap { [$0.heard, $0.written] })
-        guard let transcribed = try await pipeline.transcribe(audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases, rules: rules)
+        let toneMatcher = spokenTone()?.excluding(heard: rules.flatMap { [$0.heard, $0.written] })
+        guard
+            var transcribed = try await pipeline.transcribe(
+                audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases, spokenTone: toneMatcher, rules: rules)
         else {
             if let holdMs, let kind = silentWarning.check(features, holdMs: holdMs, now: clock.now()) {
                 presentSilentMic(kind, micName: audio.deviceName)
@@ -891,8 +913,15 @@ final class DictationController {
 
         // A normal take's phrase was cut in the pipeline, before anything was stored; a take that was only the phrase
         // delivers nothing.
-        let sendRequested = transcribed.sendRequested
-        if sendRequested, transcribed.text.isEmpty {
+        var sendRequested = transcribed.sendRequested
+        // A take held while it was being recognized sends nothing, so a take that was only the phrase keeps the words it said.
+        if sendRequested, transcribed.text.isEmpty, !transcribed.sendPhrase.isEmpty, holdDelivery || screenHeld(since: awayEpoch) {
+            // Delivery uses `rawText` with Cleanup Off and `text` otherwise, so both get the words back.
+            transcribed.text = Self.capitalizingFirst(transcribed.sendPhrase)
+            if transcribed.rawText.isEmpty { transcribed.rawText = transcribed.text }
+            sendRequested = false
+        }
+        if sendRequested || transcribed.toneOverride != nil, transcribed.text.isEmpty {
             let nothing = CleanedDictation(
                 text: "", edits: [],
                 cleanup: CleanupRecord(cleanerID: DictationPipeline.cleanerID, level: CleanupLevel.off.rawValue, outcome: "skipped"))
@@ -902,7 +931,9 @@ final class DictationController {
         }
         guard await continueProcessing() else { return }
         try Task.checkCancellation()
-        let inputs = pipeline.cleanupInputs(style: session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
+        // A spoken tone phrase wins over a tone shortcut, and either wins over the app's tone, for this take only.
+        let inputs = pipeline.cleanupInputs(
+            style: transcribed.toneOverride?.options ?? session.shortcutTone?.options ?? session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
         let context = inputs.settings.enabled ? inserter.insertionContext() : nil
         let clipboard: String?
         if !inputs.needsClipboard {
@@ -937,8 +968,12 @@ final class DictationController {
         // elsewhere is pasted nowhere and waits on a Copy card.
         // Read now, after every wait: a take queued behind others, or one that waited on the engine, is held too.
         let hold = holdDelivery || screenHeld(since: awayEpoch)
-        let result: DeliveryResult
+        var result: DeliveryResult
         if hold {
+            // A take cut for a send before the screen went away sends nothing, so the words it said go back into the text.
+            if sendRequested, !transcribed.sendPhrase.isEmpty {
+                cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: cleaned.text)
+            }
             // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card. A
             // take meant for a password field, or back at one, keeps nothing at all: the hold doesn't outrank the secure discard.
             let meant = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }
@@ -955,6 +990,21 @@ final class DictationController {
                 cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus,
                 take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text),
                 hold: { [weak self] in self?.screenHeld(since: awayEpoch) == true })
+        }
+        // The screen may have gone away inside the delivery, after the check above: nothing was sent, so the cut phrase goes
+        // back into the remembered take, the card and History the same way. A split paste that stopped partway adds it to the
+        // tail still to copy. A secure discard stays one.
+        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, result.outcome == .failed(DeliveryResult.screenAwayReason),
+            result.method == .none || result.method == .paste
+        {
+            let before = cleaned.text
+            cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: before)
+            inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
+            result.finalText = Self.restoringSendPhrase(transcribed.sendPhrase, to: result.finalText)
+            if let rest = result.untypedText {
+                let added = String(cleaned.text.dropFirst(before.count))
+                result.untypedText = rest.isEmpty ? added.trimmingCharacters(in: .whitespaces) : rest + added
+            }
         }
         // The inserter may have stopped it at one of its own checks.
         let held = hold || result.outcome == .failed(DeliveryResult.screenAwayReason)

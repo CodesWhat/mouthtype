@@ -12,6 +12,8 @@ struct DictationSession: Sendable {
     var keyDownAt: UInt64  // host nanoseconds (`HostClock`)
     var startFocus: FocusSnapshot?
     var cleanupStyle: StyleOptions?
+    /// The tone of the shortcut that started this take, for the take only. A spoken tone phrase wins over it.
+    var shortcutTone: StylePreset?
     /// A rule's cleanup level; nil uses the global one.
     var cleanupLevel: CleanupLevel?
     /// A rule's instructions for Thorough; nil uses the global ones.
@@ -54,6 +56,11 @@ struct TranscribedDictation: Sendable {
     var language: DictationLanguage?
     /// The take ended with a spoken send phrase. `text` and `rawText` no longer hold it.
     var sendRequested = false
+    /// The words the cut took off the end, as the guard left them ("send it."). A take held for the screen puts them back.
+    var sendPhrase = ""
+    /// The take began with a spoken tone phrase. `text` and `rawText` no longer hold it, and cleanup uses this tone for the
+    /// take only. Nothing saved changes.
+    var toneOverride: StylePreset?
 }
 
 /// What a dictation's cleanup needs, read once so one dictation sees one set of switches.
@@ -343,7 +350,7 @@ struct DictationPipeline: Sendable {
     /// the saved dictionary a caller already read for its own use, so the boost terms come from the same snapshot.
     func transcribe(
         _ audio: CapturedAudio, session: DictationSession, voicedMs: Double? = nil, prepareEngine: Bool = false,
-        spokenSend: SpokenSend? = nil, rules suppliedRules: [DictionaryRule]? = nil
+        spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, rules suppliedRules: [DictionaryRule]? = nil
     ) async throws -> TranscribedDictation? {
         await transcribing.enter()
         defer { transcribing.leave() }
@@ -405,16 +412,30 @@ struct DictationPipeline: Sendable {
         // With spoken send off the guard runs after the transcription is stored, as it always did. Only a take that may send
         // runs it first: the phrase must end what the engine said and what the guard kept, and it is cut before anything is
         // stored, so the saved Original and the spelling suggester never see the command words.
-        let earlyGuard = spokenSend == nil ? nil : runGuard()
+        // A spoken tone phrase at the start goes the same way, before the send phrase: it must open what the engine said and
+        // what the guard kept, and it is cut before anything is stored.
+        let earlyGuard = spokenSend == nil && spokenTone == nil ? nil : runGuard()
         var storedRaw = transcription.text
         var guardedText = earlyGuard?.text
         var sendRequested = false
-        if let spokenSend, let early = earlyGuard, let raw = spokenSend.match(transcription.text), let kept = spokenSend.match(early.text) {
-            sendRequested = true
+        var sendPhrase = ""
+        var toneOverride: StylePreset?
+        if let spokenTone, let early = earlyGuard, let raw = spokenTone.match(storedRaw), let kept = spokenTone.match(early.text),
+            raw.preset == kept.preset
+        {
+            toneOverride = raw.preset
             storedRaw = raw.text
             guardedText = kept.text
             shifted.text = raw.text
-            shifted.words = SpokenSend.trimmed(shifted.words, in: transcription.text, cut: raw.cut)
+            shifted.words = SpokenTone.trimmed(shifted.words, phrase: raw.phrase)
+        }
+        if let spokenSend, let guarded = guardedText, let raw = spokenSend.match(storedRaw), let kept = spokenSend.match(guarded) {
+            sendRequested = true
+            sendPhrase = String(Array(guarded)[kept.cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            shifted.words = SpokenSend.trimmed(shifted.words, in: storedRaw, cut: raw.cut)
+            storedRaw = raw.text
+            guardedText = kept.text
+            shifted.text = raw.text
         }
         await write(session, "recordTranscription") { [shifted, storedRaw] store in
             try await store.recordTranscription(
@@ -436,7 +457,8 @@ struct DictationPipeline: Sendable {
         }
         return TranscribedDictation(
             text: guardedText ?? guarded.text, rawText: storedRaw, asrDoneMs: asrDoneMs, words: shifted.words,
-            guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested
+            guardEdits: guarded.edits, language: resolvedLanguage, sendRequested: sendRequested,
+            sendPhrase: sendPhrase, toneOverride: toneOverride
         )
     }
 

@@ -25,9 +25,28 @@ public protocol AudioFileDecoding: Sendable {
     func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile
 }
 
+/// Steps of a run the window shows beyond decoding and transcribing. Only runs that identify speakers report them.
+public enum AudioFileStage: Sendable, Equatable {
+    case downloadingSpeakerModel(ModelDownloadProgress)
+    /// The speaker model is on disk and loading.
+    case preparingSpeakerModel
+    case identifyingSpeakers
+}
+
 public struct AudioFileTranscript: Sendable {
     public let transcription: Transcription
     public let durationSeconds: Double
+    /// The words grouped by speaker. Empty unless speakers were asked for and found.
+    public let speakerTurns: [SpeakerTurn]
+    /// Why a run that asked for speakers has none. The transcript is still the plain one.
+    public let speakerNotice: String?
+
+    init(transcription: Transcription, durationSeconds: Double, speakerTurns: [SpeakerTurn] = [], speakerNotice: String? = nil) {
+        self.transcription = transcription
+        self.durationSeconds = durationSeconds
+        self.speakerTurns = speakerTurns
+        self.speakerNotice = speakerNotice
+    }
 }
 
 public actor AudioFileTranscription {
@@ -47,7 +66,12 @@ public actor AudioFileTranscription {
         self.beforeTranscribing = beforeTranscribing
         self.language = language
     }
-    public func run(_ url: URL, didDecode: @escaping @Sendable () async -> Void = {}) async throws -> AudioFileTranscript {
+    /// With `speakers`, the speaker model is made ready after decoding and the words are matched to speakers after
+    /// transcribing. A speaker step that fails leaves the plain transcript and a notice. Only cancellation stops the run.
+    public func run(
+        _ url: URL, speakers: (any SpeakerDiarizing)? = nil, didDecode: @escaping @Sendable () async -> Void = {},
+        stage: @escaping @Sendable (AudioFileStage) async -> Void = { _ in }
+    ) async throws -> AudioFileTranscript {
         guard current == nil else { throw AudioFileError.busy }
         try Task.checkCancellation()
         let decoder = decoder
@@ -62,13 +86,51 @@ public actor AudioFileTranscription {
             guard audio.durationSeconds <= limits.maximumSeconds, audio.samples.count <= limits.maximumSamples else { throw AudioFileError.tooLong }
             guard !audio.samples.isEmpty else { throw AudioFileError.empty }
             guard audio.samples.allSatisfy(\.isFinite) else { throw AudioFileError.invalidAudio }
+            var notice: String?
+            var diarizer = speakers
+            if let ready = speakers {
+                do {
+                    try await ready.prepare { preparation in
+                        switch preparation {
+                        case let .progress(progress): await stage(.downloadingSpeakerModel(progress))
+                        case let .downloading(fraction): await stage(.downloadingSpeakerModel(ModelDownloadProgress(fraction: fraction)))
+                        case .cached, .compiling, .loadingModel: await stage(.preparingSpeakerModel)
+                        }
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    diarizer = nil
+                    notice = "The speaker model couldn't be downloaded, so this is the plain transcript. Check your connection and try again."
+                }
+            }
             await didDecode()
             try Task.checkCancellation()
             await beforeTranscribing()
             try Task.checkCancellation()
             let transcription = try await engine.transcribe(samples: audio.samples, language: language)
             try Task.checkCancellation()
-            return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds)
+            guard let diarizer else {
+                return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: notice)
+            }
+            guard SpeakerLabeling.words(transcription.words, cover: transcription.text) else {
+                let reason =
+                    transcription.words.isEmpty
+                    ? "This engine gave no word timings, so speakers can't be labeled."
+                    : "This engine's word timings don't match the transcript, so speakers can't be labeled."
+                return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason)
+            }
+            await stage(.identifyingSpeakers)
+            do {
+                let spans = try await diarizer.spans(in: audio.samples)
+                try Task.checkCancellation()
+                let turns = SpeakerLabeling.turns(words: transcription.words, spans: spans)
+                let reason = turns.isEmpty ? "No separate speakers were found, so this is the plain transcript." : nil
+                return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerTurns: turns, speakerNotice: reason)
+            } catch {
+                try Task.checkCancellation()
+                let reason = "Speakers couldn't be identified, so this is the plain transcript."
+                return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason)
+            }
         }
         current = task
         defer { if current == task { current = nil } }

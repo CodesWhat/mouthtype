@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
+    private let onToneShortcutChanged: @MainActor () -> Void
     private var capsLockShortcut = false
     private var escapeShortcut = false
     let microphone: MicrophoneSettingsModel
@@ -45,6 +46,9 @@ import UniformTypeIdentifiers
     private(set) var livePreview = false
     private(set) var dockIconMode = DockIconMode.fallback
     private(set) var voiceEditShortcut = VoiceEditShortcut.off
+    private(set) var toneShortcuts: [StylePreset: ToneShortcut.Choice] = [:]
+    /// Why the last tone shortcut choice was refused, or nil.
+    private(set) var toneShortcutNotice: String?
     private(set) var audioRetention = AudioRetentionPolicy()
     private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
@@ -81,6 +85,7 @@ import UniformTypeIdentifiers
     private(set) var typedDeliveryBundleIDs: [String] = []
     private(set) var typedDeliveryError: String?
     private(set) var spokenSendEnabled = false
+    private(set) var spokenToneEnabled = false
     private(set) var spokenSendPhrases = SendAfterInsertSettings.defaultSpokenSendPhrases
     private(set) var appStyles = AppCleanupStyles()
     private(set) var appStylesError: String?
@@ -101,6 +106,7 @@ import UniformTypeIdentifiers
         onBoostSavedWordsChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onDockIconModeChanged: @escaping @MainActor (DockIconMode) -> Void = { _ in },
         onVoiceEditShortcutChanged: @escaping @MainActor (VoiceEditShortcut) -> Void = { _ in },
+        onToneShortcutChanged: @escaping @MainActor () -> Void = {},
         home: HomeLogModel = HomeLogModel(observing: false),
         stats: StatsModel = StatsModel(observing: false),
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
@@ -110,6 +116,7 @@ import UniformTypeIdentifiers
         self.openTranscribeWindow = openTranscribeWindow
         self.onDockIconModeChanged = onDockIconModeChanged
         self.onVoiceEditShortcutChanged = onVoiceEditShortcutChanged
+        self.onToneShortcutChanged = onToneShortcutChanged
         self.home = home
         self.stats = stats
         self.spellings = spellings
@@ -292,6 +299,19 @@ import UniformTypeIdentifiers
         onVoiceEditShortcutChanged(value)
     }
 
+    /// Saves a tone's shortcut unless something else already holds that combination, in which case the choice is refused
+    /// and the notice says what holds it.
+    func setToneShortcut(_ choice: ToneShortcut.Choice, for tone: StylePreset) {
+        if let conflict = ToneShortcut.conflict(choice, tone: tone, dictationShortcut: ShortcutSettings.load(defaults), in: defaults) {
+            toneShortcutNotice = conflict
+            return
+        }
+        toneShortcutNotice = nil
+        ToneShortcut.set(choice, tone: tone, in: defaults)
+        toneShortcuts[tone] = choice
+        onToneShortcutChanged()
+    }
+
     func setLivePreview(_ enabled: Bool) {
         LivePreviewPreference.set(enabled, in: defaults)
         livePreview = enabled
@@ -324,6 +344,7 @@ import UniformTypeIdentifiers
         livePreview = LivePreviewPreference.isEnabled(defaults)
         dockIconMode = DockIconMode.current(defaults)
         voiceEditShortcut = VoiceEditShortcut.current(defaults)
+        toneShortcuts = Dictionary(uniqueKeysWithValues: ToneShortcut.tones.map { ($0, ToneShortcut.current($0, in: defaults)) })
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
@@ -358,6 +379,7 @@ import UniformTypeIdentifiers
         typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
         spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
         spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
+        spokenToneEnabled = SpokenToneSettings(defaults: defaults).enabled
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
 
@@ -642,6 +664,11 @@ import UniformTypeIdentifiers
         }
         typedDeliveryError = nil
         addTypedDelivery(bundleID: bundleID)
+    }
+
+    func setSpokenToneEnabled(_ enabled: Bool) {
+        SpokenToneSettings(defaults: defaults).enabled = enabled
+        spokenToneEnabled = enabled
     }
 
     func setSpokenSendEnabled(_ enabled: Bool) {

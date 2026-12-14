@@ -1,4 +1,10 @@
-Mouthtype 0.13.4
+Mouthtype 0.13.5
+
+New: switch tone by voice. In Settings, Style, Cleanup, turn on Switch tone by voice, then start a take with "formal mode", "casual mode" or "very casual mode", pause, and that one take is cleaned in that tone. Your saved tones don't change. The same tab has optional shortcuts for Formal, Casual and Very casual. One press starts a take in that tone and the next ends it. Both are off by default. Transcribe Audio File has an Identify speakers checkbox, off by default, that labels who is talking as Speaker 1, Speaker 2 and so on in the text, Text export, SRT and WebVTT. The first time it downloads a speaker model of about 22 MB.
+
+Fixes: a take that was already transcribed when the screen locked or the Mac slept now keeps its spoken send phrase in History and on the Copy card. Nothing is sent. A take from a password field is discarded in more cases when the screen locks, including when the clipboard read times out or the lock lands while it is being read. Switching to another field in the same app just before a paste is caught again when the app is slow to answer.
+
+Earlier in 0.13.4:
 
 New: type instead of paste. In Settings, Advanced, add an app where paste doesn't work, like some Chromium and Electron apps, and Mouthtype types your dictation into it as key presses and never touches the clipboard. Say "send it" or "send message" at the end of a dictation to paste it and press Return, in any app. It is off by default and the phrases can be changed in Settings, Advanced. A new Match keyboard checkbox next to Language in Settings, General starts each take in the language of the keyboard you're using.
 

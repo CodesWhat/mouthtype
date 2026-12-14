@@ -1,4 +1,4 @@
-# Mouthtype 0.13.4
+# Mouthtype 0.13.5
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,15 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.5
+
+- New: start a take with "formal mode", "casual mode" or "very casual mode", then pause, to clean that one take in that tone. It is off by default, in Settings > Style.
+- New: optional shortcuts for Formal, Casual and Very casual on the Style page. One press starts a take in that tone and the next ends it.
+- New: an Identify speakers checkbox in Transcribe Audio File labels who is talking as Speaker 1, Speaker 2 and so on. It is off by default and runs on your Mac.
+- Fixed: a take held when the screen locks or the Mac sleeps keeps its spoken send phrase in History and on the Copy card.
+- Safer: a take from a password field is discarded in more cases when the screen locks, including a clipboard timeout and a lock that lands while the clipboard is being read.
+- Fixed: switching to another field in the same app just before a paste is caught again when the app is slow to answer.
 
 ## What changed in 0.13.4
 

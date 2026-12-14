@@ -301,6 +301,7 @@ Face card; follow the link for the full text and any use restrictions.
 | Parakeet TDT 0.6B v2 (NVIDIA; Core ML conversion by FluidInference) | Speech recognition, English | CC BY 4.0 | https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2 and https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml |
 | Parakeet CTC 110M (NVIDIA parakeet-tdt_ctc-110m; Core ML conversion by FluidInference) | Vocabulary boosting, only when you turn on "Boost my saved words while recognising" | CC BY 4.0 | https://huggingface.co/nvidia/parakeet-tdt_ctc-110m and https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml |
 | Silero VAD (Core ML conversion by FluidInference) | Speech detection | MIT | https://huggingface.co/FluidInference/silero-vad-coreml |
+| Speaker diarization (pyannote speaker-diarization-community-1, WeSpeaker and BUT Speech@FIT PLDA; Core ML conversion by FluidInference) | Identify speakers in the Transcribe Audio File window, only when you turn it on | CC BY 4.0 | https://huggingface.co/FluidInference/speaker-diarization-coreml and https://huggingface.co/pyannote/speaker-diarization-community-1 |
 | Whisper large-v3 turbo and small.en (OpenAI; Core ML builds by argmax) | Alternative speech recognition | MIT | https://huggingface.co/argmaxinc/whisperkit-coreml |
 | S1-mini (Superwhisper) | Fast cleanup, Mac (MLX) and Linux (GGUF Q4_K_M) | Apache License 2.0 plus a naming clause, see the S1-mini section above | https://huggingface.co/superwhisper/s1-mini and https://huggingface.co/superwhisper/s1-mini-GGUF |
 | Gemma 4 E4B it, MLX 4-bit (Google; conversion by mlx-community) | Thorough cleanup on the Mac | Apache License 2.0, https://ai.google.dev/gemma/docs/gemma_4_license | https://huggingface.co/mlx-community/gemma-4-e4b-it-4bit and https://huggingface.co/google/gemma-4-e4b-it |
@@ -308,6 +309,8 @@ Face card; follow the link for the full text and any use restrictions.
 
 CC BY 4.0 requires attribution: the Parakeet models are by NVIDIA, licensed under
 https://creativecommons.org/licenses/by/4.0/. The Core ML conversions are by FluidInference and are not endorsed by NVIDIA.
+The speaker model files are modified Core ML conversions of pyannote's community-1 pipeline (pyannote), WeSpeaker embeddings
+and PLDA parameters from BUT Speech@FIT, converted by FluidInference, under the same license. They are not endorsed by those authors.
 
 The Mac catalog also lists optional cleanup models for benchmarking (Gemma 4 E2B, Qwen3 4B Instruct 2507, Llama 3.2 3B
 Instruct, Phi-4-mini Instruct, all MLX 4-bit from `mlx-community`). They are not offered in the app, and each keeps the
