@@ -10,35 +10,43 @@ latest wins. Prints nothing and exits 0 when the keychain has no such identity.
 from datetime import datetime
 import re
 import subprocess
+import sys
+
+TEAM_ID = '3524374A2S'
 
 IDENTITY_LINE = re.compile(r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(Developer ID Application: [^"]*)"')
 PEM_BLOCK = re.compile(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', re.DOTALL)
 
 
 def developer_id_identities(listing):
-    """(sha1, name) for each Developer ID Application line of `security find-identity`, in order."""
+    """(sha1, name) for each of our team's Developer ID Application lines of `security find-identity`, in order."""
     found = []
     for line in listing.splitlines():
         match = IDENTITY_LINE.match(line)
         if match:
-            found.append((match.group(1).upper(), match.group(2)))
+            if match.group(2).endswith(f'({TEAM_ID})'):
+                found.append((match.group(1).upper(), match.group(2)))
     return found
 
 
 def choose_identity(listing, expiries):
     """SHA-1 of the Developer ID identity that expires latest.
 
-    expiries maps SHA-1 to a comparable expiry. Identities without a known expiry lose to
-    ones with one; if none is known, the last listed match wins.
+    expiries maps SHA-1 to a comparable expiry. Ranking needs an expiry for every candidate;
+    if any is unreadable, the last listed match wins for the whole set and stderr says so.
     """
     found = developer_id_identities(listing)
     if not found:
         return None
+    if len(found) == 1:
+        return found[0][0]
     known = {sha1.upper(): expiry for sha1, expiry in expiries.items()}
-    ranked = [(known[sha1], index, sha1) for index, (sha1, _) in enumerate(found) if sha1 in known]
-    if ranked:
-        return max(ranked)[2]
-    return found[-1][0]
+    if all(sha1 in known for sha1, _ in found):
+        return max((known[sha1], index, sha1) for index, (sha1, _) in enumerate(found))[2]
+    chosen = found[-1][0]
+    print(f'sign-identity: could not read certificate expiry; using the last listed identity {chosen}',
+          file=sys.stderr)
+    return chosen
 
 
 def certificate_expiries(name):

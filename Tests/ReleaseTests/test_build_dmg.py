@@ -1,4 +1,6 @@
+import contextlib
 import datetime
+import io
 import importlib.util
 import pathlib
 import subprocess
@@ -100,6 +102,41 @@ class ChooseIdentityTests(unittest.TestCase):
 
     def test_unknown_expiry_falls_back_to_the_last_listed(self):
         self.assertEqual(self.choose(self.listing(self.A, self.B), {}), self.B)
+
+    def test_partial_expiry_data_does_not_rank_and_reports_on_stderr(self):
+        expiries = {self.A: datetime.datetime(2031, 1, 1)}
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = self.choose(self.listing(self.A, self.B), expiries)
+        self.assertEqual(result, self.B)
+        self.assertIn('expiry', stderr.getvalue())
+        self.assertIn(self.B, stderr.getvalue())
+
+    def test_other_teams_certificate_is_never_chosen(self):
+        other = 'D' * 40
+        listing = (f'  1) {self.A} "Developer ID Application: Scott Benson (3524374A2S)"\n'
+                   f'  2) {other} "Developer ID Application: Someone Else (ZZZZZZZZZZ)"\n')
+        expiries = {self.A: datetime.datetime(2027, 1, 1), other: datetime.datetime(2035, 1, 1)}
+        self.assertEqual(self.choose(listing, expiries), self.A)
+        self.assertIsNone(self.choose(listing.splitlines()[1] + '\n', expiries))
+
+    def test_certificate_expiries_parses_hashes_and_enddates(self):
+        dump = ''.join(
+            f'SHA-256 hash: {"0" * 64}\nSHA-1 hash: {sha}\nkeychain: "/Users/x/login.keychain-db"\n'
+            f'version: 256\nclass: 0x80001000\n-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n'
+            for sha, body in ((self.A, 'AAAA'), (self.B, 'BBBB')))
+        ends = {'AAAA': 'notAfter=Feb  1 12:00:00 2031 GMT\n', 'BBBB': 'notAfter=Dec 15 09:30:00 2027 GMT\n'}
+
+        def fake_run(args, **kwargs):
+            if args[0] == 'security':
+                return subprocess.CompletedProcess(args, 0, stdout=dump)
+            body = kwargs['input'].splitlines()[1]
+            return subprocess.CompletedProcess(args, 0, stdout=ends[body])
+
+        with unittest.mock.patch.object(build_dmg.sign_identity.subprocess, 'run', side_effect=fake_run):
+            result = build_dmg.sign_identity.certificate_expiries('Developer ID Application: Scott Benson (3524374A2S)')
+        self.assertEqual(result, {self.A: datetime.datetime(2031, 2, 1, 12, 0, 0),
+                                  self.B: datetime.datetime(2027, 12, 15, 9, 30, 0)})
 
     def test_no_developer_id_identity_returns_none(self):
         listing = '  1) ' + 'C' * 40 + ' "Apple Development: Someone (XYZ)"\n     1 valid identities found\n'
