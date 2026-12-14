@@ -55,6 +55,14 @@ import Testing
         #expect(tone.excluding(heard: ["formal"]).match("casual mode, hi")?.preset == .casual)
     }
 
+    @Test func aRuleThatRunsAcrossTheCutKeepsThePhraseInTheText() {
+        let across = tone.excluding(heard: ["mode, switch"])
+        #expect(across.match("Casual mode, switch the lights.") == nil)
+        #expect(across.match("Casual mode, turn on the lights.")?.preset == .casual)
+        #expect(across.match("Formal mode, switch the lights.") == nil)
+        #expect(tone.excluding(heard: ["switch the"]).match("Casual mode, switch the lights.")?.preset == .casual)
+    }
+
     @Test func trimsTheLeadingWordTimings() {
         func timing(_ word: String) -> WordTiming { WordTiming(word: word, start: 0, end: 0, confidence: 1) }
         let words = ["Very", "casual", "mode,", "hey", "there"].map(timing)

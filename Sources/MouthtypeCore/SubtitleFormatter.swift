@@ -85,7 +85,7 @@ public enum SubtitleFormatter {
     }
 
     /// Kana and ideographs run together without spaces, so timed units of them join as they came.
-    private static func separator(before next: String, after text: String) -> String {
+    static func separator(before next: String, after text: String) -> String {
         guard let last = text.last, let first = next.first else { return "" }
         return isUnspaced(last) && isUnspaced(first) ? "" : " "
     }

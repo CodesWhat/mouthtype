@@ -146,7 +146,7 @@ struct StyleCleanupTab: View {
             DesignCard {
                 ModalToggleRow(
                     title: "Switch tone by voice",
-                    detail: "Start a take with \"formal mode\", \"casual mode\" or \"very casual mode\" and that take is cleaned in that tone. The phrase is cut from the text.",
+                    detail: "Start a take with \"formal mode\", \"casual mode\" or \"very casual mode\", and pause after it. That take is cleaned in that tone. The phrase is cut from the text.",
                     isOn: Binding(get: { model.spokenToneEnabled }, set: { model.setSpokenToneEnabled($0) }),
                     identifier: "style-spoken-tone")
                 ForEach(ToneShortcut.tones, id: \.rawValue) { tone in toneShortcutRow(tone) }

@@ -18,7 +18,7 @@ The app’s Resources folder contains these notes and its license. Corresponding
 
 ## What changed in 0.13.5
 
-- New: start a take with "formal mode", "casual mode" or "very casual mode" to clean that one take in that tone. It is off by default, in Settings > Style.
+- New: start a take with "formal mode", "casual mode" or "very casual mode", then pause, to clean that one take in that tone. It is off by default, in Settings > Style.
 - New: optional shortcuts for Formal, Casual and Very casual on the Style page. One press starts a take in that tone and the next ends it.
 - New: an Identify speakers checkbox in Transcribe Audio File labels who is talking as Speaker 1, Speaker 2 and so on. It is off by default and runs on your Mac.
 - Fixed: a take held when the screen locks or the Mac sleeps keeps its spoken send phrase in History and on the Copy card.
