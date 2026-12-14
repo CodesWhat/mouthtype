@@ -192,6 +192,20 @@ import Testing
         #expect(send.excluding(rules: rules).strip("Check book mark, send it") == nil)
     }
 
+    @Test func aSecondOverlappingHitOfTheSameRuleAcrossTheCutStopsTheSend() {
+        let rules = [
+            DictionaryRule(heard: "Check um send then send", written: "Review"),
+            DictionaryRule(heard: "Check send", written: "Inspect"),
+            DictionaryRule(heard: "send then send", written: "Ship"),
+        ]
+        #expect(send.excluding(rules: rules).strip("Check um send then send then send it") == nil)
+    }
+
+    @Test func aCandidateOnlyTheCutCreatesStopsTheSendEvenWhenADeferredRuleMasksIt() {
+        let rules = [DictionaryRule(heard: "book mark", written: "bookmark"), DictionaryRule(heard: "mark.", written: "flagged.")]
+        #expect(send.excluding(rules: rules).strip("Check book mark, send it.") == nil)
+    }
+
     @Test func aKeptTextThatMergesGraphemesStopsTheSend() {
         // The put-back period merges into the U+0600 before it, so the returned string isn't the text that was checked.
         let rules = [DictionaryRule(heard: ".", written: "!")]

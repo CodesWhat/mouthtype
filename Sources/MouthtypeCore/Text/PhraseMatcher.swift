@@ -12,7 +12,7 @@ import Foundation
 /// - Where several patterns match at the same place, the longest wins; the first listed wins a tie.
 /// - Matches never overlap, and callers insert text after matching, so inserted text is never re-scanned.
 struct PhraseMatcher: Sendable {
-    struct Match: Equatable {
+    struct Match: Hashable {
         var range: Range<Int>
         var pattern: Int
     }
@@ -111,6 +111,23 @@ struct PhraseMatcher: Sendable {
                 if let end = match(pattern.chars, in: chars, lower: lower, at: i) {
                     result.append(Match(range: i..<end, pattern: pattern.index))
                     freeFrom[pattern.index] = end
+                }
+            }
+        }
+        return result
+    }
+
+    /// Every occurrence of every pattern at every valid start, overlaps allowed, a pattern's own earlier hit
+    /// included ("a a" in "a a a" reports twice). For checking what text could ever match, not for replacing.
+    func everyMatch(_ chars: [Character], lower: [Character]) -> [Match] {
+        guard !buckets.isEmpty else { return [] }
+        var result: [Match] = []
+        for i in 0..<chars.count {
+            if i > 0, TextScan.isWordChar(chars[i - 1]) { continue }
+            guard let candidates = buckets[lower[i]] else { continue }
+            for pattern in candidates {
+                if let end = match(pattern.chars, in: chars, lower: lower, at: i) {
+                    result.append(Match(range: i..<end, pattern: pattern.index))
                 }
             }
         }

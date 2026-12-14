@@ -67,33 +67,35 @@ struct DictionaryReplacer: Sendable {
     }
 
     /// Whether cutting text out of `original` leaves what `apply` does to the rest unchanged. `kept` is the text that
-    /// survives and `keptSource[k]` is the index in `original` of `kept[k]`, strictly increasing. Only the matches `apply`
-    /// replaces count (leftmost-longest, non-overlapping). False when one of them touches removed text or spans a gap in
-    /// the kept text, or when the kept text matches anything other than those same hits, so a cut that creates a match
-    /// fails too. A candidate that loses to a longer match in the full text still blocks when it touches removed text,
-    /// because stages between the cut and the dictionary (filler removal, joined spellings held back from the first
-    /// pass) can change which candidate wins. False too when `kept` doesn't survive being rebuilt as a String, as when
+    /// survives and `keptSource[k]` is the index in `original` of `kept[k]`, strictly increasing. False when any
+    /// candidate match in `original` (every rule at every start, overlaps included, not only the ones `apply` takes)
+    /// touches removed text or spans a gap in the kept text, because stages between the cut and the dictionary
+    /// (filler removal, joined spellings held back from the first pass) can change which candidate wins. False when
+    /// `kept` has a candidate that `original` didn't, so a cut that creates a match fails too, and when the matches
+    /// `apply` takes differ between the two. False too when `kept` doesn't survive being rebuilt as a String, as when
     /// a put-back mark merges into the grapheme before it.
     func cutKeepsMatches(original: [Character], kept: [Character], keptSource: [Int]) -> Bool {
         guard !matcher.isEmpty else { return true }
         guard Array(String(kept)) == kept else { return false }
         let lowered = TextScan.lowered(original)
-        let before = matcher.matches(original, lower: lowered)
-        let after = matcher.matches(kept, lower: TextScan.lowered(kept))
+        let keptLowered = TextScan.lowered(kept)
         var keptIndex: [Int: Int] = [:]
         for (index, source) in keptSource.enumerated() { keptIndex[source] = index }
-        for hit in matcher.allMatches(original, lower: lowered) {
-            for position in hit.range where keptIndex[position] == nil { return false }
-        }
-        var mapped: [PhraseMatcher.Match] = []
-        for hit in before {
+        var mappedCandidates = Set<PhraseMatcher.Match>()
+        for hit in matcher.everyMatch(original, lower: lowered) {
             guard let first = keptIndex[hit.range.lowerBound] else { return false }
             for offset in 0..<hit.range.count where keptIndex[hit.range.lowerBound + offset] != first + offset {
                 return false
             }
+            mappedCandidates.insert(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
+        }
+        for hit in matcher.everyMatch(kept, lower: keptLowered) where !mappedCandidates.contains(hit) { return false }
+        var mapped: [PhraseMatcher.Match] = []
+        for hit in matcher.matches(original, lower: lowered) {
+            guard let first = keptIndex[hit.range.lowerBound] else { return false }
             mapped.append(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
         }
-        return mapped == after
+        return mapped == matcher.matches(kept, lower: keptLowered)
     }
 
     /// Exact aliases are handled by replacement, not by broad phonetic hints.
