@@ -143,7 +143,7 @@ final class TextInserter {
     }
 
     /// `syntheticStamp` goes on every event we post (`eventSourceUserData`), so the app's own taps can recognise them.
-    init(syntheticStamp: Int64, inputGeneration: @escaping @MainActor () -> UInt64?, restrictedToPID: pid_t? = nil) {
+    init(syntheticStamp: Int64, inputGeneration: @escaping @MainActor () -> UInt64?, restrictedToPID: pid_t? = nil, focus: FocusReading? = nil) {
         self.observeBoundary = { Log.app.info("paste boundary: \($0.metadata, privacy: .public)") }
         self.sendsReturn = { SendAfterInsertSettings().isEnabled(bundleID: $0) }
         self.typesInsteadOfPaste = { TypedDeliverySettings().isEnabled(bundleID: $0) }
@@ -151,7 +151,7 @@ final class TextInserter {
         self.now = { ContinuousClock.now }
         self.inputGeneration = inputGeneration
         self.restrictedToPID = restrictedToPID
-        self.focus = AccessibilityFocusReader()
+        self.focus = focus ?? AccessibilityFocusReader()
         self.keys = SystemPasteKeyResolver()
         self.sleep = { try await Task.sleep(for: .seconds($0)) }
         self.clipboard = PasteboardSession(

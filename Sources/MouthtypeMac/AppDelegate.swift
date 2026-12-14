@@ -236,6 +236,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     func finishLaunch() {
         if settingsWindowBuilt { wireSettingsModels(settingsWindow.model) }
         launchComplete = true
+        // The smoke test waits on this marker: the history store is open and the menu, pill and URL handling exist.
+        if UISmoke.isEnabled() { menuBar?.markReadyForUISmoke() }
         let pending = pendingOpenURLs
         pendingOpenURLs = []
         for event in pending { handleOpen(event.urls, sender: event.sender) }
@@ -521,7 +523,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let level = micCapture.capture
         let pill = PillController(level: { level.reading })
-        let inserter = TextInserter(syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration })
+        let inserter = TextInserter(
+            syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration },
+            focus: UISmoke.focus())
         let screenObserver = ScreenInterruptionObserver()
         inserter.screenAway = { screenObserver.isAway }
         inserter.screenEpoch = { screenObserver.awayEpoch }
@@ -531,7 +535,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             // Last restored before it finishes is checked against the same cutoff when it does.
             do { try inserter.restoreLast(from: store) } catch { Log.app.error("last transcript unavailable: \(error.localizedDescription, privacy: .public)") }
         }
-        let engine = HostEngine(host: engineHost)
+        // A UI smoke run (MOUTHTYPE_UI_SMOKE=1) dictates with a fake capture and engine: no microphone, no speech model.
+        let smokeFakes = UISmoke.fakes()
+        let engine: any DictationEngine = smokeFakes?.engine ?? HostEngine(host: engineHost)
         let sounds = ClickSoundPlayer()
         cueSounds = sounds
         let cards = DeliveryCardController()
@@ -547,12 +553,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store.map(TranscriptStoreWriter.init), archive: archive, engine: engine, clock: SystemDictationClock()
         )
         pipeline.vocabulary = SavedVocabulary(words: dictionary, phrases: phrases)
-        pipeline.smart = cleanerHost
+        pipeline.smart = smokeFakes == nil ? cleanerHost : nil
         pipeline.historyWriteFailureChanged = { [weak self] failed in self?.diagnostics.historyWriteFailure = failed }
         pipeline.languageRequest = { DictationLanguageSetting.load().request() }
         pipeline.languageResolver = LanguageResolver(detector: NLLanguageDetector())
         let dictation = DictationController(
-            capture: micCapture, engine: engine, pipeline: pipeline,
+            capture: smokeFakes?.capture ?? micCapture, engine: engine, pipeline: pipeline,
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
             audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
@@ -696,8 +702,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         refreshDiagnostics()
         observeDiagnosticModels()
-        engineHost.start()
-        cleanerHost.start()
+        // A smoke run never loads a speech or cleanup model.
+        if !UISmoke.isEnabled() {
+            engineHost.start()
+            cleanerHost.start()
+        }
         offerRecoveryWhenReady()
         let diagnosticLaunch = CaptureSelfTest.seconds(in: arguments) != nil || InputProbe.mode(in: arguments) != nil
         let showFirstSetup =
@@ -705,7 +714,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             && SetupLaunchPolicy.claimPresentation(
                 defaults: .standard,
                 microphone: MicrophoneAccess.status, accessibility: accessibility.isGranted)
-        Task { await setUpCapture(requestPermission: diagnosticLaunch) }
+        if UISmoke.usesRealMicrophone() { Task { await setUpCapture(requestPermission: diagnosticLaunch) } }
 
         accessibility.onChange = { [weak self] granted in self?.accessibilityChanged(granted) }
         accessibility.start(prompt: diagnosticLaunch)
@@ -736,6 +745,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard launchComplete else { pendingOpenURLs.append((urls, sender)); return }
         let router = automationRouter()
         for url in urls {
+            // `mouthtype://smoke/dictate` exists only in a smoke run. Without the flag it is logged and dropped here.
+            if UISmoke.handle(url, dictate: { [weak self] in self?.smokeDictate() }) != .notSmoke { continue }
             switch router.handle(url, sender: sender) {
             case .disabled:
                 showNotice(PillMessage("Automation is off", detail: "See the automation docs"), duration: 3)
@@ -750,6 +761,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A line on the pill that never takes a live recording's place.
     private func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5) {
         if let dictation { dictation.showNotice(message, duration: duration) } else { pill?.showMessage(message, duration: duration) }
+    }
+
+    /// One dictation through the normal controller: a start, then a stop queued behind it.
+    private func smokeDictate() {
+        guard let dictation else { return }
+        dictation.enqueueAutomation(.start)
+        dictation.enqueueAutomation(.stop)
     }
 
     private func automationRouter() -> AutomationRouter {
@@ -1342,6 +1360,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func prepareCapture() async -> Bool {
+        // Every caller (launch, activation, a selection change, Setup) ends here. A smoke run uses the fake capture.
+        guard UISmoke.usesRealMicrophone() else { return false }
         guard MicrophoneAccess.status == .authorized else {
             micCapture.invalidatePreparation()
             return false
