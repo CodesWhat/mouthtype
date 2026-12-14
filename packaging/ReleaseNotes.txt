@@ -1,4 +1,10 @@
-Mouthtype 0.13.5
+Mouthtype 0.13.6
+
+Fixes: links from browser web apps, like Safari web apps and Chrome and Edge app shortcuts, now count as coming from a browser, so they can't start dictation or paste. Saying a punctuation word right after a spoken line break, as in "new line, comma, bullet eggs", no longer leaves the word and a stray comma in the text. If the screen locks partway through typing a take that ended with your send phrase, the phrase stays on the Copy card and in History. A spoken tone or send phrase is no longer blocked by a dictionary rule that can't apply to the take, and it checks dictionary rules the same way the dictionary applies them.
+
+Safer: if a slow app can't report the focused field when the paste starts, Mouthtype still compares against the field you were in when you let go of the hotkey. Moving to another field in that app before the paste lands holds the paste instead of sending it there.
+
+Earlier in 0.13.5:
 
 New: switch tone by voice. In Settings, Style, Cleanup, turn on Switch tone by voice, then start a take with "formal mode", "casual mode" or "very casual mode", pause, and that one take is cleaned in that tone. Your saved tones don't change. The same tab has optional shortcuts for Formal, Casual and Very casual. One press starts a take in that tone and the next ends it. Both are off by default. Transcribe Audio File has an Identify speakers checkbox, off by default, that labels who is talking as Speaker 1, Speaker 2 and so on in the text, Text export, SRT and WebVTT. The first time it downloads a speaker model of about 22 MB.
 
