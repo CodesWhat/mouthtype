@@ -77,25 +77,126 @@ struct DictionaryReplacer: Sendable {
     func cutKeepsMatches(original: [Character], kept: [Character], keptSource: [Int]) -> Bool {
         guard !matcher.isEmpty else { return true }
         guard Array(String(kept)) == kept else { return false }
+        // A run is a stretch of `kept` that is also one unbroken stretch of `original`. Inside a run both texts hold the
+        // same characters, and a match reads only its own characters plus the one before and the one after it (and
+        // reads at most `longestPattern` non-whitespace characters), so a candidate whose reach stays inside one run is
+        // the same in both texts. Only starts near a run's edge, and starts in the removed text, are looked at.
+        var keptAt = [Int](repeating: -1, count: original.count)
+        var runOf = [Int](repeating: -1, count: original.count)
+        var keptRunOf = [Int](repeating: -1, count: kept.count)
+        var originalRuns: [Range<Int>] = []
+        var keptRuns: [Range<Int>] = []
+        for (k, source) in keptSource.enumerated() {
+            keptAt[source] = k
+            if k > 0, source == keptSource[k - 1] + 1 {
+                originalRuns[originalRuns.count - 1] = originalRuns[originalRuns.count - 1].lowerBound..<(source + 1)
+                keptRuns[keptRuns.count - 1] = keptRuns[keptRuns.count - 1].lowerBound..<(k + 1)
+            } else {
+                originalRuns.append(source..<(source + 1))
+                keptRuns.append(k..<(k + 1))
+            }
+            runOf[source] = originalRuns.count - 1
+            keptRunOf[k] = originalRuns.count - 1
+        }
         let lowered = TextScan.lowered(original)
         let keptLowered = TextScan.lowered(kept)
-        var keptIndex: [Int: Int] = [:]
-        for (index, source) in keptSource.enumerated() { keptIndex[source] = index }
+        let reach = matcher.longestPattern
+        // The kept position of `range` in `original`, or nil when any of it was removed or it spans a gap.
+        func mapped(_ range: Range<Int>) -> Int? {
+            let run = runOf[range.lowerBound]
+            return run >= 0 && runOf[range.upperBound - 1] == run ? keptAt[range.lowerBound] : nil
+        }
+
+        // A hit that starts after its run's first character and ends before its last has its whole reach, one character
+        // of context each side included, inside the run, so the other text holds the identical hit: nothing to compare.
+        func edgeHit(_ hit: PhraseMatcher.Match, runs: [Range<Int>], runOf: [Int]) -> Bool {
+            let run = runOf[hit.range.lowerBound]
+            return run < 0 || hit.range.lowerBound == runs[run].lowerBound || hit.range.upperBound >= runs[run].upperBound
+        }
+
+        // Non-whitespace characters before each index. A hit matches one pattern character per non-whitespace character,
+        // so from `start` it can't take more than what is left in the text, and an edge hit must take at least what is
+        // left in its run.
+        func spaceless(_ chars: [Character]) -> [Int] {
+            var counts = [0]
+            counts.reserveCapacity(chars.count + 1)
+            for c in chars { counts.append(counts[counts.count - 1] + (c.isWhitespace ? 0 : 1)) }
+            return counts
+        }
+        func weights(_ start: Int, runs: [Range<Int>], runOf: [Int], counts: [Int]) -> ClosedRange<Int> {
+            let run = runOf[start]
+            let least = run < 0 || start == runs[run].lowerBound ? 0 : counts[runs[run].upperBound] - counts[start]
+            return least...(counts[counts.count - 1] - counts[start])
+        }
+        let originalCounts = spaceless(original)
+        let keptCounts = spaceless(kept)
+
+        var originalStarts: [Range<Int>] = []
+        var cursor = 0
+        for run in originalRuns {
+            Self.append(cursor..<run.lowerBound, to: &originalStarts)
+            for edge in Self.edgeStarts(of: run, in: original, reach: reach) { Self.append(edge, to: &originalStarts) }
+            cursor = run.upperBound
+        }
+        Self.append(cursor..<original.count, to: &originalStarts)
+        var keptStarts: [Range<Int>] = []
+        for run in keptRuns {
+            for edge in Self.edgeStarts(of: run, in: kept, reach: reach) { Self.append(edge, to: &keptStarts) }
+        }
+
         var mappedCandidates = Set<PhraseMatcher.Match>()
-        for hit in matcher.everyMatch(original, lower: lowered) {
-            guard let first = keptIndex[hit.range.lowerBound] else { return false }
-            for offset in 0..<hit.range.count where keptIndex[hit.range.lowerBound + offset] != first + offset {
-                return false
-            }
+        for hit in matcher.everyMatch(
+            original, lower: lowered, startingIn: originalStarts,
+            weights: { weights($0, runs: originalRuns, runOf: runOf, counts: originalCounts) },
+            keeping: {
+                edgeHit($0, runs: originalRuns, runOf: runOf)
+            })
+        {
+            guard let first = mapped(hit.range) else { return false }
             mappedCandidates.insert(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
         }
-        for hit in matcher.everyMatch(kept, lower: keptLowered) where !mappedCandidates.contains(hit) { return false }
-        var mapped: [PhraseMatcher.Match] = []
-        for hit in matcher.matches(original, lower: lowered) {
-            guard let first = keptIndex[hit.range.lowerBound] else { return false }
-            mapped.append(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
+        for hit in matcher.everyMatch(
+            kept, lower: keptLowered, startingIn: keptStarts,
+            weights: { weights($0, runs: keptRuns, runOf: keptRunOf, counts: keptCounts) },
+            keeping: {
+                edgeHit($0, runs: keptRuns, runOf: keptRunOf)
+            }) where !mappedCandidates.contains(hit)
+        {
+            return false
         }
-        return mapped == matcher.matches(kept, lower: keptLowered)
+        var winners: [PhraseMatcher.Match] = []
+        for hit in matcher.matches(original, lower: lowered) {
+            guard let first = mapped(hit.range) else { return false }
+            winners.append(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
+        }
+        return winners == matcher.matches(kept, lower: keptLowered)
+    }
+
+    /// The starts in `run` whose match could read past it: the run's first character, whose predecessor lies outside,
+    /// and every start close enough to the run's end that fewer than `reach` + 1 non-whitespace characters separate it
+    /// from the end. A match reads at most `reach` of those and then stops at the next non-whitespace character, so any
+    /// other start reads only inside the run.
+    private static func edgeStarts(of run: Range<Int>, in chars: [Character], reach: Int) -> [Range<Int>] {
+        var seen = 0
+        var start = run.upperBound
+        while start > run.lowerBound {
+            if !chars[start - 1].isWhitespace {
+                seen += 1
+                if seen > reach { break }
+            }
+            start -= 1
+        }
+        return [run.lowerBound..<(run.lowerBound + 1), start..<run.upperBound]
+    }
+
+    /// Adds `range` to the ascending, disjoint list `ranges`, merging it into the last one when they touch or overlap.
+    private static func append(_ range: Range<Int>, to ranges: inout [Range<Int>]) {
+        guard !range.isEmpty else { return }
+        if let last = ranges.last, range.lowerBound <= last.upperBound {
+            ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+        } else {
+            ranges.append(range)
+        }
     }
 
     /// Exact aliases are handled by replacement, not by broad phonetic hints.

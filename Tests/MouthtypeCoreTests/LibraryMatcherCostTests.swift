@@ -65,6 +65,91 @@ struct LibraryMatcherCostTests {
             ])
     }
 
+    private static func millis(_ run: () -> Void) -> Double {
+        let d = ContinuousClock().measure(run)
+        return Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000
+    }
+
+    @Test func sendCutCheckStaysCheapOnARealisticTake() {
+        let rules = (0..<500).map { n -> DictionaryRule in
+            let heard = n % 3 == 0 ? "term\(n)" : n % 3 == 1 ? "term\(n) alpha" : "term\(n) alpha beta"
+            return DictionaryRule(heard: heard, written: "Term\(n)")
+        }
+        let filler = "so I was thinking we should ship the new build today and then circle back on the plan "
+        var body = ""
+        for block in 0..<500 { body += filler + (block % 5 == 0 ? "term\(block) alpha " : "") }
+        let take = body + ", send it."
+        let send = SpokenSend(phrases: ["send it"]).excluding(rules: rules)
+        var cut: (text: String, phraseWords: Int, cut: Int)?
+        let sendMs = Self.millis { cut = send.match(take) }
+        let applyMs = Self.millis { _ = DictionaryReplacer(rules: rules).apply(take) }
+        print("SEND_CUT_COST realistic words: \(take.split(separator: " ").count) match ms: \(sendMs) apply ms: \(applyMs)")
+        #expect(cut?.phraseWords == 2)
+        #expect(cut?.text.hasSuffix("the plan.") == true)
+    }
+
+    @Test func sendCutCheckStaysCheapOnAnAdversarialTake() {
+        let rules = (2...501).map { DictionaryRule(heard: Array(repeating: "go", count: $0).joined(separator: " "), written: "X") }
+        let take = String(repeating: "go ", count: 10_000) + ", send it."
+        let send = SpokenSend(phrases: ["send it"]).excluding(rules: rules)
+        var cut: (text: String, phraseWords: Int, cut: Int)?
+        let sendMs = Self.millis { cut = send.match(take) }
+        let applyMs = Self.millis { _ = DictionaryReplacer(rules: rules).apply(take) }
+        print("SEND_CUT_COST adversarial match ms: \(sendMs) apply ms: \(applyMs)")
+        // The cut leaves "go go ... go", whose matches are the same as in the whole take.
+        #expect(cut?.phraseWords == 2)
+    }
+
+    /// The check as it was before it looked only near the edges: every candidate of both texts, compared whole.
+    private static func fullCutCheck(_ matcher: PhraseMatcher, original: [Character], kept: [Character], keptSource: [Int]) -> Bool {
+        let lowered = TextScan.lowered(original)
+        let keptLowered = TextScan.lowered(kept)
+        var keptIndex: [Int: Int] = [:]
+        for (index, source) in keptSource.enumerated() { keptIndex[source] = index }
+        var candidates = Set<PhraseMatcher.Match>()
+        for hit in matcher.everyMatch(original, lower: lowered) {
+            guard let first = keptIndex[hit.range.lowerBound] else { return false }
+            for offset in 0..<hit.range.count where keptIndex[hit.range.lowerBound + offset] != first + offset { return false }
+            candidates.insert(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
+        }
+        for hit in matcher.everyMatch(kept, lower: keptLowered) where !candidates.contains(hit) { return false }
+        var winners: [PhraseMatcher.Match] = []
+        for hit in matcher.matches(original, lower: lowered) {
+            guard let first = keptIndex[hit.range.lowerBound] else { return false }
+            winners.append(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
+        }
+        return winners == matcher.matches(kept, lower: keptLowered)
+    }
+
+    @Test func edgeOnlyCutCheckAgreesWithComparingEveryCandidate() {
+        let rules = ["a b", "b", "a  b c", "c a", "ab", "b c a b", "c"].map { DictionaryRule(heard: $0, written: "X") }
+        let replacer = DictionaryReplacer(rules: rules)
+        let matcher = PhraseMatcher(patterns: rules.map(\.heard))
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func next(_ bound: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((seed >> 33) % UInt64(bound))
+        }
+        let alphabet: [Character] = ["a", "b", "c", " ", " ", "\t", ","]
+        var disagreements = 0
+        for _ in 0..<4000 {
+            let original = (0..<(1 + next(40))).map { _ in alphabet[next(alphabet.count)] }
+            // Keep a random subset, in order, of whole stretches so runs and gaps of every size turn up.
+            var keptSource: [Int] = []
+            var index = 0
+            while index < original.count {
+                let length = 1 + next(12)
+                if next(3) != 0 { keptSource.append(contentsOf: index..<min(index + length, original.count)) }
+                index += length
+            }
+            let kept = keptSource.map { original[$0] }
+            guard Array(String(kept)) == kept else { continue }
+            let expected = Self.fullCutCheck(matcher, original: original, kept: kept, keptSource: keptSource)
+            if replacer.cutKeepsMatches(original: original, kept: kept, keptSource: keptSource) != expected { disagreements += 1 }
+        }
+        #expect(disagreements == 0)
+    }
+
     @Test func sharedMatcherFollowsLibraryEdits() {
         let before = ["zebra stripes", "quokka"]
         let chars = Array("a quokka and a numbat")

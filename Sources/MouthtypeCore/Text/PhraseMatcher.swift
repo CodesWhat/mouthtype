@@ -20,21 +20,26 @@ struct PhraseMatcher: Sendable {
     private struct Pattern: Sendable {
         var chars: [Character]
         var index: Int
+        /// How many of `chars` are not the whitespace placeholder.
+        var weight: Int
     }
 
     private let buckets: [Character: [Pattern]]
     private let seen: Set<String>
     private let count: Int
+    /// The most characters any pattern has. A match reads at most this many non-whitespace characters.
+    let longestPattern: Int
 
     /// `patterns[i]` is reported as `Match.pattern == i`. Empty patterns and later case-insensitive duplicates
     /// never match.
     init(patterns: [String]) {
-        self.init(adding: patterns, to: [:], seen: [], offset: 0)
+        self.init(adding: patterns, to: [:], seen: [], offset: 0, longest: 0)
     }
 
-    private init(adding patterns: [String], to buckets: [Character: [Pattern]], seen: Set<String>, offset: Int) {
+    private init(adding patterns: [String], to buckets: [Character: [Pattern]], seen: Set<String>, offset: Int, longest: Int) {
         var seen = seen
         var built = buckets
+        var longest = longest
         var touched = Set<Character>()
         for (position, raw) in patterns.enumerated() {
             let index = offset + position
@@ -42,7 +47,8 @@ struct PhraseMatcher: Sendable {
             guard !collapsed.isEmpty else { continue }
             let chars = TextScan.lowered(Array(collapsed))
             guard seen.insert(String(chars)).inserted else { continue }
-            built[chars[0], default: []].append(Pattern(chars: chars, index: index))
+            built[chars[0], default: []].append(Pattern(chars: chars, index: index, weight: chars.count { $0 != " " }))
+            longest = max(longest, chars.count)
             touched.insert(chars[0])
         }
         for key in touched {
@@ -53,12 +59,13 @@ struct PhraseMatcher: Sendable {
         self.buckets = built
         self.seen = seen
         self.count = offset + patterns.count
+        self.longestPattern = longest
     }
 
     /// The same matcher as `PhraseMatcher(patterns: original + extra)`, without re-reading `original`. For a long,
     /// stable library plus a few phrases that change every take.
     func appending(_ extra: [String]) -> PhraseMatcher {
-        extra.isEmpty ? self : PhraseMatcher(adding: extra, to: buckets, seen: seen, offset: count)
+        extra.isEmpty ? self : PhraseMatcher(adding: extra, to: buckets, seen: seen, offset: count, longest: longestPattern)
     }
 
     private static let recent = RecentStrings<PhraseMatcher>()
@@ -120,14 +127,28 @@ struct PhraseMatcher: Sendable {
     /// Every occurrence of every pattern at every valid start, overlaps allowed, a pattern's own earlier hit
     /// included ("a a" in "a a a" reports twice). For checking what text could ever match, not for replacing.
     func everyMatch(_ chars: [Character], lower: [Character]) -> [Match] {
+        everyMatch(chars, lower: lower, startingIn: [0..<chars.count])
+    }
+
+    /// `everyMatch` restricted to matches that start inside `ranges`, which must be ascending and disjoint, and that
+    /// `keeping` accepts. At start `i` only patterns whose non-whitespace character count is in `weights(i)` are tried,
+    /// for a caller that would discard the hits of any other.
+    func everyMatch(
+        _ chars: [Character], lower: [Character], startingIn ranges: [Range<Int>],
+        weights: (Int) -> ClosedRange<Int> = { _ in 0...Int.max }, keeping: (Match) -> Bool = { _ in true }
+    ) -> [Match] {
         guard !buckets.isEmpty else { return [] }
         var result: [Match] = []
-        for i in 0..<chars.count {
-            if i > 0, TextScan.isWordChar(chars[i - 1]) { continue }
-            guard let candidates = buckets[lower[i]] else { continue }
-            for pattern in candidates {
-                if let end = match(pattern.chars, in: chars, lower: lower, at: i) {
-                    result.append(Match(range: i..<end, pattern: pattern.index))
+        for range in ranges {
+            for i in range.clamped(to: 0..<chars.count) {
+                if i > 0, TextScan.isWordChar(chars[i - 1]) { continue }
+                guard let candidates = buckets[lower[i]] else { continue }
+                let allowed = weights(i)
+                for pattern in candidates where allowed.contains(pattern.weight) {
+                    if let end = match(pattern.chars, in: chars, lower: lower, at: i) {
+                        let hit = Match(range: i..<end, pattern: pattern.index)
+                        if keeping(hit) { result.append(hit) }
+                    }
                 }
             }
         }
