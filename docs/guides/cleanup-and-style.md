@@ -35,6 +35,12 @@ Tone changes capitalization and ending punctuation. Each context tab shows four 
 
 Formal also removes or softens swearing at Basic, Fast and Thorough. Exclamations and emphasis are dropped, and swear nouns and verbs become a plain word. Tone doesn't otherwise rewrite your sentences.
 
+### Switch tone by voice
+
+To change the tone for one take, turn on **Switch tone by voice** on the Cleanup tab. It's off by default. Start a take with "formal mode", "casual mode" or "very casual mode" and pause after it. That take is cleaned in that tone instead of the app's, and the phrase is cut from the text. Only the start of a take counts, so "Casual Friday is fun" is left alone. Your saved tones don't change.
+
+The same tab has an optional shortcut for each of Formal, Casual and Very casual. One press starts a take in that tone and the next press ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins.
+
 ## Tones per context
 
 The Style page has four context tabs plus Cleanup.
