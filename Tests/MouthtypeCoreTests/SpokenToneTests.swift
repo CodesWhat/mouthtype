@@ -74,6 +74,18 @@ import Testing
         #expect(joined.match("Casual mode, switch lights on")?.preset == .casual)
     }
 
+    @Test func aRuleStartingOnPunctuationTheCutRemovesBlocksThePhrase() {
+        // The dictionary matches the heard text literally, so ", casual_mode" runs on the comma the cut would drop.
+        let rule = tone.excluding(heard: [", casual_mode"])
+        #expect(rule.match("Casual mode , casual_mode is enabled") == nil)
+        #expect(rule.match("Casual mode, hi , casual_mode")?.preset == .casual)
+    }
+
+    @Test func aRuleWithPunctuationAwayFromTheCutDoesNotBlockThePhrase() {
+        let rule = tone.excluding(heard: ["see you, soon"])
+        #expect(rule.match("Casual mode, see you, soon")?.preset == .casual)
+    }
+
     @Test func trimsTheLeadingWordTimings() {
         func timing(_ word: String) -> WordTiming { WordTiming(word: word, start: 0, end: 0, confidence: 1) }
         let words = ["Very", "casual", "mode,", "hey", "there"].map(timing)

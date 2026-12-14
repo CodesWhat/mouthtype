@@ -131,6 +131,18 @@ import Testing
         #expect(joined.strip("Say my ok send it") == "Say my ok")
     }
 
+    @Test func aRuleEndingOnPunctuationTheCutStripsStopsTheSend() {
+        // The dictionary matches the heard text literally, so "send_it ," runs on the comma the send would strip.
+        let rule = send.excluding(heard: ["send_it ,"])
+        #expect(rule.strip("Check send_it , send it") == nil)
+        #expect(rule.strip("Check send_it. Send it") == "Check send_it.")
+    }
+
+    @Test func aRuleWithPunctuationAwayFromTheCutDoesNotStopTheSend() {
+        let rule = send.excluding(heard: ["check, now"])
+        #expect(rule.strip("Check, now send it") == "Check, now")
+    }
+
     @Test func aRuleWrittenAsThePhraseTakesItOut() {
         // Boosting can supply "Send It" from a rule heard as something else.
         let kept = send.excluding(heard: ["Sendit", "Send It"])
