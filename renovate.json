@@ -1,0 +1,18 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>CodesWhat/.github:renovate-config"],
+  "baseBranchPatterns": ["dev/v0.8.0"],
+  "labels": ["dependencies"],
+  "swift": { "enabled": true },
+  "github-actions": { "enabled": true, "pinDigests": true },
+  "dockerfile": { "enabled": true, "pinDigests": true },
+  "npm": { "enabled": true },
+  "pip_requirements": { "enabled": true },
+  "packageRules": [
+    {
+      "description": "Keep Package.resolved moving only through Package.swift changes. Renovate edits the manifest, which scripts/check-package-resolved.py treats as a dependency change, and the renovate/ branches carry the dependencies label that the guard reads.",
+      "matchManagers": ["swift"],
+      "labels": ["dependencies"]
+    }
+  ]
+}
