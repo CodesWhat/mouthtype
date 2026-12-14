@@ -148,6 +148,10 @@ final class MouthtypeSmokeTests: XCTestCase {
         XCTAssertTrue(
             element(containing: Self.smokeTranscript).waitForExistence(timeout: Self.dictationTimeout),
             "no Copy card showed \"\(Self.smokeTranscript)\" within \(Int(Self.dictationTimeout)) s")
+        // The header pins the clipboard-only card, so a screen-away or paste-failed card with the same text can't pass.
+        XCTAssertTrue(
+            element(containing: "Nothing to paste into").waitForExistence(timeout: Self.uiTimeout),
+            "the card showed the take but not the \"Nothing to paste into\" header")
         let copy = app.buttons["Copy"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: Self.uiTimeout), "the card showed the take but offered no Copy button")
 
