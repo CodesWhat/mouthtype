@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saying a punctuation word right after a spoken line break, as in "new line, comma, bullet eggs", no longer leaves the word and a stray comma in the text.
 - If the screen locks partway through typing a take that ended with your send phrase, the phrase stays on the Copy card and in History.
 - A spoken tone or send phrase is no longer blocked by a dictionary rule that can't apply to the take, such as `mode, switch` next to `switch_lights`. Words joined by an underscore count as one word, the same as in the dictionary.
+- A spoken tone or send phrase now checks dictionary rules exactly the way the dictionary applies them, so a rule's written form or a rule with no replacement no longer blocks it, and a cut that would create a new dictionary match keeps the phrase in the text.
 
 ## [0.13.5] - 2026-12-14
 

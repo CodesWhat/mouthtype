@@ -66,6 +66,28 @@ struct DictionaryReplacer: Sendable {
         return matcher.matches(chars, lower: TextScan.lowered(chars)).map(\.range)
     }
 
+    /// Whether cutting text out of `original` leaves what `apply` does to the rest unchanged. `kept` is the text that
+    /// survives and `keptSource[k]` is the index in `original` of `kept[k]`, strictly increasing. Only the matches `apply`
+    /// replaces count (leftmost-longest, non-overlapping). False when one of them touches removed text or spans a gap in
+    /// the kept text, or when the kept text matches anything other than those same hits, so a cut that creates a match
+    /// fails too.
+    func cutKeepsMatches(original: [Character], kept: [Character], keptSource: [Int]) -> Bool {
+        guard !matcher.isEmpty else { return true }
+        let before = matcher.matches(original, lower: TextScan.lowered(original))
+        let after = matcher.matches(kept, lower: TextScan.lowered(kept))
+        var keptIndex: [Int: Int] = [:]
+        for (index, source) in keptSource.enumerated() { keptIndex[source] = index }
+        var mapped: [PhraseMatcher.Match] = []
+        for hit in before {
+            guard let first = keptIndex[hit.range.lowerBound] else { return false }
+            for offset in 0..<hit.range.count where keptIndex[hit.range.lowerBound + offset] != first + offset {
+                return false
+            }
+            mapped.append(PhraseMatcher.Match(range: first..<(first + hit.range.count), pattern: hit.pattern))
+        }
+        return mapped == after
+    }
+
     /// Exact aliases are handled by replacement, not by broad phonetic hints.
     func cleanupVocabulary() -> [String] { setup.cleanupVocabulary }
 
