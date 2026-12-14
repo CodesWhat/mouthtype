@@ -916,7 +916,9 @@ final class DictationController {
         var sendRequested = transcribed.sendRequested
         // A take held while it was being recognized sends nothing, so a take that was only the phrase keeps the words it said.
         if sendRequested, transcribed.text.isEmpty, !transcribed.sendPhrase.isEmpty, holdDelivery || screenHeld(since: awayEpoch) {
+            // Delivery uses `rawText` with Cleanup Off and `text` otherwise, so both get the words back.
             transcribed.text = Self.capitalizingFirst(transcribed.sendPhrase)
+            if transcribed.rawText.isEmpty { transcribed.rawText = transcribed.text }
             sendRequested = false
         }
         if sendRequested || transcribed.toneOverride != nil, transcribed.text.isEmpty {
@@ -989,12 +991,20 @@ final class DictationController {
                 take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text),
                 hold: { [weak self] in self?.screenHeld(since: awayEpoch) == true })
         }
-        // The screen may have gone away inside the delivery, after the check above: nothing was typed or sent, so the cut
-        // phrase goes back into the remembered take, the card and History the same way. A secure discard stays one.
-        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, result.method == .none, result.outcome == .failed(DeliveryResult.screenAwayReason) {
-            cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: cleaned.text)
+        // The screen may have gone away inside the delivery, after the check above: nothing was sent, so the cut phrase goes
+        // back into the remembered take, the card and History the same way. A split paste that stopped partway adds it to the
+        // tail still to copy. A secure discard stays one.
+        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, result.outcome == .failed(DeliveryResult.screenAwayReason),
+            result.method == .none || result.method == .paste
+        {
+            let before = cleaned.text
+            cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: before)
             inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
             result.finalText = Self.restoringSendPhrase(transcribed.sendPhrase, to: result.finalText)
+            if let rest = result.untypedText {
+                let added = String(cleaned.text.dropFirst(before.count))
+                result.untypedText = rest.isEmpty ? added.trimmingCharacters(in: .whitespaces) : rest + added
+            }
         }
         // The inserter may have stopped it at one of its own checks.
         let held = hold || result.outcome == .failed(DeliveryResult.screenAwayReason)

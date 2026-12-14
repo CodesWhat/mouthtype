@@ -155,6 +155,23 @@ private actor Stages {
         #expect(await diarizer.recorder.events == ["prepare"])
     }
 
+    @Test func aTimingEntryWithAddedSpacesInsideItKeepsThePlainTranscript() async throws {
+        struct InnerSpaceEngine: Transcriber {
+            let id = "inner", displayName = "Inner"
+            func prepare() async throws {}
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                let words = [WordTiming(word: "12 /13 /2026.", start: 0, end: 0.5, confidence: 1)]
+                return Transcription(text: "12/13/2026.", words: words, processingSeconds: 0, engineID: id)
+            }
+        }
+        let diarizer = FakeDiarizer()
+        let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: InnerSpaceEngine()).run(source, speakers: diarizer)
+        #expect(result.transcription.text == "12/13/2026.")
+        #expect(result.speakerTurns.isEmpty)
+        #expect(result.speakerNotice?.contains("don't match the transcript") == true)
+        #expect(await diarizer.recorder.events == ["prepare"])
+    }
+
     @Test func wordsThatMatchTheTextIgnoringCaseAndSpacingStillGetLabels() async throws {
         struct SpacedEngine: Transcriber {
             let id = "spaced", displayName = "Spaced"

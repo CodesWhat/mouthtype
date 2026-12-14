@@ -72,7 +72,7 @@ public enum SpeakerLabeling {
     /// True when the words, joined, are the whole transcript text, ignoring case and spacing. Speaker labels are built from the
     /// words alone, so text the words don't cover would silently drop out of a labeled transcript. Spacing may differ, but not
     /// by a word break the transcript doesn't have: timing words "12", "/13", "/2026." would join as "12 /13 /2026." for the
-    /// text "12/13/2026.", so they don't count as covering it.
+    /// text "12/13/2026.", so they don't count as covering it. Neither does one entry "12 /13 /2026.".
     public static func words(_ words: [WordTiming], cover text: String) -> Bool {
         let spaced = Set(boundaries(of: text))
         var folded: [Character] = []
@@ -83,7 +83,17 @@ public enum SpeakerLabeling {
             if !folded.isEmpty, !spaced.contains(folded.count), SubtitleFormatter.separator(before: body, after: joined) == " " {
                 return false
             }
-            folded += body.lowercased().filter { !$0.isWhitespace }
+            // Spaces inside one entry are word breaks too, so they need the same support in the transcript.
+            var pendingBreak = false
+            for character in body.lowercased() {
+                if character.isWhitespace {
+                    pendingBreak = true
+                    continue
+                }
+                if pendingBreak, !spaced.contains(folded.count) { return false }
+                pendingBreak = false
+                folded.append(character)
+            }
             joined += body
         }
         return !folded.isEmpty && folded == Array(text.lowercased().filter { !$0.isWhitespace })
