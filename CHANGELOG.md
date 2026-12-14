@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- If a slow app can't report the focused field when the paste starts, Mouthtype still compares against the field you were in when you let go of the hotkey. Moving to another field in that app before the paste lands now holds the paste instead of sending it there.
+
 ## [0.13.5] - 2026-12-14
 
 ### Added
