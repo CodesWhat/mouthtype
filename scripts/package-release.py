@@ -110,11 +110,20 @@ def verify_app(app, output, label):
     run(['spctl', '--assess', '--type', 'execute', '--verbose=2', str(app)], log=output / f'{label}-gatekeeper.log')
 
 
-def dmg_identity(codesign_output):
-    for line in codesign_output.splitlines():
-        if line.startswith('Authority=Developer ID Application:'):
-            return line.split('=', 1)[1]
-    raise RuntimeError('A CodesWhat Developer ID signature is required')
+def dmg_identity(codesign_output, app):
+    """The identity to sign the DMG with: MOUTHTYPE_SIGN_IDENTITY, else the app's own certificate SHA-1."""
+    if not any(line.startswith('Authority=Developer ID Application:') for line in codesign_output.splitlines()):
+        raise RuntimeError('A CodesWhat Developer ID signature is required')
+    override = os.environ.get('MOUTHTYPE_SIGN_IDENTITY')
+    if override:
+        return override
+    with tempfile.TemporaryDirectory(prefix='mouthtype-cert-') as temporary:
+        prefix = Path(temporary) / 'cert'
+        run(['codesign', '-d', f'--extract-certificates={prefix}', str(app)])
+        leaf = Path(f'{prefix}0')
+        if not leaf.is_file():
+            raise RuntimeError('Could not read the app signing certificate')
+        return hashlib.sha1(leaf.read_bytes()).hexdigest().upper()
 
 
 def create_update_archive(app, archive):
@@ -267,7 +276,7 @@ def main():
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     print('Building the DMG installer from the stapled app', flush=True)
     image_name = f'Mouthtype-{version}-macos-arm64.dmg'
-    image = create_disk_image(app, output / image_name, dmg_identity(identity))
+    image = create_disk_image(app, output / image_name, dmg_identity(identity, app))
     print('Submitting the signed DMG to Apple', flush=True)
     image_submission_id, image_status = notarize(image, auth, output, 'dmg-')
     run(['xcrun', 'stapler', 'staple', str(image)], log=output / 'dmg-stapling.log')

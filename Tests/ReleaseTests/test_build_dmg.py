@@ -1,3 +1,4 @@
+import datetime
 import importlib.util
 import pathlib
 import subprocess
@@ -73,6 +74,45 @@ class BuildDmgTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             build_dmg.build_dmg(self.app, self.output, identity='ID')
         self.assertEqual(len(self.run.call_args_list), 2)
+
+
+class ChooseIdentityTests(unittest.TestCase):
+    A = 'A' * 40
+    B = 'B' * 40
+
+    def listing(self, *shas):
+        lines = [f'  {i}) {sha} "Developer ID Application: Scott Benson (3524374A2S)"' for i, sha in enumerate(shas, 1)]
+        lines.append('  9) ' + 'C' * 40 + ' "Apple Development: Someone (XYZ)"')
+        lines.append(f'     {len(shas) + 1} valid identities found')
+        return '\n'.join(lines) + '\n'
+
+    def choose(self, listing, expiries):
+        return build_dmg.sign_identity.choose_identity(listing, expiries)
+
+    def test_later_expiring_of_two_same_named_identities_wins(self):
+        for first, second in ((self.A, self.B), (self.B, self.A)):
+            with self.subTest(first=first):
+                expiries = {self.A: datetime.datetime(2031, 1, 1), self.B: datetime.datetime(2027, 1, 1)}
+                self.assertEqual(self.choose(self.listing(first, second), expiries), self.A)
+
+    def test_single_identity_is_returned_by_sha1(self):
+        self.assertEqual(self.choose(self.listing(self.A), {}), self.A)
+
+    def test_unknown_expiry_falls_back_to_the_last_listed(self):
+        self.assertEqual(self.choose(self.listing(self.A, self.B), {}), self.B)
+
+    def test_no_developer_id_identity_returns_none(self):
+        listing = '  1) ' + 'C' * 40 + ' "Apple Development: Someone (XYZ)"\n     1 valid identities found\n'
+        self.assertIsNone(self.choose(listing, {}))
+        self.assertIsNone(self.choose('', {}))
+
+    def test_default_identity_reads_expiry_for_duplicates(self):
+        listing = self.listing(self.A, self.B)
+        with unittest.mock.patch.object(build_dmg.sign_identity.subprocess, 'run',
+                                        return_value=subprocess.CompletedProcess([], 0, stdout=listing)), \
+                unittest.mock.patch.object(build_dmg.sign_identity, 'certificate_expiries',
+                                           return_value={self.A: 2, self.B: 1}):
+            self.assertEqual(build_dmg.default_identity(), self.A)
 
 
 if __name__ == '__main__':

@@ -24,6 +24,9 @@ ICON_SIZE = 128
 spec = importlib.util.spec_from_file_location('dmg_background', ROOT / 'scripts/dmg/background.py')
 background = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(background)
+spec = importlib.util.spec_from_file_location('sign_identity', ROOT / 'scripts/sign-identity.py')
+sign_identity = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sign_identity)
 
 
 def ensure_dmgbuild():
@@ -90,12 +93,8 @@ def build_dmg(app, output, identity=None, timestamp=True):
 
 
 def default_identity():
-    listing = subprocess.run(['security', 'find-identity', '-v', '-p', 'codesigning'],
-                             capture_output=True, text=True).stdout
-    for line in listing.splitlines():
-        if 'Developer ID Application:' in line:
-            return line.split('"')[1]
-    return None
+    """SHA-1 of the keychain's Developer ID Application certificate (see scripts/sign-identity.py)."""
+    return sign_identity.default_identity()
 
 
 def main():
