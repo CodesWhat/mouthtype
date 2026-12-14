@@ -897,8 +897,8 @@ final class DictationController {
         // A held take never sends, so its phrase stays in the text.
         // The rules are read once: the same ones exclude phrases here and build the boost terms in the pipeline.
         let rules = pipeline.vocabulary.dictionary()
-        let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(heard: rules.flatMap { [$0.heard, $0.written] })
-        let toneMatcher = spokenTone()?.excluding(heard: rules.flatMap { [$0.heard, $0.written] })
+        let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(rules: rules)
+        let toneMatcher = spokenTone()?.excluding(rules: rules)
         guard
             var transcribed = try await pipeline.transcribe(
                 audio, session: session, voicedMs: features.voicedMs, spokenSend: phrases, spokenTone: toneMatcher, rules: rules)

@@ -15,9 +15,9 @@ import Foundation
 public struct SpokenSend: Sendable, Equatable {
     /// The usable phrases as lists of words, longest first.
     private var phrases: [[String]]
-    /// Rules' heard texts (see `excluding`). A phrase whose cut overlaps an occurrence of one of these that the
-    /// dictionary would match in the transcript never asks for a send.
-    private var heardRules: [String] = []
+    /// The saved dictionary rules (see `excluding`). A phrase whose cut would change what the dictionary matches in the
+    /// transcript never asks for a send.
+    private var rules: [DictionaryRule] = []
 
     public init(phrases: [String]) {
         var seen = Set<[String]>()
@@ -55,25 +55,20 @@ public struct SpokenSend: Sendable, Equatable {
             }
             guard gapsAreSpace, let first = span.first else { continue }
             let head = Array(chars[..<first.start])
-            guard !overlapsHeardRule(chars, cut: Self.cutStart(head)..<chars.count) else { continue }
-            return (Self.remainder(head, tail: tail), phrase.count, first.start)
+            let kept = Self.remainder(head, tail: tail)
+            guard cutKeepsDictionaryMatches(chars, kept: kept.chars, keptSource: kept.source) else { continue }
+            return (String(kept.chars), phrase.count, first.start)
         }
         return nil
     }
 
-    /// Whether the dictionary would match a rule's heard text at a span that overlaps `cut` (Character offsets), the text
-    /// the send drops: the phrase, what follows it, and the dangling comma or dash and spaces before it. The cut text
-    /// never reaches the dictionary, so a rule across it couldn't run. This asks the dictionary's own matcher, so it
-    /// matches whatever the dictionary would, punctuation included. "please send" overlaps the "send it" of "Okay,
-    /// please send it".
-    private func overlapsHeardRule(_ chars: [Character], cut: Range<Int>) -> Bool {
-        guard !heardRules.isEmpty else { return false }
-        let matcher = PhraseMatcher.shared(patterns: heardRules)
-        let lower = TextScan.lowered(chars)
-        // `matches` is what the dictionary replaces, leftmost-longest and non-overlapping. `allMatches` adds the hits it
-        // skips, though a pattern never overlaps its own previous hit there, so neither list alone covers every case.
-        let hits = matcher.matches(chars, lower: lower) + matcher.allMatches(chars, lower: lower)
-        return hits.contains { $0.range.lowerBound < cut.upperBound && $0.range.upperBound > cut.lowerBound }
+    /// Whether the dictionary treats the kept text the way it treats the whole take: every match it makes lies wholly in
+    /// the kept text, and the kept text holds no match it didn't already make. The cut text never reaches the dictionary,
+    /// so a rule across it couldn't run (a rule on "please send" in "Okay, please send it"), and a rule that only matches
+    /// once the cut is gone would run where it never did. `kept.source[k]` is the offset in `chars` of `kept.chars[k]`.
+    private func cutKeepsDictionaryMatches(_ chars: [Character], kept: [Character], keptSource: [Int]) -> Bool {
+        guard !rules.isEmpty else { return true }
+        return DictionaryReplacer(rules: rules).cutKeepsMatches(original: chars, kept: kept, keptSource: keptSource)
     }
 
     private static func sameWord(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
@@ -128,12 +123,13 @@ public struct SpokenSend: Sendable, Equatable {
         return false
     }
 
-    /// The same phrases without any whose words overlap one of `heard` (the heard and written text of each saved spelling
-    /// and rule, since vocabulary boosting can supply a phrase from either): one
-    /// holds the other as a run of whole words, compared case-insensitively. A rewrite rule on a phrase's words could
-    /// change what the take says, so those phrases never ask for a send.
-    public func excluding(heard: [String]) -> SpokenSend {
-        let heardWords = heard.map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
+    /// The same phrases without any whose words overlap the heard or written text of one of `rules` (vocabulary boosting can
+    /// supply a phrase from either): one holds the other as a run of whole words, compared case-insensitively. A rewrite
+    /// rule on a phrase's words could change what the take says, so those phrases never ask for a send. A take whose cut
+    /// would change what the dictionary matches also keeps its phrase from matching.
+    public func excluding(rules: [DictionaryRule]) -> SpokenSend {
+        let heardWords = rules.flatMap { [$0.heard, $0.written] }.filter { !$0.isEmpty }
+            .map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
         func contains(_ big: [String], _ small: [String]) -> Bool {
             guard !small.isEmpty, small.count <= big.count else { return false }
@@ -142,7 +138,7 @@ public struct SpokenSend: Sendable, Equatable {
             }
         }
         var kept = self
-        kept.heardRules = heardRules + heard.filter { !$0.isEmpty }
+        kept.rules = self.rules + rules
         kept.phrases = phrases.filter { phrase in
             !heardWords.contains { contains($0, phrase) || contains(phrase, $0) }
         }
@@ -161,19 +157,24 @@ public struct SpokenSend: Sendable, Equatable {
         return end
     }
 
-    private static func remainder(_ head: [Character], tail: ArraySlice<Character>) -> String {
+    /// What the send keeps of the take: the text before the phrase without its dangling tail, with the sentence ending
+    /// moved onto it when it has none, and where each kept Character sat in the take (`head` starts the take and `tail`
+    /// is a slice of it, so their indices are offsets in the take). Nothing when nothing was dictated.
+    private static func remainder(_ head: [Character], tail: ArraySlice<Character>) -> (chars: [Character], source: [Int]) {
         // Nothing but whitespace and punctuation before the phrase means nothing was dictated.
-        guard hasContent(String(head)) else { return "" }
+        guard hasContent(String(head)) else { return ([], []) }
         let end = cutStart(head)
         let droppedDangling = head[end...].contains { dangling.contains($0) }
-        var result = String(head[..<end])
+        var chars = Array(head[..<end])
+        var source = Array(0..<end)
         // A dash that follows an ending ("Ready! - send it.") leaves the ending in place; the period only goes where there is none.
         let lastKept = end > 0 ? head[end - 1] : nil
-        if let ending = tail.last(where: { sentenceEnds.contains($0) }),
+        if let endingIndex = tail.lastIndex(where: { sentenceEnds.contains($0) }),
             let lastKept, !sentenceEnds.contains(lastKept) && (droppedDangling || lastKept.isLetter || lastKept.isNumber)
         {
-            result.append(ending)
+            chars.append(tail[endingIndex])
+            source.append(endingIndex)
         }
-        return result
+        return (chars, source)
     }
 }

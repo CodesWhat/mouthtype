@@ -53,6 +53,18 @@ struct LibraryMatcherCostTests {
         #expect(split.allMatches(chars, lower: lower) == whole.allMatches(chars, lower: lower))
     }
 
+    @Test func everyMatchReportsOverlapsIncludingAPatternsOwn() {
+        let matcher = PhraseMatcher(patterns: ["a a", "a b"])
+        let chars = Array("a a a b")
+        let hits = matcher.everyMatch(chars, lower: TextScan.lowered(chars))
+        #expect(
+            hits == [
+                PhraseMatcher.Match(range: 0..<3, pattern: 0),
+                PhraseMatcher.Match(range: 2..<5, pattern: 0),
+                PhraseMatcher.Match(range: 4..<7, pattern: 1),
+            ])
+    }
+
     @Test func sharedMatcherFollowsLibraryEdits() {
         let before = ["zebra stripes", "quokka"]
         let chars = Array("a quokka and a numbat")

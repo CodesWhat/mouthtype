@@ -32,9 +32,9 @@ public struct SpokenTone: Sendable, Equatable {
         Phrase(words: ["casual", "mode"], preset: .casual),
     ]
 
-    /// The heard and written text of each saved spelling and rule, set by `excluding(heard:)`. A rule the dictionary would
-    /// match across the cut keeps its phrase out.
-    private var heardRules: [String] = []
+    /// The saved dictionary rules, set by `excluding(rules:)`. A cut that changes what the dictionary matches keeps its
+    /// phrase out.
+    private var rules: [DictionaryRule] = []
 
     public init() {}
 
@@ -63,27 +63,22 @@ public struct SpokenTone: Sendable, Equatable {
             // The whitespace after the pause goes with the cut too.
             var cutEnd = rest
             while cutEnd < chars.count, chars[cutEnd].isWhitespace { cutEnd += 1 }
-            let remainder = String(chars[rest...]).drop(while: \.isWhitespace)
-            let kept = SpokenSend.hasContent(String(remainder)) ? String(remainder) : ""
-            // A remainder with no content is discarded too, so the removed text then runs to the end.
-            let removedEnd = kept.isEmpty ? chars.count : cutEnd
-            guard !overlapsHeardRule(chars, cut: first.start..<removedEnd) else { continue }
-            return Match(text: kept, preset: phrase.preset, phrase: phrase.words)
+            // A remainder with no content is discarded too, so nothing of the take is kept then.
+            let keptSource = SpokenSend.hasContent(String(chars[cutEnd...])) ? Array(cutEnd..<chars.count) : []
+            let kept = keptSource.map { chars[$0] }
+            guard cutKeepsDictionaryMatches(chars, kept: kept, keptSource: keptSource) else { continue }
+            return Match(text: String(kept), preset: phrase.preset, phrase: phrase.words)
         }
         return nil
     }
 
-    /// Whether the dictionary would match a saved rule's heard text at a span that overlaps the cut (Character offsets).
-    /// The cut text never reaches the dictionary, so a rule across it couldn't run. This asks the dictionary's own matcher,
-    /// so it matches whatever the dictionary would, punctuation included.
-    private func overlapsHeardRule(_ chars: [Character], cut: Range<Int>) -> Bool {
-        guard !heardRules.isEmpty else { return false }
-        let matcher = PhraseMatcher.shared(patterns: heardRules)
-        let lower = TextScan.lowered(chars)
-        // `matches` is what the dictionary replaces, leftmost-longest and non-overlapping. `allMatches` adds the hits it
-        // skips, though a pattern never overlaps its own previous hit there, so neither list alone covers every case.
-        let hits = matcher.matches(chars, lower: lower) + matcher.allMatches(chars, lower: lower)
-        return hits.contains { $0.range.lowerBound < cut.upperBound && $0.range.upperBound > cut.lowerBound }
+    /// Whether the dictionary treats the kept text the way it treats the whole take: every match it makes lies wholly in
+    /// the kept text, and the kept text holds no match it didn't already make. The cut text never reaches the dictionary,
+    /// so a rule across it couldn't run, and a rule that only matches once the cut is gone would run where it never did.
+    /// `keptSource[k]` is the offset in `chars` of `kept[k]`.
+    private func cutKeepsDictionaryMatches(_ chars: [Character], kept: [Character], keptSource: [Int]) -> Bool {
+        guard !rules.isEmpty else { return true }
+        return DictionaryReplacer(rules: rules).cutKeepsMatches(original: chars, kept: kept, keptSource: keptSource)
     }
 
     /// The word timings left once the opening phrase is cut. The leading timings are matched against the phrase's words in
@@ -106,12 +101,13 @@ public struct SpokenTone: Sendable, Equatable {
         return Array(words[drop...])
     }
 
-    /// The same phrases without any whose words overlap one of `heard` (the heard and written text of each saved spelling
-    /// and rule): one holds the other as a run of whole words, compared case-insensitively. A rewrite rule on a phrase's
-    /// words could change what the take says, so those phrases never switch the tone. A rule the dictionary would match
-    /// across the cut ("mode, switch" in "Casual mode, switch the lights") also keeps that take's phrase from matching.
-    public func excluding(heard: [String]) -> SpokenTone {
-        let heardWords = heard.map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
+    /// The same phrases without any whose words overlap the heard or written text of one of `rules`: one holds the other as
+    /// a run of whole words, compared case-insensitively. A rewrite rule on a phrase's words could change what the take
+    /// says, so those phrases never switch the tone. A take whose cut would change what the dictionary matches
+    /// ("mode, switch" in "Casual mode, switch the lights") also keeps its phrase from matching.
+    public func excluding(rules: [DictionaryRule]) -> SpokenTone {
+        let heardWords = rules.flatMap { [$0.heard, $0.written] }.filter { !$0.isEmpty }
+            .map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
         func contains(_ big: [String], _ small: [String]) -> Bool {
             guard !small.isEmpty, small.count <= big.count else { return false }
@@ -120,7 +116,7 @@ public struct SpokenTone: Sendable, Equatable {
             }
         }
         var kept = self
-        kept.heardRules = heard.filter { !$0.isEmpty }
+        kept.rules = rules
         kept.phrases = phrases.filter { phrase in
             !heardWords.contains { contains($0, phrase.words) || contains(phrase.words, $0) }
         }

@@ -5,6 +5,11 @@ import Testing
 @Suite struct SpokenSendTests {
     private let send = SpokenSend(phrases: ["send it", "send message"])
 
+    /// One rule per heard text, each written as something that shares no words with any phrase.
+    private func heard(_ texts: String...) -> [DictionaryRule] {
+        texts.map { DictionaryRule(heard: $0, written: "§") }
+    }
+
     @Test(arguments: [
         TextCase("Sounds good send it", "Sounds good"),
         TextCase("Sounds good. Send it.", "Sounds good."),
@@ -99,17 +104,17 @@ import Testing
     }
 
     @Test func aPhraseOverlappingAHeardTextIsLeftOut() {
-        let kept = send.excluding(heard: ["Send It", "Sending it", "messages"])
+        let kept = send.excluding(rules: heard("Send It", "Sending it", "messages"))
         #expect(kept.strip("Okay send it") == nil)
         #expect(kept.strip("Okay send message") == "Okay")
-        #expect(send.excluding(heard: ["please send message today"]).strip("ok send message") == nil)
-        #expect(send.excluding(heard: ["send"]).strip("ok send it") == nil)
-        #expect(send.excluding(heard: ["resend it"]).strip("ok send it") == "ok")
-        #expect(send.excluding(heard: []).strip("ok send it") == "ok")
+        #expect(send.excluding(rules: heard("please send message today")).strip("ok send message") == nil)
+        #expect(send.excluding(rules: heard("send")).strip("ok send it") == nil)
+        #expect(send.excluding(rules: heard("resend it")).strip("ok send it") == "ok")
+        #expect(send.excluding(rules: []).strip("ok send it") == "ok")
     }
 
     @Test func aRuleOverlappingThePhraseOnlyPartlyStopsTheSend() {
-        let kept = send.excluding(heard: ["please send"])
+        let kept = send.excluding(rules: heard("please send"))
         #expect(kept.strip("Okay, please send it") == nil)
         #expect(kept.strip("Okay, PLEASE send message.") == nil)
         // The rule's words are elsewhere in the take, or only part of a word, or on the far side of the phrase.
@@ -117,45 +122,124 @@ import Testing
         #expect(kept.strip("Okay, please sending send it") == "Okay, please sending")
         #expect(kept.strip("Okay, please resend it") == nil)
         #expect(kept.strip("Okay send it") == "Okay")
-        #expect(send.excluding(heard: ["it today"]).strip("Okay send it") == "Okay")
+        #expect(send.excluding(rules: heard("it today")).strip("Okay send it") == "Okay")
     }
 
     @Test func aRuleJoinedByAnUnderscoreDoesNotStopTheSend() {
-        let kept = send.excluding(heard: ["ok send"])
+        let kept = send.excluding(rules: heard("ok send"))
         // "my_ok" is one word to the dictionary, so the rule could never have applied there.
         #expect(kept.strip("Say my_ok send it") == "Say my_ok")
         #expect(kept.strip("Say ok send it") == nil)
         // A rule written with an underscore stays one word and still blocks when it overlaps the phrase.
-        let joined = send.excluding(heard: ["my_ok send"])
+        let joined = send.excluding(rules: heard("my_ok send"))
         #expect(joined.strip("Say my_ok send it") == nil)
         #expect(joined.strip("Say my ok send it") == "Say my ok")
     }
 
     @Test func aRuleEndingOnPunctuationTheCutStripsStopsTheSend() {
         // The dictionary matches the heard text literally, so "send_it ," runs on the comma the send would strip.
-        let rule = send.excluding(heard: ["send_it ,"])
+        let rule = send.excluding(rules: heard("send_it ,"))
         #expect(rule.strip("Check send_it , send it") == nil)
         #expect(rule.strip("Check send_it. Send it") == "Check send_it.")
     }
 
     @Test func aRuleOverlappingItselfStillStopsTheSend() {
         // The dictionary replaces "Check send" then the last two "send"s, which cross the cut.
-        let rule = send.excluding(heard: ["Check send", "send send"])
+        let rule = send.excluding(rules: heard("Check send", "send send"))
         #expect(rule.strip("Check send send send it") == nil)
     }
 
     @Test func aRuleWithPunctuationAwayFromTheCutDoesNotStopTheSend() {
-        let rule = send.excluding(heard: ["check, now"])
+        let rule = send.excluding(rules: heard("check, now"))
         #expect(rule.strip("Check, now send it") == "Check, now")
     }
 
     @Test func aRuleWrittenAsThePhraseTakesItOut() {
         // Boosting can supply "Send It" from a rule heard as something else.
-        let kept = send.excluding(heard: ["Sendit", "Send It"])
+        let kept = send.excluding(rules: [DictionaryRule(heard: "Sendit", written: "Send It")])
         #expect(kept.strip("Okay send it") == nil)
         #expect(kept.strip("Okay send message") == "Okay")
-        let partial = send.excluding(heard: ["Sendit", "Please Send"])
-        #expect(partial.strip("Okay, please send it") == nil)
+        let partial = send.excluding(rules: [DictionaryRule(heard: "Sendit", written: "Please Send")])
+        // A written form that only partly overlaps the phrase can't change a take the dictionary never rewrites there.
+        #expect(partial.strip("Okay, please send it") == "Okay, please")
+    }
+
+    @Test func aRuleMatchingOnlyThePutBackEndingDoesNotStopTheSend() {
+        // The "!" stays in the text, moved onto "(Okay)", and the rule matches it there as it did before the cut.
+        let rule = send.excluding(rules: [DictionaryRule(heard: "!", written: ".")])
+        #expect(rule.strip("(Okay) , send it !") == "(Okay)!")
+        // Without the put-back "!" the kept text loses the match the dictionary made.
+        #expect(rule.strip("Okay send it !") == nil)
+    }
+
+    @Test func aLosingOverlappingCandidateAcrossTheCutStillStopsTheSend() {
+        // Later stages can change which candidate wins, so "draft, send" blocks even while "Check draft" beats it here.
+        let rules = [DictionaryRule(heard: "Check draft", written: "Review"), DictionaryRule(heard: "draft, send", written: "Ship")]
+        #expect(send.excluding(rules: rules).strip("Check draft, send it") == nil)
+        // With the winner gone from the text, "draft, send" is the match and it runs across the cut.
+        #expect(send.excluding(rules: rules).strip("Read the draft, send it") == nil)
+    }
+
+    @Test func fillerRemovalCannotFlipTheWinnerUnderTheGuard() {
+        // Once "um" goes, "draft, send" would beat "Check um draft" and run across the cut.
+        let rules = [DictionaryRule(heard: "Check um draft", written: "Review"), DictionaryRule(heard: "draft, send", written: "Ship")]
+        #expect(send.excluding(rules: rules).strip("Check um draft, send it") == nil)
+    }
+
+    @Test func aHeldBackJoinedSpellingCannotHideARuleAcrossTheCut() {
+        // Cleanup holds "book mark" out of the first dictionary pass, so "mark, send" would apply to the uncut take.
+        let rules = [DictionaryRule(heard: "book mark", written: "bookmark"), DictionaryRule(heard: "mark, send", written: "Ship")]
+        #expect(send.excluding(rules: rules).strip("Check book mark, send it") == nil)
+    }
+
+    @Test func aSecondOverlappingHitOfTheSameRuleAcrossTheCutStopsTheSend() {
+        let rules = [
+            DictionaryRule(heard: "Check um send then send", written: "Review"),
+            DictionaryRule(heard: "Check send", written: "Inspect"),
+            DictionaryRule(heard: "send then send", written: "Ship"),
+        ]
+        #expect(send.excluding(rules: rules).strip("Check um send then send then send it") == nil)
+    }
+
+    @Test func aCandidateOnlyTheCutCreatesStopsTheSendEvenWhenADeferredRuleMasksIt() {
+        let rules = [DictionaryRule(heard: "book mark", written: "bookmark"), DictionaryRule(heard: "mark.", written: "flagged.")]
+        #expect(send.excluding(rules: rules).strip("Check book mark, send it.") == nil)
+    }
+
+    @Test func aKeptTextThatMergesGraphemesStopsTheSend() {
+        // The put-back period merges into the U+0600 before it, so the returned string isn't the text that was checked.
+        let rules = [DictionaryRule(heard: ".", written: "!")]
+        #expect(send.excluding(rules: rules).strip("Check \u{0600}\n, send it .") == nil)
+    }
+
+    @Test func aRulesWrittenFormOrAMissingReplacementDoesNotStopTheSend() {
+        // The dictionary only reads a rule's heard text, and ignores a rule with nothing written.
+        let written = [DictionaryRule(heard: "mail", written: "draft, send")]
+        #expect(send.excluding(rules: written).strip("Check draft, send it") == "Check draft")
+        let empty = [DictionaryRule(heard: "draft, send", written: "")]
+        #expect(send.excluding(rules: empty).strip("Check draft, send it") == "Check draft")
+        // The same text as a real heard rule does stop it.
+        let real = [DictionaryRule(heard: "draft, send", written: "Ship")]
+        #expect(send.excluding(rules: real).strip("Check draft, send it") == nil)
+    }
+
+    @Test func aWrittenFormCannotHideARealRuleAcrossTheCut() {
+        // "Check send" takes the first two words, so the dictionary's "send send" is the last two, which cross the cut. A
+        // rule whose written form is "Check send send" would have taken the first three and hidden that.
+        let rules = [
+            DictionaryRule(heard: "Check send", written: "ok"),
+            DictionaryRule(heard: "send send", written: "x"),
+            DictionaryRule(heard: "mail", written: "Check send send"),
+        ]
+        #expect(send.excluding(rules: rules).strip("Check send send send it") == nil)
+    }
+
+    @Test func aCutThatCreatesANewDictionaryMatchStopsTheSend() {
+        // "send_it." is no match in "Check send_it, send it." but is in the "Check send_it." the cut would leave.
+        let rule = send.excluding(rules: [DictionaryRule(heard: "send_it.", written: "done")])
+        #expect(rule.strip("Check send_it, send it.") == nil)
+        // The comma the cut drops is not what the rule needs: a take that already ends "send_it." keeps its match.
+        #expect(rule.strip("Check send_it. Send it.") == "Check send_it.")
     }
 
     @Test func matchReportsWhereThePhraseBegins() {
