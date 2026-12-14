@@ -13,10 +13,9 @@ Settings window that doesn't open, or a dictation that doesn't get through to it
 - One dictation end to end (`testFakeDictationLandsOnTheCopyCard`). The test sends `mouthtype://smoke/dictate`, and the app
   runs a start and a stop through the normal controller with a fake capture and a fake engine that returns "Mouthtype smoke
   test take.". The runner's ad-hoc-signed app has no Accessibility grant, so the paste can't land and the take waits on the
-  Copy card. The test waits up to 60 s for the card to show that text, clicks Copy, and checks the clipboard (which it
-  seeded with a sentinel, so a paste that left the text behind can't pass for it). If delivery does succeed because the
-  runner did grant Accessibility, there is no card, and the test finds the take in History on the Home page instead. It prints
-  which path ran (`UI smoke path: ...`).
+  Copy card. The test waits up to 60 s for the card to show that text and fails if it doesn't, so a failed paste has to land
+  on the card. It then puts a sentinel on the clipboard, clicks Copy, and waits up to 5 s for the clipboard to equal the
+  transcript (delivery may already have left the text there, so the sentinel is what makes the check mean something).
 
 It never touches the microphone, a speech model or the cleanup model, and Mouthtype asks for no permission at launch, so no
 system prompt gets in the way.
@@ -51,8 +50,8 @@ All of these are inert unless the process has `MOUTHTYPE_UI_SMOKE=1` (`UISmoke.s
 A normal build has no fake engine, no fake capture, no marker and no smoke link.
 
 - The fake capture and engine. `AppDelegate` swaps them in for the dictation controller and its pipeline. The fake capture
-  returns two seconds of a tone, so the take counts as speech. The speech and cleanup models aren't started, and the pipeline
-  runs Basic cleanup.
+  returns two seconds of a tone, so the take counts as speech. The speech and cleanup models aren't started, the pipeline
+  runs Basic cleanup, and nothing prepares or opens the real microphone (`prepareCapture` and launch's `setUpCapture` are skipped).
 - `mouthtype://smoke/dictate`. A start, then a stop, through `DictationController.enqueueAutomation`. Without the flag the
   link is logged and dropped, and it never reaches the automation router, so it needs no opt-in and adds nothing to the
   documented `mouthtype://` verbs.

@@ -14,6 +14,11 @@ enum UISmoke {
         environment[SupportRoot.smokeVariable] == "1"
     }
 
+    /// Whether this process may prepare or open the real microphone. A smoke run dictates with the fake capture, so it never does.
+    static func usesRealMicrophone(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        !isEnabled(environment: environment)
+    }
+
     /// What `handle` did with a link.
     enum Outcome: Equatable {
         /// Not a smoke link. The caller treats it like any other.

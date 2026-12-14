@@ -712,7 +712,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             && SetupLaunchPolicy.claimPresentation(
                 defaults: .standard,
                 microphone: MicrophoneAccess.status, accessibility: accessibility.isGranted)
-        Task { await setUpCapture(requestPermission: diagnosticLaunch) }
+        if UISmoke.usesRealMicrophone() { Task { await setUpCapture(requestPermission: diagnosticLaunch) } }
 
         accessibility.onChange = { [weak self] granted in self?.accessibilityChanged(granted) }
         accessibility.start(prompt: diagnosticLaunch)
@@ -1358,6 +1358,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func prepareCapture() async -> Bool {
+        // Every caller (launch, activation, a selection change, Setup) ends here. A smoke run uses the fake capture.
+        guard UISmoke.usesRealMicrophone() else { return false }
         guard MicrophoneAccess.status == .authorized else {
             micCapture.invalidatePreparation()
             return false

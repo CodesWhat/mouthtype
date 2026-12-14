@@ -19,6 +19,13 @@ import MouthtypeCore
         #expect(!UISmoke.isEnabled(environment: ["OTHER": "1"]))
     }
 
+    @Test func theRealMicrophoneIsOnlyLeftAloneInASmokeRun() {
+        #expect(!UISmoke.usesRealMicrophone(environment: on))
+        for environment in [[String: String](), [SupportRoot.smokeVariable: "0"], [SupportRoot.smokeVariable: "true"], ["OTHER": "1"]] {
+            #expect(UISmoke.usesRealMicrophone(environment: environment), "a normal launch skipped the microphone, environment \(environment)")
+        }
+    }
+
     // MARK: The link
 
     @Test func onlyTheSmokeDictateLinkIsASmokeLink() {

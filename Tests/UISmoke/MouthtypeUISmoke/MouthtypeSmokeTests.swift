@@ -140,34 +140,26 @@ final class MouthtypeSmokeTests: XCTestCase {
     }
 
     /// One dictation end to end with the app's fake engine and capture (no microphone, no model). The runner has no Accessibility
-    /// grant, so the paste can't land and the take waits on the Copy card. With a grant the paste may succeed instead; the test
-    /// then finds the take in History. Which path happened is printed and asserted.
+    /// grant, so the paste can't land and the take has to wait on the Copy card. The test fails if the card never shows the
+    /// text: a failed paste must land on the card, and there is no other path it accepts.
     func testFakeDictationLandsOnTheCopyCard() throws {
         waitForReady()
-        // A sentinel on the clipboard, so a Copy that works is told apart from text a failed paste left behind.
-        let pasteboard = NSPasteboard.general
-        let sentinel = "mouthtype-ui-smoke-sentinel-\(UUID().uuidString)"
-        pasteboard.clearContents()
-        pasteboard.setString(sentinel, forType: .string)
-
         send(try XCTUnwrap(URL(string: "mouthtype://smoke/dictate")))
 
-        let card = element(containing: Self.smokeTranscript)
-        if card.waitForExistence(timeout: Self.dictationTimeout) {
-            // A card can carry the text but no Copy button, so the button is checked on its own.
-            let copy = app.buttons["Copy"].firstMatch
-            XCTAssertTrue(copy.waitForExistence(timeout: Self.uiTimeout), "the card showed the take but offered no Copy button")
-            copy.click()
-            let copied = poll(timeout: Self.uiTimeout) { pasteboard.string(forType: .string)?.contains(Self.smokeTranscript) == true }
-            XCTAssertTrue(copied, "Copy did not put the take on the clipboard, it holds \(pasteboard.string(forType: .string) ?? "nothing")")
-            print("UI smoke path: Copy card (the paste did not land, the take was copied from the card)")
-            return
-        }
+        XCTAssertTrue(
+            element(containing: Self.smokeTranscript).waitForExistence(timeout: Self.dictationTimeout),
+            "no Copy card showed \"\(Self.smokeTranscript)\" within \(Int(Self.dictationTimeout)) s")
+        let copy = app.buttons["Copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: Self.uiTimeout), "the card showed the take but offered no Copy button")
 
-        // No card: delivery may have succeeded (Accessibility granted). The take is then in History on the Home page.
-        try openMouthtypeWindow(page: "home")
-        let inHistory = app.staticTexts[Self.smokeTranscript].waitForExistence(timeout: Self.uiTimeout) || element(containing: Self.smokeTranscript).exists
-        XCTAssertTrue(inHistory, "no Copy card and no History row showed \"\(Self.smokeTranscript)\" within \(Int(Self.dictationTimeout)) s")
-        print("UI smoke path: delivered (no Copy card, the take is in History)")
+        // Delivery may already have put the text on the clipboard, so a sentinel goes on right before the click. Only a Copy
+        // that works can then bring the transcript back.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("ui-smoke-sentinel", forType: .string)
+        copy.click()
+        let copied = poll(timeout: 5) { pasteboard.string(forType: .string) == Self.smokeTranscript }
+        XCTAssertTrue(copied, "Copy did not put the take on the clipboard, it holds \(pasteboard.string(forType: .string) ?? "nothing")")
+        print("UI smoke path: Copy card, copied to the clipboard")
     }
 }
