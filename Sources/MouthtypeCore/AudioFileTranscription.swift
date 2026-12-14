@@ -113,7 +113,10 @@ public actor AudioFileTranscription {
                 return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: notice)
             }
             guard SpeakerLabeling.words(transcription.words, cover: transcription.text) else {
-                let reason = "This engine gave no word timings, so speakers can't be labeled."
+                let reason =
+                    transcription.words.isEmpty
+                    ? "This engine gave no word timings, so speakers can't be labeled."
+                    : "This engine's word timings don't match the transcript, so speakers can't be labeled."
                 return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason)
             }
             await stage(.identifyingSpeakers)

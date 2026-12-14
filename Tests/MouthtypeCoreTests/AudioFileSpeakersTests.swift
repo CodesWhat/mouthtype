@@ -132,7 +132,43 @@ private actor Stages {
         let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: PartialEngine()).run(source, speakers: diarizer)
         #expect(result.transcription.text == "Hello there. Hi.")
         #expect(result.speakerTurns.isEmpty)
-        #expect(result.speakerNotice?.contains("no word timings") == true)
+        #expect(result.speakerNotice?.contains("don't match the transcript") == true)
+        #expect(await diarizer.recorder.events == ["prepare"])
+    }
+
+    @Test func timingWordsThatSplitAWordTheTranscriptKeptWholeKeepThePlainTranscript() async throws {
+        struct SplitEngine: Transcriber {
+            let id = "split", displayName = "Split"
+            func prepare() async throws {}
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                let words = ["12", "/13", "/2026."].enumerated().map {
+                    WordTiming(word: $1, start: Double($0), end: Double($0) + 0.5, confidence: 1)
+                }
+                return Transcription(text: "12/13/2026.", words: words, processingSeconds: 0, engineID: id)
+            }
+        }
+        let diarizer = FakeDiarizer()
+        let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: SplitEngine()).run(source, speakers: diarizer)
+        #expect(result.transcription.text == "12/13/2026.")
+        #expect(result.speakerTurns.isEmpty)
+        #expect(result.speakerNotice?.contains("don't match the transcript") == true)
+        #expect(await diarizer.recorder.events == ["prepare"])
+    }
+
+    @Test func aTimingEntryWithAddedSpacesInsideItKeepsThePlainTranscript() async throws {
+        struct InnerSpaceEngine: Transcriber {
+            let id = "inner", displayName = "Inner"
+            func prepare() async throws {}
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                let words = [WordTiming(word: "12 /13 /2026.", start: 0, end: 0.5, confidence: 1)]
+                return Transcription(text: "12/13/2026.", words: words, processingSeconds: 0, engineID: id)
+            }
+        }
+        let diarizer = FakeDiarizer()
+        let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: InnerSpaceEngine()).run(source, speakers: diarizer)
+        #expect(result.transcription.text == "12/13/2026.")
+        #expect(result.speakerTurns.isEmpty)
+        #expect(result.speakerNotice?.contains("don't match the transcript") == true)
         #expect(await diarizer.recorder.events == ["prepare"])
     }
 

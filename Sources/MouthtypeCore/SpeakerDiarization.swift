@@ -65,7 +65,9 @@ public actor FluidSpeakerDiarizer: SpeakerDiarizing {
         manager = loaded
     }
 
-    public func spans(in samples: [Float]) async throws -> [SpeakerSpan] {
+    /// Nonisolated so the manager never crosses from this actor into FluidAudio's nonisolated `process`, which Xcode 26's
+    /// region checker rejects as a data race.
+    public nonisolated func spans(in samples: [Float]) async throws -> [SpeakerSpan] {
         guard let manager else { throw SpeakerDiarizationError.notPrepared }
         let result = try await manager.process(audio: samples)
         return result.segments.map {
