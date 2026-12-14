@@ -109,6 +109,8 @@ import MouthtypeCore
     @Test func browserWebAppsCountAsBrowsers() {
         let detector = BrowserDetector(defaultHandler: { "org.example.Default" })
         #expect(detector.isBrowser(.app(bundleID: "com.apple.Safari.WebApp.3F2B8C1A-0000-4000-8000-123456789ABC")))
+        #expect(detector.isBrowser(.app(bundleID: "com.apple.Safari.WebApp")))
+        #expect(detector.isBrowser(.app(bundleID: "com.microsoft.edgemac.Canary.app.x")))
         #expect(detector.isBrowser(.app(bundleID: "com.google.Chrome.app.abcdef")))
         #expect(detector.isBrowser(.app(bundleID: "com.microsoft.edgemac.app.x")))
         #expect(detector.isBrowser(.app(bundleID: "com.brave.Browser.app.x")))

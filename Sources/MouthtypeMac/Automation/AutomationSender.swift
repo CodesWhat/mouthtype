@@ -52,14 +52,14 @@ enum AutomationSenderResolver {
 struct BrowserDetector: Sendable {
     /// Browsers the default-handler lookup might miss (not the default, or not yet chosen).
     static let knownBundleIDs: Set<String> = [
-        "com.apple.Safari", "com.apple.SafariTechnologyPreview",
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.apple.Safari.WebApp",
         "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
         "org.chromium.Chromium", "com.google.chrome.for.testing", "com.pushplaylabs.sidekick", "com.sigmaos.sigmaos.macos",
         "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
         "one.ablaze.floorp", "io.gitlab.librewolf-community.librewolf", "net.waterfox.waterfox", "org.torproject.torbrowser",
         "com.github.Eloston.UngoogledChromium",
         "company.thebrowser.Browser", "company.thebrowser.dia", "com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly",
-        "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev",
+        "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev", "com.microsoft.edgemac.Canary",
         "com.operasoftware.Opera", "com.operasoftware.OperaGX", "com.vivaldi.Vivaldi", "com.kagi.kagimacOS",
         "com.duckduckgo.macos.browser", "app.zen-browser.zen",
     ]
