@@ -310,4 +310,15 @@ import Testing
         #expect(spoken.strip("Done. Please send it.") == "Done.")
         #expect(spoken.strip("Done, it") == "Done")
     }
+
+    @Test func aSpaceCarryingAMarkIsALiteralCharacterToTheCutCheck() {
+        // Collapsing "a\n\u{0301}\n\u{0301}" joins an inserted space to each mark, giving "a", " \u{0301}", " \u{0301}",
+        // which the matcher reads as literal characters. The cut check must weigh them that way, not as whitespace.
+        let spoken = SpokenSend(phrases: ["s"])
+        let rules = [
+            DictionaryRule(heard: "!a", written: "§"),
+            DictionaryRule(heard: "a\n\u{0301}\n\u{0301}", written: "§"),
+        ]
+        #expect(spoken.excluding(rules: rules).strip("!a \u{0301} \u{0301} s") == nil)
+    }
 }

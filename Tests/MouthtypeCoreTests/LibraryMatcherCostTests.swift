@@ -122,7 +122,7 @@ struct LibraryMatcherCostTests {
     }
 
     @Test func edgeOnlyCutCheckAgreesWithComparingEveryCandidate() {
-        let rules = ["a b", "b", "a  b c", "c a", "ab", "b c a b", "c"].map { DictionaryRule(heard: $0, written: "X") }
+        let rules = ["a b", "b", "a  b c", "c a", "ab", "b c a b", "c", "!a", "a\n\u{0301}\n\u{0301}", "a \u{0301} b", "\u{0301} a"].map { DictionaryRule(heard: $0, written: "X") }
         let replacer = DictionaryReplacer(rules: rules)
         let matcher = PhraseMatcher(patterns: rules.map(\.heard))
         var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
@@ -130,7 +130,7 @@ struct LibraryMatcherCostTests {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((seed >> 33) % UInt64(bound))
         }
-        let alphabet: [Character] = ["a", "b", "c", " ", " ", "\t", ","]
+        let alphabet: [Character] = ["a", "b", "c", " ", " ", "\t", ",", "\n", "\u{0301}", "!", " \u{0301}"]
         var disagreements = 0
         for _ in 0..<4000 {
             let original = (0..<(1 + next(40))).map { _ in alphabet[next(alphabet.count)] }

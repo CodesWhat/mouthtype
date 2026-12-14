@@ -17,10 +17,22 @@ struct PhraseMatcher: Sendable {
         var pattern: Int
     }
 
+    /// The pattern character that matches a run of whitespace. Only a bare space is one: a space that carries a
+    /// combining mark is a different Character and matches itself literally, like any other.
+    static func isFlexibleSpace(_ pattern: Character) -> Bool { pattern == " " }
+
+    /// Whether `text` can be what a flexible space matches. A pattern consumes a run of these for no weight.
+    static func satisfiesFlexibleSpace(_ text: Character) -> Bool { text.isWhitespace }
+
+    /// Whether `text` can be what a literal pattern character matches, which a bare space never is (it is only
+    /// ever read as a flexible space) but a space-with-mark or any other whitespace Character can be. Such a
+    /// character counts for one weight if a literal takes it and for none if a flexible space does.
+    static func satisfiesLiteral(_ text: Character) -> Bool { !isFlexibleSpace(text) }
+
     private struct Pattern: Sendable {
         var chars: [Character]
         var index: Int
-        /// How many of `chars` are not the whitespace placeholder.
+        /// How many of `chars` are not the whitespace placeholder (`isFlexibleSpace`).
         var weight: Int
     }
 
@@ -47,7 +59,7 @@ struct PhraseMatcher: Sendable {
             guard !collapsed.isEmpty else { continue }
             let chars = TextScan.lowered(Array(collapsed))
             guard seen.insert(String(chars)).inserted else { continue }
-            built[chars[0], default: []].append(Pattern(chars: chars, index: index, weight: chars.count { $0 != " " }))
+            built[chars[0], default: []].append(Pattern(chars: chars, index: index, weight: chars.count { !Self.isFlexibleSpace($0) }))
             longest = max(longest, chars.count)
             touched.insert(chars[0])
         }
@@ -159,9 +171,9 @@ struct PhraseMatcher: Sendable {
         let n = chars.count
         var j = start
         for pc in pattern {
-            if pc == " " {
-                guard j < n, chars[j].isWhitespace else { return nil }
-                while j < n, chars[j].isWhitespace { j += 1 }
+            if Self.isFlexibleSpace(pc) {
+                guard j < n, Self.satisfiesFlexibleSpace(chars[j]) else { return nil }
+                while j < n, Self.satisfiesFlexibleSpace(chars[j]) { j += 1 }
             } else {
                 guard j < n, lower[j] == pc else { return nil }
                 j += 1

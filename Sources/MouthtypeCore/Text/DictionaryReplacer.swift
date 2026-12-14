@@ -114,22 +114,27 @@ struct DictionaryReplacer: Sendable {
             return run < 0 || hit.range.lowerBound == runs[run].lowerBound || hit.range.upperBound >= runs[run].upperBound
         }
 
-        // Non-whitespace characters before each index. A hit matches one pattern character per non-whitespace character,
-        // so from `start` it can't take more than what is left in the text, and an edge hit must take at least what is
-        // left in its run.
-        func spaceless(_ chars: [Character]) -> [Int] {
+        // Weight a hit takes is one per pattern character that isn't a flexible space. Per index, cumulative: `least` counts
+        // the characters no flexible space can take (a hit must take each as a literal, one weight apiece) and `most`
+        // counts those a literal can take (a space-with-mark is both, so it is in `most` and, being whitespace, not in
+        // `least`). From `start` a hit can't weigh more than what `most` has left, and an edge hit must weigh at least
+        // what `least` has left in its run.
+        func cumulative(_ chars: [Character], counting included: (Character) -> Bool) -> [Int] {
             var counts = [0]
             counts.reserveCapacity(chars.count + 1)
-            for c in chars { counts.append(counts[counts.count - 1] + (c.isWhitespace ? 0 : 1)) }
+            for c in chars { counts.append(counts[counts.count - 1] + (included(c) ? 1 : 0)) }
             return counts
         }
-        func weights(_ start: Int, runs: [Range<Int>], runOf: [Int], counts: [Int]) -> ClosedRange<Int> {
+        func weights(_ start: Int, runs: [Range<Int>], runOf: [Int], least: [Int], most: [Int]) -> ClosedRange<Int> {
             let run = runOf[start]
-            let least = run < 0 || start == runs[run].lowerBound ? 0 : counts[runs[run].upperBound] - counts[start]
-            return least...(counts[counts.count - 1] - counts[start])
+            let lower = run < 0 || start == runs[run].lowerBound ? 0 : least[runs[run].upperBound] - least[start]
+            return lower...(most[most.count - 1] - most[start])
         }
-        let originalCounts = spaceless(original)
-        let keptCounts = spaceless(kept)
+        let notFlexible: (Character) -> Bool = { !PhraseMatcher.satisfiesFlexibleSpace($0) }
+        let originalLeast = cumulative(original, counting: notFlexible)
+        let originalMost = cumulative(original, counting: PhraseMatcher.satisfiesLiteral)
+        let keptLeast = cumulative(kept, counting: notFlexible)
+        let keptMost = cumulative(kept, counting: PhraseMatcher.satisfiesLiteral)
 
         var originalStarts: [Range<Int>] = []
         var cursor = 0
@@ -147,7 +152,7 @@ struct DictionaryReplacer: Sendable {
         var mappedCandidates = Set<PhraseMatcher.Match>()
         for hit in matcher.everyMatch(
             original, lower: lowered, startingIn: originalStarts,
-            weights: { weights($0, runs: originalRuns, runOf: runOf, counts: originalCounts) },
+            weights: { weights($0, runs: originalRuns, runOf: runOf, least: originalLeast, most: originalMost) },
             keeping: {
                 edgeHit($0, runs: originalRuns, runOf: runOf)
             })
@@ -157,7 +162,7 @@ struct DictionaryReplacer: Sendable {
         }
         for hit in matcher.everyMatch(
             kept, lower: keptLowered, startingIn: keptStarts,
-            weights: { weights($0, runs: keptRuns, runOf: keptRunOf, counts: keptCounts) },
+            weights: { weights($0, runs: keptRuns, runOf: keptRunOf, least: keptLeast, most: keptMost) },
             keeping: {
                 edgeHit($0, runs: keptRuns, runOf: keptRunOf)
             }) where !mappedCandidates.contains(hit)
@@ -180,7 +185,7 @@ struct DictionaryReplacer: Sendable {
         var seen = 0
         var start = run.upperBound
         while start > run.lowerBound {
-            if !chars[start - 1].isWhitespace {
+            if !PhraseMatcher.satisfiesFlexibleSpace(chars[start - 1]) {
                 seen += 1
                 if seen > reach { break }
             }
