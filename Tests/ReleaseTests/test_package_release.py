@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -211,16 +212,36 @@ class NotaryAuthTests(unittest.TestCase):
 
 
 class DmgIdentityTests(unittest.TestCase):
-    def test_returns_the_developer_id_authority(self):
-        output = ('Executable=/x\nAuthority=Developer ID Application: CodesWhat (TEAM)\n'
-                  'Authority=Developer ID Certification Authority\nAuthority=Apple Root CA\n')
-        self.assertEqual(release.dmg_identity(output), 'Developer ID Application: CodesWhat (TEAM)')
+    OUTPUT = ('Executable=/x\nAuthority=Developer ID Application: CodesWhat (TEAM)\n'
+              'Authority=Developer ID Certification Authority\nAuthority=Apple Root CA\n')
+
+    def test_env_override_wins(self):
+        with unittest.mock.patch.dict(os.environ, {'MOUTHTYPE_SIGN_IDENTITY': 'ABC123'}), \
+                unittest.mock.patch.object(release, 'run') as run:
+            self.assertEqual(release.dmg_identity(self.OUTPUT, pathlib.Path('/x/Mouthtype.app')), 'ABC123')
+        run.assert_not_called()
+
+    def test_returns_the_sha1_of_the_apps_leaf_certificate(self):
+        leaf = b'leaf certificate bytes'
+
+        def fake_run(args, **kwargs):
+            self.assertEqual(args[:2], ['codesign', '-d'])
+            prefix = args[2].split('=', 1)[1]
+            pathlib.Path(f'{prefix}0').write_bytes(leaf)
+            pathlib.Path(f'{prefix}1').write_bytes(b'intermediate')
+            return ''
+
+        env = {key: value for key, value in os.environ.items() if key != 'MOUTHTYPE_SIGN_IDENTITY'}
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+                unittest.mock.patch.object(release, 'run', side_effect=fake_run):
+            result = release.dmg_identity(self.OUTPUT, pathlib.Path('/x/Mouthtype.app'))
+        self.assertEqual(result, hashlib.sha1(leaf).hexdigest().upper())
 
     def test_missing_developer_id_is_rejected(self):
         for output in ['', 'Authority=Apple Root CA\n']:
             with self.subTest(output=output):
                 with self.assertRaises(RuntimeError):
-                    release.dmg_identity(output)
+                    release.dmg_identity(output, pathlib.Path('/x/Mouthtype.app'))
 
 
 class NotarizeTests(unittest.TestCase):
