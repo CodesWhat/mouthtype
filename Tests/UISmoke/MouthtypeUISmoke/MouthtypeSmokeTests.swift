@@ -12,6 +12,11 @@ final class MouthtypeSmokeTests: XCTestCase {
     static let setupWindowTitle = "Set Up Mouthtype"
     static let launchTimeout: TimeInterval = 60
     static let uiTimeout: TimeInterval = 30
+    static let dictationTimeout: TimeInterval = 60
+    /// Set on the status item once launch has fully finished (history open, menu and URL handling up). Smoke runs only.
+    static let readyIdentifier = "mouthtype-ready"
+    /// What the app's fake engine returns for every take under MOUTHTYPE_UI_SMOKE=1.
+    static let smokeTranscript = "Mouthtype smoke test take."
 
     var app: XCUIApplication!
 
@@ -39,19 +44,25 @@ final class MouthtypeSmokeTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// Sends `url` to this exact bundle with the smoke environment, so a second registered copy can't take it and even a
+    /// relaunch keeps the temp data folder. Opening a link would relaunch an app that already exited, and a relaunch is not
+    /// the isolated one the test started, so an exited app fails here instead.
+    private func send(_ url: URL) {
+        XCTAssertNotEqual(app.state, .notRunning, "the app exited before the link was sent")
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundleID) else {
+            XCTFail("LaunchServices does not know \(Self.bundleID)")
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.environment = [Self.smokeVariable: "1"]
+        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration)
+    }
+
     /// Opens the Mouthtype window on `page` with the app's own `mouthtype://open` link, sent to this exact bundle so a second
     /// registered copy can't take it. `open` needs no automation opt-in. Falls back to the status item's "Open Mouthtype" row.
     private func openMouthtypeWindow(page: String) throws {
-        // Opening a link would relaunch an app that already exited, and a relaunch is not the isolated one the test started.
-        XCTAssertNotEqual(app.state, .notRunning, "the app exited before the link was sent")
-        let url = try XCTUnwrap(URL(string: "mouthtype://open?page=\(page)"))
-        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundleID) {
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = false
-            // Belt and braces: even a relaunch keeps the temp data folder.
-            configuration.environment = [Self.smokeVariable: "1"]
-            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration)
-        }
+        send(try XCTUnwrap(URL(string: "mouthtype://open?page=\(page)")))
         if settingsWindow.waitForExistence(timeout: Self.uiTimeout) { return }
         XCTAssertTrue(statusItem.waitForExistence(timeout: Self.uiTimeout), "no status item to fall back on")
         statusItem.click()
@@ -75,10 +86,17 @@ final class MouthtypeSmokeTests: XCTestCase {
         return condition()
     }
 
+    /// Waits for the marker the app sets once launch has fully finished. The status item is created before the history store
+    /// opens, so its mere existence says nothing about whether a link would be handled or queued.
+    private func waitForReady(file: StaticString = #filePath, line: UInt = #line) {
+        let ready = poll(timeout: Self.launchTimeout) { isRunning && element(Self.readyIdentifier).exists }
+        XCTAssertTrue(ready, "launch never reached the ready marker, state \(app.state.rawValue)", file: file, line: line)
+    }
+
     func testLaunchesAndStaysRunning() {
-        // The status item or the Setup window only exists once launch got past UI setup, so this needs no fixed sleep.
-        let launched = poll(timeout: Self.launchTimeout) { isRunning && (statusItem.exists || setupWindow.exists) }
-        XCTAssertTrue(launched, "launch did not reach the status item or Setup window, state \(app.state.rawValue)")
+        // The ready marker only exists once the history store is open and finishLaunch ran, so this needs no fixed sleep.
+        waitForReady()
+        XCTAssertTrue(statusItem.exists || setupWindow.exists, "ready, but neither the status item nor the Setup window is there")
         XCTAssertTrue(isRunning, "app exited, state \(app.state.rawValue)")
     }
 
@@ -88,9 +106,7 @@ final class MouthtypeSmokeTests: XCTestCase {
     }
 
     func testSettingsOpensAndPagesSwitch() throws {
-        XCTAssertTrue(
-            statusItem.waitForExistence(timeout: Self.launchTimeout) || setupWindow.waitForExistence(timeout: Self.launchTimeout),
-            "the app never finished launching")
+        waitForReady()
         try openMouthtypeWindow(page: "home")
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: Self.uiTimeout), "the Mouthtype window did not open")
 
@@ -112,5 +128,46 @@ final class MouthtypeSmokeTests: XCTestCase {
             shown += 1
         }
         XCTAssertGreaterThanOrEqual(shown, 3)
+    }
+
+    // MARK: Dictation
+
+    /// Any element, of any type, whose label or value contains `text`. The Copy card draws its transcript differently per skin
+    /// (a text view on Classic, a labelled proxy on Hi-Fi), so this matches on content, not on one element type.
+    private func element(containing text: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch
+    }
+
+    /// One dictation end to end with the app's fake engine and capture (no microphone, no model). The runner has no Accessibility
+    /// grant, so the paste can't land and the take waits on the Copy card. With a grant the paste may succeed instead; the test
+    /// then finds the take in History. Which path happened is printed and asserted.
+    func testFakeDictationLandsOnTheCopyCard() throws {
+        waitForReady()
+        // A sentinel on the clipboard, so a Copy that works is told apart from text a failed paste left behind.
+        let pasteboard = NSPasteboard.general
+        let sentinel = "mouthtype-ui-smoke-sentinel-\(UUID().uuidString)"
+        pasteboard.clearContents()
+        pasteboard.setString(sentinel, forType: .string)
+
+        send(try XCTUnwrap(URL(string: "mouthtype://smoke/dictate")))
+
+        let card = element(containing: Self.smokeTranscript)
+        if card.waitForExistence(timeout: Self.dictationTimeout) {
+            // A card can carry the text but no Copy button, so the button is checked on its own.
+            let copy = app.buttons["Copy"].firstMatch
+            XCTAssertTrue(copy.waitForExistence(timeout: Self.uiTimeout), "the card showed the take but offered no Copy button")
+            copy.click()
+            let copied = poll(timeout: Self.uiTimeout) { pasteboard.string(forType: .string)?.contains(Self.smokeTranscript) == true }
+            XCTAssertTrue(copied, "Copy did not put the take on the clipboard, it holds \(pasteboard.string(forType: .string) ?? "nothing")")
+            print("UI smoke path: Copy card (the paste did not land, the take was copied from the card)")
+            return
+        }
+
+        // No card: delivery may have succeeded (Accessibility granted). The take is then in History on the Home page.
+        try openMouthtypeWindow(page: "home")
+        let inHistory = app.staticTexts[Self.smokeTranscript].waitForExistence(timeout: Self.uiTimeout) || element(containing: Self.smokeTranscript).exists
+        XCTAssertTrue(inHistory, "no Copy card and no History row showed \"\(Self.smokeTranscript)\" within \(Int(Self.dictationTimeout)) s")
+        print("UI smoke path: delivered (no Copy card, the take is in History)")
     }
 }

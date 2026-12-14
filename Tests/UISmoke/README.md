@@ -1,18 +1,25 @@
 # UI smoke test
 
-A CI smoke test that launches the real Mouthtype bundle and drives it with XCUITest (STD-3a). It catches what the unit and
-offscreen render tests can't: a bundle that assembles and signs but doesn't start, a status item that never appears, or a
-Settings window that doesn't open.
+A CI smoke test that launches the real Mouthtype bundle and drives it with XCUITest (STD-3a, STD-3b). It catches what the unit and
+offscreen render tests can't: a bundle that assembles and signs but doesn't start, a status item that never appears, a
+Settings window that doesn't open, or a dictation that doesn't get through to its card.
 
 ## What it covers
 
-- The app launches and stays running.
+- The app launches and stays running. The tests wait for a ready marker (below), not just the status item, which is created before the history store opens.
 - On first run the "Set Up Mouthtype" window appears, or at least the status item does.
 - The Mouthtype window opens (through the `mouthtype://open` link, sent with the smoke environment so even a relaunch stays isolated, falling back to the status item's "Open Mouthtype" row),
   and each sidebar page it can select (Home, Stats, Dictionary, Transforms, Style) shows its heading.
+- One dictation end to end (`testFakeDictationLandsOnTheCopyCard`). The test sends `mouthtype://smoke/dictate`, and the app
+  runs a start and a stop through the normal controller with a fake capture and a fake engine that returns "Mouthtype smoke
+  test take.". The runner's ad-hoc-signed app has no Accessibility grant, so the paste can't land and the take waits on the
+  Copy card. The test waits up to 60 s for the card to show that text, clicks Copy, and checks the clipboard (which it
+  seeded with a sentinel, so a paste that left the text behind can't pass for it). If delivery does succeed because the
+  runner did grant Accessibility, there is no card, and the test finds the take in History on the Home page instead. It prints
+  which path ran (`UI smoke path: ...`).
 
-It doesn't dictate, insert text, or touch the microphone, speech models, or Accessibility. Mouthtype asks for none of those
-at launch, so no system prompt gets in the way.
+It never touches the microphone, a speech model or the cleanup model, and Mouthtype asks for no permission at launch, so no
+system prompt gets in the way.
 
 ## How it runs
 
@@ -37,6 +44,23 @@ The job isn't a required check yet. Promote it once it has run green for a while
 The tests launch the app with `MOUTHTYPE_UI_SMOKE=1`. `SupportRoot` (in `MouthtypeCore`) then moves the app's data
 (history database, instance lock, audio archive, recovery drafts) from Application Support to a temp folder named for the
 process, so a run never opens a real history database. UserDefaults and the speech model cache aren't redirected.
+
+## Smoke hooks in the app
+
+All of these are inert unless the process has `MOUTHTYPE_UI_SMOKE=1` (`UISmoke.swift`, built on `SupportRoot.smokeVariable`).
+A normal build has no fake engine, no fake capture, no marker and no smoke link.
+
+- The fake capture and engine. `AppDelegate` swaps them in for the dictation controller and its pipeline. The fake capture
+  returns two seconds of a tone, so the take counts as speech. The speech and cleanup models aren't started, and the pipeline
+  runs Basic cleanup.
+- `mouthtype://smoke/dictate`. A start, then a stop, through `DictationController.enqueueAutomation`. Without the flag the
+  link is logged and dropped, and it never reaches the automation router, so it needs no opt-in and adds nothing to the
+  documented `mouthtype://` verbs.
+- The ready marker. Once `finishLaunch` runs (history store open, menu, pill and URL handling built), the status item's
+  accessibility identifier becomes `mouthtype-ready`. Until then it has none.
+
+`Tests/MouthtypeMacTests/UISmokeTests.swift` covers the gating: the link is ignored and the fakes are absent for anything but
+the exact value `1`.
 
 ## Running it locally
 

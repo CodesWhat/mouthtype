@@ -175,6 +175,9 @@ extension MenuSection {
     /// The status item's VoiceOver label.
     var statusAccessibilityLabel: String? { statusItem.button?.accessibilityLabel() }
 
+    /// UI smoke only: tells the test that launch has finished. The identifier survives later icon and label changes.
+    func markReadyForUISmoke() { statusItem.button?.setAccessibilityIdentifier(UISmoke.readyIdentifier) }
+
     /// `--status-icon recording` pins a static recording glyph for screenshots, so the level doesn't animate it.
     var isPinned = false
 
