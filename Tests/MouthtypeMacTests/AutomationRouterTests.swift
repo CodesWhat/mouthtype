@@ -87,6 +87,42 @@ import MouthtypeCore
         #expect(AutomationSenderResolver.resolve(event: nil) == .unknown)
     }
 
+    @Test func senderSkipsAParentFolderNamedAppAndKeepsTheOutermostBundle() {
+        let paths: [pid_t: String] = [
+            1: "/Users/x/Tools.app/Google Chrome.app/Contents/MacOS/Google Chrome",
+            2: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+            3: "/Users/x/Tools.app/Plain",
+        ]
+        let ids = [
+            "/Users/x/Tools.app/Google Chrome.app": "com.google.Chrome",
+            "/Applications/Google Chrome.app": "com.google.Chrome",
+            "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app": "com.google.Chrome.helper",
+        ]
+        func resolve(_ pid: pid_t) -> AutomationSender {
+            AutomationSenderResolver.resolve(pid: pid, executablePath: { paths[$0] }, bundleID: { ids[$0] })
+        }
+        #expect(resolve(1) == .app(bundleID: "com.google.Chrome"))
+        #expect(resolve(2) == .app(bundleID: "com.google.Chrome"))
+        #expect(resolve(3) == .noApp)
+    }
+
+    @Test func browserWebAppsCountAsBrowsers() {
+        let detector = BrowserDetector(defaultHandler: { "org.example.Default" })
+        #expect(detector.isBrowser(.app(bundleID: "com.apple.Safari.WebApp.3F2B8C1A-0000-4000-8000-123456789ABC")))
+        #expect(detector.isBrowser(.app(bundleID: "com.apple.Safari.WebApp")))
+        #expect(detector.isBrowser(.app(bundleID: "com.microsoft.edgemac.Canary.app.x")))
+        #expect(detector.isBrowser(.app(bundleID: "com.google.Chrome.app.abcdef")))
+        #expect(detector.isBrowser(.app(bundleID: "com.microsoft.edgemac.app.x")))
+        #expect(detector.isBrowser(.app(bundleID: "com.brave.Browser.app.x")))
+        #expect(detector.isBrowser(.app(bundleID: "COM.GOOGLE.CHROME.APP.abc")))
+        #expect(detector.isBrowser(.app(bundleID: "org.example.Default.app.shim")))
+        #expect(!detector.isBrowser(.app(bundleID: "com.google.Chromeish")))
+        #expect(!detector.isBrowser(.app(bundleID: "com.google.Chromeish.app.x")))
+        #expect(!detector.isBrowser(.app(bundleID: "com.apple.SafariFoo")))
+        #expect(!detector.isBrowser(.app(bundleID: "org.example.Defaultish.app.x")))
+        #expect(!BrowserDetector(defaultHandler: { nil }).isBrowser(.app(bundleID: ".app.x")))
+    }
+
     @Test func browserDetectionUsesTheDefaultHandlerAndTheKnownList() {
         let detector = BrowserDetector(defaultHandler: { "org.example.Default" })
         #expect(detector.isBrowser(.app(bundleID: "org.example.Default")))
