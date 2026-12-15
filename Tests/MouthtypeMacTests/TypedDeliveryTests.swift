@@ -570,6 +570,21 @@ private struct TypingRig {
         #expect(!result.stoppedByScreenAway)
     }
 
+    @Test func aNewFieldWithAnIncompleteSecureReadIsNotReclassifiedWhenTheScreenLocksDuringIt() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        // The second chunk's read finds a different element whose secure status didn't finish, as the screen locks.
+        var other = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(200))
+        other.secureUnread = true
+        rig.focus.recheckQueue = [normal, normal, other]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 3 { live = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1 && result.focusMoved)
+        #expect(!result.stoppedByScreenAway)
+    }
+
     @Test func aSecureFieldTakingFocusIsNotReclassifiedWhenTheScreenLocksAfterIt() async {
         let rig = TypingRig()
         var live = false

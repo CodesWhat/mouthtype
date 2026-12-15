@@ -929,7 +929,6 @@ final class TextInserter {
         guard typingEpoch == epoch else { return ("Typing was canceled", false) }
         let fresh = focus.prePaste { focus.recheck() }
         guard !fresh.isSecure else { return (Self.secureStopReason, true) }
-        guard !fresh.secureUnknown else { return (Self.unconfirmedSecureStopReason, true) }
         guard !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {
             return ("Focus moved while typing", true)
@@ -946,6 +945,9 @@ final class TextInserter {
             if target.element == nil, let keyUpElement, found != keyUpElement { return ("Focus moved while typing", true) }
             pinned = found
         }
+        // After the focus checks, so a confirmed change is never hidden by an incomplete secure read of the new field. Only
+        // an incomplete read of the same element is a stop a lock can explain.
+        guard !fresh.secureUnknown else { return (Self.unconfirmedSecureStopReason, true) }
         // The very last reads, so time spent in the Accessibility calls above counts.
         guard now() <= deadline else { return ("Typing took too long", false) }
         guard let input = inputGeneration() else { return ("Mouthtype can't watch for your typing here", false) }
