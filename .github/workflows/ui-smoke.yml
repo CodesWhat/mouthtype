@@ -209,6 +209,18 @@ jobs:
           restore-keys: |
             swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-
 
+      # Session facts that decide whether these tests can pass: who owns the console, the display, and the motion settings.
+      - name: Desktop session facts
+        continue-on-error: true
+        run: |
+          echo "console owner: $(stat -f %Su /dev/console)"
+          echo "whoami: $(whoami)"
+          system_profiler SPDisplaysDataType | grep -E "Resolution|Display Type|Online|Main Display" || true
+          defaults read com.apple.universalaccess reduceMotion || true
+          defaults read com.apple.Accessibility ReduceMotionEnabled || true
+          defaults read com.apple.universalaccess reduceTransparency || true
+          launchctl managername || true
+
       # MOUTHTYPE_GLASS_PREVIEW_DIR switches the glass test on; without it the test returns early and proves nothing.
       - name: Desktop-only Settings tests
         env:
