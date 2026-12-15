@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Combine the per-file Muter JSON reports from one mutation run into a single score.
 
-The mutation workflow runs one Muter job per file and uploads each as the artifact `mutation-report-<file>`. Downloaded with
-a `mutation-report-*` pattern, each lands in its own directory under REPORTS_DIR, holding a timestamped run directory with
-`muter-report.json`. This sums killed and total mutants across files, writes mutation-score.json and appends a table to
+The mutation workflow runs one Muter job per file and uploads each as the artifact `mutation-report-<file>`. Where a report
+lands under REPORTS_DIR depends on how many artifacts matched: several each get a `mutation-report-<file>` directory, a
+single one is extracted straight into REPORTS_DIR. So this finds every `muter-report.json` under the directory and attributes
+each to a file by the report's own `fileReports[].fileName`, falling back to the artifact directory name only when no file name
+matches. Scoring follows Muter 17: a mutant is killed on `failed` or `runtimeError` (a timeout is not a kill) and build errors
+leave the denominator. This sums killed and total mutants across files, writes mutation-score.json and appends a table to
 $GITHUB_STEP_SUMMARY when that is set. Reporting only: a missing or unreadable report is listed and left out of the totals,
 and the exit status is 0 either way.
 
@@ -17,19 +20,18 @@ import sys
 
 ARTIFACT_PREFIX = 'mutation-report-'
 REPORT_NAME = 'muter-report.json'
-# Muter's TestSuiteOutcome.isKilled: failed, runtimeError and timeout. Ignored mutants (muter:disable) are not counted.
-KILLED_OUTCOMES = {'failed', 'runtimeError', 'timeout'}
+# Muter 17 mutationScore(from:): killed is failed or runtimeError, the denominator is every outcome except buildError.
+KILLED_OUTCOMES = {'failed', 'runtimeError'}
+EXCLUDED_OUTCOMES = {'buildError'}
 
 
-def count_mutants(report):
-    """Return (killed, total) for one parsed Muter JSON report."""
-    if isinstance(report.get('totalAppliedMutationOperators'), int) and isinstance(report.get('numberOfKilledMutants'), int):
-        return report['numberOfKilledMutants'], report['totalAppliedMutationOperators']
+def count_operators(file_reports):
+    """Return (killed, total) over the appliedOperators of the given fileReports."""
     killed = total = 0
-    for file_report in report.get('fileReports', []):
+    for file_report in file_reports:
         for applied in file_report.get('appliedOperators', []):
             outcome = applied.get('testSuiteOutcome')
-            if outcome == 'ignored':
+            if outcome in EXCLUDED_OUTCOMES:
                 continue
             total += 1
             if outcome in KILLED_OUTCOMES:
@@ -37,27 +39,72 @@ def count_mutants(report):
     return killed, total
 
 
-def find_report(directory):
-    """The newest muter-report.json under an artifact directory, or None."""
-    if not directory.is_dir():
-        return None
-    candidates = sorted(directory.rglob(REPORT_NAME))
-    return candidates[-1] if candidates else None
+def has_operators(file_reports):
+    return any(file_report.get('appliedOperators') for file_report in file_reports)
+
+
+def count_mutants(report):
+    """Return (killed, total) for one parsed Muter JSON report.
+
+    The per-operator outcomes win over the top-level totals, which count build errors and can disagree with the score.
+    """
+    file_reports = report.get('fileReports') or []
+    if has_operators(file_reports):
+        return count_operators(file_reports)
+    if isinstance(report.get('totalAppliedMutationOperators'), int) and isinstance(report.get('numberOfKilledMutants'), int):
+        return report['numberOfKilledMutants'], report['totalAppliedMutationOperators']
+    return 0, 0
+
+
+def swift_name(file_name):
+    return file_name[:-len('.swift')] if file_name.endswith('.swift') else file_name
+
+
+def artifact_name(reports_dir, path):
+    """The file name from a `mutation-report-<file>` directory above the report, or None."""
+    for part in path.relative_to(reports_dir).parts[:-1]:
+        if part.startswith(ARTIFACT_PREFIX):
+            return part[len(ARTIFACT_PREFIX):]
+    return None
+
+
+def discover(reports_dir, files):
+    """Map each wanted file name to (killed, total) from the newest report that names it."""
+    reports_dir = pathlib.Path(reports_dir)
+    found = {}
+    if not reports_dir.is_dir():
+        return found
+    for path in sorted(reports_dir.rglob(REPORT_NAME)):
+        try:
+            report = json.loads(path.read_text(encoding='utf-8'))
+            file_reports = report.get('fileReports') or []
+            by_name = {}
+            for file_report in file_reports:
+                name = swift_name(pathlib.PurePosixPath(file_report.get('fileName') or '').name)
+                if name in files:
+                    by_name.setdefault(name, []).append(file_report)
+            if by_name:
+                for name, matched in by_name.items():
+                    found[name] = count_operators(matched) if has_operators(matched) else count_mutants(report)
+                continue
+            fallback = artifact_name(reports_dir, path)
+            if fallback in files:
+                found[fallback] = count_mutants(report)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return found
 
 
 def combine(reports_dir, files):
     per_file = {}
     missing = []
     killed_sum = total_sum = 0
+    found = discover(reports_dir, set(files))
     for name in files:
-        path = find_report(pathlib.Path(reports_dir) / (ARTIFACT_PREFIX + name))
-        try:
-            killed, total = count_mutants(json.loads(path.read_text(encoding='utf-8'))) if path else (None, None)
-        except (OSError, ValueError, AttributeError):
-            killed = total = None
-        if killed is None:
+        if name not in found:
             missing.append(name)
             continue
+        killed, total = found[name]
         per_file[name] = {
             'killed': killed,
             'total': total,

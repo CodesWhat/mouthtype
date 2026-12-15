@@ -104,6 +104,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
         with:
           persist-credentials: false
 
@@ -114,12 +115,14 @@ jobs:
           path: ${{ runner.temp }}/mutation-reports
 
       - name: Combine the per-file scores
+        continue-on-error: true
         env:
           MUTATION_FILES: TextScan,PhraseMatcher,DictionaryReplacer,SlashCommands,SpokenCommands,SnippetExpander
         run: python3 -I scripts/mutation-score.py --reports "$RUNNER_TEMP/mutation-reports" --files "$MUTATION_FILES" --output mutation-score.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: mutation-score
           path: mutation-score.json
