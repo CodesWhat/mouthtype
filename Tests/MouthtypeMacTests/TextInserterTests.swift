@@ -498,6 +498,136 @@ private struct Rig {
         #expect(rig.focus.snapshots == 2)
     }
 
+    @Test func aKeyUpFieldStillCountsWhenDeliverysFirstLookupTimedOut() async {
+        let rig = Rig()
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        // The user moved to another field of the same app; the pre-paste read is the first to see it.
+        rig.focus.recheckResult = lightRead(rig, element: element(101))
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(DeliveryCard.forDelivery(result, transcript: "world")?.kind == .pasteFailed)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test func aKeyUpFieldThatTheRecheckFindsAgainStillPastes() async {
+        let rig = Rig()
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: keyUp.element)
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp, take: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+    }
+
+    @Test func aKeyUpFieldThePreviousPasteWaitFindsAgainStillPastes() async {
+        let rig = Rig(chunks: true)
+        defer { rig.pauses.observe = nil; rig.inserter.cancelVerification() }
+        primed(rig)
+        let keyUp = rig.focus.current
+        _ = await rig.inserter.deliver("first", startFocus: nil)
+        // The second delivery's first lookup times out; the post-wait snapshot finds the key-up field.
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        var released = false
+        rig.pauses.observe = { delay in
+            if delay == 0.02, !released {
+                released = true
+                rig.pasteboard.read()
+                rig.focus.current = keyUp
+            }
+        }
+        let result = await rig.inserter.deliver("second", startFocus: nil, releaseFocus: keyUp, take: nil)
+        // The wait really ran and was released, so the key-up field came from the post-wait read and not from the recheck.
+        #expect(released)
+        #expect(result.method == .paste && rig.poster.posts == 2)
+    }
+
+    @Test func aKeyUpFieldTheRecheckFindsAgainStillPastesEveryPartOfASplitPaste() async {
+        let rig = Rig(chunks: true)
+        defer { rig.inserter.cancelVerification() }
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.onRecheck = { rig.focus.current = keyUp }
+        let passage = String(repeating: "word ", count: 600)
+        let count = PasteChunks.parts(passage)?.count ?? 0
+        #expect(count > 1)
+        rig.poster.onPost = { Task { @MainActor in rig.pasteboard.read() } }
+        let result = await rig.inserter.deliver(passage, startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(rig.poster.posts == count && result.method == .paste)
+    }
+
+    @Test func aTakeStartedInAnotherFieldDoesNotReturnIntoTheKeyUpFieldTheRecheckFound() async {
+        let rig = Rig(sendsReturn: { _ in true })
+        defer { rig.inserter.cancelVerification() }
+        primed(rig)
+        let keyUp = rig.focus.current
+        let start = FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(101))
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.recheckResult = lightRead(rig, element: keyUp.element)
+        let result = await rig.inserter.deliver("world", startFocus: start, releaseFocus: keyUp, take: nil)
+        #expect(result.method == .paste && result.focusMoved && result.startTargetKnown)
+        rig.inserter.armReturn(after: result)
+        rig.pasteboard.read()
+        #expect(rig.poster.returns.isEmpty && rig.inserter.unconfirmedSend == nil)
+    }
+
+    @Test func aWindowTitleTheTimedOutStartNeverReadDoesNotStopASplitPaste() async {
+        let rig = Rig(chunks: true)
+        defer { rig.inserter.cancelVerification() }
+        primed(rig)
+        var keyUp = rig.focus.current
+        keyUp.windowTitle = "Draft"
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        rig.focus.onRecheck = { rig.focus.current = keyUp }
+        let passage = String(repeating: "word ", count: 600)
+        let count = PasteChunks.parts(passage)?.count ?? 0
+        #expect(count > 1)
+        rig.poster.onPost = { Task { @MainActor in rig.pasteboard.read() } }
+        let result = await rig.inserter.deliver(passage, startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(rig.poster.posts == count && result.method == .paste)
+    }
+
+    @Test func aFullReadThatFindsAnotherFieldAfterAnInconclusiveLightReadPastesNothing() async {
+        let rig = Rig()
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        // The light read answers nothing and Secure Input is on, so the bounded full read runs and sees another field.
+        rig.focus.onRecheck = { rig.focus.isSecureInputEnabled = true }
+        rig.focus.onSnapshot = {
+            if rig.focus.snapshots >= 2 {
+                rig.focus.isSecureInputEnabled = false
+                rig.focus.current.element = element(101)
+                rig.focus.current.lookupFailed = false
+            }
+        }
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp, take: nil)
+        #expect(result.outcome == .failed("Focus changed before paste") && result.focusMoved)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test func aKeyUpFieldTheRecheckCannotReadAgainStillPastesOnAMatchingApp() async {
+        let rig = Rig()
+        primed(rig)
+        let keyUp = rig.focus.current
+        rig.focus.current.element = nil
+        rig.focus.current.lookupFailed = true
+        // Every read times out, including the recheck: nothing contradicts the app, so the paste goes ahead.
+        let result = await rig.inserter.deliver("world", startFocus: nil, releaseFocus: keyUp, take: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+    }
+
     @Test func aSecureFieldTheLightReadSawStandsWhenTheFullReadTimesOut() async {
         let rig = Rig()
         primed(rig)

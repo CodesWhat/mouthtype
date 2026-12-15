@@ -1,6 +1,6 @@
 # Omarchy-like Hyprland desktop for testing the Mouthtype Linux client.
 # Real Omarchy (pinned release) on Arch's own packages, minus the parts that need hardware or systemd.
-FROM archlinux:latest
+FROM archlinux:latest@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
 
 # Omarchy v4.0.6. Bump the commit with the tag when moving to a newer release.
 ARG OMARCHY_REF=237f1b4071a0bff2296c6d740ba2b9fd695ebfa0

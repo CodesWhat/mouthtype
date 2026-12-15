@@ -1,4 +1,4 @@
-# Mouthtype 0.13.5
+# Mouthtype 0.13.6
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -15,6 +15,14 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.13.6
+
+- Fixed: links from browser web apps, like Safari web apps and Chrome and Edge app shortcuts, now count as coming from a browser, so they can't start dictation or paste.
+- Fixed: saying a punctuation word right after a spoken line break no longer leaves the word and a stray comma in the text.
+- Fixed: if the screen locks partway through typing a take that ended with your send phrase, the phrase stays on the Copy card and in History.
+- Fixed: a spoken tone or send phrase is no longer blocked by a dictionary rule that can't apply to the take, and it checks dictionary rules the same way the dictionary applies them.
+- Safer: if a slow app can't report the focused field when the paste starts, Mouthtype still compares against the field you were in when you let go of the hotkey, and holds the paste if you moved.
 
 ## What changed in 0.13.5
 

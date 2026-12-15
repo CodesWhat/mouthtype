@@ -15,9 +15,9 @@ import Foundation
 public struct SpokenSend: Sendable, Equatable {
     /// The usable phrases as lists of words, longest first.
     private var phrases: [[String]]
-    /// Rules' heard texts as lists of words (see `excluding`). A phrase that shares words with an occurrence of one of
-    /// these in the transcript never asks for a send.
-    private var heardRules: [[String]] = []
+    /// The saved dictionary rules (see `excluding`). A phrase whose cut would change what the dictionary matches in the
+    /// transcript never asks for a send.
+    private var rules: [DictionaryRule] = []
 
     public init(phrases: [String]) {
         var seen = Set<[String]>()
@@ -53,40 +53,22 @@ public struct SpokenSend: Sendable, Equatable {
             let gapsAreSpace = zip(span, span.dropFirst()).allSatisfy { a, b in
                 chars[a.end..<b.start].allSatisfy(\.isWhitespace)
             }
-            guard gapsAreSpace, let first = span.first, let last = span.last else { continue }
-            guard !overlapsHeardRule(chars, phrase: first.start..<last.end) else { continue }
-            return (Self.remainder(Array(chars[..<first.start]), tail: tail), phrase.count, first.start)
+            guard gapsAreSpace, let first = span.first else { continue }
+            let head = Array(chars[..<first.start])
+            let kept = Self.remainder(head, tail: tail)
+            guard cutKeepsDictionaryMatches(chars, kept: kept.chars, keptSource: kept.source) else { continue }
+            return (String(kept.chars), phrase.count, first.start)
         }
         return nil
     }
 
-    /// Whether a rule's heard words occur in `chars` as a run of whole words, case-insensitively, at a span that overlaps
-    /// `phrase` (Character offsets). "please send" overlaps the "send it" of "Okay, please send it".
-    private func overlapsHeardRule(_ chars: [Character], phrase: Range<Int>) -> Bool {
-        guard !heardRules.isEmpty else { return false }
-        let tokens = Self.alphanumericWords(chars)
-        for rule in heardRules where rule.count <= tokens.count {
-            for start in 0...(tokens.count - rule.count) {
-                let run = tokens[start..<(start + rule.count)]
-                guard zip(run, rule).allSatisfy({ Self.sameWord(String(chars[$0]), $1) }) else { continue }
-                if run.first!.lowerBound < phrase.upperBound && run.last!.upperBound > phrase.lowerBound { return true }
-            }
-        }
-        return false
-    }
-
-    /// Runs of letters and numbers, as Character ranges.
-    private static func alphanumericWords(_ chars: [Character]) -> [Range<Int>] {
-        var result: [Range<Int>] = []
-        var i = 0
-        while i < chars.count {
-            guard chars[i].isLetter || chars[i].isNumber else { i += 1; continue }
-            var j = i + 1
-            while j < chars.count, chars[j].isLetter || chars[j].isNumber { j += 1 }
-            result.append(i..<j)
-            i = j
-        }
-        return result
+    /// Whether the dictionary treats the kept text the way it treats the whole take: every match it makes lies wholly in
+    /// the kept text, and the kept text holds no match it didn't already make. The cut text never reaches the dictionary,
+    /// so a rule across it couldn't run (a rule on "please send" in "Okay, please send it"), and a rule that only matches
+    /// once the cut is gone would run where it never did. `kept.source[k]` is the offset in `chars` of `kept.chars[k]`.
+    private func cutKeepsDictionaryMatches(_ chars: [Character], kept: [Character], keptSource: [Int]) -> Bool {
+        guard !rules.isEmpty else { return true }
+        return DictionaryReplacer(rules: rules).cutKeepsMatches(original: chars, kept: kept, keptSource: keptSource)
     }
 
     private static func sameWord(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
@@ -141,12 +123,13 @@ public struct SpokenSend: Sendable, Equatable {
         return false
     }
 
-    /// The same phrases without any whose words overlap one of `heard` (the heard and written text of each saved spelling
-    /// and rule, since vocabulary boosting can supply a phrase from either): one
-    /// holds the other as a run of whole words, compared case-insensitively. A rewrite rule on a phrase's words could
-    /// change what the take says, so those phrases never ask for a send.
-    public func excluding(heard: [String]) -> SpokenSend {
-        let heardWords = heard.map { $0.split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init) }
+    /// The same phrases without any whose words overlap the heard or written text of one of `rules` (vocabulary boosting can
+    /// supply a phrase from either): one holds the other as a run of whole words, compared case-insensitively. A rewrite
+    /// rule on a phrase's words could change what the take says, so those phrases never ask for a send. A take whose cut
+    /// would change what the dictionary matches also keeps its phrase from matching.
+    public func excluding(rules: [DictionaryRule]) -> SpokenSend {
+        let heardWords = rules.flatMap { [$0.heard, $0.written] }.filter { !$0.isEmpty }
+            .map { $0.split(whereSeparator: { !TextScan.isWordChar($0) }).map(String.init) }
         func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: .caseInsensitive) == .orderedSame }
         func contains(_ big: [String], _ small: [String]) -> Bool {
             guard !small.isEmpty, small.count <= big.count else { return false }
@@ -155,7 +138,7 @@ public struct SpokenSend: Sendable, Equatable {
             }
         }
         var kept = self
-        kept.heardRules = heardRules + heardWords.filter { !$0.isEmpty }
+        kept.rules = self.rules + rules
         kept.phrases = phrases.filter { phrase in
             !heardWords.contains { contains($0, phrase) || contains(phrase, $0) }
         }
@@ -165,23 +148,33 @@ public struct SpokenSend: Sendable, Equatable {
     private static let dangling: Set<Character> = [",", ";", ":", "-", "\u{2013}", "\u{2014}"]
     private static let sentenceEnds: Set<Character> = [".", "!", "?"]
 
-    private static func remainder(_ head: [Character], tail: ArraySlice<Character>) -> String {
-        // Nothing but whitespace and punctuation before the phrase means nothing was dictated.
-        guard hasContent(String(head)) else { return "" }
+    /// Where the cut starts in `head`, the text before the phrase: the whitespace and dangling punctuation closing it go
+    /// with the phrase, and all of it when nothing was dictated.
+    private static func cutStart(_ head: [Character]) -> Int {
+        guard hasContent(String(head)) else { return 0 }
         var end = head.count
-        var droppedDangling = false
-        while end > 0 {
-            let c = head[end - 1]
-            if c.isWhitespace { end -= 1 } else if dangling.contains(c) { end -= 1; droppedDangling = true } else { break }
-        }
-        var result = String(head[..<end])
+        while end > 0, head[end - 1].isWhitespace || dangling.contains(head[end - 1]) { end -= 1 }
+        return end
+    }
+
+    /// What the send keeps of the take: the text before the phrase without its dangling tail, with the sentence ending
+    /// moved onto it when it has none, and where each kept Character sat in the take (`head` starts the take and `tail`
+    /// is a slice of it, so their indices are offsets in the take). Nothing when nothing was dictated.
+    private static func remainder(_ head: [Character], tail: ArraySlice<Character>) -> (chars: [Character], source: [Int]) {
+        // Nothing but whitespace and punctuation before the phrase means nothing was dictated.
+        guard hasContent(String(head)) else { return ([], []) }
+        let end = cutStart(head)
+        let droppedDangling = head[end...].contains { dangling.contains($0) }
+        var chars = Array(head[..<end])
+        var source = Array(0..<end)
         // A dash that follows an ending ("Ready! - send it.") leaves the ending in place; the period only goes where there is none.
         let lastKept = end > 0 ? head[end - 1] : nil
-        if let ending = tail.last(where: { sentenceEnds.contains($0) }),
+        if let endingIndex = tail.lastIndex(where: { sentenceEnds.contains($0) }),
             let lastKept, !sentenceEnds.contains(lastKept) && (droppedDangling || lastKept.isLetter || lastKept.isNumber)
         {
-            result.append(ending)
+            chars.append(tail[endingIndex])
+            source.append(endingIndex)
         }
-        return result
+        return (chars, source)
     }
 }

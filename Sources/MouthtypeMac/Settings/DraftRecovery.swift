@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeCore
 
 /// An unsaved spelling or phrase draft, written to disk when a signal quits the app (a prompt can't be answered there)
 /// and offered back through the recovery card at the next launch.
@@ -71,8 +72,7 @@ struct DraftRecovery {
     let directory: URL
 
     static var standard: DraftRecovery {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return DraftRecovery(directory: support.appendingPathComponent("Mouthtype/drafts", isDirectory: true))
+        DraftRecovery(directory: SupportRoot.url().appendingPathComponent("Mouthtype/drafts", isDirectory: true))
     }
 
     /// `drafts/<kind>-<timestamp>.json`. The timestamp keeps an older, unrecovered draft from being overwritten.
