@@ -10,8 +10,17 @@ enum UISmoke {
     /// Set on the status item once launch has fully finished, so a test can wait on it instead of a fixed sleep.
     static let readyIdentifier = "mouthtype-ready"
 
+    /// The second, explicit opt-in for the insertion smoke. With it a smoke run reads the real Accessibility focus and
+    /// delivers into the frontmost app instead of always landing on the Copy card. It does nothing without `MOUTHTYPE_UI_SMOKE=1`.
+    static let insertVariable = "MOUTHTYPE_UI_SMOKE_INSERT"
+
     static func isEnabled(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         environment[SupportRoot.smokeVariable] == "1"
+    }
+
+    /// Whether this smoke run delivers into a real app. Needs both flags, each the exact value `1`.
+    static func insertsForReal(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        isEnabled(environment: environment) && environment[insertVariable] == "1"
     }
 
     /// Whether this process may prepare or open the real microphone. A smoke run dictates with the fake capture, so it never does.
@@ -56,9 +65,10 @@ enum UISmoke {
         return (SmokeCapture(), SmokeEngine())
     }
 
-    /// The focus reader a smoke run delivers with, or nil outside one (the inserter then reads the real Accessibility focus).
+    /// The focus reader a smoke run delivers with, or nil to use the real Accessibility reader (outside a smoke run, and in one
+    /// that also set `MOUTHTYPE_UI_SMOKE_INSERT=1`, which wants the take pasted into the frontmost app).
     @MainActor static func focus(environment: [String: String] = ProcessInfo.processInfo.environment) -> FocusReading? {
-        guard isEnabled(environment: environment) else { return nil }
+        guard isEnabled(environment: environment), !insertsForReal(environment: environment) else { return nil }
         return SmokeFocus()
     }
 
