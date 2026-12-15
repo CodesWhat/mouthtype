@@ -897,15 +897,21 @@ final class TextInserter {
             method: .typed, outcome: .partialPaste, focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
         // The exact rest of the delivered string, so a \r\n that wasn't reached is still \r\n.
         result.untypedText = String(spaced[segments[typed].range.lowerBound...])
-        // A lock during an Accessibility read can end in a focus or deadline stop that returns before the live screen check
-        // runs, so ask the system here: the controller keys restoring the cut send phrase on this flag.
-        result.stoppedByScreenAway = stop.reason == DeliveryResult.screenAwayReason || (stop.reason != Self.quittingStopReason && screenHeldLive())
+        // A lock during an Accessibility read that timed out or came back unknown ends in a stop that returns before the live
+        // screen check runs, so ask the system here: the controller keys restoring the cut send phrase on this flag. A
+        // confirmed field change, a secure field, a cancel or a quit keeps its own reason.
+        result.stoppedByScreenAway =
+            stop.reason == DeliveryResult.screenAwayReason
+            || ((stop.reason == Self.unconfirmedFocusStopReason || stop.reason == Self.unconfirmedSecureStopReason) && screenHeldLive())
         return result
     }
 
     /// What `typingBlocker` reports when the focused field is positively a secure field, as distinct from Secure Input alone.
     private static let secureStopReason = "A password field took focus"
-    private static let quittingStopReason = "Mouthtype is quitting"
+    /// The focused-element or secure-status read timed out or came back incomplete, as opposed to positively showing a
+    /// change. Only these two can be a lock that the read ran into.
+    private static let unconfirmedFocusStopReason = "Couldn't confirm focus stayed in the field"
+    private static let unconfirmedSecureStopReason = "Couldn't confirm the field isn't secure"
 
     /// Why typing must not continue now, or nil when every guard holds. The quit, screen and cancel checks come first, then
     /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
@@ -915,7 +921,7 @@ final class TextInserter {
         deadline: ContinuousClock.Instant
     ) -> (reason: String, focusMoved: Bool)? {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
-        guard !closing else { return (Self.quittingStopReason, false) }
+        guard !closing else { return ("Mouthtype is quitting", false) }
         guard !Task.isCancelled, batchGeneration == batch else { return ("Typing was canceled", false) }
         // Before the epoch check: a lock cancels the pending Return first, which bumps `typingEpoch`, and the stop must still
         // read as the screen going away so the cut send phrase is kept.
@@ -923,14 +929,18 @@ final class TextInserter {
         guard typingEpoch == epoch else { return ("Typing was canceled", false) }
         let fresh = focus.prePaste { focus.recheck() }
         guard !fresh.isSecure else { return (Self.secureStopReason, true) }
-        guard !fresh.secureUnknown, !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
+        guard !fresh.secureUnknown else { return (Self.unconfirmedSecureStopReason, true) }
+        guard !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {
             return ("Focus moved while typing", true)
         }
         // An element that was identified must still answer as the same element; one first seen now becomes the one to match. A lookup that failed or timed out can't show
         // focus stayed put, so it stops typing (fail closed).
         if let known = pinned {
-            guard fresh.element == known else { return ("Couldn't confirm focus stayed in the field", true) }
+            guard fresh.element == known else {
+                // A lookup that failed is unknown; any other answer (another element, or none) is a positive change.
+                return fresh.element == nil && fresh.lookupFailed ? (Self.unconfirmedFocusStopReason, true) : ("Focus moved while typing", true)
+            }
         } else if let found = fresh.element {
             // The start saw no element: the first one seen must still be the field the key came up in.
             if target.element == nil, let keyUpElement, found != keyUpElement { return ("Focus moved while typing", true) }
