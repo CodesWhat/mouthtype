@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# CI only: grants Accessibility (and Post Event) to the ad-hoc signed Mouthtype.app the UI smoke builds, so the insertion
+# CI only, GitHub-hosted runners only: grants Accessibility (and Post Event) to the ad-hoc signed Mouthtype.app the UI smoke builds, so the insertion
 # smoke can read the real focus and paste into TextEdit. It writes the system TCC database, which needs passwordless sudo and
-# a runner image with SIP off, so it checks both and says plainly which one refused. It never runs outside Actions.
+# a runner image with SIP off, so it checks both and says plainly which one refused. It refuses to run anywhere else.
 #   scripts/ui-smoke-grant-accessibility.sh <bundle-id> <path-to-Mouthtype.app>
 # Exit 0 only when the grant rows read back as allowed. Any other exit means the insertion smoke has to skip.
 set -uo pipefail
 
 if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
   echo "refusing to edit the TCC database outside GitHub Actions" >&2
+  exit 2
+fi
+# GITHUB_ACTIONS is also set on self-hosted runners and by wrappers, and a machine somebody uses must never have its TCC
+# database rewritten. Only a GitHub-hosted runner is a disposable VM.
+if [ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]; then
+  echo "refusing to edit the TCC database: this is not a GitHub-hosted runner (RUNNER_ENVIRONMENT is not github-hosted)" >&2
   exit 2
 fi
 if [ "$#" -ne 2 ]; then

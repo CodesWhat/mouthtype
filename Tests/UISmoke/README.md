@@ -35,7 +35,7 @@ Pasting into another app needs Accessibility for the Mouthtype that CI builds, w
 images allow passwordless `sudo` and are built so the system TCC database is writable, so the job tries to grant the permission
 itself:
 
-1. `scripts/ui-smoke-grant-accessibility.sh` (refuses to run outside GitHub Actions) prints `csrutil status` and the `access`
+1. `scripts/ui-smoke-grant-accessibility.sh` (refuses to run unless `GITHUB_ACTIONS` is true and `RUNNER_ENVIRONMENT` is `github-hosted`) prints `csrutil status` and the `access`
    table's schema, checks the columns it writes exist on this macOS, then inserts `kTCCServiceAccessibility` and
    `kTCCServicePostEvent` rows with `auth_value` 2 for the bundle ID and for the built app's path into
    `/Library/Application Support/com.apple.TCC/TCC.db` with `sudo sqlite3`, restarts `tccd`, and reads the rows back.

@@ -40,14 +40,20 @@ final class MouthtypeSmokeTests: XCTestCase {
         // Never restore windows from an earlier run.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
+        launchedApp = true
         insertionLaunch = insertion
     }
+
+    /// Whether this test launched the app, so teardown terminates that instance and nothing else.
+    private var launchedApp = false
 
     /// Whether the app was launched with the insert flag, so a link sent to it carries the same environment.
     private var insertionLaunch = false
 
     override func tearDownWithError() throws {
-        if app.state != .notRunning { app.terminate() }
+        // Only the instance this test launched. A test that skipped before launching must not touch a Mouthtype that was
+        // already running on the machine, which `app.state` would still report by bundle ID.
+        if launchedApp, app.state != .notRunning { app.terminate() }
     }
 
     private var setupWindow: XCUIElement { app.windows[Self.setupWindowTitle] }
@@ -251,7 +257,9 @@ final class MouthtypeSmokeTests: XCTestCase {
             let card = element(containing: "Nothing to paste into").exists
             XCTFail(
                 "the take never reached TextEdit within \(Int(Self.dictationTimeout)) s. The document holds \"\(text.value as? String ?? "")\"."
-                    + (card ? " Mouthtype showed the \"Nothing to paste into\" card, so it read no focus: Accessibility is not trusted for it." : ""))
+                    + (card
+                        ? " Mouthtype showed the \"Nothing to paste into\" card, so it found no paste target. Either Mouthtype has no Accessibility grant here, or focus was not in the TextEdit text area when the take was delivered."
+                        : ""))
             return
         }
         XCTAssertTrue((text.value as? String ?? "").contains(Self.smokeTranscript))
