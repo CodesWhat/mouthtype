@@ -221,6 +221,19 @@ jobs:
           defaults read com.apple.universalaccess reduceTransparency || true
           launchctl managername || true
 
+      # The hosted image turns Reduce Motion on, which keeps the live preview on its still, so the preview tests would fail for a
+      # reason that has nothing to do with the code. Best effort: turn it off for this job's session and report what stuck.
+      - name: Turn off Reduce Motion
+        continue-on-error: true
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
+          sudo -n defaults write com.apple.universalaccess reduceMotion -bool false || true
+          killall cfprefsd || true
+          sleep 2
+          defaults read com.apple.universalaccess reduceMotion || true
+          defaults read com.apple.Accessibility ReduceMotionEnabled || true
+
       # MOUTHTYPE_GLASS_PREVIEW_DIR switches the glass test on; without it the test returns early and proves nothing.
       - name: Desktop-only Settings tests
         env:
