@@ -897,12 +897,15 @@ final class TextInserter {
             method: .typed, outcome: .partialPaste, focusMoved: moved || stop.focusMoved, target: target, finalText: spaced)
         // The exact rest of the delivered string, so a \r\n that wasn't reached is still \r\n.
         result.untypedText = String(spaced[segments[typed].range.lowerBound...])
-        result.stoppedByScreenAway = stop.reason == DeliveryResult.screenAwayReason
+        // A lock during an Accessibility read can end in a focus or deadline stop that returns before the live screen check
+        // runs, so ask the system here: the controller keys restoring the cut send phrase on this flag.
+        result.stoppedByScreenAway = stop.reason == DeliveryResult.screenAwayReason || (stop.reason != Self.quittingStopReason && screenHeldLive())
         return result
     }
 
     /// What `typingBlocker` reports when the focused field is positively a secure field, as distinct from Secure Input alone.
     private static let secureStopReason = "A password field took focus"
+    private static let quittingStopReason = "Mouthtype is quitting"
 
     /// Why typing must not continue now, or nil when every guard holds. The quit, screen and cancel checks come first, then
     /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
@@ -912,7 +915,7 @@ final class TextInserter {
         deadline: ContinuousClock.Instant
     ) -> (reason: String, focusMoved: Bool)? {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
-        guard !closing else { return ("Mouthtype is quitting", false) }
+        guard !closing else { return (Self.quittingStopReason, false) }
         guard !Task.isCancelled, batchGeneration == batch else { return ("Typing was canceled", false) }
         // Before the epoch check: a lock cancels the pending Return first, which bumps `typingEpoch`, and the stop must still
         // read as the screen going away so the cut send phrase is kept.

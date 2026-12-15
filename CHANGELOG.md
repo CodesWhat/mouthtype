@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A screen lock that landed during a timed-out focus read while Mouthtype was typing now counts as the screen going away, so the cut send phrase comes back to the Copy card and History instead of being dropped.
+
 ## [0.13.6] - 2026-12-14
 
 ### Changed

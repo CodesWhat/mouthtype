@@ -498,6 +498,47 @@ private struct TypingRig {
         #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
     }
 
+    @Test func aLockDuringATimedOutFocusReadMidTypeStillReadsAsTheScreenGoingAway() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        // Rechecks: the preflight, the first chunk, then the second chunk's read, which times out as the screen locks.
+        rig.focus.recheckQueue = [normal, normal, FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 3 { live = true } }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(rig.poster.events.count == 1)
+        #expect(result.stoppedByScreenAway)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func aTimedOutFocusReadWithTheScreenStillOnIsNotTheScreenGoingAway() async {
+        let rig = TypingRig()
+        let normal = rig.focus.current
+        rig.focus.recheckQueue = [normal, normal, FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)]
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aSecureFieldAtTheFirstChunkStillDiscardsWhenTheScreenLocksDuringTheRead() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        var secure = normal
+        secure.isSecure = true
+        rig.focus.recheckQueue = [normal, secure]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 2 { live = true } }
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: nil, releaseFocus: nil, take: take)
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(!result.stoppedByScreenAway)
+        #expect(rig.poster.events.isEmpty && rig.inserter.lastDelivered == nil)
+    }
+
     @Test func theSystemSayingTheScreenIsAwayStopsTypingEvenBeforeTheNotificationRuns() async {
         let rig = TypingRig()
         var live = false
