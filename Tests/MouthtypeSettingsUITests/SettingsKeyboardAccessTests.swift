@@ -43,9 +43,7 @@ import Testing
         Self.forcedSystemFullKeyboardAccess = fullKeyboardAccess
         let controller = makeWindow(page: page, fullKeyboardAccess: fullKeyboardAccess, home: home)
         let window = try #require(controller.window as? SettingsNSWindow)
-        NSApp.setActivationPolicy(.regular)
-        NSApp.finishLaunching()
-        NSApp.activate()
+        await activateTestApp()
         window.makeKeyAndOrderFront(nil)
         window.makeKey()
         let isKey = await awaitCondition(timeout: .seconds(2)) {
