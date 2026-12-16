@@ -3,9 +3,14 @@ import Foundation
 /// Runs prompts through the Claude Code CLI (`claude -p`), the only Claude access on this machine.
 public enum ClaudeCLI {
     public static func locate() -> URL? {
+        locate(path: ProcessInfo.processInfo.environment["PATH"] ?? "", home: NSHomeDirectory())
+    }
+
+    /// The search itself: each `path` directory in order, then `~/.local/bin`.
+    static func locate(path: String, home: String) -> URL? {
         let fm = FileManager.default
-        var directories = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        directories.append(NSHomeDirectory() + "/.local/bin")
+        var directories = path.split(separator: ":").map(String.init)
+        directories.append(home + "/.local/bin")
         for directory in directories {
             let candidate = URL(fileURLWithPath: directory).appendingPathComponent("claude")
             if fm.isExecutableFile(atPath: candidate.path) { return candidate }
@@ -38,7 +43,7 @@ public enum ClaudeCLI {
         }
     }
 
-    private static func runBlocking(executable: URL, arguments: [String], input: String, timeout: TimeInterval) throws -> String {
+    static func runBlocking(executable: URL, arguments: [String], input: String, timeout: TimeInterval) throws -> String {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
