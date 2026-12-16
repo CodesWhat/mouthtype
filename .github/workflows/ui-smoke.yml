@@ -240,6 +240,18 @@ jobs:
           MOUTHTYPE_GLASS_PREVIEW_DIR: ${{ runner.temp }}/glass-preview
         run: scripts/swift-test.sh --no-parallel --filter 'AppearancePreviewLiveTests|glassInAShownWindowOverEachSwatch'
 
+      # AccessibilityUIServer holds the foreground on the hosted desktop and never yields it, so no test process can become the
+      # active app. Stopping it hands the foreground back (launchd may respawn it without focus). Best effort: the suite still
+      # activates itself and reports the frontmost app if it can't.
+      - name: Free the foreground for the keyboard tests
+        continue-on-error: true
+        run: |
+          killall AccessibilityUIServer || true
+          sleep 3
+          osascript -e 'tell application "Finder" to activate' || true
+          sleep 2
+          osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true' || true
+
       # The suite activates the test process itself (activateTestApp) so its Settings window can go key on the hosted desktop.
       - name: Settings keyboard access tests
         run: scripts/swift-test.sh --no-parallel --filter 'SettingsKeyboardAccessTests'
