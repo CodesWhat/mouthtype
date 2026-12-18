@@ -1,18 +1,18 @@
-# Known limits for 0.13.6
+# Known limits for 0.13.7
 
 > [!NOTE]
-> This page covers what 0.13.6 doesn't promise. Most of it is evidence the maintainer didn't collect, not behavior known to be broken. For fixes to problems you can hit today, see [troubleshooting](TROUBLESHOOTING.md).
+> This page covers what 0.13.7 doesn't promise. Most of it is evidence the maintainer didn't collect, not behavior known to be broken. For fixes to problems you can hit today, see [troubleshooting](TROUBLESHOOTING.md).
 
 ## Not verified
 
 | Area | What isn't verified | Safe assumption |
 | --- | --- | --- |
-| Fresh install | Installing on a Mac that has never run Mouthtype wasn't verified for 0.13.6. That was a maintainer scope decision. | The first-run permission prompts and model downloads were tested only on machines that already had grants and caches, so they may behave differently on yours. |
+| Fresh install | Installing on a Mac that has never run Mouthtype wasn't verified for 0.13.7. That was a maintainer scope decision. | The first-run permission prompts and model downloads were tested only on machines that already had grants and caches, so they may behave differently on yours. |
 | Non-English speech | Dictation in languages other than English was checked with fixtures and synthetic voices, not by people speaking those languages on a Mac. Auto-detect's language picks weren't measured on real speech. | Expect more corrections outside English, most of all in the Beta languages. Pick the language yourself if Auto-detect guesses wrong. |
 | Japanese, Hindi and Tamil (Beta) | These languages were checked with synthetic speech only, never a fluent speaker or a physical microphone. The Whisper Turbo model is a separate 1.6 GB download, and live words are unavailable while it is in use, including English takes in an Auto-detect set that contains these languages. | Expect more corrections than in the Parakeet languages. Cleanup is Basic only, and the download path hasn't been run on a fresh machine. |
 | Press Return after inserting | The list in Settings > Advanced was checked with unit tests and offscreen renders only, never in a live app. | Try it in a throwaway chat before relying on it. Terminals can't confirm a paste, so when you add one Mouthtype presses Return once the terminal has read the pasted text, and skips it if that read doesn't come within 2 seconds. A clipboard manager that reads the pasted text first can make Return fire before the terminal has inserted it, because macOS doesn't say which app read the clipboard. Other apps send only when Mouthtype can confirm the text landed. Neither has been tried in live apps yet. |
 | Type instead of paste | Typing into the apps on the list was checked with unit tests and renders, never in a live app. Remote desktop and VM clients may type the wrong characters, because the keys carry a placeholder key code. | Try it in a throwaway field before relying on it, and use paste for remote clients. |
-| Say a phrase at the end to send | The spoken send phrase was checked with unit tests, never in a live app. | Try it in a throwaway chat first. It sends only when Mouthtype can confirm the text landed. |
+| Say a phrase at the end to send | The spoken send phrase was checked with unit tests, never in a live app. | Try it in a throwaway chat first. It sends only when Mouthtype can confirm the text landed, except in a terminal. Terminals can't confirm a paste, so Mouthtype presses Return once the terminal has read the pasted text, and a clipboard manager that reads the clipboard after the paste can make Return fire before the terminal has inserted it, because macOS doesn't say which app read it. A read before the paste doesn't count, so Return can also be skipped even though the terminal got the text. |
 | New screens | The Models page, the name accuracy card, the test take, the Microphone page and the cleanup instructions were checked by renders and tests, not by using them on a device. | They should work as described, but nobody has run through them on a Mac for this release. |
 | Test microphone and file drop | The Test microphone row and dropping a file on Transcribe Audio File were checked with unit tests and renders, not with a real microphone or a real drag. | Use the file picker if a drop doesn't register, and run the test row once before you rely on a new microphone. |
 | Bluetooth and USB microphones | Not physically verified. Microphone removal, reconnection and sleep are only lightly covered. | Built-in microphones are the tested path. Setup's microphone status can lag a recovered input until you return to the app and refresh it. |
@@ -24,6 +24,7 @@
 | Speech recognition engine | FluidAudio 0.18.6 was not checked on real speech, including long takes. | Expect the same accuracy as before, but report any change in long takes. |
 | VoiceOver | Acceptance testing is deferred. | Controls have accessibility identifiers and render correctly offscreen, but that doesn't show they work with VoiceOver. |
 | Update installation | Other macOS versions and fresh installs aren't verified. | Signed update checks are tested. An update from one release to the next was observed installing and relaunching on one Mac. |
+| Automation links | Browser filtering depends on macOS identifying the sender. Coverage varies by browser. | Leave URL and command-line automation off if you don't use it. |
 | Other apps | Other browsers, terminals and Electron apps need more testing. | TextEdit and Chrome have physical coverage. An unknown delivery status isn't proof the text failed to land. |
 
 ## Appearance

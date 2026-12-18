@@ -98,6 +98,7 @@ Mouthtype keeps your text when delivery goes wrong.
 | "Paste didn't land" (the field didn't change after a paste), with the transcript offered to copy | Look at the field before pasting again. Some apps don't report a change even when text arrived |
 | "Secure field, not pasted" (a secure field, like a password box, gets nothing pasted) | Nothing is pasted and the card keeps the text |
 | "Screen locked or asleep" (the screen locked or the Mac slept during or just after the take) | The text waits on the card and isn't pasted or typed. Copy it. A take meant for a password field isn't kept at all |
+| "Typing stopped" (typing was cut short, for example by a screen lock partway through a take) | Some of the text may already be in the field, and the card offers only the rest. Check the field before you copy it |
 | The microphone disconnects mid-take | What was captured is saved. **Insert** or **Discard** it. Dismissing the card releases the microphone and leaves the take in Saved Recordings |
 | "Recover your last dictation?" after a crash or force-quit | Accept the offer on the next launch |
 | Older interrupted or failed recordings | Open **Saved Recordings** in the menu. Recovery pauses new recordings until it finishes. Audio with no history entry is listed too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Recover and Discard stay done |

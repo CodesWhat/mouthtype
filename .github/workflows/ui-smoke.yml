@@ -124,7 +124,27 @@ jobs:
           sudo -n DevToolsSecurity -enable || true
           sudo -n automationmodetool enable-automationmode-without-authentication || true
 
+      # The insertion smoke pastes a take into TextEdit, which needs Accessibility for the ad-hoc signed bundle. This writes the
+      # grant into the system TCC database (hosted image, passwordless sudo, SIP off) and reads it back. It is allowed to fail:
+      # the insertion test then skips with the reason, and the Copy-card tests still run. Only this CI job ever runs it.
+      - name: Grant Accessibility to the smoke app
+        id: accessibility
+        continue-on-error: true
+        run: bash scripts/ui-smoke-grant-accessibility.sh com.codeswhat.mouthtype "$UI_SMOKE_APP_DIR/Mouthtype.app"
+
+      - name: Accessibility grant result
+        env:
+          GRANT_OUTCOME: ${{ steps.accessibility.outcome }}
+        run: |
+          echo "UI_SMOKE_AX_GRANTED=$([ "$GRANT_OUTCOME" = success ] && echo 1 || echo 0)" >> "$GITHUB_ENV"
+          if [ "$GRANT_OUTCOME" != success ]; then
+            echo "::warning title=UI smoke::the Accessibility grant did not take ($GRANT_OUTCOME), so the insertion smoke will be skipped"
+          fi
+
       - name: UI smoke tests
+        env:
+          # TEST_RUNNER_ variables reach the test process with the prefix removed.
+          TEST_RUNNER_UI_SMOKE_AX_GRANTED: ${{ env.UI_SMOKE_AX_GRANTED }}
         run: |
           xcodebuild test \
             -project "$RUNNER_TEMP/MouthtypeUISmoke.xcodeproj" \
@@ -142,4 +162,94 @@ jobs:
         with:
           name: ui-smoke-xcresult
           path: ${{ runner.temp }}/ui-smoke.xcresult
+          if-no-files-found: ignore
+
+  # The three Settings tests swift.yml skips because they need a focused real desktop: key-window keyboard navigation, the live
+  # appearance preview in a shown window, and the glass render over each swatch. The hosted xcode-27 runner has a logged-in
+  # desktop session, so they run here. Own job so a desktop flake never touches the smoke. Not a required check yet.
+  desktop-tests:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run != 'false') }}
+    permissions:
+      contents: read
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        id: toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          echo "xcode=$(xcodebuild -version | awk '/^Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Metal toolchain
+        run: |
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun metal --version
+
+      # Same key and paths as the build job, which is the one that saves it.
+      - name: Restore SwiftPM dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/artifacts
+            .build/checkouts
+            .build/prebuilts
+            .build/repositories
+            .build/workspace-state.json
+            ~/Library/Caches/org.swift.swiftpm/artifacts
+            ~/Library/Caches/org.swift.swiftpm/manifests
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.toolchain.outputs.xcode }}-
+
+      # Session facts that decide whether these tests can pass: who owns the console, the display, and the motion settings.
+      - name: Desktop session facts
+        continue-on-error: true
+        run: |
+          echo "console owner: $(stat -f %Su /dev/console)"
+          echo "whoami: $(whoami)"
+          system_profiler SPDisplaysDataType | grep -E "Resolution|Display Type|Online|Main Display" || true
+          defaults read com.apple.universalaccess reduceMotion || true
+          defaults read com.apple.Accessibility ReduceMotionEnabled || true
+          defaults read com.apple.universalaccess reduceTransparency || true
+          launchctl managername || true
+
+      # The hosted image turns Reduce Motion on, which keeps the live preview on its still, so the preview tests would fail for a
+      # reason that has nothing to do with the code. Best effort: turn it off for this job's session and report what stuck.
+      - name: Turn off Reduce Motion
+        continue-on-error: true
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
+          sudo -n defaults write com.apple.universalaccess reduceMotion -bool false || true
+          killall cfprefsd || true
+          sleep 2
+          defaults read com.apple.universalaccess reduceMotion || true
+          defaults read com.apple.Accessibility ReduceMotionEnabled || true
+
+      # MOUTHTYPE_GLASS_PREVIEW_DIR switches the glass test on; without it the test returns early and proves nothing.
+      - name: Live preview and glass tests
+        env:
+          MOUTHTYPE_GLASS_PREVIEW_DIR: ${{ runner.temp }}/glass-preview
+        run: scripts/swift-test.sh --no-parallel --filter 'AppearancePreviewLiveTests|glassInAShownWindowOverEachSwatch'
+
+      # The swift test process never becomes the active app on the hosted desktop, so the window never goes key and the tests that
+      # need real key events or a key view loop fail with "isKey" or a nil next key view. That is the runner, not the code, so this
+      # step reports instead of failing the job until the process can be made frontmost.
+      - name: Settings keyboard access tests
+        continue-on-error: true
+        run: scripts/swift-test.sh --no-parallel --filter 'SettingsKeyboardAccessTests'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: glass-preview
+          path: ${{ runner.temp }}/glass-preview
           if-no-files-found: ignore

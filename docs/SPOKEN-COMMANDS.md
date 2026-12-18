@@ -110,7 +110,7 @@ In a terminal, code editor or agent app, saying "slash" or "forward slash" and a
 
 ## Tone and send phrases
 
-Two other spoken phrases are separate switches. With **Switch tone by voice** (Style > Cleanup), a take that starts with "formal mode", "casual mode" or "very casual mode" is cleaned in that tone. With **Say a phrase at the end to send** (Settings > Advanced), a take that ends with "send it" or "send message" is pasted and sent. Both are off by default and cut the phrase from the text. See [usage](USAGE.md).
+Two other spoken phrases are separate switches. With **Switch tone by voice** (Style > Cleanup), a take that starts with "formal mode", "casual mode" or "very casual mode" is cleaned in that tone. With **Say a phrase at the end to send** (Settings > Advanced), a take that ends with "send it" or "send message" is pasted and sent. Both are off by default and cut the phrase from the text. In an app on the Type instead of paste list, the send phrase is still cut but Return isn't pressed, because Mouthtype can't confirm typed text landed. See [usage](USAGE.md).
 
 ## Known misses
 

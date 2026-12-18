@@ -26,12 +26,34 @@ import MouthtypeCore
         }
     }
 
+    @Test func realInsertionNeedsBothFlagsWithTheExactValueOne() {
+        let both = [SupportRoot.smokeVariable: "1", UISmoke.insertVariable: "1"]
+        #expect(UISmoke.insertsForReal(environment: both))
+        // The insert flag alone does nothing: the smoke flag is what makes any hook live.
+        #expect(!UISmoke.insertsForReal(environment: [UISmoke.insertVariable: "1"]))
+        #expect(!UISmoke.insertsForReal(environment: on))
+        #expect(!UISmoke.insertsForReal(environment: [:]))
+        for value in ["0", "", "true", "yes", "11", " 1"] {
+            #expect(!UISmoke.insertsForReal(environment: [SupportRoot.smokeVariable: "1", UISmoke.insertVariable: value]), "\(value) enabled real insertion")
+            #expect(!UISmoke.insertsForReal(environment: [SupportRoot.smokeVariable: value, UISmoke.insertVariable: "1"]), "\(value) smoke flag enabled real insertion")
+        }
+    }
+
     // MARK: The focus
 
     @Test func theSmokeFocusIsOnlyMadeInASmokeRun() {
         #expect(UISmoke.focus(environment: [:]) == nil)
         #expect(UISmoke.focus(environment: [SupportRoot.smokeVariable: "0"]) == nil)
         #expect(UISmoke.focus(environment: on) != nil)
+    }
+
+    @Test func theInsertFlagHandsDeliveryTheRealFocusReader() {
+        // Both flags: no stand-in, so the inserter builds its own Accessibility reader.
+        #expect(UISmoke.focus(environment: [SupportRoot.smokeVariable: "1", UISmoke.insertVariable: "1"]) == nil)
+        // The insert flag without the smoke flag is still no stand-in, and the other values leave the stand-in in place.
+        #expect(UISmoke.focus(environment: [UISmoke.insertVariable: "1"]) == nil)
+        #expect(UISmoke.focus(environment: [SupportRoot.smokeVariable: "1", UISmoke.insertVariable: "0"]) != nil)
+        #expect(UISmoke.focus(environment: [SupportRoot.smokeVariable: "1", UISmoke.insertVariable: "true"]) != nil)
     }
 
     @Test func theSmokeFocusHasNoFrontmostAppSoDeliveryIsClipboardOnly() throws {

@@ -498,6 +498,139 @@ private struct TypingRig {
         #expect(result.method == .none && result.outcome == .failed(DeliveryResult.screenAwayReason))
     }
 
+    @Test func aLockDuringATimedOutFocusReadMidTypeStillReadsAsTheScreenGoingAway() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        // Rechecks: the preflight, the first chunk, then the second chunk's read, which times out as the screen locks.
+        rig.focus.recheckQueue = [normal, normal, FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 3 { live = true } }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(rig.poster.events.count == 1)
+        #expect(result.stoppedByScreenAway)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+    }
+
+    @Test func aTimedOutFocusReadWithTheScreenStillOnIsNotTheScreenGoingAway() async {
+        let rig = TypingRig()
+        let normal = rig.focus.current
+        rig.focus.recheckQueue = [normal, normal, FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)]
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aSecureStatusReadThatRanOutAsTheScreenLocksReadsAsTheScreenGoingAway() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        var unread = normal
+        unread.secureUnread = true
+        rig.focus.recheckQueue = [normal, normal, unread]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 3 { live = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(result.stoppedByScreenAway)
+    }
+
+    @Test func aConfirmedFieldChangeIsNotReclassifiedWhenTheScreenLocksAfterIt() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.poster.afterEvent = { count in
+            if count == 1 {
+                rig.moveFocus()
+                live = true
+            }
+        }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1 && result.focusMoved)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aPinnedFieldReplacedByAnotherElementIsNotReclassifiedWhenTheScreenLocksAfterIt() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        // The start's lookup failed, so the first element read mid-type is pinned; a different one then replaces it.
+        rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", lookupFailed: true)
+        rig.poster.afterEvent = { count in
+            if count == 1 { rig.focus.current = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)) }
+            if count == 2 {
+                rig.moveFocus()
+                live = true
+            }
+        }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 2)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aNewFieldWithAnIncompleteSecureReadIsNotReclassifiedWhenTheScreenLocksDuringIt() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        // The second chunk's read finds a different element whose secure status didn't finish, as the screen locks.
+        var other = FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(200))
+        other.secureUnread = true
+        rig.focus.recheckQueue = [normal, normal, other]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 3 { live = true } }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1 && result.focusMoved)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aSecureFieldTakingFocusIsNotReclassifiedWhenTheScreenLocksAfterIt() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.poster.afterEvent = { count in
+            if count == 1 {
+                rig.focus.current.isSecure = true
+                live = true
+            }
+        }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aCancelledTakeIsNotReclassifiedWhenTheScreenLocksAfterIt() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        rig.poster.afterEvent = { count in
+            if count == 1 {
+                rig.inserter.cancelPendingReturn()
+                live = true
+            }
+        }
+        let result = await rig.inserter.deliver("The quick brown fox jumps over the lazy dog and keeps running", startFocus: nil)
+        #expect(result.outcome == .partialPaste && rig.poster.events.count == 1)
+        #expect(!result.stoppedByScreenAway)
+    }
+
+    @Test func aSecureFieldAtTheFirstChunkStillDiscardsWhenTheScreenLocksDuringTheRead() async {
+        let rig = TypingRig()
+        var live = false
+        rig.inserter.liveScreenAway = { live }
+        let normal = rig.focus.current
+        var secure = normal
+        secure.isSecure = true
+        rig.focus.recheckQueue = [normal, secure]
+        rig.focus.onRecheck = { if rig.focus.rechecks == 2 { live = true } }
+        let take = LastTranscriptTake(id: "take-1", startedAt: Date(), text: "hunter2")
+        let result = await rig.inserter.deliver("hunter2", startFocus: nil, releaseFocus: nil, take: take)
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(!result.stoppedByScreenAway)
+        #expect(rig.poster.events.isEmpty && rig.inserter.lastDelivered == nil)
+    }
+
     @Test func theSystemSayingTheScreenIsAwayStopsTypingEvenBeforeTheNotificationRuns() async {
         let rig = TypingRig()
         var live = false

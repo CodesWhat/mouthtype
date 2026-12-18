@@ -8,6 +8,12 @@ import XCTest
 final class MouthtypeSmokeTests: XCTestCase {
     static let bundleID = "com.codeswhat.mouthtype"
     static let smokeVariable = "MOUTHTYPE_UI_SMOKE"
+    /// The second opt-in: deliver into the frontmost app for real instead of always landing on the Copy card.
+    static let insertVariable = "MOUTHTYPE_UI_SMOKE_INSERT"
+    static let textEditBundleID = "com.apple.TextEdit"
+    /// Set by the workflow (as TEST_RUNNER_UI_SMOKE_AX_GRANTED) when its TCC step granted and verified Accessibility for the
+    /// bundle. Absent on a plain local run, where the insertion test skips instead of failing for want of a grant.
+    static let accessibilityGrantedVariable = "UI_SMOKE_AX_GRANTED"
     static let settingsWindowTitle = "Mouthtype Settings"
     static let setupWindowTitle = "Set Up Mouthtype"
     static let launchTimeout: TimeInterval = 60
@@ -23,16 +29,31 @@ final class MouthtypeSmokeTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication(bundleIdentifier: Self.bundleID)
-        // MOUTHTYPE_UI_SMOKE=1 points the app's data at a temp folder (see SupportRoot). The app asks for no microphone or
-        // Accessibility grant at launch, so there is no system prompt to get past.
+    }
+
+    /// Launches Mouthtype for the test. MOUTHTYPE_UI_SMOKE=1 points the app's data at a temp folder (see SupportRoot). The app asks
+    /// for no microphone or Accessibility grant at launch, so there is no system prompt to get past. `insertion` adds
+    /// MOUTHTYPE_UI_SMOKE_INSERT=1, which makes delivery read the real focus and paste into the frontmost app.
+    private func launchMouthtype(insertion: Bool = false) {
         app.launchEnvironment[Self.smokeVariable] = "1"
+        if insertion { app.launchEnvironment[Self.insertVariable] = "1" }
         // Never restore windows from an earlier run.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
+        launchedApp = true
+        insertionLaunch = insertion
     }
 
+    /// Whether this test launched the app, so teardown terminates that instance and nothing else.
+    private var launchedApp = false
+
+    /// Whether the app was launched with the insert flag, so a link sent to it carries the same environment.
+    private var insertionLaunch = false
+
     override func tearDownWithError() throws {
-        if app.state != .notRunning { app.terminate() }
+        // Only the instance this test launched. A test that skipped before launching must not touch a Mouthtype that was
+        // already running on the machine, which `app.state` would still report by bundle ID.
+        if launchedApp, app.state != .notRunning { app.terminate() }
     }
 
     private var setupWindow: XCUIElement { app.windows[Self.setupWindowTitle] }
@@ -56,6 +77,7 @@ final class MouthtypeSmokeTests: XCTestCase {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.environment = [Self.smokeVariable: "1"]
+        if insertionLaunch { configuration.environment[Self.insertVariable] = "1" }
         NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration)
     }
 
@@ -94,6 +116,7 @@ final class MouthtypeSmokeTests: XCTestCase {
     }
 
     func testLaunchesAndStaysRunning() {
+        launchMouthtype()
         // The ready marker only exists once the history store is open and finishLaunch ran, so this needs no fixed sleep.
         waitForReady()
         XCTAssertTrue(statusItem.exists || setupWindow.exists, "ready, but neither the status item nor the Setup window is there")
@@ -101,11 +124,13 @@ final class MouthtypeSmokeTests: XCTestCase {
     }
 
     func testFirstRunShowsSetupOrTheStatusItem() {
+        launchMouthtype()
         let found = poll(timeout: Self.launchTimeout) { setupWindow.exists || statusItem.exists }
         XCTAssertTrue(found, "neither the Set Up Mouthtype window nor the status item appeared")
     }
 
     func testSettingsOpensAndPagesSwitch() throws {
+        launchMouthtype()
         waitForReady()
         try openMouthtypeWindow(page: "home")
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: Self.uiTimeout), "the Mouthtype window did not open")
@@ -142,6 +167,7 @@ final class MouthtypeSmokeTests: XCTestCase {
     /// One dictation end to end with the app's fake engine and capture (no microphone, no model). A smoke run reports no paste target, so
     /// the take goes to the "Nothing to paste into" card. The test fails if that card never shows the text.
     func testFakeDictationLandsOnTheCopyCard() throws {
+        launchMouthtype()
         waitForReady()
         send(try XCTUnwrap(URL(string: "mouthtype://smoke/dictate")))
 
@@ -164,5 +190,79 @@ final class MouthtypeSmokeTests: XCTestCase {
         let copied = poll(timeout: 5) { pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.smokeTranscript }
         XCTAssertTrue(copied, "Copy did not put the take on the clipboard, it holds \(pasteboard.string(forType: .string) ?? "nothing")")
         print("UI smoke path: Copy card, copied to the clipboard")
+    }
+
+    // MARK: Real insertion
+
+    private var textEdit: XCUIApplication!
+
+    /// Whether `bundleID` is the frontmost application, by the workspace's own answer and not the test's belief.
+    private func isFrontmost(_ bundleID: String) -> Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID
+    }
+
+    /// Opens a blank TextEdit document of its own, brings it to the front and puts the caret in it. Returns its text area.
+    /// Only a throwaway Untitled document is ever used, and nothing is typed until TextEdit is confirmed frontmost.
+    private func openThrowawayDocument() throws -> XCUIElement {
+        let editor = XCUIApplication(bundleIdentifier: Self.textEditBundleID)
+        textEdit = editor
+        // Open a blank document at launch, not the Open panel, and never bring back an earlier session's windows.
+        editor.launchArguments += [
+            "-NSShowAppCentricOpenPanelInsteadOfUntitledFile", "NO", "-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO",
+        ]
+        editor.launch()
+        addTeardownBlock { [editor] in if editor.state != .notRunning { editor.terminate() } }
+
+        editor.activate()
+        let front = poll(timeout: Self.uiTimeout) { isFrontmost(Self.textEditBundleID) }
+        XCTAssertTrue(front, "TextEdit never became the frontmost app, \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none") is")
+
+        // A new document is normally open already. When it isn't, Cmd-N makes one, and only now that TextEdit is in front.
+        if !editor.windows.firstMatch.waitForExistence(timeout: 10) {
+            XCTAssertTrue(isFrontmost(Self.textEditBundleID), "TextEdit lost the front before a new document was made")
+            editor.typeKey("n", modifierFlags: .command)
+        }
+        let window = editor.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: Self.uiTimeout), "TextEdit opened no document window")
+        let text = editor.textViews.firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: Self.uiTimeout), "the TextEdit document has no text area")
+        XCTAssertEqual(text.value as? String ?? "", "", "the TextEdit document was not blank, so it is not a throwaway")
+
+        // The caret has to be in the text area, in front, before the take starts.
+        text.click()
+        let focused = editor.textViews.matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        let ready = poll(timeout: Self.uiTimeout) { isFrontmost(Self.textEditBundleID) && focused.exists }
+        XCTAssertTrue(ready, "the TextEdit text area did not take focus, front is \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+        return text
+    }
+
+    /// One dictation end to end with the app's fake engine and capture, but real focus reading and real insertion: the take must
+    /// land in a TextEdit document. Needs Accessibility for Mouthtype, which the workflow grants through TCC (see the README); a
+    /// run without that grant skips here, because without it the take can only go to the Copy card.
+    func testFakeDictationIsInsertedIntoATextWindow() throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment[Self.accessibilityGrantedVariable] == "1",
+            "Mouthtype has no Accessibility grant here (the workflow's TCC step did not run or did not verify), so a take cannot be pasted")
+
+        launchMouthtype(insertion: true)
+        waitForReady()
+        // TextEdit comes up after Mouthtype, so it is the frontmost app and has the focus the take is read from.
+        let text = try openThrowawayDocument()
+
+        XCTAssertTrue(isFrontmost(Self.textEditBundleID), "TextEdit lost the front before the take")
+        send(try XCTUnwrap(URL(string: "mouthtype://smoke/dictate")))
+
+        let landed = poll(timeout: Self.dictationTimeout) { (text.value as? String ?? "").contains(Self.smokeTranscript) }
+        if !landed {
+            let card = element(containing: "Nothing to paste into").exists
+            XCTFail(
+                "the take never reached TextEdit within \(Int(Self.dictationTimeout)) s. The document holds \"\(text.value as? String ?? "")\"."
+                    + (card
+                        ? " Mouthtype showed the \"Nothing to paste into\" card, so it found no paste target. Either Mouthtype has no Accessibility grant here, or focus was not in the TextEdit text area when the take was delivered."
+                        : ""))
+            return
+        }
+        XCTAssertTrue((text.value as? String ?? "").contains(Self.smokeTranscript))
+        print("UI smoke path: inserted into a TextEdit document")
     }
 }

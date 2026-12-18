@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.7] - 2026-12-18
+
+### Fixed
+
+- If the screen locks during a slow focus check after Mouthtype has already typed part of a take, the spoken send phrase returns to the Copy card and History.
+
 ## [0.13.6] - 2026-12-14
 
 ### Changed
@@ -462,7 +468,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.6...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.7...HEAD
+[0.13.7]: https://github.com/CodesWhat/mouthtype/compare/v0.13.6...v0.13.7
 [0.13.6]: https://github.com/CodesWhat/mouthtype/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/CodesWhat/mouthtype/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/CodesWhat/mouthtype/compare/v0.13.3...v0.13.4

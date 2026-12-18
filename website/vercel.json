@@ -49,7 +49,7 @@
     {
       "src": "/download/file",
       "headers": {
-        "Location": "/releases/0.13.6/Mouthtype-0.13.6-macos-arm64.dmg",
+        "Location": "/releases/0.13.7/Mouthtype-0.13.7-macos-arm64.dmg",
         "Cache-Control": "no-store"
       },
       "status": 302
@@ -57,7 +57,7 @@
     {
       "src": "/source",
       "headers": {
-        "Location": "/releases/0.13.6/Mouthtype-0.13.6-source.tar.gz",
+        "Location": "/releases/0.13.7/Mouthtype-0.13.7-source.tar.gz",
         "Cache-Control": "no-store"
       },
       "status": 302
