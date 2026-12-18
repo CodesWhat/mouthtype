@@ -1215,6 +1215,11 @@ footer {
   .alpha-section {
     padding-bottom: 24px;
   }
+  .alpha-stamp-linux a {
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+  }
   .alpha-stamp strong {
     font-size: 12px;
   }
