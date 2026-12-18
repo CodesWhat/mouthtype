@@ -43,9 +43,31 @@ enum DesignFont {
     }
 }
 
+struct DesignReading: Sendable {
+    var enlarged = false
+
+    @MainActor var body: CGFloat { enlarged ? 16 : DesignFont.body }
+    @MainActor var detail: CGFloat { enlarged ? 14 : DesignFont.detail }
+    @MainActor var caption: CGFloat { enlarged ? 14 : DesignFont.caption }
+    @MainActor var eyebrow: CGFloat { enlarged ? 12 : DesignFont.eyebrow }
+    @MainActor var secondary: Color { enlarged ? DesignPalette.ink : DesignPalette.ink2 }
+}
+
+extension EnvironmentValues {
+    @Entry var designReading = DesignReading()
+}
+
+private struct EyebrowStyle: ViewModifier {
+    @Environment(\.designReading) private var reading
+
+    func body(content: Content) -> some View {
+        content.font(DesignFont.mono(reading.eyebrow)).tracking(DesignFont.eyebrowTracking).textCase(.uppercase)
+            .foregroundStyle(reading.enlarged ? DesignPalette.ink : DesignPalette.ink3)
+    }
+}
+
 extension View {
-    /// Mono 10 uppercase, .12em tracking, the third ink. Pass the text as written; the uppercase is applied here.
     func designEyebrow() -> some View {
-        font(DesignFont.mono(DesignFont.eyebrow)).tracking(DesignFont.eyebrowTracking).textCase(.uppercase).foregroundStyle(DesignPalette.ink3)
+        modifier(EyebrowStyle())
     }
 }

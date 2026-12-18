@@ -78,18 +78,37 @@ import MouthtypeCore
         }
     }
 
-    @Test(arguments: ["light", "dark"])
-    func everyModalPageRendersWithoutTruncatingText(appearance: String) throws {
+    @Test func easyReaderPersistsIndependentlyOfAdvancedAndSelection() throws {
+        let name = "Reading-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let model = SettingsModel(defaults: defaults)
+        #expect(!model.easyReader)
+        model.setAdvancedOptions(true)
+        model.selectModal(.advanced)
+        model.setEasyReader(true)
+        #expect(model.modalPage == .advanced)
+        model.setAdvancedOptions(false)
+        let reopened = SettingsModel(defaults: defaults)
+        #expect(reopened.easyReader)
+        #expect(!reopened.advancedOptions)
+        reopened.setEasyReader(false)
+        #expect(!SettingsModel(defaults: defaults).easyReader)
+    }
+
+    @Test(arguments: ["light", "dark"], [false, true])
+    func everyModalPageRendersWithoutTruncatingText(appearance: String, reader: Bool) throws {
         let (model, cleanup) = try makeModel()
         defer { cleanup() }
         model.setAdvancedOptions(true)
+        model.setEasyReader(reader)
         for page in SettingsModalPage.allCases {
             model.modalPage = page
             let (view, _) = SettingsRender.hostModal(model: model, actions: actions(), dark: appearance == "dark")
             let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: bitmap)
             #expect(bitmap.pixelsWide >= 760 && bitmap.pixelsHigh >= 540)
-            try SettingsRender.save(bitmap, name: "modal-\(page.rawValue)-\(appearance)")
+            try SettingsRender.save(bitmap, name: "\(reader ? "reader" : "modal")-\(page.rawValue)-\(appearance)")
         }
     }
 

@@ -17,11 +17,12 @@ struct ModalToggleRow: View {
 
 /// A line of explanation or an error inside a card, padded like a row.
 struct ModalCardNote: View {
+    @Environment(\.designReading) private var reading
     let text: String
-    var tone: Color = DesignPalette.ink2
+    var tone: Color?
 
     var body: some View {
-        Text(text).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(tone)
+        Text(text).font(DesignFont.sans(reading.caption)).foregroundStyle(tone ?? reading.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
     }

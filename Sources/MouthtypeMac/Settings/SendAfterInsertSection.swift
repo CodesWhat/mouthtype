@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Advanced > Press Return after inserting: the apps that get a Return once a take is pasted. Terminals, which can't confirm a paste, get it unchecked. Empty means off.
 struct SendAfterInsertSection: View {
+    @Environment(\.designReading) private var reading
     @Bindable var model: SettingsModel
     @State private var phraseDraft: String?
     @FocusState private var phrasesFocused: Bool
@@ -14,7 +15,7 @@ struct SendAfterInsertSection: View {
                 "After a dictation lands in one of these apps, Mouthtype presses Return to send it. It checks the text landed first, except in terminals, which can't report it. Never in password fields."
         ) {
             if model.sendAfterInsertBundleIDs.isEmpty {
-                DesignRow(title: "Off", detail: "No apps yet. Mouthtype never presses Return.") { addButton }
+                DesignRow(title: "Off", detail: "No apps send automatically after a paste.") { addButton }
             } else {
                 ForEach(model.sendAfterInsertBundleIDs, id: \.self) { bundleID in
                     appRow(bundleID)
@@ -22,9 +23,11 @@ struct SendAfterInsertSection: View {
                 DesignRow(title: "Add app") { addButton }
             }
             if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: .red) }
+        }.id(AdvancedSection.send)
+        DesignSection(eyebrow: "SEND BY VOICE") {
             ModalToggleRow(
                 title: "Say a phrase at the end to send",
-                detail: "End a take with one of these phrases and Mouthtype cuts it off and presses Return, in any app. It still checks the text landed first.",
+                detail: "Works in any app, even ones missing from the list above. Mouthtype removes the phrase and presses Return after pasting. Typed delivery skips Return.",
                 isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {
@@ -35,7 +38,7 @@ struct SendAfterInsertSection: View {
                         .accessibilityLabel("Spoken send phrases").accessibilityIdentifier("settings-spoken-send-phrases")
                 }
             }
-        }
+        }.id(AdvancedSection.voice)
     }
 
     private var phraseBinding: Binding<String> {
@@ -65,10 +68,10 @@ struct SendAfterInsertSection: View {
         return HStack(spacing: 12) {
             StyleMemberIcon(member: StyleMember(kind: .app, name: name, keys: [bundleID], isBuiltIn: false))
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
+                Text(name).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if let note = Self.note(for: bundleID) {
-                    Text(note).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
+                    Text(note).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.enlarged ? DesignPalette.ink : DesignPalette.ink3)
                         .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("settings-send-after-insert-note")
                 }
             }

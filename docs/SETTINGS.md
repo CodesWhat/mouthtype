@@ -7,6 +7,8 @@ Everything you can change in Mouthtype, page by page, in sidebar order.
 
 The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictionary**, **Transforms**, **Style** and **Appearance**. A **Settings** row at the foot of the sidebar opens the Settings modal. The modal has General, Microphone, Mac and Health pages, plus an Advanced page while the Advanced options switch in its footer is on.
 
+Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, more space between rows and stronger contrast. Mouthtype remembers the choice on this Mac. It only changes the Settings sheet.
+
 **Open Mouthtype** in the menu opens Home. **Settings…** (<kbd>Command</kbd>+<kbd>,</kbd>) opens the modal on General.
 
 ## Defaults at a glance
@@ -81,7 +83,7 @@ When something needs repair, a line at the top says what, with a **Fix** button 
 - **Original** (also **Copy before cleanup** in the right-click menu) copies what the speech model heard before cleanup. It shows only on takes that kept that text.
 - **Delete** removes one take. Click it, then click **Click again to delete** within three seconds. See [privacy and data](guides/privacy-and-data.md#deleting-a-take).
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
-- **Export…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
+- **Export all history…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
 - The row buttons (Copy, Original, Play, Recover, Delete) show on hover and on keyboard focus. A saved recording with no transcript appears as its own row, reads "No transcript. The audio is saved." and keeps its buttons showing.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
@@ -231,6 +233,8 @@ A context is a tone plus an optional cleanup level, applied to a list of apps an
 
 Built-in entries are tagged BUILT IN and yours ADDED BY YOU. Apps show their real icons, and built-in apps that aren't installed are hidden from the Counts as lists. Choose **Add an app or website** to add one, which moves it out of any other context.
 
+In an app or website row, **Default** follows the tone or cleanup for that group.
+
 **Cleanup here** overrides the cleanup level for the context (Same as everywhere, Off, Basic, Fast or Thorough). The Cleanup tab sets the global level and lists the contexts that override it. There, Fast and Thorough show their actual download/loading state. A rule can turn cleanup on for one context even when the global level is Off. A loaded cleanup model unloads after 10 minutes without use and reloads on the next take.
 
 > [!NOTE]
@@ -268,7 +272,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 
 ## Advanced
 
-**Advanced** holds the set-once options:
+Use **Jump to…** at the top of Advanced to go straight to a section. **Press Return after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
 
 - Boost saved words, Learn from my corrections, Code names from your editor and Names on screen.
 - Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final full stop.
@@ -278,6 +282,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and presses Return, in any app. It follows the same checks as Press Return after inserting. In an app on the Type instead of paste list, Mouthtype still cuts the phrase but doesn't press Return, because it can't confirm typed text landed. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
 - Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days or 30 days; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
 - **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
+- While history is paused, **Resume history** on Home turns saving back on.
 - **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. See [privacy and data](guides/privacy-and-data.md#clearing-history).
 
 ### Boost saved words
