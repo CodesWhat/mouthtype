@@ -52,6 +52,7 @@ import UniformTypeIdentifiers
     private(set) var audioRetention = AudioRetentionPolicy()
     private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
+    private(set) var easyReader = false
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
     private(set) var quietOtherAudio = true
@@ -230,6 +231,13 @@ import UniformTypeIdentifiers
         if !enabled, modalPage == .advanced { modalPage = .general }
     }
 
+    private static let easyReaderKey = "settingsEasyReader"
+
+    func setEasyReader(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.easyReaderKey)
+        easyReader = enabled
+    }
+
     static let advancedOptionsKey = "settingsAdvancedOptions"
 
     /// True when it is fine to leave the current page or close the window: there is no unsaved draft, or the user chose to discard it.
@@ -338,6 +346,7 @@ import UniformTypeIdentifiers
         refreshPending = false
         refreshCount += 1
         microphone.refresh()
+        easyReader = defaults.bool(forKey: Self.easyReaderKey)
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         audioRetention = AudioRetentionPreference.load(defaults)
         textRetention = TextRetentionPreference.load(defaults)

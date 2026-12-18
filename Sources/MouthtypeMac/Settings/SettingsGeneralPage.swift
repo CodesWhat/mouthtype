@@ -10,7 +10,7 @@ extension SettingsView {
                 Button("Change…", action: actions.changeShortcut).buttonStyle(.designSecondary).fixedSize()
                     .accessibilityLabel("Change dictation shortcut").accessibilityIdentifier("settings-shortcut")
             }
-            DesignRow(title: "Recording behavior", detail: "Hold to talk, or tap once to start and again to stop.") {
+            DesignRow(title: "Recording behavior") {
                 DesignPopup(
                     title: "Recording behavior",
                     selection: Binding(get: { model.recordingMode.rawValue }, set: { if let mode = RecordingMode(rawValue: $0) { model.setRecordingMode(mode) } }),
@@ -23,7 +23,7 @@ extension SettingsView {
                 detail: model.dictationLanguageDetail
             ) {
                 Toggle("Match keyboard", isOn: Binding(get: { model.matchKeyboardLanguage }, set: { model.setMatchKeyboardLanguage($0) }))
-                    .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.caption)).fixedSize()
+                    .toggleStyle(.checkbox).font(DesignFont.sans(model.easyReader ? 14 : DesignFont.caption)).fixedSize()
                     .help("Use the language of your current keyboard for each take, when Mouthtype supports it.")
                     .accessibilityIdentifier("settings-match-keyboard-language")
                 DesignPopup(

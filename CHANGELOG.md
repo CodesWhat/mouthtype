@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Turn on Easy Reader at the bottom of Settings for larger text, more space and stronger contrast. Advanced has a Jump to menu and separate sections for automatic sending and voice phrases.
+- Home shows when history is paused and lets you resume saving. The export button makes clear it saves all history, even during a search.
+- Style puts the built-in label below each app name so long names have more room.
+
 ## [0.13.7] - 2026-12-18
 
 ### Fixed
