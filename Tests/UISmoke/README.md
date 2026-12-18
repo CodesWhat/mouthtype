@@ -16,8 +16,37 @@ Settings window that doesn't open, or a dictation that doesn't get through to it
   up to 60 s for the card to show that text and fails if it doesn't. It then puts a sentinel on the clipboard, clicks Copy, and waits up to 5 s for the clipboard to equal the
   transcript (delivery may already have left the text there, so the sentinel is what makes the check mean something).
 
-It never touches the microphone, a speech model or the cleanup model, and Mouthtype asks for no permission at launch, so no
-system prompt gets in the way.
+- One take inserted into a real window (`testFakeDictationIsInsertedIntoATextWindow`). The test opens a blank TextEdit
+  document (`com.apple.TextEdit`), brings it to the front and clicks into it, then checks the workspace says TextEdit is
+  frontmost and the text area has keyboard focus before anything is sent. It launches Mouthtype with the second opt-in
+  (`MOUTHTYPE_UI_SMOKE_INSERT=1`), so delivery reads the real Accessibility focus and pastes with a real Cmd-V instead of landing
+  on the Copy card. It sends `mouthtype://smoke/dictate` and waits up to 60 s for the document's text to contain
+  "Mouthtype smoke test take.". If that never happens it says whether the "Nothing to paste into" card showed, which means
+  Mouthtype read no focus because Accessibility isn't trusted for it. The document is an untitled throwaway and TextEdit is
+  terminated afterwards.
+
+Apart from the insertion test, none of it touches the microphone, a speech model or the cleanup model, and Mouthtype asks
+for no permission at launch, so no system prompt gets in the way. The insertion test is the one that needs a permission, below.
+
+## The Accessibility grant
+
+Pasting into another app needs Accessibility for the Mouthtype that CI builds, which is ad-hoc signed and has no grant. The
+`xcode-27` label is a GitHub-hosted larger macOS runner (image `xcode-27-arm64`, macOS 27), not a machine of ours. Hosted macOS
+images allow passwordless `sudo` and are built so the system TCC database is writable, so the job tries to grant the permission
+itself:
+
+1. `scripts/ui-smoke-grant-accessibility.sh` (refuses to run unless `GITHUB_ACTIONS` is true and `RUNNER_ENVIRONMENT` is `github-hosted`) prints `csrutil status` and the `access`
+   table's schema, checks the columns it writes exist on this macOS, then inserts `kTCCServiceAccessibility` and
+   `kTCCServicePostEvent` rows with `auth_value` 2 for the bundle ID and for the built app's path into
+   `/Library/Application Support/com.apple.TCC/TCC.db` with `sudo sqlite3`, restarts `tccd`, and reads the rows back.
+2. The step is `continue-on-error`. When it fails, a warning annotation says so and the workflow sets
+   `UI_SMOKE_AX_GRANTED=0`.
+3. The test step passes `UI_SMOKE_AX_GRANTED` to the tests as `TEST_RUNNER_UI_SMOKE_AX_GRANTED`. The insertion test skips with
+   a message when it isn't `1`, so a runner image that refuses the write marks the cross-app part n/a instead of failing the
+   Copy-card tests. When the grant reads back but the app still isn't trusted, the test fails and says so.
+
+Nothing here weakens a normal build: the grant is made only in this CI job, for this build's bundle, and the app code needs no
+permission change.
 
 ## How it runs
 
@@ -47,6 +76,9 @@ process, so a run never opens a real history database. UserDefaults and the spee
 
 All of these are inert unless the process has `MOUTHTYPE_UI_SMOKE=1` (`UISmoke.swift`, built on `SupportRoot.smokeVariable`).
 A normal build has no fake engine, no fake capture, no marker and no smoke link.
+- `MOUTHTYPE_UI_SMOKE_INSERT=1`, a second opt-in on top of the first. With both set, `UISmoke.focus` returns nil, so the
+  inserter reads the real Accessibility focus and delivers into the frontmost app instead of the fake no-target reader. Without
+  `MOUTHTYPE_UI_SMOKE=1` it does nothing.
 
 - The fake capture and engine. `AppDelegate` swaps them in for the dictation controller and its pipeline. The fake capture
   returns two seconds of a tone, so the take counts as speech. The speech and cleanup models aren't started, the pipeline
@@ -58,7 +90,7 @@ A normal build has no fake engine, no fake capture, no marker and no smoke link.
   accessibility identifier becomes `mouthtype-ready`. Until then it has none.
 
 `Tests/MouthtypeMacTests/UISmokeTests.swift` covers the gating: the link is ignored and the fakes are absent for anything but
-the exact value `1`.
+the exact value `1`, and real insertion needs both flags at exactly `1`.
 
 ## Running it locally
 

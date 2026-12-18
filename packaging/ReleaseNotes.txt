@@ -1,4 +1,8 @@
-Mouthtype 0.13.6
+Mouthtype 0.13.7
+
+If the screen locks during a slow focus check after Mouthtype has already typed part of a take, the spoken send phrase returns to the Copy card and History.
+
+Earlier in 0.13.6:
 
 Fixes: links from browser web apps, like Safari web apps and Chrome and Edge app shortcuts, now count as coming from a browser, so they can't start dictation or paste. Saying a punctuation word right after a spoken line break, as in "new line, comma, bullet eggs", no longer leaves the word and a stray comma in the text. If the screen locks partway through typing a take that ended with your send phrase, the phrase stays on the Copy card and in History. A spoken tone or send phrase is no longer blocked by a dictionary rule that can't apply to the take, and it checks dictionary rules the same way the dictionary applies them.
 

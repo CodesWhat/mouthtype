@@ -2,8 +2,6 @@ name: Mutation testing
 
 # Reporting only for now: the job uploads the Muter report and never fails on the mutation score.
 on:
-  schedule:
-    - cron: '23 6 * * 1'
   workflow_dispatch:
 
 permissions:
