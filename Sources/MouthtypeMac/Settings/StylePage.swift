@@ -335,7 +335,7 @@ struct StyleMembersCard: View {
                     get: { row.ruleLevel },
                     set: { level in
                         if isApp { model.setAppCleanupLevel(bundleIDs: row.targets, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
-                    }), choices: levelChoices
+                    }), choices: levelChoices(for: row)
             )
             .accessibilityIdentifier("style-member-cleanup")
             instructionsButton(row)
@@ -393,14 +393,14 @@ struct StyleMembersCard: View {
 
     private func toneChoices(_ row: StyleRows.Row, contextTone: StylePreset?) -> [DesignChoice<String>] {
         let name = contextTone?.title ?? context.title
-        var choices = [DesignChoice("Default · \(name)", "same")] + StylePreset.allCases.map { DesignChoice($0.title, $0.rawValue) }
+        var choices = [DesignChoice(row.member.kind == .site ? "Default tone" : "Default · \(name)", "same")] + StylePreset.allCases.map { DesignChoice($0.title, $0.rawValue) }
         if let style = row.ruleStyle, style.preset == nil { choices.append(DesignChoice("Custom", "custom")) }
         return choices
     }
 
-    private var levelChoices: [DesignChoice<CleanupLevel?>] {
+    private func levelChoices(for row: StyleRows.Row) -> [DesignChoice<CleanupLevel?>] {
         let name = model.appStyles.contexts.level(context).map(\.title) ?? model.cleanup.level.title
-        return [DesignChoice<CleanupLevel?>("Default · \(name)", nil)]
+        return [DesignChoice<CleanupLevel?>(row.member.kind == .site ? "Default cleanup" : "Default · \(name)", nil)]
             + CleanupLevel.allCases.map { DesignChoice<CleanupLevel?>($0.title, $0) }
     }
 

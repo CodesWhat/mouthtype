@@ -233,7 +233,7 @@ A context is a tone plus an optional cleanup level, applied to a list of apps an
 
 Built-in entries are tagged BUILT IN and yours ADDED BY YOU. Apps show their real icons, and built-in apps that aren't installed are hidden from the Counts as lists. Choose **Add an app or website** to add one, which moves it out of any other context.
 
-In an app or website row, **Default** follows the tone or cleanup for that group.
+In an app row, **Default** follows the group. For a website, **Default** first checks the browser’s own rule. A Chrome tone rule can override the Email tone for Gmail, for example. Cleanup follows the same order independently.
 
 **Cleanup here** overrides the cleanup level for the context (Same as everywhere, Off, Basic, Fast or Thorough). The Cleanup tab sets the global level and lists the contexts that override it. There, Fast and Thorough show their actual download/loading state. A rule can turn cleanup on for one context even when the global level is Off. A loaded cleanup model unloads after 10 minutes without use and reloads on the next take.
 
@@ -256,10 +256,11 @@ Apps show their real icon from the installed app, and a letter tile when the app
 
 The app where recording starts determines the rule for that take. Resolution runs per field, tone and cleanup level each falling through on their own:
 
-1. Website rules first (longest domain wins; your own rule beats a context's site, which beats a built-in site).
-2. App rules (your own rule beats the app's context).
-3. Other, for the cleanup level only.
-4. The global default.
+1. Your website rule for the longest matching domain.
+2. Your app rule, including a rule for the browser.
+3. The website’s context, then the app’s context.
+4. Other, for cleanup only, when neither the website nor the app belongs to a context.
+5. The global default.
 
 Instructions resolve the same way: your website rule, then your app rule, then the instructions for everywhere. Contexts don't carry instructions.
 
@@ -272,9 +273,9 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 
 ## Advanced
 
-Use **Jump to…** at the top of Advanced to go straight to a section. **Press Return after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
+**Jump to…** stays at the top of Advanced as you scroll. Pick a section to go straight there. **Press Return after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
 
-- Boost saved words, Learn from my corrections, Code names from your editor and Names on screen.
+- Boost saved words, Learn from my corrections, Code names from your editor and Names on screen. When Boost is off, saved switches that depend on it show **Inactive**. You can still change them.
 - Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final full stop.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - Press Return after inserting, a list of apps that get one Return after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype presses Return only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never presses Return in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.

@@ -97,22 +97,23 @@ struct SettingsModalView: View {
     private var pageBody: some View {
         let page = model.modalPage
         return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    DesignPageHeader(title: page.headline, summary: page.summary, titleSize: model.easyReader ? 30 : 24) {
-                        if page == .advanced {
-                            Menu("Jump to…") {
-                                ForEach(AdvancedSection.allCases, id: \.self) { section in
-                                    Button(section.rawValue) { proxy.scrollTo(section, anchor: .top) }
-                                }
+            VStack(alignment: .leading, spacing: 0) {
+                DesignPageHeader(title: page.headline, summary: page.summary, titleSize: model.easyReader ? 30 : 24) {
+                    if page == .advanced {
+                        Menu("Jump to…") {
+                            ForEach(AdvancedSection.allCases, id: \.self) { section in
+                                Button(section.rawValue) { proxy.scrollTo(section, anchor: .top) }
                             }
-                            .fixedSize().accessibilityIdentifier("settings-advanced-jump")
                         }
-                    }.padding(.trailing, 40)
-                    VStack(alignment: .leading, spacing: model.easyReader ? 20 : 14) { pageContent(page) }
+                        .fixedSize().accessibilityIdentifier("settings-advanced-jump")
+                    }
                 }
-                .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 24).padding(.trailing, 64).padding(.top, 22).padding(.bottom, 16)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: model.easyReader ? 20 : 14) { pageContent(page) }
+                        .padding(.horizontal, 24).padding(.bottom, 20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }.id(page)
         }
     }

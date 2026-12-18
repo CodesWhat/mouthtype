@@ -25,12 +25,12 @@ extension SettingsView {
                 isOn: Binding(get: { model.learnCorrections }, set: { model.setLearnCorrections($0) }), identifier: "settings-learn-corrections")
             ModalToggleRow(
                 title: "Code names from your editor",
-                detail: model.boostSavedWords ? "Favours file and function names in your editor." : "Inactive until Boost saved words is on.",
-                isOn: Binding(get: { model.editorHints }, set: { model.setEditorHints($0) }), identifier: "settings-editor-hints")
+                detail: model.boostSavedWords ? "Favours file and function names in your editor." : "Requires Boost saved words.",
+                isOn: Binding(get: { model.editorHints }, set: { model.setEditorHints($0) }), identifier: "settings-editor-hints", inactive: !model.boostSavedWords)
             ModalToggleRow(
                 title: "Names on screen",
-                detail: model.boostSavedWords ? "Favours names on screen in any app." : "Inactive until Boost saved words is on.",
-                isOn: Binding(get: { model.contextNames }, set: { model.setContextNames($0) }), identifier: "settings-context-names")
+                detail: model.boostSavedWords ? "Favours names on screen in any app." : "Requires Boost saved words.",
+                isOn: Binding(get: { model.contextNames }, set: { model.setContextNames($0) }), identifier: "settings-context-names", inactive: !model.boostSavedWords)
         }.id(AdvancedSection.recognition)
         DesignSection(
             eyebrow: "TONE DETAILS",

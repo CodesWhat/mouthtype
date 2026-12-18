@@ -112,6 +112,36 @@ import MouthtypeCore
         }
     }
 
+    @Test(arguments: ["light", "dark"], [false, true])
+    func advancedScrollsBelowTheFixedHeader(appearance: String, reader: Bool) throws {
+        let (model, cleanup) = try makeModel()
+        defer { cleanup() }
+        model.setAdvancedOptions(true)
+        model.selectModal(.advanced)
+        model.setEasyReader(reader)
+        let (view, window) = SettingsRender.hostModal(model: model, actions: actions(), dark: appearance == "dark")
+        defer { withExtendedLifetime(window) {} }
+        func findScroll(_ item: NSView) -> NSScrollView? {
+            if let scroll = item as? NSScrollView { return scroll }
+            for child in item.subviews {
+                if let found = findScroll(child) { return found }
+            }
+            return nil
+        }
+        let scroll = try #require(findScroll(view))
+        let document = try #require(scroll.documentView)
+        let frame = scroll.convert(scroll.bounds, to: view)
+        let topInset = view.isFlipped ? frame.minY : view.bounds.height - frame.maxY
+        #expect(topInset >= 60)
+        let start = scroll.documentVisibleRect
+        document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.bounds.maxY - start.height : 0))
+        view.layoutSubtreeIfNeeded()
+        #expect(abs(scroll.documentVisibleRect.minY - start.minY) > start.height)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try SettingsRender.save(bitmap, name: "history-\(reader ? "reader" : "modal")-\(appearance)")
+    }
+
     @Test(arguments: [false, true])
     func whisperLanguageSettingsRenderWithTheDownloadNotice(dark: Bool) throws {
         let (model, cleanup) = try makeModel()
@@ -154,7 +184,13 @@ import MouthtypeCore
     @Test func advancedSwitchesWriteTheSameSettingsAsBefore() throws {
         let (model, cleanup) = try makeModel()
         defer { cleanup() }
+        model.setContextNames(false)
+        model.setEditorHints(true)
         model.setBoostSavedWords(true); #expect(model.boostSavedWords)
+        model.setBoostSavedWords(false)
+        #expect(!model.contextNames && model.editorHints)
+        model.setBoostSavedWords(true)
+        #expect(!model.contextNames && model.editorHints)
         model.setLearnCorrections(false); #expect(!model.learnCorrections)
         model.setFillers(false); #expect(!model.cleanup.fillers)
         model.setLowercaseStarts(true); #expect(model.cleanup.style.capitalisation == .lowercase)
