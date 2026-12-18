@@ -2,7 +2,7 @@
 
 What each stable release added:
 
-- Stable 0.13.7 (build 40) keeps the spoken send phrase when the screen locks during a slow focus check. The hosted smoke suite also checks that dictation reaches a real TextEdit document.
+- Stable 0.13.7 (build 40) keeps the spoken send phrase when the screen locks during a slow focus check after part of a take has been typed. The hosted smoke suite also checks that dictation reaches a real TextEdit document.
 - Stable 0.13.6 (build 39) counts links from browser web apps as coming from a browser, keeps a spoken punctuation word out of the text after a spoken line break, keeps the send phrase on the Copy card when the screen locks mid-typing, checks spoken tone and send phrases against dictionary rules the way the dictionary applies them, and holds a paste when you moved to another field in a slow app.
 - Stable 0.13.5 (build 38) adds switching tone for one take by voice, a shortcut per tone, and speaker labels in a transcribed file, keeps the spoken send phrase on a take held by a screen lock or sleep, and closes gaps where a take from a password field could survive that hold, including a clipboard timeout, a lock during delivery and the key-up field lookup.
 - Stable 0.13.4 (build 37) adds typing into apps where paste doesn't work, a spoken send phrase that presses Return after a dictation, a Match keyboard setting for the take language, and stopping a recording when the screen locks or the Mac sleeps, and fixes list-type switching by voice.

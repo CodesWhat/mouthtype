@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A screen lock that landed during a timed-out focus read while Mouthtype was typing now counts as the screen going away, so the cut send phrase comes back to the Copy card and History instead of being dropped.
+- If the screen locks during a slow focus check after Mouthtype has already typed part of a take, the spoken send phrase returns to the Copy card and History.
 
 ## [0.13.6] - 2026-12-14
 

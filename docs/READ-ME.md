@@ -18,7 +18,7 @@ The app’s Resources folder contains these notes and its license. Corresponding
 
 ## What changed in 0.13.7
 
-- If the screen locks while Mouthtype is typing a take and waiting on a slow app, the spoken send phrase stays on the Copy card and in History.
+- If the screen locks during a slow focus check after Mouthtype has already typed part of a take, the spoken send phrase returns to the Copy card and History.
 
 ## What changed in 0.13.6
 
