@@ -222,6 +222,6 @@ import Testing
         await #expect(throws: FakeDownloadError.self) {
             try await model.download(progress: { fractions.add($0) })
         }
-        #expect(fractions.values.allSatisfy { $0 >= 0 && $0 <= 1 })
+        #expect(fractions.values == [0.4])
     }
 }
