@@ -158,7 +158,7 @@ import MouthtypeCore
         process.arguments = ["0.1"]
         withUnsafeCurrentTask { $0?.cancel() }
         _ = try await runProcess(process)
-        return !process.isRunning
+        return process.processIdentifier > 0 && !process.isRunning
     }.value
     #expect(exited)
 }
