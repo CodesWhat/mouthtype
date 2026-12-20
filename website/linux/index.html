@@ -86,7 +86,7 @@
                 <p>Run <code>mouthtype-linux-setup</code> without sudo. It downloads the speech model (about 465 MiB), starts the user service and sets up the tray app at login. GNOME may ask about typing access and global shortcuts.</p>
                 <p>Hold the shortcut GNOME assigned (suggested <kbd>Ctrl+Alt+M</kbd>), say a sentence and release. Check <code>mouthtype-linux list</code> for the saved take. By default, nothing is typed. For an insertion test, see “Where the text goes” in <code>docs/guides/linux-gnome-kde.md</code> for the delivery settings and typing permission. Try a blank document. Linux can’t detect password fields.</p>
                 <p>If something fails, run <code>mouthtype-linux doctor</code>. The same guide covers shortcut fallback and troubleshooting.</p>
-                <p>To remove the preview, run <code>mouthtype-linux-setup --uninstall</code> first, then <code>sudo apt remove mouthtype-linux-desktop mouthtype-linux</code>. Models and recordings stay on your machine.</p>
+                <p>To remove the preview, run <code>mouthtype-linux-setup --uninstall</code> first, then <code>sudo apt remove mouthtype-linux-desktop mouthtype-linux</code>. Models and recordings stay on your machine. If you allowed typing, uninstalling leaves the saved grant in place. Mouthtype may reuse it after a reinstall. To withdraw access, revoke the typing permission by removing Mouthtype in GNOME Settings. Deleting the local grant alone won’t revoke it.</p>
               </div>
             </li>
             <li id="requirements">
@@ -141,7 +141,7 @@
             <h2>Tested on one Arch desktop.</h2>
             <p>Automated Ubuntu/Arch, synthetic audio and headless Wayland checks pass, and the full flow (microphone takes, pill, paste delivery, file import and local cleanup) was exercised on one Arch/Omarchy desktop with Hyprland 0.56 and PipeWire.</p>
             <p><strong>Wider hardware, HiDPI and multi-monitor acceptance remains open.</strong> The Arch test-package builder in the source requires a clean committed Git checkout; the downloadable archive has no Git history, so use the installers above.</p>
-            <p>Coding agents: <a href="/linux/agent-install.md">agent-install.md</a> is the same procedure as an ordered checklist with a check after every step.</p>
+            <p>The <a href="/linux/agent-install.md">agent-install.md</a> checklist covers Omarchy only. For Ubuntu, follow the GNOME steps above.</p>
             <a class="text-link" href="https://docs.mouthtype.app/linux/">More Linux details <span aria-hidden="true">↗</span></a>
           </aside>
         </div>
