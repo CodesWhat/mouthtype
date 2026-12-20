@@ -240,12 +240,9 @@ jobs:
           MOUTHTYPE_GLASS_PREVIEW_DIR: ${{ runner.temp }}/glass-preview
         run: scripts/swift-test.sh --no-parallel --filter 'AppearancePreviewLiveTests|glassInAShownWindowOverEachSwatch'
 
-      # The swift test process never becomes the active app on the hosted desktop, so the window never goes key and the tests that
-      # need real key events or a key view loop fail with "isKey" or a nil next key view. That is the runner, not the code, so this
-      # step reports instead of failing the job until the process can be made frontmost.
       - name: Settings keyboard access tests
-        continue-on-error: true
-        run: scripts/swift-test.sh --no-parallel --filter 'SettingsKeyboardAccessTests'
+        timeout-minutes: 3
+        run: scripts/test-settings-keyboard.sh --skip-build
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

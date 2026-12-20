@@ -1,27 +1,23 @@
 import Foundation
 
-/// Runs a process to completion without parking a cooperative-pool thread: the exit arrives through
-/// terminationHandler and the pipes drain on their own handlers.
+/// Give each pipe one reader and wait for EOF as well as process exit. A termination
+/// handler can fire while a readability handler is still delivering the last chunk.
 func runProcess(_ process: Process, stdout: Pipe? = nil, stderr: Pipe? = nil) async throws -> (out: Data, err: Data) {
-    final class Buffer: @unchecked Sendable {
-        let lock = NSLock()
-        var data = Data()
-        func append(_ chunk: Data) { lock.lock(); data.append(chunk); lock.unlock() }
-        var value: Data { lock.lock(); defer { lock.unlock() }; return data }
-    }
-    let outBuffer = Buffer(), errBuffer = Buffer()
-    stdout?.fileHandleForReading.readabilityHandler = { outBuffer.append($0.availableData) }
-    stderr?.fileHandleForReading.readabilityHandler = { errBuffer.append($0.availableData) }
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        process.terminationHandler = { _ in continuation.resume() }
-        do { try process.run() } catch {
-            process.terminationHandler = nil
-            continuation.resume(throwing: error)
+    let (exit, signal) = AsyncStream<Void>.makeStream()
+    process.terminationHandler = { _ in signal.finish() }
+    try process.run()
+    async let out = drain(stdout)
+    async let err = drain(stderr)
+    var iterator = exit.makeAsyncIterator()
+    _ = await iterator.next()
+    return try await (out, err)
+}
+
+private func drain(_ pipe: Pipe?) async throws -> Data {
+    guard let pipe else { return Data() }
+    return try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async {
+            continuation.resume(with: Result { try pipe.fileHandleForReading.readToEnd() ?? Data() })
         }
     }
-    stdout?.fileHandleForReading.readabilityHandler = nil
-    stderr?.fileHandleForReading.readabilityHandler = nil
-    if let handle = stdout?.fileHandleForReading { outBuffer.append((try? handle.readToEnd()) ?? Data()) }
-    if let handle = stderr?.fileHandleForReading { errBuffer.append((try? handle.readToEnd()) ?? Data()) }
-    return (outBuffer.value, errBuffer.value)
 }
