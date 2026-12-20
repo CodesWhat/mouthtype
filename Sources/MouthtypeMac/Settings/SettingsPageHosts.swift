@@ -6,7 +6,9 @@ import SwiftUI
 extension SettingsView {
     /// The Home page as the window builds it, so its Fix button goes to Health.
     var homePage: HomePage {
-        HomePage(model: model.home, attention: actions.diagnostics?.attentionText, fix: { model.openSettings(.health) })
+        HomePage(
+            model: model.home, attention: actions.diagnostics?.attentionText, fix: { model.openSettings(.health) },
+            resumeHistory: model.historyPaused ? { model.setHistoryPaused(false) } : nil)
     }
 
     @ViewBuilder var pageContent: some View {

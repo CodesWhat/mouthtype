@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.8] - 2026-12-20
+
+### Changed
+
+- Turn on Easy Reader at the bottom of Settings for larger text, more space and stronger contrast. Advanced has a Jump to menu and separate sections for automatic sending and voice phrases.
+- Home shows when history is paused and lets you resume saving. The export button makes clear it saves all history, even during a search.
+- Style puts the built-in label below each app name so long names have more room.
+
 ## [0.13.7] - 2026-12-18
 
 ### Fixed
@@ -468,7 +476,8 @@ First stable release for Apple Silicon Macs on macOS 26 or later. Hold Fn, speak
 
 0.1.0 was preceded by `v0.1.0-alpha.1` through `v0.1.0-alpha.9`, `v0.1.0-beta.1` and `v0.1.0-rc.1` through `v0.1.0-rc.4`. Each has a tag on the [releases page](https://github.com/CodesWhat/mouthtype/tags). Their notes are folded into the 0.1.0 entry in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
-[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.7...HEAD
+[Unreleased]: https://github.com/CodesWhat/mouthtype/compare/v0.13.8...HEAD
+[0.13.8]: https://github.com/CodesWhat/mouthtype/compare/v0.13.7...v0.13.8
 [0.13.7]: https://github.com/CodesWhat/mouthtype/compare/v0.13.6...v0.13.7
 [0.13.6]: https://github.com/CodesWhat/mouthtype/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/CodesWhat/mouthtype/compare/v0.13.4...v0.13.5

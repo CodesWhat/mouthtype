@@ -493,6 +493,11 @@ h1 em {
   margin: 0;
   color: var(--muted);
 }
+.alpha-platforms {
+  display: flex;
+  align-items: stretch;
+  gap: 20px;
+}
 .alpha-stamp {
   width: 140px;
   min-height: 140px;
@@ -511,9 +516,20 @@ h1 em {
   font: 10px var(--mono);
   letter-spacing: 1px;
 }
-.alpha-stamp > span:last-child {
+.alpha-stamp > span:not(.status-dot) {
   font: 10px/1.6 var(--mono);
   color: var(--muted);
+}
+.alpha-stamp-linux {
+  width: 158px;
+  transform: rotate(-3deg);
+  gap: 8px;
+}
+.alpha-stamp-linux a {
+  display: block;
+  font: 11px/1.8 var(--mono);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 footer {
   padding: 50px 0 20px;
@@ -817,8 +833,10 @@ footer {
   .alpha-section .eyebrow {
     font-size: 8px;
   }
-  .alpha-stamp {
-    margin: 27px auto 0;
+  .alpha-platforms {
+    margin: 24px auto 0;
+    flex-direction: column;
+    align-items: center;
   }
   footer {
     margin-top: 40px;
@@ -1197,8 +1215,10 @@ footer {
   .alpha-section {
     padding-bottom: 24px;
   }
-  .alpha-stamp {
-    margin: 24px auto 0;
+  .alpha-stamp-linux a {
+    display: flex;
+    align-items: center;
+    min-height: 46px;
   }
   .alpha-stamp strong {
     font-size: 12px;

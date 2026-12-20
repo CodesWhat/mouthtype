@@ -1,4 +1,10 @@
-Mouthtype 0.13.7
+Mouthtype 0.13.8
+
+Turn on Easy Reader at the bottom of Settings for larger text, more space and stronger contrast. Advanced has a Jump to menu and separate sections for automatic sending and voice phrases.
+
+Home lets you resume paused history and makes it clear that export includes all your history. In Style, the built-in label sits below each app name so longer names have room.
+
+Earlier in 0.13.7:
 
 If the screen locks during a slow focus check after Mouthtype has already typed part of a take, the spoken send phrase returns to the Copy card and History.
 

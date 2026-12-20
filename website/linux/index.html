@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta
       name="description"
-      content="Install the experimental Mouthtype Linux client and its Omarchy bar plugin from source: dictation, floating pill, paste delivery and optional local AI cleanup on Arch/Omarchy, Hyprland and PipeWire."
+      content="Try experimental Mouthtype builds from source on Ubuntu 26.04 with GNOME or Arch/Omarchy with Hyprland. Help test dictation on your desktop."
     />
     <meta name="theme-color" content="#ffffff" />
     <title>Linux test client · Mouthtype</title>
@@ -13,7 +13,7 @@
     <meta property="og:site_name" content="Mouthtype" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Linux test client · Mouthtype" />
-    <meta property="og:description" content="Install the experimental Mouthtype Linux client and its Omarchy bar plugin from source: dictation, floating pill, paste delivery and optional local AI cleanup on Arch/Omarchy, Hyprland and PipeWire." />
+    <meta property="og:description" content="Try experimental Mouthtype builds from source on Ubuntu 26.04 with GNOME or Arch/Omarchy with Hyprland. Help test dictation on your desktop." />
     <meta property="og:url" content="https://mouthtype.app/linux/" />
     <meta property="og:image" content="https://mouthtype.app/social/home.png" />
     <meta property="og:image:type" content="image/png" />
@@ -22,7 +22,7 @@
     <meta property="og:image:alt" content="Mouthtype: Words, straight from the source, with the Mouthtype recording pill." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Linux test client · Mouthtype" />
-    <meta name="twitter:description" content="Install the experimental Mouthtype Linux client and its Omarchy bar plugin from source: dictation, floating pill, paste delivery and optional local AI cleanup on Arch/Omarchy, Hyprland and PipeWire." />
+    <meta name="twitter:description" content="Try experimental Mouthtype builds from source on Ubuntu 26.04 with GNOME or Arch/Omarchy with Hyprland. Help test dictation on your desktop." />
     <meta name="twitter:image" content="https://mouthtype.app/social/home.png" />
     <meta name="twitter:image:alt" content="Mouthtype: Words, straight from the source, with the Mouthtype recording pill." />
     <link rel="icon" href="/assets/favicon.ico" sizes="any" />
@@ -60,20 +60,40 @@
         <section class="page-intro">
           <p class="eyebrow">EARLY DAYS. ANOTHER DESKTOP.</p>
           <h1>Mouthtype for Linux.</h1>
-          <p class="page-lede">An experimental dictation client for Arch/Omarchy, with a bar menu, floating pill and paste delivery.<br />Install from source, or point your coding agent at the <a href="/linux/agent-install.md">step-by-step install file</a>.</p>
-          <p class="page-meta">LINUX x86_64 · ARCH/OMARCHY · HYPRLAND · PIPEWIRE · DEVELOPMENT CLIENT</p>
+          <p class="page-lede">We’d like to hear how dictation works on your desktop. Both experimental builds use the same source download. Extract it, then choose your setup below.</p>
+          <p class="page-meta">LINUX x86_64 · WAYLAND · PIPEWIRE</p>
           <div class="page-actions">
             <a class="primary" href="/source">Download Linux source <span aria-hidden="true">↓</span></a>
             <a class="text-link" href="/download/">Looking for the Mac app?</a>
           </div>
         </section>
+        <section aria-labelledby="builds">
+          <h2 id="builds">Experimental builds</h2>
+          <p><a href="#ubuntu">Ubuntu 26.04 LTS with GNOME</a> or <a href="#requirements">Arch/Omarchy with Hyprland</a>. Both need an x86_64 machine.</p>
+          <p>Tell us your distro, desktop, microphone and which app you dictated into. <a href="https://github.com/CodesWhat/mouthtype/discussions">Share what worked</a> or <a href="https://github.com/CodesWhat/mouthtype/issues/new?template=bug_report.yml">report a bug</a>. Keep recordings and personal transcripts private.</p>
+        </section>
         <div class="start-grid">
           <ol class="setup-steps">
+            <li id="ubuntu">
+              <span class="step-sign" aria-hidden="true">↳</span>
+              <div>
+                <h2>Ubuntu 26.04 LTS · GNOME</h2>
+                <p>We need testers with a real microphone. The desktop client has only run in automated tests. It needs GNOME on Wayland and a newer desktop portal than Ubuntu 24.04 provides.</p>
+                <h3>Build from source</h3>
+                <p>Open a terminal in the extracted folder. With Python 3 and <code>dpkg-deb</code> installed, run <code>bash packaging/debian/build-deb.sh --output ./debs</code> as your usual user. Start with an empty output folder.</p>
+                <p>Install the two local packages with <code>sudo apt install ./debs/mouthtype-linux_*_amd64.deb ./debs/mouthtype-linux-desktop_*_all.deb</code>. Ubuntu’s Universe repository needs to be enabled.</p>
+                <h3>Try a few words</h3>
+                <p>Run <code>mouthtype-linux-setup</code> without sudo. It downloads the speech model (about 465 MiB), starts the user service and sets up the tray app at login. GNOME may ask about typing access and global shortcuts.</p>
+                <p>Hold the shortcut GNOME assigned (suggested <kbd>Ctrl+Alt+M</kbd>), say a sentence and release. Check <code>mouthtype-linux list</code> for the saved take. By default, nothing is typed. For an insertion test, see “Where the text goes” in <code>docs/guides/linux-gnome-kde.md</code> for the delivery settings and typing permission. Try a blank document. Linux can’t detect password fields.</p>
+                <p>If something fails, run <code>mouthtype-linux doctor</code>. The same guide covers shortcut fallback and troubleshooting.</p>
+                <p>To remove the preview, run <code>mouthtype-linux-setup --uninstall</code> first, then <code>sudo apt remove mouthtype-linux-desktop mouthtype-linux</code>. Models and recordings stay on your machine.</p>
+              </div>
+            </li>
             <li id="requirements">
               <span class="step-sign" aria-hidden="true">↳</span>
               <div>
-                <h2>Start with the right setup.</h2>
-                <p>The target is Linux <strong>x86_64</strong>, <strong>Arch/Omarchy</strong>, <strong>Hyprland</strong> and <strong>PipeWire</strong>. The client is a terminal-driven service; the Omarchy plugin gives it a bar menu, a floating pill and settings. Other compositors and architectures are not supported by this client.</p>
+                <h2>Arch/Omarchy · Hyprland</h2>
+                <p>The target is Linux <strong>x86_64</strong>, <strong>Arch/Omarchy</strong>, <strong>Hyprland</strong> and <strong>PipeWire</strong>. The client is a terminal-driven service; the Omarchy plugin gives it a bar menu, a floating pill and settings. For a step-by-step checklist, see the <a href="/linux/agent-install.md">Omarchy install guide</a>.</p>
                 <p>Use your distro’s signed package management for <code>python</code>, <code>python-pip</code>, <code>curl</code>, <code>pipewire-audio</code>, <code>ffmpeg</code>, <code>wl-clipboard</code>, <code>wtype</code> and <code>libnotify</code>. Optional Fast and Thorough cleanup download a checked upstream <code>llama-server</code>, so nothing is compiled and no toolchain is needed (only the opt-in <code>--build-server</code> path wants <code>git</code>, <code>cmake</code> and <code>base-devel</code>). Keep <code>~/.local/bin</code> on your PATH.</p>
               </div>
             </li>
@@ -117,8 +137,8 @@
           </ol>
           <aside class="start-aside" aria-label="Linux testing status">
             <h2>Packages are coming.</h2>
-            <p>An Arch (AUR) recipe and a signed apt repository for Debian 13 and Ubuntu 24.04 or newer are built and tested, but neither is published yet. <code>yay -S</code> and <code>apt install</code> do not work today, so install from source. Package installs will set themselves up at your next login.</p>
-            <h2>Built. Tested on one desk.</h2>
+            <p>The AUR recipe and signed apt repository are still unpublished. On Ubuntu, install the two local files you build from source. On Arch, use the source installer.</p>
+            <h2>Tested on one Arch desktop.</h2>
             <p>Automated Ubuntu/Arch, synthetic audio and headless Wayland checks pass, and the full flow (microphone takes, pill, paste delivery, file import and local cleanup) was exercised on one Arch/Omarchy desktop with Hyprland 0.56 and PipeWire.</p>
             <p><strong>Wider hardware, HiDPI and multi-monitor acceptance remains open.</strong> The Arch test-package builder in the source requires a clean committed Git checkout; the downloadable archive has no Git history, so use the installers above.</p>
             <p>Coding agents: <a href="/linux/agent-install.md">agent-install.md</a> is the same procedure as an ordered checklist with a check after every step.</p>

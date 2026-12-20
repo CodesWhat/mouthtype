@@ -63,6 +63,7 @@ struct HomePage: View {
     /// Why dictation needs attention, the same line the menu shows. Nil hides the banner.
     var attention: String?
     var fix: () -> Void = {}
+    var resumeHistory: (() -> Void)?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -71,15 +72,23 @@ struct HomePage: View {
                 if let attention {
                     HomeAttentionBanner(text: attention, fix: fix)
                 }
+                if let resumeHistory {
+                    HStack {
+                        Text("History is paused. New takes won’t save text or audio.")
+                        Spacer()
+                        Button("Resume history", action: resumeHistory).buttonStyle(.designSecondary)
+                            .accessibilityIdentifier("home-resume-history")
+                    }
+                }
                 HStack(spacing: 12) {
                     TextField("Search saved takes", text: $model.searchText)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Search saved takes")
                         .accessibilityIdentifier("home-search")
-                    Button("Export\u{2026}") { Self.chooseExport(model) }
+                    Button("Export all history\u{2026}") { Self.chooseExport(model) }
                         .buttonStyle(.designSecondary).fixedSize()
                         .disabled(model.isExporting)
-                        .accessibilityLabel("Export history as Markdown")
+                        .accessibilityLabel("Export all history as Markdown")
                         .accessibilityIdentifier("home-export")
                 }
                 if let error = model.exportError {

@@ -40,6 +40,13 @@ for (const width of [1440, 320]) {
       await expect(page).toHaveURL(/\/linux\/$/);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Mouthtype for Linux.');
       const main=page.locator('main');
+      await main.getByRole('link', { name: 'Ubuntu 26.04 LTS with GNOME' }).click();
+      await expect(page).toHaveURL(/\/linux\/#ubuntu$/);
+      const ubuntu = page.locator('#ubuntu');
+      await expect(ubuntu).toContainText('bash packaging/debian/build-deb.sh --output ./debs');
+      await expect(ubuntu).toContainText('mouthtype-linux-desktop_*_all.deb');
+      await expect(ubuntu).toContainText('mouthtype-linux doctor');
+      await expect(main.getByRole('link', { name: 'report a bug' })).toHaveAttribute('href', 'https://github.com/CodesWhat/mouthtype/issues/new?template=bug_report.yml');
       for(const text of ['experimental', 'Arch/Omarchy', 'x86_64', 'Hyprland', 'PipeWire', 'source', 'install.py', 'setup.py', 'Basic cleanup is on by default', 'recovery-only', 'Log in again', 'tools/omarchy-plugin/install.py', 'coming', 'mouthtype-linux-setup --uninstall', 'Launch at Login', 'Paste into the active window', 'agent-install.md']) await expect(main).toContainText(text);
       await expect(page.getByRole('link', { name: 'agent-install.md', exact: true })).toHaveAttribute('href', '/linux/agent-install.md');
       await expect(page.getByRole('link', { name: 'Download Linux source', exact: false })).toHaveAttribute('href', '/source');

@@ -312,11 +312,13 @@ struct StyleMembersCard: View {
         let contextTone = model.appStyles.contexts.tone(context)
         return HStack(spacing: 12) {
             StyleMemberIcon(member: member)
-            Text(member.name).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(member.name).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(row.isBuiltIn ? "BUILT IN" : "ADDED BY YOU").font(DesignFont.mono(10)).tracking(0.9).foregroundStyle(DesignPalette.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 8)
-            Text(row.isBuiltIn ? "BUILT IN" : "ADDED BY YOU").font(DesignFont.mono(10)).tracking(0.9).foregroundStyle(DesignPalette.ink3)
-                .fixedSize()
             DesignPopup(
                 title: "Tone for \(member.name)",
                 selection: Binding(
@@ -333,7 +335,7 @@ struct StyleMembersCard: View {
                     get: { row.ruleLevel },
                     set: { level in
                         if isApp { model.setAppCleanupLevel(bundleIDs: row.targets, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
-                    }), choices: levelChoices
+                    }), choices: levelChoices(for: row)
             )
             .accessibilityIdentifier("style-member-cleanup")
             instructionsButton(row)
@@ -391,14 +393,14 @@ struct StyleMembersCard: View {
 
     private func toneChoices(_ row: StyleRows.Row, contextTone: StylePreset?) -> [DesignChoice<String>] {
         let name = contextTone?.title ?? context.title
-        var choices = [DesignChoice("Same as \(context.noun) · \(name)", "same")] + StylePreset.allCases.map { DesignChoice($0.title, $0.rawValue) }
+        var choices = [DesignChoice(row.member.kind == .site ? "Default tone" : "Default · \(name)", "same")] + StylePreset.allCases.map { DesignChoice($0.title, $0.rawValue) }
         if let style = row.ruleStyle, style.preset == nil { choices.append(DesignChoice("Custom", "custom")) }
         return choices
     }
 
-    private var levelChoices: [DesignChoice<CleanupLevel?>] {
+    private func levelChoices(for row: StyleRows.Row) -> [DesignChoice<CleanupLevel?>] {
         let name = model.appStyles.contexts.level(context).map(\.title) ?? model.cleanup.level.title
-        return [DesignChoice<CleanupLevel?>("Same as \(context.noun) · \(name)", nil)]
+        return [DesignChoice<CleanupLevel?>(row.member.kind == .site ? "Default cleanup" : "Default · \(name)", nil)]
             + CleanupLevel.allCases.map { DesignChoice<CleanupLevel?>($0.title, $0) }
     }
 
