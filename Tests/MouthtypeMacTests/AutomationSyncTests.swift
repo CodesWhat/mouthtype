@@ -150,3 +150,15 @@ import MouthtypeCore
     #expect(result.out == payload + Data("out".utf8))
     #expect(result.err == payload + Data("err".utf8))
 }
+
+@Test func cancelledProcessWaitStillObservesExitWithoutPipes() async throws {
+    let exited = try await Task {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["0.1"]
+        withUnsafeCurrentTask { $0?.cancel() }
+        _ = try await runProcess(process)
+        return !process.isRunning
+    }.value
+    #expect(exited)
+}
