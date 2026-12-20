@@ -1,7 +1,8 @@
-# Mac 0.13.7 release readiness
+# Mac 0.13.8 release readiness
 
 What each stable release added:
 
+- Stable 0.13.8 (build 41) adds Easy Reader, shortcuts to sections in Advanced, a reminder when history is paused and more room for app names in Style.
 - Stable 0.13.7 (build 40) keeps the spoken send phrase when the screen locks during a slow focus check after part of a take has been typed. The hosted smoke suite also checks that dictation reaches a real TextEdit document.
 - Stable 0.13.6 (build 39) counts links from browser web apps as coming from a browser, keeps a spoken punctuation word out of the text after a spoken line break, keeps the send phrase on the Copy card when the screen locks mid-typing, checks spoken tone and send phrases against dictionary rules the way the dictionary applies them, and holds a paste when you moved to another field in a slow app.
 - Stable 0.13.5 (build 38) adds switching tone for one take by voice, a shortcut per tone, and speaker labels in a transcribed file, keeps the spoken send phrase on a take held by a screen lock or sleep, and closes gaps where a take from a password field could survive that hold, including a clipboard timeout, a lock during delivery and the key-up field lookup.
@@ -29,7 +30,7 @@ What each stable release added:
 - Stable 0.2.0 (build 16) added selected-text transforms, optional saved-word boosting during recognition, cleanup levels in app and website rules, the Formal swearing change, Settings keyboard access and the Appearance preview change.
 - Stable 0.1.0 (build 15) was cut from the rc.4 tree plus the quit-recovery fix and a docs correction.
 
-Not verified on a device for stable 0.13.7:
+Not verified on a device for stable 0.13.8:
 
 - Fresh install on a Mac that has never run Mouthtype.
 - VoiceOver.
