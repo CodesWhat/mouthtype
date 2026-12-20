@@ -86,7 +86,7 @@
                 <p>Run <code>mouthtype-linux-setup</code> without sudo. It downloads the speech model (about 465 MiB), starts the user service and sets up the tray app at login. GNOME may ask about typing access and global shortcuts.</p>
                 <p>Hold the shortcut GNOME assigned (suggested <kbd>Ctrl+Alt+M</kbd>), say a sentence and release. Check <code>mouthtype-linux list</code> for the saved take. By default, nothing is typed. For an insertion test, see “Where the text goes” in <code>docs/guides/linux-gnome-kde.md</code> for the delivery settings and typing permission. Try a blank document. Linux can’t detect password fields.</p>
                 <p>If something fails, run <code>mouthtype-linux doctor</code>. The same guide covers shortcut fallback and troubleshooting.</p>
-                <p>To remove the preview, run <code>mouthtype-linux-setup --uninstall</code> first, then <code>sudo apt remove mouthtype-linux-desktop mouthtype-linux</code>. Models and recordings stay on your machine. If you allowed typing, uninstalling leaves the saved grant in place. Mouthtype may reuse it after a reinstall. To withdraw access, revoke the typing permission by removing Mouthtype in GNOME Settings. Deleting the local grant alone won’t revoke it.</p>
+                <p>To remove the preview, run <code>mouthtype-linux-setup --uninstall</code>. If you allowed typing, revoke the typing permission by removing Mouthtype in GNOME Settings. Deleting the local grant alone won’t revoke it. Then run <code>sudo apt remove mouthtype-linux-desktop mouthtype-linux</code>. Models and recordings stay on your machine.</p>
               </div>
             </li>
             <li id="requirements">

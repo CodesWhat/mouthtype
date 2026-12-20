@@ -46,7 +46,7 @@ for (const width of [1440, 320]) {
       await expect(ubuntu).toContainText('bash packaging/debian/build-deb.sh --output ./debs');
       await expect(ubuntu).toContainText('mouthtype-linux-desktop_*_all.deb');
       await expect(ubuntu).toContainText('mouthtype-linux doctor');
-      await expect(ubuntu).toContainText('revoke the typing permission');
+      await expect(ubuntu).toContainText(/mouthtype-linux-setup --uninstall.*revoke the typing permission.*sudo apt remove mouthtype-linux-desktop mouthtype-linux/s);
       await expect(main).toContainText('checklist covers Omarchy only');
       await expect(main.getByRole('link', { name: 'report a bug' })).toHaveAttribute('href', 'https://github.com/CodesWhat/mouthtype/issues/new?template=bug_report.yml');
       for(const text of ['experimental', 'Arch/Omarchy', 'x86_64', 'Hyprland', 'PipeWire', 'source', 'install.py', 'setup.py', 'Basic cleanup is on by default', 'recovery-only', 'Log in again', 'tools/omarchy-plugin/install.py', 'coming', 'mouthtype-linux-setup --uninstall', 'Launch at Login', 'Paste into the active window', 'agent-install.md']) await expect(main).toContainText(text);
