@@ -221,6 +221,14 @@ jobs:
           defaults read com.apple.universalaccess reduceTransparency || true
           launchctl managername || true
 
+      # AppKit checks the session keyboard mode before treating SwiftUI buttons as
+      # valid key views. The tests vary the app's own navigation flag independently.
+      - name: Enable keyboard navigation on the disposable Mac
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          defaults write -g AppleKeyboardUIMode -int 2
+          test "$(defaults read -g AppleKeyboardUIMode)" = 2
+
       # The hosted image turns Reduce Motion on, which keeps the live preview on its still, so the preview tests would fail for a
       # reason that has nothing to do with the code. Best effort: turn it off for this job's session and report what stuck.
       - name: Turn off Reduce Motion
