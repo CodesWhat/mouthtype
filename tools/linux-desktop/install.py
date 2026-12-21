@@ -48,7 +48,7 @@ FILES = (['LICENSE', 'THIRD_PARTY_NOTICES.md'] +
 # Python packages beside them (backends/, testing/) are scanned the same way, so a new backend or test helper
 # ships without a list edit.
 SCAN_EXCLUDED = ('check_*.py', 'verify_*.py', 'conftest.py', 'test_arch_bundle.py',
-                'test_vnc_auth_proxy.py')
+                'test_vnc_auth_proxy.py', 'test_speech_fixture.py')
 SCAN_PACKAGES_SKIPPED = ('vendor',)
 
 
