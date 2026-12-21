@@ -48,6 +48,7 @@ for (const width of [1440, 320]) {
       await expect(ubuntu).toContainText('mouthtype-linux doctor');
       await expect(ubuntu).toContainText(/mouthtype-linux-setup --uninstall.*revoke the typing permission.*sudo apt remove mouthtype-linux-desktop mouthtype-linux/s);
       await expect(main).toContainText('checklist covers Omarchy only');
+      expect((await main.innerText()).split('Keep recordings and personal transcripts private.')).toHaveLength(2);
       await expect(main).toContainText('If setup failed, tell us which step.');
       await expect(main.getByRole('link', { name: 'Share what worked' })).toHaveAttribute('href', 'https://github.com/CodesWhat/mouthtype/discussions');
       await expect(main.getByRole('link', { name: 'report a bug' })).toHaveAttribute('href', 'https://github.com/CodesWhat/mouthtype/issues/new?template=bug_report.yml');
