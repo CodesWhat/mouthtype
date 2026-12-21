@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Advanced > Type instead of paste: the apps that get the text as typed key events, for apps where paste fails. Empty means every app pastes.
 struct TypedDeliverySection: View {
+    @Environment(\.designReading) private var reading
     @Bindable var model: SettingsModel
 
     var body: some View {
@@ -31,7 +32,7 @@ struct TypedDeliverySection: View {
         let name = SendAfterInsertApps.name(bundleID: bundleID)
         return HStack(spacing: 12) {
             StyleMemberIcon(member: StyleMember(kind: .app, name: name, keys: [bundleID], isBuiltIn: false))
-            Text(name).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
+            Text(name).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button {

@@ -10,10 +10,10 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
   if (!page) notFound();
 
   const data = page.data;
-  const MDX = data.body;
+  const { body: MDX, toc } = await data.load();
 
   return (
-    <DocsPage toc={data.toc} full={data.full}>
+    <DocsPage toc={toc} full={data.full}>
       <DocsTitle>{data.title}</DocsTitle>
       <DocsDescription>{data.description}</DocsDescription>
       <DocsBody>

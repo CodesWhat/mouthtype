@@ -136,3 +136,29 @@ import MouthtypeCore
         for page in AutomationPage.allCases { #expect(result.out.contains(page.rawValue)) }
     }
 }
+
+@Test func processDrainsBothPipesThroughTheFinalWrite() async throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = ["-c", "head -c 262144 /dev/zero; head -c 262144 /dev/zero >&2; printf out; printf err >&2"]
+    let out = Pipe(), err = Pipe()
+    process.standardOutput = out
+    process.standardError = err
+    let result = try await runProcess(process, stdout: out, stderr: err)
+    let payload = Data(count: 262144)
+    #expect(process.terminationStatus == 0)
+    #expect(result.out == payload + Data("out".utf8))
+    #expect(result.err == payload + Data("err".utf8))
+}
+
+@Test func cancelledProcessWaitStillObservesExitWithoutPipes() async throws {
+    let exited = try await Task {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["0.1"]
+        withUnsafeCurrentTask { $0?.cancel() }
+        _ = try await runProcess(process)
+        return process.processIdentifier > 0 && !process.isRunning
+    }.value
+    #expect(exited)
+}

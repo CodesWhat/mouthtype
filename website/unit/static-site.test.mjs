@@ -16,6 +16,13 @@ if (!hasDist && process.env.REQUIRE_DIST) {
 }
 const skip = hasDist ? false : "no dist/ directory; run `npm run build` first";
 
+test("CI ships the browsers expected by the locked Playwright version", () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(projectDir, "package-lock.json"), "utf8"));
+  const workflow = fs.readFileSync(path.join(projectDir, "../.github/workflows/website.yml"), "utf8");
+  const image = workflow.match(/^ *image: mcr\.microsoft\.com\/playwright:v([\d.]+)-/m);
+  assert.equal(image?.[1], lock.packages["node_modules/@playwright/test"].version);
+});
+
 function walk(dir) {
   return fs
     .readdirSync(dir, { withFileTypes: true })

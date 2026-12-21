@@ -1,6 +1,10 @@
 import type { Page } from "fumadocs-core/source";
 import { loader } from "fumadocs-core/source";
-import { docs } from "../../.source/server";
+import { defineDocs } from "fumadocs-mdx/macro";
+
+const docs = defineDocs({
+  dir: "content/docs",
+});
 
 // The docs are the whole site, so pages live at the root ("/dictating", not "/docs/dictating").
 export const source = loader(docs.toFumadocsSource(), {

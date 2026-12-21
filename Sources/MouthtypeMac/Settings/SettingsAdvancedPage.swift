@@ -1,6 +1,18 @@
 import SwiftUI
 import MouthtypeCore
 
+enum AdvancedSection: String, CaseIterable {
+    case recognition = "Recognition"
+    case tone = "Tone details"
+    case delivery = "Delivery"
+    case send = "Press Return after inserting"
+    case voice = "Send by voice"
+    case typed = "Type instead of paste"
+    case storage = "Storage"
+    case history = "History"
+    case files = "Files & keys"
+}
+
 extension SettingsView {
     /// Settings modal, Advanced: the set-once options that used to be spread over General, Writing and Diagnostics.
     @ViewBuilder var advancedPage: some View {
@@ -13,13 +25,13 @@ extension SettingsView {
                 isOn: Binding(get: { model.learnCorrections }, set: { model.setLearnCorrections($0) }), identifier: "settings-learn-corrections")
             ModalToggleRow(
                 title: "Code names from your editor",
-                detail: "Favours file and function names in your editor. Needs the boost above.",
-                isOn: Binding(get: { model.editorHints }, set: { model.setEditorHints($0) }), identifier: "settings-editor-hints")
+                detail: model.boostSavedWords ? "Favours file and function names in your editor." : "Requires Boost saved words.",
+                isOn: Binding(get: { model.editorHints }, set: { model.setEditorHints($0) }), identifier: "settings-editor-hints", inactive: !model.boostSavedWords)
             ModalToggleRow(
                 title: "Names on screen",
-                detail: "Favours names on screen, in any app. Needs the boost above.",
-                isOn: Binding(get: { model.contextNames }, set: { model.setContextNames($0) }), identifier: "settings-context-names")
-        }
+                detail: model.boostSavedWords ? "Favours names on screen in any app." : "Requires Boost saved words.",
+                isOn: Binding(get: { model.contextNames }, set: { model.setContextNames($0) }), identifier: "settings-context-names", inactive: !model.boostSavedWords)
+        }.id(AdvancedSection.recognition)
         DesignSection(
             eyebrow: "TONE DETAILS",
             footer: sharedControlsEnabled
@@ -43,7 +55,7 @@ extension SettingsView {
             ModalToggleRow(
                 title: "Drop the final full stop", detail: "Shows as a Custom tone on the Style page.",
                 isOn: Binding(get: { model.cleanup.style.endingPunctuation == .dropFinalFullStop }, set: { model.setDropFinalStop($0) }), identifier: "settings-drop-final-stop")
-        }.disabled(!sharedControlsEnabled)
+        }.disabled(!sharedControlsEnabled).id(AdvancedSection.tone)
         DesignSection(
             eyebrow: "DELIVERY",
             footer: "Applies to every window of that terminal app. Off by default."
@@ -54,11 +66,11 @@ extension SettingsView {
                     title: terminal.name,
                     isOn: Binding(get: { model.chunkedTerminals.contains(terminal.bundleID) }, set: { model.setChunks($0, bundleID: terminal.bundleID) }))
             }
-        }
+        }.id(AdvancedSection.delivery)
         SendAfterInsertSection(model: model)
-        TypedDeliverySection(model: model)
-        AudioRetentionSection(model: model)
-        HistoryDataSection(model: model)
+        TypedDeliverySection(model: model).id(AdvancedSection.typed)
+        AudioRetentionSection(model: model).id(AdvancedSection.storage)
+        HistoryDataSection(model: model).id(AdvancedSection.history)
         DesignSection(eyebrow: "FILES & KEYS") {
             DesignRow(title: "Dictionary file", detail: actions.diagnostics?.dictionaryError ?? "The saved spellings file, as plain text.") {
                 Button("Edit dictionary file…", action: actions.editDictionary).buttonStyle(.designSecondary).fixedSize()
@@ -72,7 +84,7 @@ extension SettingsView {
                 )
                 .disabled(!state.canRemapFn)
             }
-        }
+        }.id(AdvancedSection.files)
     }
 
     /// Fillers, spoken commands, numbers and tone still apply to a take a rule turns cleanup on for, so they stay

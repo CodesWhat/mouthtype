@@ -70,11 +70,11 @@ enum SettingsModalPage: String, CaseIterable, Identifiable {
     var headline: String { title }
     var summary: String {
         switch self {
-        case .general: "Set your shortcut, choose how recording behaves, and carry on."
+        case .general: "Choose how you start and stop dictation."
         case .microphone: "Which input Mouthtype listens to, and what happens when it changes."
         case .mac: "How Mouthtype starts and stays up to date."
         case .health: "Model progress, permissions and input. Repairs in one place."
-        case .advanced: "The set-once options. Off the main path on purpose."
+        case .advanced: "Fine-tune recognition, delivery and history."
         }
     }
     /// The nav in order, with Advanced only when its switch is on.

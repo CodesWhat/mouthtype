@@ -60,6 +60,7 @@ struct DesignEyebrow: View {
 
 /// An eyebrow over a card of rows, with an optional footer note.
 struct DesignSection<Content: View>: View {
+    @Environment(\.designReading) private var reading
     let eyebrow: String
     var footer: String?
     @ViewBuilder var content: () -> Content
@@ -69,7 +70,7 @@ struct DesignSection<Content: View>: View {
             DesignEyebrow(eyebrow)
             DesignCard(content: content)
             if let footer {
-                Text(footer).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                Text(footer).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
         }
@@ -78,16 +79,17 @@ struct DesignSection<Content: View>: View {
 
 /// One row of a card. Controls sit on the right; when they don't fit beside the label they wrap below it.
 struct DesignRow<Controls: View>: View {
+    @Environment(\.designReading) private var reading
     let title: String
     var detail: String?
     @ViewBuilder var controls: () -> Controls
 
     private var label: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
+            Text(title).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if let detail, !detail.isEmpty {
-                Text(detail).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                Text(detail).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -98,7 +100,7 @@ struct DesignRow<Controls: View>: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 16) {
-                label.frame(minWidth: 180, idealWidth: 180, maxWidth: .infinity, alignment: .leading)
+                label.frame(minWidth: reading.enlarged ? 220 : 180, idealWidth: reading.enlarged ? 220 : 180, maxWidth: .infinity, alignment: .leading)
                 trailing.layoutPriority(1)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -106,13 +108,14 @@ struct DesignRow<Controls: View>: View {
                 trailing
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
+        .padding(.horizontal, 14).padding(.vertical, reading.enlarged ? 13 : 9)
         .frame(minHeight: 48)
     }
 }
 
 /// A small info button that opens a popover with detail too long for a row description.
 struct DesignInfoButton: View {
+    @Environment(\.designReading) private var reading
     let title: String
     let text: String
     @State private var shown = false
@@ -123,10 +126,10 @@ struct DesignInfoButton: View {
         } label: {
             Image(systemName: "info.circle")
         }
-        .buttonStyle(.plain).foregroundStyle(DesignPalette.ink2)
+        .buttonStyle(.plain).foregroundStyle(reading.secondary)
         .accessibilityLabel("About \(title)")
         .popover(isPresented: $shown, arrowEdge: .bottom) {
-            Text(text).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink)
+            Text(text).font(DesignFont.sans(reading.caption)).foregroundStyle(DesignPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(width: 280, alignment: .leading).padding(12)
         }
@@ -134,6 +137,7 @@ struct DesignInfoButton: View {
 }
 
 struct DesignPageHeader<Trailing: View>: View {
+    @Environment(\.designReading) private var reading
     let title: String
     var summary: String?
     var titleSize: CGFloat = DesignFont.headline
@@ -145,7 +149,7 @@ struct DesignPageHeader<Trailing: View>: View {
                 Text(title).font(DesignFont.serif(titleSize)).foregroundStyle(DesignPalette.ink)
                     .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 if let summary {
-                    Text(summary).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+                    Text(summary).font(DesignFont.sans(reading.body)).foregroundStyle(reading.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -234,6 +238,7 @@ struct DesignChoice<Value: Hashable>: Identifiable {
 
 /// 28 pt popup, radius 7. `title` is the accessibility label; the current choice is its value.
 struct DesignPopup<Value: Hashable>: View {
+    @Environment(\.designReading) private var reading
     let title: String
     @Binding var selection: Value
     let choices: [DesignChoice<Value>]
@@ -247,10 +252,10 @@ struct DesignPopup<Value: Hashable>: View {
             }.pickerStyle(.inline).labelsHidden()
         } label: {
             HStack(spacing: 8) {
-                Text(current).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DesignPalette.ink2)
+                Text(current).font(DesignFont.sans(reading.detail)).foregroundStyle(DesignPalette.ink)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(reading.secondary)
             }
-            .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: 28)
+            .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: reading.enlarged ? 32 : 28)
             .background(RoundedRectangle(cornerRadius: 7).fill(DesignPalette.surface))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 7))
@@ -262,6 +267,7 @@ struct DesignPopup<Value: Hashable>: View {
 
 /// Segmented control on c0 with a surface selected pill. Left and right arrows move the selection when a segment has focus.
 struct DesignSegmented<Value: Hashable>: View {
+    @Environment(\.designReading) private var reading
     let title: String
     @Binding var selection: Value
     let choices: [DesignChoice<Value>]
@@ -275,8 +281,8 @@ struct DesignSegmented<Value: Hashable>: View {
                 } label: {
                     HStack(spacing: 6) {
                         if let dot = choice.dot { Circle().fill(dot).frame(width: 9, height: 9) }
-                        Text(choice.label).font(DesignFont.sans(DesignFont.detail, selected ? .medium : .regular))
-                            .foregroundStyle(selected ? DesignPalette.ink : DesignPalette.ink2).fixedSize()
+                        Text(choice.label).font(DesignFont.sans(reading.detail, selected ? .medium : .regular))
+                            .foregroundStyle(selected ? DesignPalette.ink : reading.secondary).fixedSize()
                     }
                     .padding(.horizontal, 12).frame(minHeight: 24)
                     .background { if selected { RoundedRectangle(cornerRadius: 6).fill(DesignPalette.surface).shadow(color: .black.opacity(0.12), radius: 0.5, y: 1) } }
@@ -302,11 +308,12 @@ struct DesignSegmented<Value: Hashable>: View {
 }
 
 struct DesignKbd: View {
+    @Environment(\.designReading) private var reading
     let text: String
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(DesignFont.mono(DesignFont.detail)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(DesignFont.mono(reading.detail)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 9).padding(.vertical, 3)
             .background {
                 ZStack {
@@ -321,6 +328,7 @@ struct DesignKbd: View {
 
 /// Primary (accent fill) and secondary (surface with a hair border) buttons, 28 pt high, radius 7.
 struct DesignButtonStyle: ButtonStyle {
+    @Environment(\.designReading) private var reading
     enum Kind { case primary, secondary }
     var kind: Kind = .secondary
     @Environment(\.isEnabled) private var isEnabled
@@ -328,9 +336,9 @@ struct DesignButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
         configuration.label
-            .font(DesignFont.sans(DesignFont.detail, .medium))
+            .font(DesignFont.sans(reading.detail, .medium))
             .foregroundStyle(kind == .primary ? DesignPalette.onAccent : DesignPalette.ink)
-            .padding(.horizontal, 10).frame(minHeight: 28)
+            .padding(.horizontal, 10).frame(minHeight: reading.enlarged ? 32 : 28)
             .background(shape.fill(kind == .primary ? DesignPalette.accent : DesignPalette.surface))
             .overlay { shape.strokeBorder(kind == .secondary ? DesignPalette.hair : DesignPalette.accentMark, lineWidth: 1) }
             .overlay { if configuration.isPressed { shape.fill(Color.black.opacity(0.1)) } }
@@ -348,6 +356,7 @@ extension ButtonStyle where Self == DesignButtonStyle {
 
 /// A navigation row: SF Symbol, title, selected on the sel tint. Sidebar and modal-nav rows share the native sidebar sizing, a 16 pt regular monochrome symbol in a 34 pt row.
 struct DesignNavRow: View {
+    @Environment(\.designReading) private var reading
     let title: String
     let symbol: String
     var selected = false
@@ -360,8 +369,8 @@ struct DesignNavRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(selected ? DesignPalette.ink : DesignPalette.ink2).frame(width: 20).accessibilityHidden(true)
-                Text(title).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
+                    .foregroundStyle(selected ? DesignPalette.ink : reading.secondary).frame(width: 20).accessibilityHidden(true)
+                Text(title).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if badge != nil { Circle().fill(DesignPalette.accentMark).frame(width: 8, height: 8).accessibilityHidden(true) }

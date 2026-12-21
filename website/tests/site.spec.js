@@ -243,7 +243,7 @@ for (const width of [320, 390, 600]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
-    const note = await page.locator('.alpha-stamp').boundingBox();
+    const note = await page.locator('.alpha-stamp').filter({ hasText: 'macOS 26+' }).boundingBox();
     expect(note.width).toBeLessThan(180);
     expect(note.height / note.width).toBeGreaterThan(0.95);
     expect(note.height / note.width).toBeLessThan(1.05);
@@ -251,6 +251,19 @@ for (const width of [320, 390, 600]) {
     await page.locator('.alpha-section').screenshot({ path: testInfo.outputPath('alpha-note.png') });
   });
 }
+
+test("Linux preview links to source setup and feedback", async ({ page }) => {
+  await page.goto("/");
+  const status = page.getByRole("region", { name: "Still finding its voice." });
+  await expect(status.getByText("Linux preview")).toBeVisible();
+  await expect(status.getByText(/Arch\/Omarchy/)).toContainText("Source install");
+  await expect(status.getByRole("link", { name: "Share feedback" })).toHaveAttribute(
+    "href",
+    "https://github.com/CodesWhat/mouthtype/issues/new/choose",
+  );
+  await status.getByRole("link", { name: "Try on Linux" }).click();
+  await expect(page.getByRole("heading", { name: "Mouthtype for Linux." })).toBeVisible();
+});
 
 test("hero menu bar mouth renders, animates and holds still under reduced motion", async ({
   page,
