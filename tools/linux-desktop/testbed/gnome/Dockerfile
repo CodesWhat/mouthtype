@@ -6,7 +6,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       gnome-shell mutter gnome-control-center gnome-shell-extensions \
       xdg-desktop-portal xdg-desktop-portal-gnome \
-      pipewire wireplumber at-spi2-core dbus dbus-user-session systemd \
+      pipewire pipewire-bin wireplumber at-spi2-core dbus dbus-user-session systemd \
       python3 python3-jeepney python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 \
       ca-certificates \
  && apt-cache policy gnome-shell-extension-appindicator > /opt/appindicator-policy.txt \
