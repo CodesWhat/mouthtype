@@ -81,6 +81,12 @@ The first take loads the Parakeet model and is slow on the NAS's J4125. Later ta
 
 From the repo root on the Mac, run `bash tools/linux-desktop/testbed/check-speech.sh`. This uses the NAS test engine, macOS tar and jq. It expects the Omarchy image and speech volume from a previous testbed install, plus the GNOME and KDE acceptance images. Set `GNOME_IMAGE` and `KDE_IMAGE` to the local tags built by `ci-acceptance.sh` if they differ from `ld-a1b-gnome:test` and `ld-a3-kde:test`. Set `MOUTHTYPE_SPEECH_VOLUME` to use another prepared testbed volume.
 
-Three disposable containers run in sequence with networking disabled. The first mounts the speech volume read-only, plays the bundled synthetic WAV through a PipeWire virtual microphone and transcribes the capture with the local speech engine. The Ubuntu GNOME and Fedora KDE sessions each receive that transcript as a file. They check the expected sentence, paste the original text through the desktop portal, read it back from a focused GTK field and check clipboard restoration. Each must report `recognized_transcript_delivered: true`. The ordinary shortcut checks still use a fake engine.
+For each desktop, three disposable containers run in sequence with networking disabled.
 
-This covers one real recognition run and two desktop delivery paths. It doesn't exercise a physical microphone, prove that either desktop installed the model or test every destination app. The running Omarchy desktop stays untouched.
+1. Ubuntu 26.04 or Fedora 44 plays the bundled synthetic WAV through a PipeWire virtual microphone. The desktop capture code records it as the unprivileged session user and rejects silence, truncation and unexpected audio formats.
+2. The Omarchy image mounts the speech volume read-only and transcribes that desktop's recording with Parakeet.
+3. A fresh session on the original distro checks the expected sentence, pastes the recognized text through the desktop portal, reads it back from GTK and verifies clipboard restoration. Each desktop must report `recognized_transcript_delivered: true`.
+
+Rebuild older Fedora test images that lack `pipewire-utils`. CI runs the capture check without a model on both images and keeps only the capture log. The NAS run adds recognition and delivery. The ordinary shortcut checks still use a fake engine.
+
+This tests virtual microphones and the GTK destination. Physical microphones, installation of the speech model on each distro and other destination apps need separate checks. The running Omarchy desktop stays untouched.

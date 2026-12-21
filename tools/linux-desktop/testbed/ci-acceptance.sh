@@ -29,6 +29,11 @@ run_component() { # name, base dockerfile, base context, acceptance dockerfile, 
     "${docker[@]}" build -f "$2" -t "$tag-$name-base:test" "$3" &&
     "${docker[@]}" build -f "$4" --build-arg "BASE=$tag-$name-base:test" -t "$tag-$name:test" "$5"
   } > "$out/build.log" 2>&1 || { echo "$name image build failed; see build.log" >&2; status=1; return; }
+  local user=mouthtype
+  if [[ $name == gnome ]]; then user=tester; fi
+  "${docker[@]}" run --rm --init --network none --user "$user" --entrypoint timeout "$tag-$name:test" \
+    45 dbus-run-session -- bash /opt/mouthtype/tools/linux-desktop/testbed/recognize.sh --capture /tmp/fixture.wav \
+    > "$out/capture.log" 2>&1 || { echo "$name speech capture failed; see capture.log" >&2; status=1; }
   containers+=("$tag-$name-run")
   "${docker[@]}" rm -f "$tag-$name-run" >/dev/null 2>&1 || true
   "${limit[@]}" "${docker[@]}" run --name "$tag-$name-run" "$tag-$name:test" > "$out/run.log" 2>&1 || status=1
@@ -43,4 +48,4 @@ for component in "${components[@]}"; do
     *) echo "unknown component $component" >&2; status=1 ;;
   esac
 done
-exit "$status"
+((status == 0))
