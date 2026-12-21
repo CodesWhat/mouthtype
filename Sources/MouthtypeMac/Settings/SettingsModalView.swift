@@ -56,9 +56,9 @@ struct SettingsModalView: View {
             .onKeyPress(.downArrow) { moveNav(by: 1) }
             Spacer(minLength: 12)
             VStack(spacing: 12) {
-                footerSwitch("Advanced options", isOn: Binding(get: { model.advancedOptions }, set: model.setAdvancedOptions))
+                footerSwitch("Advanced options", isOn: Binding(get: { model.advancedOptions }, set: { model.setAdvancedOptions($0) }))
                     .accessibilityIdentifier("settings-advanced-options")
-                footerSwitch("Easy Reader", isOn: Binding(get: { model.easyReader }, set: model.setEasyReader))
+                footerSwitch("Easy Reader", isOn: Binding(get: { model.easyReader }, set: { model.setEasyReader($0) }))
                     .accessibilityIdentifier("settings-easy-reader")
                     .help("Use larger text, stronger contrast and more space in Settings.")
             }
