@@ -110,3 +110,42 @@ test("search opens, finds a page and closes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
+
+for (const [colorScheme, route] of [
+  ["light", "/dictionary/"],
+  ["dark", "/automation/url-scheme-and-cli/"],
+]) {
+  test.describe(`${colorScheme} code highlighting`, () => {
+    test.use({ colorScheme });
+
+    test("the code text meets WCAG AA contrast", async ({ page }) => {
+      await page.goto(route);
+      await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${colorScheme}\\b`));
+      const ratios = await page.locator("figure.shiki code span[style]").evaluateAll((spans) => {
+        function luminance(color) {
+          const rgb = color
+            .match(/\d+(?:\.\d+)?/g)
+            .slice(0, 3)
+            .map(Number);
+          const linear = rgb.map((channel) => {
+            const value = channel / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        }
+
+        return spans
+          .filter((span) => span.textContent.trim())
+          .map((span) => {
+            const foreground = luminance(getComputedStyle(span).color);
+            const background = luminance(getComputedStyle(span.closest("figure")).backgroundColor);
+            return (
+              (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+            );
+          });
+      });
+      expect(ratios.length).toBeGreaterThan(0);
+      expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+}
