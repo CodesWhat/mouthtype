@@ -24,6 +24,33 @@ class FocusTests(unittest.TestCase):
         self.assertEqual(portal.call.call_count, 2)
 
 
+    def test_gnome_focus_requires_the_initial_target_process(self):
+        portal = Mock()
+        portal.call.return_value = (True, '"activated"')
+        read_snapshot = Mock(side_effect=[
+            {'class': 'settings', 'pid': 119},
+            {'class': 'editor', 'pid': 431},
+        ])
+        self.assertIsNone(activated_snapshot(portal, read_snapshot, expected_pid=431))
+        self.assertEqual(activated_snapshot(portal, read_snapshot, expected_pid=431),
+                         {'class': 'editor', 'pid': 431})
+
+    def test_gnome_clipboard_probe_reacquires_focus_only_on_missing_selection(self):
+        from acceptance import gnome_clipboard_probe
+
+        keyboard = Mock()
+        clipboard = Mock()
+        refocus = Mock()
+        clipboard.read_current.side_effect = [{}, {'text/plain;charset=utf-8': b'sentinel'}]
+        with patch('acceptance.time.sleep'):
+            self.assertIsNone(gnome_clipboard_probe(keyboard, clipboard, refocus))
+            refocus.assert_called_once_with()
+            self.assertEqual(gnome_clipboard_probe(keyboard, clipboard, refocus), b'sentinel')
+        refocus.assert_called_once_with()
+        self.assertEqual(keyboard.tap.call_count, 2)
+        keyboard.tap.assert_called_with(0xffe1)
+
+
 class ToneTests(unittest.TestCase):
     def test_real_capture_comparison_requires_signal_not_just_a_wav_header(self):
         with tempfile.TemporaryDirectory() as temp:
