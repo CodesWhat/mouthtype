@@ -209,7 +209,7 @@ final class AccessibilityFocusReader: FocusReading {
         self.timeouts = .main
     }
 
-    private init(backend: any AccessibilityBackend, timeouts: Timeouts) {
+    init(backend: any AccessibilityBackend, timeouts: Timeouts) {
         self.backend = backend
         self.timeouts = timeouts
     }
