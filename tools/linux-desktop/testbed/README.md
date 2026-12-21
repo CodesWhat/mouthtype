@@ -76,3 +76,11 @@ The first take loads the Parakeet model and is slow on the NAS's J4125. Later ta
 - **Smoke passes but the text is wrong.** `mouthtype-linux list` and `mouthtype-linux recover ID` show what the recognizer heard. `sample.wav` is macOS `say` output at 16 kHz mono.
 - **The NAS is busy.** The NAS shares disk and CPU with other work. Build one image at a time and check `nas-docker.sh system df`.
 - **Clean up.** `testbed.sh down` removes the container and network and keeps the model volume. `down --purge` also removes the volume. Both touch only the `mouthtype-omarchy-testbed` project.
+
+## Check speech delivery on GNOME and KDE
+
+From the repo root on the Mac, run `bash tools/linux-desktop/testbed/check-speech.sh`. This uses the NAS test engine, macOS tar and jq. It expects the Omarchy image and speech volume from a previous testbed install, plus the GNOME and KDE acceptance images. Set `GNOME_IMAGE` and `KDE_IMAGE` to the local tags built by `ci-acceptance.sh` if they differ from `ld-a1b-gnome:test` and `ld-a3-kde:test`. Set `MOUTHTYPE_SPEECH_VOLUME` to use another prepared testbed volume.
+
+Three disposable containers run in sequence with networking disabled. The first mounts the speech volume read-only, plays the bundled synthetic WAV through a PipeWire virtual microphone and transcribes the capture with the local speech engine. The Ubuntu GNOME and Fedora KDE sessions each receive that transcript as a file. They check the expected sentence, paste the original text through the desktop portal, read it back from a focused GTK field and check clipboard restoration. Each must report `recognized_transcript_delivered: true`. The ordinary shortcut checks still use a fake engine.
+
+This covers one real recognition run and two desktop delivery paths. It doesn't exercise a physical microphone, prove that either desktop installed the model or test every destination app. The running Omarchy desktop stays untouched.

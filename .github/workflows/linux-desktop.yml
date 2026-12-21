@@ -11,6 +11,7 @@ on:
       - "scripts/prepare-linux-arch.py"
       - "packaging/arch/**"
       - "packaging/debian/**"
+      - "packaging/rpm/**"
       - ".github/workflows/linux-desktop.yml"
   push:
     branches: [main, 'dev/**', feat/linux-parity]
@@ -23,6 +24,7 @@ on:
       - "scripts/prepare-linux-arch.py"
       - "packaging/arch/**"
       - "packaging/debian/**"
+      - "packaging/rpm/**"
       - ".github/workflows/linux-desktop.yml"
   workflow_dispatch:
 
@@ -200,6 +202,23 @@ jobs:
           path: linux-desktop-evidence/
           retention-days: 14
           if-no-files-found: warn
+
+  fedora-desktop-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
+      options: --init
+    steps:
+      - name: Install Fedora build tools
+        run: dnf -y install git tar gzip rpm-build python3 python3-rpm-macros
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, install, launch, remove and reinstall both RPMs
+        run: |
+          bash packaging/rpm/build-rpm.sh --output "$RUNNER_TEMP/rpms" --version 0.0.0-1
+          bash packaging/rpm/test-install.sh "$RUNNER_TEMP"/rpms/mouthtype-linux-0.0.0-1*.x86_64.rpm "$RUNNER_TEMP"/rpms/mouthtype-linux-desktop-0.0.0-1*.noarch.rpm
 
   debian-package:
     runs-on: ubuntu-24.04

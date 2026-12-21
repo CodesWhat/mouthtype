@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Mouthtype version
-      description: Shown in About Mouthtype
+      description: On Linux, include the source archive version or Git commit. On Mac, check About Mouthtype.
       placeholder: "e.g. 0.13.8 (build 41)"
     validations:
       required: true
@@ -31,17 +31,17 @@ body:
   - type: input
     id: macos
     attributes:
-      label: macOS version
-      description: For Linux, enter your distro and version instead
-      placeholder: "e.g. macOS 26.0"
+      label: Operating system and desktop
+      description: Include your distro, version and desktop on Linux.
+      placeholder: "e.g. macOS 26.0 or Ubuntu 26.04 with GNOME"
     validations:
       required: true
 
   - type: input
     id: mac-model
     attributes:
-      label: Mac model
-      placeholder: "e.g. MacBook Pro M4 Pro"
+      label: Computer and microphone
+      placeholder: "e.g. ThinkPad with a USB microphone"
     validations:
       required: false
 
@@ -49,7 +49,7 @@ body:
     id: destination
     attributes:
       label: Destination app
-      description: The app and field you were dictating into
+      description: Name the app and field, or enter “setup” if installation failed.
       placeholder: "e.g. Safari, Slack, Terminal"
     validations:
       required: true
@@ -58,7 +58,7 @@ body:
     id: description
     attributes:
       label: What happened?
-      description: Say whether text appeared once, twice or not at all
+      description: Tell us where setup stopped or whether text appeared once, twice or not at all.
     validations:
       required: true
 

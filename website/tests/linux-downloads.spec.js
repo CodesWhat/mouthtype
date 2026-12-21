@@ -48,6 +48,8 @@ for (const width of [1440, 320]) {
       await expect(ubuntu).toContainText('mouthtype-linux doctor');
       await expect(ubuntu).toContainText(/mouthtype-linux-setup --uninstall.*revoke the typing permission.*sudo apt remove mouthtype-linux-desktop mouthtype-linux/s);
       await expect(main).toContainText('checklist covers Omarchy only');
+      await expect(main).toContainText('If setup failed, tell us which step.');
+      await expect(main.getByRole('link', { name: 'Share what worked' })).toHaveAttribute('href', 'https://github.com/CodesWhat/mouthtype/discussions');
       await expect(main.getByRole('link', { name: 'report a bug' })).toHaveAttribute('href', 'https://github.com/CodesWhat/mouthtype/issues/new?template=bug_report.yml');
       for(const text of ['experimental', 'Arch/Omarchy', 'x86_64', 'Hyprland', 'PipeWire', 'source', 'install.py', 'setup.py', 'Basic cleanup is on by default', 'recovery-only', 'Log in again', 'tools/omarchy-plugin/install.py', 'coming', 'mouthtype-linux-setup --uninstall', 'Launch at Login', 'Paste into the active window', 'agent-install.md']) await expect(main).toContainText(text);
       await expect(page.getByRole('link', { name: 'agent-install.md', exact: true })).toHaveAttribute('href', '/linux/agent-install.md');

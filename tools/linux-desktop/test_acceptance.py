@@ -3,12 +3,13 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import wave
 
 import types
 
 import consent_atspi
-from acceptance import consent_dialog, tone_metrics
+from acceptance import consent_dialog, fixture_transcript, tone_metrics, verify_recognized_paste
 
 
 class ToneTests(unittest.TestCase):
@@ -27,6 +28,63 @@ class ToneTests(unittest.TestCase):
                 output.writeframes(b'\0\0' * 8000)
             with self.assertRaises(ValueError):
                 tone_metrics(path)
+
+class RecognizedTranscriptTests(unittest.TestCase):
+    phrase = 'The quick brown fox jumps over the lazy dog.'
+
+    def test_fixture_is_optional_and_keeps_recognized_text(self):
+        self.assertIsNone(fixture_transcript({}))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'recognized.txt'
+            env = {'MOUTHTYPE_ACCEPTANCE_TRANSCRIPT_FILE': str(path)}
+            with self.assertRaises(FileNotFoundError):
+                fixture_transcript(env)
+            path.write_text(self.phrase + '\n')
+            self.assertEqual(fixture_transcript(env), self.phrase)
+            for text in ('', 'Incorrect speech', self.phrase + ' ' * 1025 + 'extra speech'):
+                with self.subTest(text=text[:80]), self.assertRaises(ValueError):
+                    path.write_text(text)
+                    fixture_transcript(env)
+
+    def verify_paste(self, transcript, delivery, contents):
+        return verify_recognized_paste(transcript, delivery, 'synthetic-editor', 'earlier text', contents,
+                                      lambda: b'clipboard', lambda: b'clipboard', 'clipboard')
+
+    def test_paste_delivers_recognizer_output_verbatim(self):
+        delivery = Mock()
+        snapshot = {'class': 'synthetic-editor'}
+        delivery.snapshot.return_value = snapshot
+        delivery.paste.return_value = 'unknown'
+        restored = Mock()
+        def paste(*_):
+            delivery.restore_thread = restored
+            return 'unknown'
+        delivery.paste.side_effect = paste
+        contents = Mock(side_effect=[{'text': 'earlier text'}, {'text': 'earlier text' + self.phrase},
+                                     {'text': 'earlier text' + self.phrase}])
+        with patch('acceptance.time.sleep'):
+            self.assertTrue(self.verify_paste(self.phrase, delivery, contents))
+        delivery.paste.assert_called_once_with(self.phrase, snapshot)
+        restored.join.assert_called_once_with(5)
+
+    def test_paste_is_optional_and_rejects_changed_focus(self):
+        delivery = Mock()
+        contents = Mock(return_value={'text': 'earlier text'})
+        self.assertFalse(self.verify_paste(None, delivery, contents))
+        contents.assert_not_called()
+        delivery.snapshot.return_value = {'class': 'other-editor'}
+        with self.assertRaisesRegex(ValueError, 'lost focus'):
+            self.verify_paste(self.phrase, delivery, contents)
+        delivery.paste.assert_not_called()
+
+    def test_paste_rejects_wrong_readback(self):
+        delivery = Mock()
+        delivery.snapshot.return_value = {'class': 'synthetic-editor'}
+        delivery.paste.return_value = 'unknown'
+        contents = Mock(side_effect=[{'text': 'earlier text'}, {'text': 'wrong'}, {'text': 'wrong'}])
+        with patch('acceptance.time.sleep'), self.assertRaisesRegex(ValueError, 'differs from the text delivered'):
+            self.verify_paste(self.phrase, delivery, contents)
+
 
 class DiagnosticTests(unittest.TestCase):
     def test_synthetic_failed_command_keeps_bounded_stderr_for_investigation(self):
