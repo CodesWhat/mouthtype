@@ -4,6 +4,8 @@ Turn on Easy Reader at the bottom of Settings for larger text, more space and st
 
 Home lets you resume paused history and makes it clear that export includes all your history. In Style, the built-in label sits below each app name so longer names have room.
 
+On first launch, allow Microphone and Accessibility and let the speech model download. Start with a blank TextEdit document. Insertion can vary by app, and recognition can still miss words.
+
 Earlier in 0.13.7:
 
 If the screen locks during a slow focus check after Mouthtype has already typed part of a take, the spoken send phrase returns to the Copy card and History.
