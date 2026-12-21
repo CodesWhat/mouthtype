@@ -303,6 +303,16 @@ FOCUS_SCRIPT = (
     " if (!w) return 'none'; w.activate(global.get_current_time()); return 'activated'; })()")
 
 
+def activated_snapshot(portal, read_snapshot):
+    try:
+        if not focus_by_shell_eval(portal, 'app.mouthtype.Acceptance'):
+            return None
+    except Exception as exc:
+        sys.stderr.write('shell eval focus failed: %s\n' % exc)
+        return None
+    return read_snapshot()
+
+
 def focus_by_shell_eval(portal, app_id):
     """Activate the target's MetaWindow through org.gnome.Shell.Eval. Needs gnome-shell --unsafe-mode, which the
     testbed uses because a headless shell never focuses a new window by itself. Returns True once activated."""
@@ -456,10 +466,9 @@ def gnome_portal_component(root, env, processes):
         restart_seconds = round(time.monotonic() - started, 2)
         clicked = []
         def focused_snapshot():
-            try:
-                focus_by_shell_eval(portal, 'app.mouthtype.Acceptance')
-            except Exception as exc:
-                sys.stderr.write('shell eval focus failed: %s\n' % exc)
+            return activated_snapshot(portal, input_snapshot)
+
+        def input_snapshot():
             try:
                 PortalKeyboard(remote).tap(0xffe1)  # Shift_L: mutter only hands the client keyboard focus on input
             except Exception as exc:

@@ -11,6 +11,12 @@
       "url": "https://github.com/swaywm/sway/commit/1652c54b73f67df17b7b4ab0b0f7048204aa8104.patch",
       "sha256": "f75f6d267fcfa619d444967ff1619d66e53c28c840f3bfc69ecd86ff20d9ac75",
       "reason": "Support libinput1.32 circular-scroll enum without disabling upstream compiler checks"
+    },
+    {
+      "revision": "71acd497fc2c6ad563eb06ba99744f85840a00f5",
+      "url": "https://github.com/swaywm/sway/commit/71acd497fc2c6ad563eb06ba99744f85840a00f5.patch",
+      "sha256": "df893270ae92b41436b43312479910731e685ec1adcf8e53aea2987988bd13fd",
+      "reason": "Support the libinput 1.33 tap-button mapping without disabling compiler checks"
     }
   ]
 }

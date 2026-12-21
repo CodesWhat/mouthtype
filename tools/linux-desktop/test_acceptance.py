@@ -9,7 +9,19 @@ import wave
 import types
 
 import consent_atspi
-from acceptance import consent_dialog, fixture_transcript, tone_metrics, verify_recognized_paste
+from acceptance import consent_dialog, fixture_transcript, activated_snapshot, wait_for, tone_metrics, verify_recognized_paste
+
+
+class FocusTests(unittest.TestCase):
+    def test_waits_for_shell_to_map_the_gtk_window(self):
+        portal = Mock()
+        portal.call.side_effect = [(True, '"none"'), (True, '"activated"')]
+        read_snapshot = Mock(return_value={'class': 'editor'})
+        with patch('acceptance.time.sleep'):
+            target = wait_for(lambda: activated_snapshot(portal, read_snapshot))
+        self.assertEqual(target, {'class': 'editor'})
+        read_snapshot.assert_called_once_with()
+        self.assertEqual(portal.call.call_count, 2)
 
 
 class ToneTests(unittest.TestCase):
