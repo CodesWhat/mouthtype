@@ -462,13 +462,11 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         focus(fake, subrole: "AXTextField")
         fake.set(field, NSAccessibility.Attribute.containsProtectedContent.rawValue, kCFBooleanTrue)
         fake.delays[kAXSubroleAttribute] = AccessibilityFocusReader.identityBudget + 0.05
-        let started = ContinuousClock.now
         let identity = reader.identitySnapshot()
-        let elapsed = ContinuousClock.now - started
         #expect(identity.element != nil && !identity.isSecure && identity.secureUnknown)
         #expect(fake.requests(NSAccessibility.Attribute.containsProtectedContent.rawValue) == 0)
-        // One stalled read, not that read plus another: the budget bounds the whole snapshot.
-        #expect(elapsed < .seconds(AccessibilityFocusReader.identityBudget + 0.05 + 0.15))
+        // Count reads directly because the scheduler can extend the simulated stall.
+        #expect(fake.requested == ["1:\(focused)", "\(field):\(kAXSubroleAttribute)"])
         // The shared deadline is put back for the next read.
         #expect(AccessibilityFocusReader.deadline == nil)
     }
