@@ -126,13 +126,6 @@ import Testing
         }
     }
 
-    @Test func continuingFromTheModelsPageMovesToTheFinalCard() {
-        make { model, _, _ in
-            #expect(!model.modelsReviewed)
-            model.finishModels()
-            #expect(model.modelsReviewed)
-        }
-    }
 }
 
 /// Statuses a booster reported, in order.

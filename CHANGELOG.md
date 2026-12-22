@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
+- The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.
 
 ## [0.13.8] - 2026-12-20

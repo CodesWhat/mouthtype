@@ -2,17 +2,23 @@ import AppKit
 import MouthtypeCore
 import SwiftUI
 
-/// "Try a test take" on Setup's last card: one short recording, the transcript and the input level. Nothing is pasted.
+/// Setup’s test take shows what one short recording heard and how loud it was.
 struct SetupTestTakeView: View {
     var take: SetupTestTake
 
     var body: some View {
         VStack(spacing: 8) {
-            switch take.state {
+            switch take.owner == .settings ? .idle : take.state {
             case .idle:
-                Button("Try a test take") { take.start(owner: .setup) }.buttonStyle(.designSecondary)
+                Button("Try a test take") { take.start(owner: .setup) }.buttonStyle(.designPrimary)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(take.isBusy)
                     .accessibilityIdentifier("setup-test-take")
-                note("Optional. Records a few seconds here. Nothing is pasted or saved.")
+                if take.isBusy {
+                    note("A microphone test is running in Settings.")
+                } else {
+                    note("Optional. Records a few seconds here. Nothing is pasted or saved.")
+                }
             case .recording:
                 SetupProgressBar(fraction: take.level).frame(maxWidth: 240)
                     .accessibilityHidden(true)

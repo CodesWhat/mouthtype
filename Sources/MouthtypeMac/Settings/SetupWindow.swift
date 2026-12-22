@@ -150,8 +150,8 @@ struct SetupView: View {
             SetupStepDots(dots: step.dots).padding(.top, SetupView.dotsTopInset)
             ScrollView {
                 VStack(spacing: 12) {
-                    // The Models page is the one dense card, so it gives up the lips to keep Continue in view.
-                    if step != .models { SetupLips().padding(.bottom, 6) }
+                    // Leave room for the test and model download controls.
+                    if step != .models && step != .testTake { SetupLips().padding(.bottom, 6) }
                     Text(title).font(DesignFont.serif(DesignFont.headline)).foregroundStyle(DesignPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -162,7 +162,7 @@ struct SetupView: View {
                         Text("Change your shortcut or recording behavior in Settings.")
                             .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.sideInk)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else {
+                    } else if step != .testTake {
                         Text(stepCaption).designEyebrow().foregroundStyle(DesignPalette.sideInk).tracking(1).padding(.top, 4)
                             .fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
                     }
@@ -197,7 +197,7 @@ struct SetupView: View {
     /// The eyebrow under the card's control. Only Accessibility says it is being re-checked, because that is the step the
     /// user leaves the window for.
     private var stepCaption: String {
-        let base = "Step \(step.rawValue) of 5"
+        let base = "Step \(step.rawValue) of \(SetupStep.footerNames.count)"
         return step == .accessibility ? base + " · Checking every few seconds" : base
     }
 
@@ -209,11 +209,11 @@ struct SetupView: View {
         }
         return
             line
-            .font(DesignFont.mono(DesignFont.eyebrow)).tracking(1)
+            .font(DesignFont.mono(DesignFont.eyebrow))
             .multilineTextAlignment(.trailing)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(step == .ready ? "Setup complete" : "Step \(step.rawValue) of 5, \(SetupStep.footerNames[step.rawValue - 1].capitalized)")
+            .accessibilityLabel(step == .ready ? "Setup complete" : "Step \(step.rawValue) of \(SetupStep.footerNames.count), \(SetupStep.footerNames[step.rawValue - 1].capitalized)")
     }
 
     private var title: String {
@@ -223,7 +223,7 @@ struct SetupView: View {
         case .speech: "Keep recognition on your Mac."
         case .shortcut: "Check your shortcut."
         case .models: "Choose your models."
-        case .ready: "You’re ready to talk."
+        case .testTake, .ready: "You’re ready to talk."
         }
     }
 
@@ -243,6 +243,8 @@ struct SetupView: View {
             speechStatus + "\nDownloaded once. Recognition runs on your Mac."
         case .shortcut:
             model.inputDetail + "\nCheck your shortcut with Change shortcut to continue."
+        case .testTake:
+            "The speech model is ready. Say a few words to check your microphone."
         case .models:
             "Only speech is required. Fast and Thorough use Basic until ready."
         case .ready:
@@ -285,6 +287,32 @@ struct SetupView: View {
             speechControls
         case .shortcut:
             action("Change shortcut…", identifier: "setup-input-settings", perform: actions.inputSettings)
+        case .testTake:
+            if let testTake = model.testTake {
+                VStack(spacing: 14) {
+                    SetupTestTakeView(take: testTake)
+                    let activeDownloads = model.activeModelDownloads
+                    if !activeDownloads.isEmpty {
+                        SetupModelsList(
+                            entries: activeDownloads, retrySpeech: actions.retrySpeech, downloadNames: model.turnOnNames,
+                            downloadCleanup: model.downloadCleanupModel, cancelCleanup: model.cancelCleanupDownload,
+                            heading: "Downloads in progress")
+                    }
+                    if model.testTakeSucceeded {
+                        action(model.testTakeNextLabel, identifier: "setup-test-take-continue", perform: model.finishTestTake)
+                    } else {
+                        if model.showsOptionalModelsAfterTestTake {
+                            Text("Continue to optional models after the test.")
+                                .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.sideInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button(model.testTakeNextLabel, action: model.finishTestTake)
+                            .buttonStyle(.designSecondary)
+                            .disabled(testTake.owner == .setup && testTake.isBusy)
+                            .accessibilityIdentifier("setup-test-take-skip")
+                    }
+                }
+            }
         case .models:
             VStack(spacing: 10) {
                 SetupModelsList(
@@ -293,7 +321,11 @@ struct SetupView: View {
                 action("Continue", identifier: "setup-models-continue", perform: model.finishModels)
             }
         case .ready:
-            if let testTake = model.testTake { SetupTestTakeView(take: testTake) }
+            if model.testTake != nil {
+                Button("Try a test take", action: model.revisitTestTake)
+                    .buttonStyle(.designSecondary)
+                    .accessibilityIdentifier("setup-test-take-again")
+            }
         }
     }
 
@@ -358,9 +390,10 @@ struct SetupModelsList: View {
     var downloadNames: () -> Void
     var downloadCleanup: (CleanupLevel) -> Void
     var cancelCleanup: (CleanupLevel) -> Void
+    var heading = "Models"
 
     var body: some View {
-        DesignSection(eyebrow: "Models") {
+        DesignSection(eyebrow: heading) {
             ForEach(entries) { entry in
                 SetupModelRow(entry: entry, start: { start(entry) }, cancel: { cancel(entry) })
             }

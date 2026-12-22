@@ -71,13 +71,13 @@ import Observation
     /// Starts a take. Does nothing while one runs or while a dictation holds the microphone.
     func start(owner: Owner = .setup) {
         guard !isBusy else { return }
+        self.owner = owner
         guard canStart() else {
             state = .failed(Self.busyMessage)
             return
         }
         stopRequested = false
         level = 0
-        self.owner = owner
         state = .recording
         let request = language()
         task = Task { [weak self] in await self?.run(language: request) }

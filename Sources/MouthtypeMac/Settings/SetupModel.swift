@@ -13,10 +13,10 @@ import Observation
     var captureError: String? { microphone.error }
     private let defaults: UserDefaults
     private(set) var instructions = ""
-    /// The optional test take on the ready step. Nil where setup has no capture to record with.
+    /// The optional test take. Nil where setup has no capture to record with.
     let testTake: SetupTestTake?
-    /// The Models page shows once every requirement passes and stays until Continue. In memory only: Setup shows it next time.
-    private(set) var modelsReviewed = false
+    private var testTakeReviewed = false
+    private var modelsReviewed = false
     private(set) var boostStatus = VocabularyBoostStatusCenter.current
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
     private let namesModelCached: () -> Bool
@@ -41,13 +41,40 @@ import Observation
         }
     }
 
-    /// The step the window shows: the readiness step, with the optional Models page before the final card.
     var step: SetupStep {
         let required = readiness.step
-        return required == .ready && !modelsReviewed ? .models : required
+        guard required == .ready else { return required }
+        if testTake != nil && !testTakeReviewed { return .testTake }
+        return modelsReviewed ? .ready : .models
     }
 
-    func finishModels() { modelsReviewed = true }
+    var testTakeSucceeded: Bool {
+        guard let testTake, testTake.owner == .setup, case let .finished(outcome) = testTake.state else { return false }
+        return outcome.heardSpeech
+    }
+
+    var showsOptionalModelsAfterTestTake: Bool { !modelsReviewed }
+
+    var testTakeNextLabel: String {
+        if !testTakeSucceeded { return "Skip test take" }
+        return modelsReviewed ? "Continue" : "Continue to optional models"
+    }
+
+    func finishTestTake() {
+        guard step == .testTake, let testTake, testTake.owner != .setup || !testTake.isBusy else { return }
+        testTakeReviewed = true
+        if testTake.owner == .setup { testTake.reset() }
+    }
+
+    func revisitTestTake() {
+        guard step == .ready, testTake != nil else { return }
+        testTakeReviewed = false
+    }
+
+    func finishModels() {
+        guard step == .models else { return }
+        modelsReviewed = true
+    }
 
     /// Does what turning on Boost saved words and Names on screen in Settings > Advanced does: the same two settings, and the
     /// same change callback, which hands the engine the bias and so starts the model download.
@@ -90,6 +117,16 @@ import Observation
         entries += cleanupModels.map { SetupModelEntry(cleanup: $0) }
         if supportsNamesModel { entries.append(namesEntry) }
         return entries
+    }
+
+    var activeModelDownloads: [SetupModelEntry] {
+        modelEntries.filter { entry in
+            guard entry.id != .speech else { return false }
+            switch entry.state {
+            case .downloading, .preparing: return true
+            default: return false
+            }
+        }
     }
 
     /// The Names model boosts the Parakeet engines. Whisper has no use for it, so its Download would do nothing.
