@@ -4,11 +4,19 @@ import Carbon.HIToolbox
 import MouthtypeCore
 import Observation
 
+enum VoiceEditTarget: Equatable, Sendable {
+    case selection
+    case lastTake(String)
+    case draft
+}
+
 struct SelectedText: Equatable {
     var pid: pid_t
     var element: FocusedElement?
     var range: NSRange
     var text: String
+    var voiceTarget: VoiceEditTarget = .selection
+    var capturedRange: NSRange? = nil
 }
 
 enum SelectionCleanupError: Error { case unavailable, timedOut }
@@ -19,12 +27,17 @@ enum SelectionCleanupError: Error { case unavailable, timedOut }
     func capture(budget: TimeInterval) throws -> SelectedText
     /// The menu-open read, run off the main actor so a slow app can't stall the menu. Gives up after `budget` seconds.
     func captureOffMain(budget: TimeInterval) async throws -> SelectedText
+    func captureOffMain(target: VoiceEditTarget, budget: TimeInterval) async throws -> SelectedText
     func replace(_ original: SelectedText, with replacement: String) -> Bool
 }
 
 extension SelectionEditing {
     func capture(budget: TimeInterval) throws -> SelectedText { try capture() }
     func captureOffMain(budget: TimeInterval) async throws -> SelectedText { try capture(budget: budget) }
+    func captureOffMain(target: VoiceEditTarget, budget: TimeInterval) async throws -> SelectedText {
+        guard target == .selection else { throw SelectionCleanupError.unavailable }
+        return try await captureOffMain(budget: budget)
+    }
 }
 
 /// What the menu-open capture found.
@@ -41,6 +54,13 @@ enum MenuCapture: Equatable {
 /// selection of 1 to 16,000 characters. Each call's timeout shrinks to what's left of the budget.
 enum MenuSelectionRead {
     static func read(pid: pid_t, secureInput: Bool, budget: TimeInterval) -> Result<SelectedText, SelectionCleanupError> {
+        readTarget(pid: pid, secureInput: secureInput, budget: budget, target: .selection)
+    }
+
+    static nonisolated func readTarget(
+        pid: pid_t, secureInput: Bool, budget: TimeInterval, target: VoiceEditTarget
+    ) -> Result<SelectedText, SelectionCleanupError> {
+        guard !secureInput else { return .failure(.unavailable) }
         let deadline = Date().addingTimeInterval(budget)
         func passed() -> Bool { deadline.timeIntervalSinceNow <= 0 }
         func bounded(_ element: AXUIElement) -> AXUIElement {
@@ -73,12 +93,57 @@ enum MenuSelectionRead {
             ["AXTextField", "AXTextArea", "AXComboBox"].contains(role ?? "")
         else { return .failure(.unavailable) }
         let range = AccessibilityFocusReader.selectedRange(bounded(element))
+        if target != .selection {
+            guard let range, !passed() else { return .failure(passed() ? .timedOut : .unavailable) }
+            let field = value(element, kAXValueAttribute) as? String
+            if passed() { return .failure(.timedOut) }
+            guard let field,
+                let match = Self.voiceSelection(in: field, range: range, target: target),
+                Self.isSettable(bounded(element), kAXSelectedTextAttribute),
+                match.range == range || (!passed() && Self.isSettable(bounded(element), kAXSelectedTextRangeAttribute))
+            else { return .failure(passed() ? .timedOut : .unavailable) }
+            if passed() { return .failure(.timedOut) }
+            return .success(
+                SelectedText(
+                    pid: pid, element: FocusedElement(element), range: match.range, text: match.text,
+                    voiceTarget: target, capturedRange: range))
+        }
         if passed() { return .failure(.timedOut) }
         guard let range, range.location >= 0, (1...16_000).contains(range.length),
             let text = value(element, kAXSelectedTextAttribute) as? String, !text.isEmpty,
             text.utf16.count == range.length
         else { return .failure(.unavailable) }
         return .success(SelectedText(pid: pid, element: FocusedElement(element), range: range, text: text))
+    }
+
+    nonisolated static func voiceSelection(in field: String, range: NSRange, target: VoiceEditTarget) -> (range: NSRange, text: String)? {
+        let count = field.utf16.count
+        guard range.location >= 0, range.location <= count, range.length >= 0, range.length <= count - range.location else { return nil }
+        switch target {
+        case .draft:
+            guard field.isEmpty, range == NSRange(location: 0, length: 0) else { return nil }
+            return (range, "")
+        case let .lastTake(text):
+            let length = text.utf16.count
+            guard (1...16_000).contains(length) else { return nil }
+            let replacementRange: NSRange
+            if range.length == 0, range.location >= length {
+                replacementRange = NSRange(location: range.location - length, length: length)
+            } else if range.length == length {
+                replacementRange = range
+            } else {
+                return nil
+            }
+            guard let indices = Range(replacementRange, in: field), field[indices].utf16.elementsEqual(text.utf16) else { return nil }
+            return (replacementRange, text)
+        case .selection:
+            return nil
+        }
+    }
+
+    nonisolated static func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
+        var settable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
     }
 }
 
@@ -150,11 +215,23 @@ struct AcceptRecheck {
     private let setTimeout: (FocusedElement, Float) -> Void
     private let offMainRead: @Sendable (pid_t, Bool, TimeInterval) -> Result<SelectedText, SelectionCleanupError>
     private let recheck: AcceptRecheck
+    private let readField: (FocusedElement) -> String?
+    private let isProtected: (FocusedElement) -> Bool
+    private let writeRange: (FocusedElement, NSRange) -> Bool
+    private let canWrite: (FocusedElement, Bool) -> Bool
+    private let offMainTargetRead: @Sendable (pid_t, Bool, TimeInterval, VoiceEditTarget) -> Result<SelectedText, SelectionCleanupError>
 
     convenience init() {
         self.init(
             focus: AccessibilityFocusReader(), readRange: Self.selectedRange,
-            readText: Self.selectedText, writeText: Self.setSelectedText, recheck: .live)
+            readText: Self.selectedText, writeText: Self.setSelectedText, recheck: .live,
+            readField: { Self.attribute($0, kAXValueAttribute) as? String },
+            isProtected: { Self.attribute($0, NSAccessibility.Attribute.containsProtectedContent.rawValue) as? Bool == true },
+            writeRange: Self.setSelectedRange,
+            canWrite: { element, movingRange in
+                MenuSelectionRead.isSettable(element.ref, kAXSelectedTextAttribute)
+                    && (!movingRange || MenuSelectionRead.isSettable(element.ref, kAXSelectedTextRangeAttribute))
+            })
     }
 
     init(
@@ -162,7 +239,12 @@ struct AcceptRecheck {
         readText: @escaping (FocusedElement) -> String?, writeText: @escaping (FocusedElement, String) -> Bool,
         setTimeout: @escaping (FocusedElement, Float) -> Void = { AXUIElementSetMessagingTimeout($0.ref, $1) },
         offMainRead: @escaping @Sendable (pid_t, Bool, TimeInterval) -> Result<SelectedText, SelectionCleanupError> = MenuSelectionRead.read,
-        recheck: AcceptRecheck? = nil
+        recheck: AcceptRecheck? = nil,
+        readField: @escaping (FocusedElement) -> String? = { _ in nil },
+        isProtected: @escaping (FocusedElement) -> Bool = { _ in false },
+        writeRange: @escaping (FocusedElement, NSRange) -> Bool = { _, _ in false },
+        canWrite: @escaping (FocusedElement, Bool) -> Bool = { _, _ in false },
+        offMainTargetRead: @escaping @Sendable (pid_t, Bool, TimeInterval, VoiceEditTarget) -> Result<SelectedText, SelectionCleanupError> = MenuSelectionRead.readTarget
     ) {
         self.recheck = recheck ?? .reading(focus)
         self.setTimeout = setTimeout
@@ -171,6 +253,11 @@ struct AcceptRecheck {
         self.readRange = readRange
         self.readText = readText
         self.writeText = writeText
+        self.readField = readField
+        self.isProtected = isProtected
+        self.writeRange = writeRange
+        self.canWrite = canWrite
+        self.offMainTargetRead = offMainTargetRead
     }
 
     func capture(budget: TimeInterval) throws -> SelectedText {
@@ -180,13 +267,20 @@ struct AcceptRecheck {
     }
 
     func captureOffMain(budget: TimeInterval) async throws -> SelectedText {
+        try await captureOffMain(target: .selection, budget: budget)
+    }
+
+    func captureOffMain(target: VoiceEditTarget, budget: TimeInterval) async throws -> SelectedText {
         guard let pid = focus.snapshotApplication().pid else { throw SelectionCleanupError.unavailable }
         let secureInput = focus.isSecureInputEnabled
         let read = offMainRead
+        let readTarget = offMainTargetRead
         // A read that outlives the budget is abandoned, not cancelled; each call inside it has its own timeout.
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<Result<SelectedText, SelectionCleanupError>, Never>) in
             let once = OnceResume(continuation)
-            DispatchQueue.global(qos: .userInitiated).async { once.resume(read(pid, secureInput, budget)) }
+            DispatchQueue.global(qos: .userInitiated).async {
+                once.resume(target == .selection ? read(pid, secureInput, budget) : readTarget(pid, secureInput, budget, target))
+            }
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + budget) { once.resume(.failure(.timedOut)) }
         }
         return try result.get()
@@ -219,6 +313,9 @@ struct AcceptRecheck {
             )
             return false
         }
+        if original.voiceTarget != .selection {
+            return replaceVoiceTarget(original, element: element, replacement: replacement)
+        }
         if let failed = recheckFailure(original, element: element) {
             Log.capture.info("selection replace refused: \(failed, privacy: .public)")
             return false
@@ -233,8 +330,43 @@ struct AcceptRecheck {
         return wrote
     }
 
+    private func replaceVoiceTarget(_ original: SelectedText, element: FocusedElement, replacement: String) -> Bool {
+        guard let capturedRange = original.capturedRange else { return false }
+        AccessibilityFocusReader.deadline = Date().addingTimeInterval(0.5)
+        defer { AccessibilityFocusReader.deadline = nil }
+        let movingRange = original.range != capturedRange
+        guard targetFailure(original, element: element) == nil, !isProtected(element),
+            let field = readField(element), readRange(element) == capturedRange,
+            let current = MenuSelectionRead.voiceSelection(in: field, range: capturedRange, target: original.voiceTarget),
+            current.range == original.range, current.text.utf16.elementsEqual(original.text.utf16),
+            canWrite(element, movingRange), targetFailure(original, element: element) == nil,
+            !isProtected(element), !AccessibilityFocusReader.deadlinePassed
+        else { return false }
+        setTimeout(element, AccessibilityFocusReader.callTimeout())
+        if movingRange {
+            guard writeRange(element, original.range) else { return false }
+            if targetFailure(original, element: element) != nil || isProtected(element)
+                || readRange(element) != original.range || readText(element)?.utf16.elementsEqual(original.text.utf16) != true
+                || AccessibilityFocusReader.deadlinePassed
+            {
+                restoreRange(capturedRange, in: element, from: original)
+                return false
+            }
+        }
+        if writeText(element, replacement) { return true }
+        if movingRange { restoreRange(capturedRange, in: element, from: original) }
+        return false
+    }
+
+    private func restoreRange(_ capturedRange: NSRange, in element: FocusedElement, from original: SelectedText) {
+        guard !AccessibilityFocusReader.deadlinePassed, targetFailure(original, element: element) == nil,
+            readRange(element) == original.range
+        else { return }
+        _ = writeRange(element, capturedRange)
+    }
+
     /// Which Accept check failed, or nil when the target still matches. Names, pids, roles and numbers only, never text.
-    private func recheckFailure(_ original: SelectedText, element: FocusedElement) -> String? {
+    private func targetFailure(_ original: SelectedText, element: FocusedElement) -> String? {
         let front = recheck.frontmostPID()
         guard front == original.pid else {
             return "frontmost app changed (pid \(original.pid) vs \(front.map(String.init) ?? "nil"))"
@@ -248,11 +380,16 @@ struct AcceptRecheck {
         }
         let subrole = recheck.subrole(focused)
         guard subrole != kAXSecureTextFieldSubrole as String else { return "subrole is secure" }
-        let range = readRange(focused)
+        return nil
+    }
+
+    private func recheckFailure(_ original: SelectedText, element: FocusedElement) -> String? {
+        if let failed = targetFailure(original, element: element) { return failed }
+        let range = readRange(element)
         guard range == original.range else {
             return "range changed (\(original.range.location)+\(original.range.length) vs \(range.map { "\($0.location)+\($0.length)" } ?? "nil"))"
         }
-        let text = readText(focused)
+        let text = readText(element)
         guard text == original.text else {
             return "text changed (length \(original.text.utf16.count) vs \(text.map { String($0.utf16.count) } ?? "nil"))"
         }
@@ -265,9 +402,20 @@ struct AcceptRecheck {
     }
 
     private static func selectedText(_ element: FocusedElement) -> String? {
-        var text: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element.ref, kAXSelectedTextAttribute as CFString, &text) == .success else { return nil }
-        return text as? String
+        attribute(element, kAXSelectedTextAttribute) as? String
+    }
+
+    private static func attribute(_ element: FocusedElement, _ name: String) -> CFTypeRef? {
+        AXUIElementSetMessagingTimeout(element.ref, AccessibilityFocusReader.callTimeout())
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element.ref, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func setSelectedRange(_ element: FocusedElement, _ range: NSRange) -> Bool {
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &cfRange) else { return false }
+        return AXUIElementSetAttributeValue(element.ref, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
     private static func setSelectedText(_ element: FocusedElement, _ replacement: String) -> Bool {

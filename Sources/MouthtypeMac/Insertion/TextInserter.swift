@@ -239,7 +239,7 @@ final class TextInserter {
     }
 
     /// The remembered dictation, while it is still the one Paste Last holds.
-    private var currentTake: LastTranscriptTake? {
+    var currentTake: LastTranscriptTake? {
         guard let lastTake, lastTake.text == lastText else { return nil }
         return lastTake
     }

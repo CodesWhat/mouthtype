@@ -148,6 +148,7 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 | 🎚️ | **Writing Rules** | Choose Formal, Casual, Very casual or Excited, with per-app and website rules for tone, cleanup level and your own instructions. Optionally switch tone for one take by saying "formal mode", "casual mode" or "very casual mode", or with a shortcut per tone. |
 | 📖 | **Saved Spellings and Phrases** | Keep exact local spelling rules and reusable text, including multiline phrases. Optional Boost my saved words favors them while recognizing. |
 | ✍️ | **Transform Selection** | Preview Clean up, Fix grammar, Make shorter, More formal or More casual on text you've selected in another app, then explicitly accept the replacement. Accept only replaces the text if the app, field and selection are unchanged. |
+| 💬 | **Voice editing** | Review a spoken edit before changing selected text. The next Mac release also lets you edit your last take or draft in an empty field. |
 | 📁 | **File Transcription** | Import or drop one WAV, AIFF, M4A, MP3, CAF or FLAC file, up to 10 minutes and 512 MB, then explicitly copy it or save it as text, SRT or WebVTT. Optionally label who is talking as Speaker 1, Speaker 2 and so on. |
 | 🎤 | **Microphone Selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
 | 🛟 | **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |

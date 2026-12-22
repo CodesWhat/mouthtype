@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.
+- Choose **Edit Last Take by Voice** or **Draft by Voice** from the Mac menu bar. Review the result and click **Accept** to write it into the original field.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.
 
 ## [0.13.8] - 2026-12-20

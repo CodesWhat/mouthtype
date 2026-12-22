@@ -1,21 +1,29 @@
 import AppKit
 
-/// The Edit Selection by Voice command. It is only ever started from this item or the optional shortcut, never from
-/// ordinary dictation. It stays enabled; the flow itself refuses with a plain reason when there is nothing to edit.
-@MainActor final class VoiceEditMenuSection: NSObject, MenuSection {
-    static let title = "Edit Selection by Voice"
-    private let open: @MainActor () -> Void
-    private let item = NSMenuItem(title: VoiceEditMenuSection.title, action: nil, keyEquivalent: "")
-    var items: [NSMenuItem] { [item] }
+enum VoiceEditMode: String, CaseIterable {
+    case selection = "Edit Selection by Voice"
+    case lastTake = "Edit Last Take by Voice"
+    case draft = "Draft by Voice"
+}
 
-    init(open: @escaping @MainActor () -> Void) {
+@MainActor final class VoiceEditMenuSection: NSObject, MenuSection {
+    private let open: @MainActor (VoiceEditMode) -> Void
+    private(set) var items: [NSMenuItem] = []
+
+    init(open: @escaping @MainActor (VoiceEditMode) -> Void) {
         self.open = open
         super.init()
-        item.target = self
-        item.action = #selector(run)
+        items = VoiceEditMode.allCases.map { mode in
+            let item = NSMenuItem(title: mode.rawValue, action: #selector(run(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode
+            return item
+        }
     }
 
-    @objc private func run() { open() }
+    @objc private func run(_ sender: NSMenuItem) {
+        if let mode = sender.representedObject as? VoiceEditMode { open(mode) }
+    }
 }
 
 /// The menu item and the shortcut both read and replace the selection through Accessibility, so without it they say why
