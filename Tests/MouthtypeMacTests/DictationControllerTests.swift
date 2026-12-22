@@ -35,6 +35,20 @@ private final class FakeCapture: DictationCapturing {
     var duringStop: (@MainActor () async -> Void)?
     /// How many samples of the recording in progress `partialSamples` can hand over.
     var available = 0
+    private var paused = false
+    private var injectedSamples: [Float]?
+    private(set) var pauseChanges: [Bool] = []
+
+    func addSamples(_ samples: [Float]) {
+        guard !paused else { return }
+        if injectedSamples == nil { injectedSamples = [] }
+        injectedSamples?.append(contentsOf: samples)
+    }
+
+    func setPaused(_ paused: Bool) {
+        self.paused = paused
+        pauseChanges.append(paused)
+    }
 
     init(log: CallLog, audio: CapturedAudio) {
         self.log = log
@@ -55,6 +69,8 @@ private final class FakeCapture: DictationCapturing {
 
     func start(keyDownAtNanos: UInt64) async throws {
         log.add("capture.start")
+        paused = false
+        injectedSamples = nil
         self.keyDownAtNanos = keyDownAtNanos
         await duringStart?()
         if let startError { throw startError }
@@ -64,7 +80,12 @@ private final class FakeCapture: DictationCapturing {
         log.add("capture.stop")
         await duringStop?()
         if let stopError { throw stopError }
-        return audios.isEmpty ? audio : audios.removeFirst()
+        var result = audios.isEmpty ? audio : audios.removeFirst()
+        if let injectedSamples {
+            result.samples = injectedSamples
+            result.audioMs = Double(injectedSamples.count) / result.sampleRate * 1_000
+        }
+        return result
     }
 
     func cancel() async { log.add("capture.cancel") }
@@ -110,6 +131,7 @@ private final class FakeEngine: DictationEngine {
         return "Provisional words that must not be inserted."
     }
     var samplesSeen: [Int] = []
+    var recognizeSamples: (([Float]) -> String)?
     /// The text of the next transcriptions, in order, before `result`.
     var texts: [String] = []
     /// How many of the next transcriptions wait for `releaseHeld` before they return.
@@ -134,6 +156,9 @@ private final class FakeEngine: DictationEngine {
             }
         }
         if let error { throw error }
+        if let recognizeSamples {
+            return Transcription(text: recognizeSamples(samples), words: [], processingSeconds: 0.2, engineID: "fake")
+        }
         guard !texts.isEmpty else { return result }
         var next = result
         next.text = texts.removeFirst()
@@ -593,19 +618,21 @@ final class FakeClock: DictationClock, @unchecked Sendable {
     static let wall = Date(timeIntervalSince1970: 1_791_806_400)
     private let lock = NSLock()
     private var host: UInt64
+    private let hostFollowsSleepClock: Bool
     private var elapsed: TimeInterval = 0
     private var nextSleeper = 0
     private var sleepers: [Int: (deadline: TimeInterval, continuation: CheckedContinuation<Void, Error>)] = [:]
     private var cancelledSleepers: Set<Int> = []
 
-    /// Host time here is nanoseconds; every read moves 100 ms on.
-    init(start: UInt64) {
+    /// By default a host time read advances 100 ms. Duration tests can advance both clocks together explicitly.
+    init(start: UInt64, hostFollowsSleepClock: Bool = false) {
         host = start
+        self.hostFollowsSleepClock = hostFollowsSleepClock
     }
 
     func nowNanos() -> UInt64 {
         lock.withLock {
-            host += 100_000_000
+            if !hostFollowsSleepClock { host += 100_000_000 }
             return host
         }
     }
@@ -643,6 +670,7 @@ final class FakeClock: DictationClock, @unchecked Sendable {
     func advance(by seconds: TimeInterval) {
         let due = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
             elapsed += seconds
+            if hostFollowsSleepClock { host += UInt64(seconds * 1_000_000_000) }
             let ready = sleepers.filter { $0.value.deadline <= elapsed }.sorted { $0.value.deadline < $1.value.deadline }
             ready.forEach { sleepers[$0.key] = nil }
             return ready.map(\.value.continuation)
@@ -739,7 +767,7 @@ private struct Rig {
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
         spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
-        boostSavedWords: Bool = false
+        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false
     ) {
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
@@ -749,7 +777,7 @@ private struct Rig {
         sounds = FakeSounds(log: log)
         audioQuiet = FakeAudioQuiet(log: log)
         cards = FakeCards(log: log)
-        let clock = FakeClock(start: keyUp)
+        let clock = FakeClock(start: keyUp, hostFollowsSleepClock: hostFollowsSleepClock)
         self.clock = clock
         var pipeline = DictationPipeline(
             store: storeWriter ?? (withStore ? store : nil), archive: archive ?? FakeArchive(log: log, writesPartials: partials), engine: engine, clock: clock
@@ -2124,14 +2152,14 @@ private final class FakeCorrections: CorrectionObserving {
     }
 
     @Test func aPausedTakeWhoseEngineNeverFinishesLoadingEndsWithTryAgainAtTheDeadline() async {
-        let rig = Rig(historyPaused: true)
+        let rig = Rig(historyPaused: true, hostFollowsSleepClock: true)
         rig.controller.engineLoadWait = 0.2
         await rig.controller.handle(.pressed(at: keyDown))
         rig.engine.readiness = .loading
         rig.engine.preparedOverride = false
         await rig.controller.handle(.released(at: keyUp))
         await rig.until { rig.clock.sleeperCount == 1 }
-        // The deadline runs on the host clock, which moves 100 ms on every read.
+        // Advance the host deadline and its sleep together, independently of recording clock reads.
         for _ in 0..<10 where rig.controller.phase == .processing {
             rig.clock.advance(by: 0.1)
             for _ in 0..<20 { await Task.yield() }
@@ -2187,13 +2215,13 @@ private final class FakeCorrections: CorrectionObserving {
     }
 
     @Test func aTakeStillWaitingPastTheCapIsKeptAsASavedRecording() async {
-        let rig = Rig()
+        let rig = Rig(hostFollowsSleepClock: true)
         rig.controller.engineLoadWait = 0.2
         rig.engine.readiness = .loading
         await rig.controller.handle(.pressed(at: keyDown))
         await rig.controller.handle(.released(at: keyUp))
         await rig.until { rig.clock.sleeperCount == 1 }
-        // The deadline runs on the host clock, which moves 100 ms on every read.
+        // Advance the host deadline and its sleep together, independently of recording clock reads.
         for _ in 0..<10 where rig.controller.phase == .processing {
             rig.clock.advance(by: 0.1)
             for _ in 0..<20 { await Task.yield() }
@@ -3492,6 +3520,75 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.controller.isHandsFree)
         #expect(rig.lockEnded.count == 1)
         #expect(!rig.log.contains("sound.lock"))
+    }
+
+    @Test func pausingKeepsOneTranscriptWithOnlyTheAudioBeforeAndAfterThePause() async {
+        let rig = Rig()
+        let before = (0..<16_000).map { 0.25 * sin(Float($0) * 0.2) }
+        let skipped = (0..<16_000).map { 0.75 * sin(Float($0) * 0.2) }
+        let after = (0..<16_000).map { 0.5 * sin(Float($0) * 0.2) }
+        rig.engine.recognizeSamples = { samples in
+            let matchesBefore = samples.prefix(16_000).elementsEqual(before)
+            let matchesAfter = samples.suffix(16_000).elementsEqual(after)
+            let hasSkippedAudio = samples.contains { abs($0) > 0.5 }
+            #expect(matchesBefore && matchesAfter && !hasSkippedAudio)
+            return matchesBefore && matchesAfter && !hasSkippedAudio ? "Bring apples and oranges." : "Unexpected audio."
+        }
+
+        await rig.lockIn()
+        rig.capture.addSamples(before)
+        rig.controller.togglePause()
+        #expect(rig.controller.isPaused)
+        #expect(rig.controller.phase == .recording && rig.controller.isHandsFree)
+        rig.capture.addSamples(skipped)
+        rig.controller.handle(control: .pause)
+        #expect(!rig.controller.isPaused)
+        rig.capture.addSamples(after)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        #expect(rig.capture.pauseChanges == [true, false])
+        #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
+        #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
+        #expect(rig.engine.samplesSeen == [32_000])
+        #expect(rig.inserter.delivered == ["Bring apples and oranges."])
+    }
+
+    @Test func repeatedPausesPreserveTheActiveRecordingBudget() async {
+        let rig = Rig(
+            limits: DictationController.Limits(warningAfter: 8, stopAfter: 12, partialFlushEvery: 2),
+            hostFollowsSleepClock: true
+        )
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 3)
+        rig.controller.togglePause()
+        rig.clock.advance(by: 20 * 60)
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 5)
+        await rig.until { rig.cards.presented.contains(.limitWarning(stopsAfter: 12)) }
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 1)
+        rig.controller.togglePause()
+        rig.clock.advance(by: 20 * 60)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 2)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording)
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.controller.phase == .idle && !rig.controller.isPaused)
+        #expect(rig.engine.samplesSeen.count == 1)
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func aLockedRecordingWarnsAtNineteenMinutesAndStopsAtTwenty() async {
@@ -4928,6 +5025,29 @@ private final class SlowCapture: DictationCapturing {
         #expect(!rig.controller.isHandsFree)
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])
+    func aPausedTakeIsSavedWithoutPastingAndTheNextTakeStartsUnpaused(name: String) async {
+        let rig = Rig()
+        await rig.lockIn()
+        rig.controller.togglePause()
+        #expect(rig.controller.isPaused)
+        Self.post(name, on: rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(!rig.controller.isPaused && !rig.controller.isHandsFree)
+        #expect(rig.log.contains("archive.write"))
+        #expect(rig.inserter.delivered.isEmpty && rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await rig.lockIn()
+        #expect(rig.controller.isHandsFree && !rig.controller.isPaused)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func nothingHappensWithoutARecording() async {

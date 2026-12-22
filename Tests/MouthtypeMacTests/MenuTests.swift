@@ -394,6 +394,11 @@ private final class FakeLoginService: LoginItemService {
         #expect(SoundPreference.isEnabled(defaults))
     }
 
+    @Test func pauseUsesControlCommandP() {
+        #expect(GlobalShortcuts.Shortcut.pause.keyCode == 35)
+        #expect(GlobalShortcuts.Shortcut.pause.modifiers == 0x100 | 0x1000)
+    }
+
     @Test func globalShortcutsUseCommandControlVAndC() {
         #expect(GlobalShortcuts.Shortcut.pasteLast.keyCode == 9)
         #expect(GlobalShortcuts.Shortcut.copyLast.keyCode == 8)

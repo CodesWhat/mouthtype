@@ -701,7 +701,7 @@ class SquirclePillView: NSView, PillSkinView {
         switch control {
         case .cancel:
             return palette.controlForeground.withAlphaComponent(down ? 0.26 : over ? 0.17 : 0.10).cgColor
-        case .stop, .pill:
+        case .stop, .pill, .pause:
             let base = palette.finishFill
             if down { return (base.blended(withFraction: 0.22, of: .black) ?? base).cgColor }
             if over { return (base.blended(withFraction: 0.20, of: .white) ?? base).cgColor }

@@ -8,6 +8,7 @@ final class GlobalShortcuts {
         var keyCode: Int
         var modifiers: Int
 
+        static let pause = Shortcut(keyCode: kVK_ANSI_P, modifiers: cmdKey | controlKey)
         static let pasteLast = Shortcut(keyCode: kVK_ANSI_V, modifiers: cmdKey | controlKey)
         static let copyLast = Shortcut(keyCode: kVK_ANSI_C, modifiers: cmdKey | controlKey)
     }
@@ -15,7 +16,8 @@ final class GlobalShortcuts {
     private static let signature: OSType = 0x4D54_5950  // 'MTYP'
 
     private var actions: [UInt32: @MainActor () -> Void] = [:]
-    private var refs: [EventHotKeyRef] = []
+    private var refs: [UInt32: EventHotKeyRef] = [:]
+    private var pauseID: UInt32?
     private var handler: EventHandlerRef?
     private var nextID: UInt32 = 1
 
@@ -34,14 +36,30 @@ final class GlobalShortcuts {
             return false
         }
         nextID += 1
-        refs.append(ref)
+        refs[id] = ref
         actions[id] = action
         return true
     }
 
+    func setPauseAction(_ action: (@MainActor () -> Void)?) {
+        if let id = pauseID {
+            if let action {
+                actions[id] = action
+                return
+            }
+            if let ref = refs.removeValue(forKey: id) { UnregisterEventHotKey(ref) }
+            actions[id] = nil
+            pauseID = nil
+        } else if let action {
+            let id = nextID
+            if register(.pause, action: action) { pauseID = id }
+        }
+    }
+
     func unregisterAll() {
-        refs.forEach { UnregisterEventHotKey($0) }
-        refs = []
+        refs.values.forEach { UnregisterEventHotKey($0) }
+        refs = [:]
+        pauseID = nil
         actions = [:]
         if let handler {
             RemoveEventHandler(handler)

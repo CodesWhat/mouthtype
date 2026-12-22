@@ -24,7 +24,11 @@ Press <kbd>Esc</kbd> to cancel a take. You get a five-second Undo window. If <kb
 Esc also works after you let go, while a take is still processing. So does clicking the pill, which shows "Click to cancel this take" on hover. Nothing gets pasted. Esc still reaches the app you're in, so it does whatever it normally does there.
 
 > [!NOTE]
-> A single recording stops on its own after 20 minutes. A "One minute left" card appears at 19.
+During a take, click the round Pause button beside the pill or press <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>P</kbd> to pause. Click the green Resume button or press the shortcut again to resume. For a long break, start hands-free so you can let go of the dictation key. The shortcut is available only while recording, unless another shortcut already uses it.
+
+The microphone stays open while paused, so macOS can still show its microphone indicator. Mouthtype skips the audio during the pause. When you stop, you get one transcript. Locking your screen or putting your Mac to sleep ends the take without pasting.
+
+> A single recording stops after 20 minutes of active recording. A "One minute left" card appears at 19. Paused time doesn’t count.
 
 ## Switch to press to toggle
 

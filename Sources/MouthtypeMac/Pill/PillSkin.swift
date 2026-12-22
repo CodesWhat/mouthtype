@@ -1,8 +1,8 @@
 import AppKit
 
-/// The two cancel and stop controls a locked hands-free pill shows.
+/// Actions available on the pill while recording or processing.
 enum PillControl: Hashable, Sendable {
-    case cancel, stop
+    case cancel, stop, pause
     /// The whole pill, clickable only while a take is processing.
     case pill
 }
@@ -358,6 +358,7 @@ extension PillSkinView {
 /// control, and the controller only lets the panel see the mouse while the pointer is over one.
 @MainActor
 final class PillHostView: NSView {
+    let pauseButton = PillPauseButton(frame: .zero)
     var controlAt: (CGPoint) -> PillControl? = { _ in nil }
     /// The delivery card folded into the pill, which takes clicks over its own frame.
     weak var cardView: NSView?
@@ -371,6 +372,7 @@ final class PillHostView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
+        if !pauseButton.isHidden, pauseButton.frame.contains(local) { return pauseButton }
         if let cardView, !cardView.isHidden, cardView.frame.contains(local) { return super.hitTest(point) }
         return controlAt(local) == nil ? nil : self
     }
