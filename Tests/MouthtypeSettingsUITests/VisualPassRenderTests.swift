@@ -186,9 +186,9 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
             deviceTransport: "usb", firstSampleMs: 0, firstNonzeroMs: nil, captureStartMs: 0, audioMs: 1_000)
     }
 
-    /// A Setup model with every requirement passing. On the Models page until `finished`, which is Continue.
+    /// A Setup model with every requirement passing.
     private func readyModel(
-        defaults: UserDefaults, take: SetupTestTake, listing: VisualListing? = nil, finished: Bool = true
+        defaults: UserDefaults, take: SetupTestTake, listing: VisualListing? = nil
     ) async throws -> SetupModel {
         let diagnostics = SettingsDiagnostics()
         diagnostics.microphoneStatus = .authorized
@@ -206,8 +206,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
             ])
         let model = SetupModel(diagnostics: diagnostics, engine: host, microphone: mic, cleanup: listing, testTake: take, defaults: defaults)
         #expect(model.readiness.step == .ready)
-        if finished { model.finishModels() }
-        #expect(model.step == (finished ? .ready : .models))
+        #expect(model.step == .testTake)
         return model
     }
 
@@ -226,7 +225,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         defer { defaults.removePersistentDomain(forName: name) }
         FontRegistry.registerBundledFonts()
 
-        // The final card's test take: idle, recording, spoken, silent.
+        // The first test take: idle, recording, spoken, silent.
         let idle = take(level: 0.3, text: "")
         let idleModel = try await readyModel(defaults: defaults, take: idle)
         try both("e2-setup-take-idle") { try setupBitmap(idleModel, dark: $0, size: size) }
@@ -273,12 +272,15 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         ])
         VocabularyBoostSetting.set(true, in: defaults)
         VocabularyBoostStatusCenter.set(.ready)
-        let mixed = try await readyModel(defaults: defaults, take: take(level: 0.3, text: ""), listing: listing, finished: false)
+        let mixed = try await readyModel(defaults: defaults, take: take(level: 0.3, text: ""), listing: listing)
         let states = mixed.modelEntries.map(\.state)
         guard case .ready = states[0], case .downloading = states[1], case .available = states[2], case .ready = states[3] else {
             Issue.record("unexpected model states \(states)")
             return
         }
+        try both("e0-setup-test-take-download") { try setupBitmap(mixed, dark: $0, size: size) }
+        mixed.finishTestTake()
+        #expect(mixed.step == .models)
         try both("e1-setup-models-mixed") { try setupBitmap(mixed, dark: $0, size: size) }
         // The window scrolls its card at `contentSize`, so the Names row sits below the fold. The list alone shows all four rows.
         let list = SetupModelsList(

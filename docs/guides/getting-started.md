@@ -50,6 +50,8 @@ Each card moves on once its step is done, and Mouthtype checks Accessibility abo
 
 The speech model and a small speech detector download on first launch. Setup shows the progress. Downloads need internet access. After that, recognition runs on your Mac.
 
+Choose **Try a test take** in Setup to see what Mouthtype hears. Speak for up to four seconds. The result stays in Setup, and Mouthtype saves neither the audio nor the transcript. You can skip the test.
+
 Basic cleanup works with no extra download. The optional Fast and Thorough cleanup models download only when you ask for them. Until the one you picked is ready, Mouthtype uses Basic. See [Cleanup and Style](cleanup-and-style.md).
 
 | Model | Download |

@@ -194,6 +194,26 @@ test("principles move right continuously and stop for reduced motion", async ({ 
   }
 });
 
+test("desktop pill choices use readable labels and larger click targets", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 880 });
+  await page.goto("/");
+  const controls = page.locator(".skin-controls");
+  const classic = controls.getByRole("radio", { name: "Classic", exact: true });
+  const hifi = controls.getByRole("radio", { name: "Hi-Fi", exact: true });
+  const label = controls.getByText("Hi-Fi", { exact: true }).locator("..");
+
+  await expect(controls.locator("legend")).toHaveCSS("font-size", "10px");
+  await expect(label).toHaveCSS("font-size", "14px");
+  await expect(label).toHaveCSS("height", "40px");
+  await expect(classic).toBeChecked();
+
+  await label.click({ position: { x: 10, y: 5 } });
+  await expect(hifi).toBeChecked();
+  await expect(hifi).toBeFocused();
+  await hifi.press("ArrowLeft");
+  await expect(classic).toBeChecked();
+});
+
 test("mobile example cycles and both skins keep their reserved space", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 950 });
   await page.emulateMedia({ reducedMotion: "no-preference" });

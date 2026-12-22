@@ -1196,6 +1196,19 @@ footer {
   outline-offset: -4px;
 }
 
+@media (width > 600px) {
+  .skin-controls {
+    font-size: 14px;
+  }
+  .skin-controls legend {
+    font-size: 10px;
+    margin-bottom: 4px;
+  }
+  .skin-controls label {
+    min-height: 40px;
+  }
+}
+
 /* Phone scale: a 10px type floor and 44px hit areas. Hit areas grow with offsetting insets, so nothing moves. */
 @media (max-width: 600px) {
   .headline-label .eyebrow,

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MouthtypeCore
 import Testing
@@ -91,9 +92,109 @@ private final class TakeEngine: DictationEngine {
         #expect(capture.started == 0)
     }
 
+    private func readyModel(take: SetupTestTake, defaults: UserDefaults, cleanup: (any CleanupModelListing)? = nil) async throws -> SetupModel {
+        let diagnostics = SettingsDiagnostics()
+        diagnostics.microphoneStatus = .authorized
+        diagnostics.accessibilityGranted = true
+        diagnostics.hotkeyHealth = .listening
+        let host = EngineHost(makeEngine: { _ in SetupSpeechEngine() })
+        await host.load()
+        let model = SetupModel(diagnostics: diagnostics, engine: host, cleanup: cleanup, testTake: take, defaults: defaults)
+        _ = try await model.microphone.prepare { true }
+        return model
+    }
+
+    @Test func skippingTheFirstTakeKeepsOptionalDownloadsAndDoesNotRecord() async throws {
+        let name = "SetupTestTakeFlow-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let (take, capture, engine) = take(audio(0.3))
+        let cleanup = SetupDownloadListing()
+        let model = try await readyModel(take: take, defaults: defaults, cleanup: cleanup)
+
+        #expect(model.step == .testTake)
+        #expect(model.testTakeNextLabel == "Skip test take")
+        #expect(model.activeModelDownloads.map(\.id) == [.cleanup(.light)])
+        model.finishModels()
+        #expect(model.step == .testTake)
+        model.finishTestTake()
+        #expect(model.step == .models)
+        #expect(model.activeModelDownloads.map(\.id) == [.cleanup(.light)])
+        #expect(capture.started == 0 && engine.calls == 0)
+        model.cancelCleanupDownload(.light)
+        #expect(cleanup.cancelled == [.light])
+        model.finishModels()
+        #expect(model.step == .ready)
+    }
+
+    @Test func aCompletedTakeAllowsContinuingOrRevisitingWithoutRepeatingModels() async throws {
+        let name = "SetupTestTakeFlow-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let (take, capture, engine) = take(audio(0.3))
+        let model = try await readyModel(take: take, defaults: defaults)
+
+        take.start(owner: .setup)
+        model.finishTestTake()
+        #expect(model.step == .testTake)
+        await finish(take)
+        #expect(model.testTakeSucceeded)
+        #expect(model.testTakeNextLabel == "Continue to optional models")
+        #expect(capture.started == 1 && engine.calls == 1)
+        model.finishTestTake()
+        #expect(model.step == .models)
+        #expect(take.state == .idle)
+        model.finishModels()
+        model.revisitTestTake()
+        #expect(model.step == .testTake)
+        model.finishTestTake()
+        #expect(model.step == .ready)
+    }
+
+    @Test func skippingSetupLeavesTheSettingsTakeAlone() async throws {
+        let name = "SetupTestTakeFlow-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let (take, capture, engine) = take(audio(0.3))
+        let model = try await readyModel(take: take, defaults: defaults)
+
+        take.start(owner: .settings)
+        model.finishTestTake()
+        #expect(model.step == .models)
+        #expect(take.state == .recording)
+        await finish(take)
+        #expect(take.owner == .settings)
+        #expect(!model.testTakeSucceeded)
+        #expect(capture.started == 1 && engine.calls == 1)
+        guard case let .finished(outcome) = take.state else { Issue.record("Settings take disappeared"); return }
+        #expect(outcome.transcript == "hello there")
+    }
+
     @Test func theMeterMapsDecibelsOntoZeroToOne() {
         #expect(SetupTestTake.meterFraction(db: -120) == 0)
         #expect(SetupTestTake.meterFraction(db: -30) == 0.5)
         #expect(SetupTestTake.meterFraction(db: 0) == 1)
     }
+}
+
+private struct SetupSpeechEngine: Transcriber {
+    let id = "parakeet-tdt-v3"
+    let displayName = "Setup flow test"
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription { Transcription(text: "", processingSeconds: 0, engineID: id) }
+}
+
+@MainActor private final class SetupDownloadListing: CleanupModelListing {
+    var cancelled: [CleanupLevel] = []
+    func cleanupModels() -> [CleanupModelStatus] {
+        [
+            CleanupModelStatus(
+                level: .light, name: "Fast", sizeMB: 1447,
+                status: .downloading(ModelDownloadProgress(hubCompletedUnits: 612_000_000, hubTotalUnits: 1_447_000_000)), selected: true),
+            CleanupModelStatus(level: .medium, name: "Thorough", sizeMB: 5150, status: .available, selected: false),
+        ]
+    }
+
+    func downloadCleanupModel(_ level: CleanupLevel) {}
+    func cancelCleanupDownload(_ level: CleanupLevel) { cancelled.append(level) }
 }
