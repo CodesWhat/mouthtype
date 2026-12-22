@@ -289,6 +289,9 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash packaging/debian/test-install.sh "$RUNNER_TEMP"/debs/mouthtype-linux_0.0.0~ci-1_amd64.deb "$RUNNER_TEMP"/debs/mouthtype-linux-desktop_0.0.0~ci-1_all.deb
+      - name: Install and upgrade both packages from a signed loopback repository on Debian 13
+        if: startsWith(matrix.image, 'debian:13@')
+        run: bash packaging/debian/test-apt-repo.sh "$GITHUB_WORKSPACE" --desktop
 
   qml-render:
     runs-on: ubuntu-24.04
