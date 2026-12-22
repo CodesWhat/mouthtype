@@ -82,6 +82,37 @@ import SwiftUI
         try SettingsRender.save(try SettingsRender.render(model: emptyModel, actions: actions, dark: false), name: "home-no-match-light")
     }
 
+    @Test func copyAndPlaybackKeepTheTakeRowHeightStable() throws {
+        FontRegistry.registerBundledFonts()
+        var copied: String?
+        let home = HomeLogModel(copy: { copied = $0 }, observing: false)
+        home.audioPlayer = RenderHistoryPlayer()
+        let take = HomeTake(
+            id: "stable-row", startedAt: Date(),
+            text: "Remember to send Priya the updated agenda before the end of the day, and loop in Hove on the build status so nobody is surprised tomorrow morning.",
+            appName: "Mail",
+            recoverable: RecoverableDictation(
+                id: "stable-row", startedAt: Date(), audioURL: URL(fileURLWithPath: "/tmp/stable-row.wav"),
+                seconds: 10, isPartial: false, isCompleted: true))
+        let widths: [CGFloat] = [480, 510, 540, 570, 600]
+        func heights() -> [CGFloat] {
+            widths.map { width in
+                NSHostingView(rootView: HomeTakeRow(take: take, model: home).frame(width: width)).fittingSize.height
+            }
+        }
+        let idle = heights()
+        home.copy(take)
+        #expect(copied == take.text)
+        #expect(home.lastCopiedID == take.id)
+        #expect(heights() == idle)
+        home.togglePlayback(take)
+        #expect(home.playingID == take.id)
+        #expect(heights() == idle)
+        home.togglePlayback(take)
+        #expect(home.playingID == nil)
+        #expect(heights() == idle)
+    }
+
     @Test func homeShowsAttentionBannerOnlyWhileDiagnosticsNeedAttention() throws {
         FontRegistry.registerBundledFonts()
         let diagnostics = SettingsDiagnostics()

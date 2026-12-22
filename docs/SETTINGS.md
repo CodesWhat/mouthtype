@@ -79,12 +79,12 @@ Home lists your recent dictations grouped by day (Today, Yesterday, then dated),
 
 When something needs repair, a line at the top says what, with a **Fix** button that opens Settings on Health. The reasons are the same ones Health shows: microphone or Accessibility access, the speech or cleanup model, the dictation input, saved spellings or phrases, and history that can't be opened, isn't saving or was reset after damage.
 
-- **Copy** puts a take's text on the clipboard and reads **Copied** for a moment.
-- **Original** (also **Copy before cleanup** in the right-click menu) copies what the speech model heard before cleanup. It shows only on takes that kept that text.
-- **Delete** removes one take. Click it, then click **Click again to delete** within three seconds. See [privacy and data](guides/privacy-and-data.md#deleting-a-take).
+- Click the copy icon below a transcript to put the text on the clipboard. A checkmark confirms the copy.
+- To copy what the speech model heard, right-click the take and choose **Copy before cleanup**. This option appears only when the original text is available.
+- If the audio is still saved, click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
+- To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds.
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
 - **Export all history…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
-- The row buttons (Copy, Original, Play, Recover, Delete) show on hover and on keyboard focus. A saved recording with no transcript appears as its own row, reads "No transcript. The audio is saved." and keeps its buttons showing.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
 
