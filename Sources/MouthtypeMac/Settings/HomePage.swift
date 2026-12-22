@@ -64,6 +64,8 @@ struct HomePage: View {
     var attention: String?
     var fix: () -> Void = {}
     var resumeHistory: (() -> Void)?
+    private struct RerunSelection: Identifiable { let id: String }
+    @State private var selection: RerunSelection?
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -106,6 +108,9 @@ struct HomePage: View {
             }
             content
         }
+        .sheet(item: $selection) { item in
+            TakeRerunSheet(id: item.id, home: model)
+        }
         .onAppear { model.activate() }
         .onDisappear { model.deactivate() }
     }
@@ -142,7 +147,9 @@ struct HomePage: View {
                 case .header(let title):
                     DesignEyebrow(title).padding(.top, 20).padding(.bottom, 6)
                 case .take(let take, let isFirst, let isLast):
-                    HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast)
+                    HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast) {
+                        selection = RerunSelection(id: take.id)
+                    }
                 }
             }
             if model.hasMore {
@@ -183,6 +190,7 @@ struct HomeTakeRow: View {
     /// Where the row sits in its day's card, which decides its corners, borders and the line above it.
     var isFirst = true
     var isLast = true
+    var showRerun: () -> Void = {}
     @State private var hovering = false
 
     private var playing: Bool { model.playingID == take.id }
@@ -278,6 +286,10 @@ struct HomeTakeRow: View {
     }
 
     @ViewBuilder private var secondaryActions: some View {
+        if take.text != nil && (take.recoverable?.isCompleted == true || take.rerunText != nil) {
+            Button("Run again…", action: showRerun)
+                .accessibilityIdentifier("home-rerun-" + take.id)
+        }
         if take.rawText != nil { Button("Copy before cleanup") { model.copyRaw(take) } }
         Button(confirmingDelete ? "Confirm deleting this take" : "Delete this take", role: .destructive) {
             model.requestDelete(take)

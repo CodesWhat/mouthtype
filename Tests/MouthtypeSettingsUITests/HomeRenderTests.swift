@@ -82,6 +82,58 @@ import SwiftUI
         try SettingsRender.save(try SettingsRender.render(model: emptyModel, actions: actions, dark: false), name: "home-no-match-light")
     }
 
+    @Test func rerunSheetKeepsBothSavedVersionsCopyableAfterAudioExpires() async throws {
+        FontRegistry.registerBundledFonts()
+        let defaultsName = "HomeRerunRender-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(defaultsName)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try TranscriptStore(url: directory.appendingPathComponent("sample.sqlite"))
+        let original = "Can you move the review to Thursday afternoon? I have the planning call until two."
+        let rerun = "Can you move the review to Thursday afternoon? I have the planning call until 2"
+        let startedAt = Date()
+        let id = try store.begin(DictationStart(startedAt: startedAt, target: DictationTarget(appName: "Slack")))
+        try store.recordInsertion(id, InsertionRecord(finalText: original))
+        let saved = try store.saveRerun(id: id, original: original, text: rerun)
+        try #require(saved)
+        let audio = RecoverableDictation(
+            id: id, startedAt: startedAt, audioURL: directory.appendingPathComponent("fixture.wav"),
+            seconds: 7, isPartial: false, isCompleted: true)
+        let actions = SettingsActions()
+
+        for audioExpired in [false, true] {
+            var copied: [String] = []
+            let home = HomeLogModel(store: store, copy: { copied.append($0) }, observing: false)
+            let model = SettingsModel(defaults: defaults, home: home)
+            model.page = .home
+            await home.loadText()
+            home.attach(audioExpired ? [] : [audio])
+            let take = try #require(home.takes.first(where: { $0.id == id }))
+            #expect(take.text == original)
+            #expect(take.rerunText == rerun)
+            #expect(take.recoverable == (audioExpired ? nil : audio))
+            home.copy(take)
+            home.copyRerun(take)
+            #expect(copied == [original, rerun])
+
+            for dark in [false, true] {
+                let view = ZStack {
+                    SettingsView(model: model, actions: actions, solid: true, favicons: SettingsRender.favicons)
+                    Color.black.opacity(0.22)
+                    TakeRerunSheet(id: id, home: home)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .shadow(radius: 18, y: 6)
+                }
+                let bitmap = try SettingsRender.render(view, dark: dark, size: SettingsTheme.windowSize)
+                #expect(bitmap.pixelsWide >= 900 && bitmap.pixelsHigh >= 620)
+                let state = audioExpired ? "expired" : "saved"
+                let appearance = dark ? "dark" : "light"
+                try SettingsRender.save(bitmap, name: "home-rerun-\(state)-\(appearance)")
+            }
+        }
+    }
+
     @Test func copyAndPlaybackKeepTheTakeRowHeightStable() throws {
         FontRegistry.registerBundledFonts()
         var copied: String?

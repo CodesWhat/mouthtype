@@ -152,6 +152,7 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 | 🎤 | **Microphone Selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
 | 🛟 | **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |
 | 🏠 | **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Takes from secure fields are never counted. |
+| 🎙️ | **Run again** (unreleased) | Right-click a saved recording on Home to try a different tone, cleanup level, language or model. Compare and copy the original and the latest result. |
 | 💊 | **Pill Styles** | A small recording pill in Classic, Hi-Fi, Glass, Matrix, Minimal or Notch, with Light and Dark previews and Standard or Large size. |
 | 🖥️ | **Editor Hints** | Optional. With Boost my saved words on, Mouthtype can add up to 40 code names from VS Code, Cursor, Xcode and Terminal to the boost for one take. Nothing is kept after the take. |
 | 🤖 | **Automation** | `mouthtype://` URLs and a `mouthtype` command-line script can start, stop, toggle, cancel, copy and paste the last take, and open a page. Dictation commands are off until you turn on the automation switch. |
