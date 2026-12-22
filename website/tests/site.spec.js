@@ -102,6 +102,27 @@ test("production response applies the deployment policy", async ({
   expect(response.headers()["x-content-type-options"]).toBe("nosniff");
 });
 
+for (const width of [320, 390, 1360]) {
+  test(`hero labels example paces on screen at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 880 });
+    await page.goto("/");
+    const preview = page.locator(".product-preview");
+    await preview.scrollIntoViewIfNeeded();
+    await expect(preview).toHaveAttribute("data-demo", "running");
+    for (const text of ["Example speaking · 150 WPM", "Example typing · 40 WPM"]) {
+      const label = preview.getByText(text, { exact: true });
+      await expect(label).toBeInViewport();
+      expect(await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const textBox = range.getBoundingClientRect();
+        const labelBox = element.getBoundingClientRect();
+        return textBox.right <= labelBox.right && textBox.bottom <= labelBox.bottom;
+      })).toBe(true);
+    }
+  });
+}
+
 test("hero cycles examples at labelled paces without moving its layout", async ({
   page,
 }, testInfo) => {

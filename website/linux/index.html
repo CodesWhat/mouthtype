@@ -126,11 +126,11 @@
             <li id="first-test">
               <span class="step-sign" aria-hidden="true">↳</span>
               <div>
-                <h2>Log in again, then speak.</h2>
-                <p>Log in again so the first-run step finishes anything left over and the widget and keys are live. Press Super+Alt+M, speak, and press it again. <strong>Basic cleanup is on by default</strong>, so the text comes back tidied.</p>
+                <h2>Try a few words.</h2>
+                <p>Wait for setup to finish so the widget and shortcuts are ready. Press Super+Alt+M, speak, and press it again. <strong>Basic cleanup is on by default</strong>, so the text comes back tidied.</p>
                 <p>The default delivery is <strong>recovery-only</strong>: a take is saved locally and nothing is typed, and the take lands under Recent takes on Home. The first time you open the bar menu, a card asks where your words should go: paste where you are typing (recommended) or just save them. You can change it later in <strong>Paste Options</strong>, where you choose <strong>Paste into the active window</strong> to paste each take into the window that was active when you started, with your previous text clipboard restored. Terminals get Ctrl+Shift+V and no multi-line pastes.</p>
                 <p>Under <strong>Change Dictation Shortcut…</strong>, pick press-to-toggle or hold-to-talk on any key, including a lone modifier such as Right Ctrl. Keys Hyprland already binds are refused. Watch the pill at the bottom of the display. Every take also stays readable with <code>list</code> and <code>recover ID</code>.</p>
-                <p>Before you remove a package, run <code>mouthtype-linux-setup --uninstall</code> to take out the bar widget, the shortcuts and the login service link.</p>
+                <p>To remove the source installation, run <code>python3 tools/linux-desktop/setup.py --uninstall</code> from the same source directory to remove the widget, shortcuts and login service link. Then run <code>python3 tools/linux-desktop/install.py --prefix "$HOME/.local" --uninstall</code> to remove the client.</p>
                 <p>Linux cannot detect password fields, so pasting goes wherever the cursor is, and insertion is not verified. Audio and text never leave the machine.</p>
               </div>
             </li>

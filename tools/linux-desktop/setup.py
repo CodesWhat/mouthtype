@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ if str(HERE) not in sys.path:
 import backends
 DEFAULT_DESTINATION = Path.home() / '.local/share/mouthtype/speech-candidate'
 SYSTEM_PLUGIN = Path('/usr/share/mouthtype-linux/omarchy-plugin')
+SYSTEM_SETUP_DIR = Path('/usr/lib/mouthtype-linux/tools/linux-desktop')
 CLEANUP_DESTINATION = Path.home() / '.local/share/mouthtype/cleanup-candidate'
 CLEANUP_OFFER = """AI cleanup is optional. It runs a small local model after Basic cleanup and needs llama-server.
   fast      S1-mini by Superwhisper. Download about 460 MiB.
@@ -46,6 +48,12 @@ Approve both. Nothing is typed anywhere until you dictate."""
 REQUIRED = {'pw-record': 'pipewire-audio', 'curl': 'curl'}
 PORTAL_RECOMMENDED = {'notify-send': 'libnotify', 'ffmpeg': 'ffmpeg'}
 RECOMMENDED = {'wl-copy': 'wl-clipboard', 'wtype': 'wtype', 'notify-send': 'libnotify', 'ffmpeg': 'ffmpeg'}
+
+
+def setup_command(*arguments):
+    if HERE == SYSTEM_SETUP_DIR:
+        return shlex.join(['mouthtype-linux-setup', *arguments])
+    return shlex.join([sys.executable, str(HERE / 'setup.py'), *arguments])
 
 
 def find_launcher(which=shutil.which):
@@ -113,7 +121,8 @@ def offer_cleanup(args, config, *, run, ask=input, cleanup=None):
         return
     if level is None:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
-            print('AI cleanup (optional, needs the pinned llama-server): re-run with --cleanup fast or --cleanup thorough.')
+            print('To prepare optional AI cleanup, run one of these commands:\n  ' +
+                  setup_command('--cleanup', 'fast') + '\n  ' + setup_command('--cleanup', 'thorough'))
             return
         data = json.loads(config.read_text()) if config.is_file() else {}
         if data.get('cleanup') in ('fast', 'thorough'):
@@ -122,12 +131,14 @@ def offer_cleanup(args, config, *, run, ask=input, cleanup=None):
         answer = ask('Prepare AI cleanup now? [f]ast / [t]horough / [N]o: ').strip().lower()
         level = {'f': 'fast', 'fast': 'fast', 't': 'thorough', 'thorough': 'thorough'}.get(answer)
         if level is None:
-            print('Skipped. Later: mouthtype-linux-setup --cleanup fast')
+            print('Skipped. Later: ' + setup_command('--cleanup', 'fast'))
             return
     build = bool(getattr(args, 'build_server', False))
+    retry = setup_command('--cleanup', level, *(['--build-server'] if build else []))
     missing = missing_packages({'git': 'git', 'cmake': 'cmake', 'c++': 'base-devel'}) if build else []
     if missing:
-        print('Building llama-server needs: sudo pacman -S --needed ' + ' '.join(missing) + '\nThen run: mouthtype-linux-setup --cleanup ' + level + ' --build-server')
+        print('Building llama-server needs: sudo pacman -S --needed ' + ' '.join(missing) +
+              '\nThen run: ' + retry)
         return
     if cleanup is None:
         import setup_cleanup
@@ -140,7 +151,7 @@ def offer_cleanup(args, config, *, run, ask=input, cleanup=None):
         print('Downloading the pinned llama-server and the ' + level + ' model. This takes a few minutes.')
     status = cleanup(['--destination', str(destination), '--level', level] + (['--build-server'] if build else []))
     if status:
-        print('AI cleanup was not prepared (see above). Basic cleanup still works; retry with --cleanup ' + level, file=sys.stderr)
+        print('AI cleanup was not prepared. Basic cleanup still works. To retry, run:\n  ' + retry, file=sys.stderr)
         return
     set_cleanup_config(config, destination / 'cleanup.json', level)
     run(['systemctl', '--user', 'try-restart', 'mouthtype-linux.service'], timeout=30)
@@ -244,7 +255,8 @@ def grant_typing(*, portal_factory=None, session_factory=None, store_factory=Non
         import delivery_portal
         import portal as portal_module
     except ImportError as error:
-        print('Typing access was not requested: ' + str(error) + '. Install python3-jeepney, then run mouthtype-linux-setup --grant.',
+        print('Typing access was not requested: ' + str(error) + '. Install python3-jeepney, then run:\n  ' +
+              setup_command('--grant'),
               file=sys.stderr)
         return 'unavailable'
     portal_factory = portal_factory or portal_module.Portal
@@ -328,10 +340,11 @@ def portal_setup(args, desktop, launcher, config, *, run, speech=None, grant=Non
         return 2
     print('\n' + PORTAL_PROMPTS + '\n')
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    grant_command = setup_command('--grant')
     if args.skip_grant:
-        print('Typing access skipped. Later: mouthtype-linux-setup --grant')
+        print('Typing access skipped. Later: ' + grant_command)
     elif not (interactive or args.grant):
-        print('Not asking for typing access without a terminal. Run mouthtype-linux-setup --grant when you are at the desktop.')
+        print('Typing access needs a terminal. At the desktop, run:\n  ' + grant_command)
     else:
         print('Waiting for the typing access prompt (up to ' + str(GRANT_TIMEOUT) + ' seconds)...')
         outcome = (grant or grant_typing)()
@@ -339,7 +352,7 @@ def portal_setup(args, desktop, launcher, config, *, run, speech=None, grant=Non
             print('Typing access granted.')
         else:
             print('Typing access was not granted (' + str(outcome) + '). Dictation still records and keeps the text for '
-                  'recovery; run mouthtype-linux-setup --grant to try again.')
+                  'recovery. To try again, run:\n  ' + grant_command)
     if not enable_service(launcher, config, run=run):
         return 2
     host = find_host(args.host)

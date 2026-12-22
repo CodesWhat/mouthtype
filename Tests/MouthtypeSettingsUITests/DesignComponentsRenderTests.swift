@@ -143,6 +143,34 @@ import Testing
         #expect(ratio(0xD3E58B, 0x2A2A2C) >= 3)
     }
 
+    @Test func setupErrorsHaveTextContrastAcrossTheSidebarGradient() throws {
+        func luminance(_ color: NSColor) -> CGFloat {
+            let channels = [color.redComponent, color.greenComponent, color.blueComponent].map {
+                $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        }
+
+        for dark in [false, true] {
+            let size = NSSize(width: 320, height: 320)
+            let bitmap = try SettingsRender.render(DesignSidebarBackground(solid: true), dark: dark, size: size)
+            let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
+            var text: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                text = DesignPalette.NS.sideDanger.usingColorSpace(.sRGB)
+            }
+            let foreground = luminance(try #require(text))
+            for x in [1, bitmap.pixelsWide / 2, bitmap.pixelsWide - 2] {
+                for y in [1, bitmap.pixelsHigh / 2, bitmap.pixelsHigh - 2] {
+                    let background = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    let ground = luminance(background)
+                    let ratio = (max(foreground, ground) + 0.05) / (min(foreground, ground) + 0.05)
+                    #expect(ratio >= 4.5, "Setup error text contrast at (\(x), \(y)), dark: \(dark)")
+                }
+            }
+        }
+    }
+
     @Test func everyNavigationSymbolExistsInTheSystemSet() {
         for symbol in SettingsPage.allCases.map(\.symbol) + SettingsModalPage.allCases.map(\.symbol) + ["gearshape"] {
             #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol) is not an SF Symbol")

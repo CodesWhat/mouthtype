@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import shlex
 from pathlib import Path
 import tempfile
 import unittest
@@ -165,6 +166,17 @@ class SetupTests(unittest.TestCase):
             self.assertEqual((data['cleanup'], data['cleanup_engine']), ('fast', str(Path(temp) / 'cleanup/cleanup.json')))
             self.assertEqual(ran[0][:3], ['systemctl', '--user', 'try-restart'])
 
+    def test_cleanup_retry_names_the_available_setup_command(self):
+        for directory, command in (
+            ('/tmp/source archive/tools/linux-desktop', [setup.sys.executable, '/tmp/source archive/tools/linux-desktop/setup.py']),
+            ('/usr/lib/mouthtype-linux/tools/linux-desktop', ['mouthtype-linux-setup']),
+        ):
+            with self.subTest(directory=directory), mock.patch.object(setup, 'HERE', Path(directory)), \
+                    mock.patch.object(setup, 'missing_packages', return_value=['cmake']), mock.patch('builtins.print') as shown:
+                setup.offer_cleanup(mock.Mock(cleanup='fast', build_server=True), Path('/unused'), run=None)
+                printed = shown.call_args.args[0].split('Then run: ')[-1]
+                self.assertEqual(shlex.split(printed), command + ['--cleanup', 'fast', '--build-server'])
+
     def test_cleanup_offer_names_missing_build_tools_instead_of_building(self):
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / 'linux.json'
@@ -276,6 +288,17 @@ class PortalDesktopTests(unittest.TestCase):
         with mock.patch.object(setup.sys.stdin, 'isatty', lambda: False):
             self.main('--desktop', 'gnome', '--grant', grant=explicit)
         explicit.assert_called_once()
+
+    def test_skipped_grant_names_the_available_setup_command(self):
+        for directory, command in (
+            ('/tmp/source archive/tools/linux-desktop', [setup.sys.executable, '/tmp/source archive/tools/linux-desktop/setup.py']),
+            ('/usr/lib/mouthtype-linux/tools/linux-desktop', ['mouthtype-linux-setup']),
+        ):
+            with self.subTest(directory=directory), mock.patch.object(setup, 'HERE', Path(directory)), \
+                    mock.patch('builtins.print') as shown:
+                self.assertEqual(self.main('--desktop', 'gnome', '--skip-grant'), 0)
+                hint = next(call.args[0] for call in shown.call_args_list if call.args[0].startswith('Typing access skipped.'))
+                self.assertEqual(shlex.split(hint.split('Later: ')[-1]), command + ['--grant'])
 
     def test_a_refused_grant_does_not_fail_setup(self):
         self.assertEqual(self.main('--desktop', 'gnome', '--grant', grant=lambda: 'needs_grant'), 0)

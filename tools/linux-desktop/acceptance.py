@@ -303,14 +303,26 @@ FOCUS_SCRIPT = (
     " if (!w) return 'none'; w.activate(global.get_current_time()); return 'activated'; })()")
 
 
-def activated_snapshot(portal, read_snapshot):
+def activated_snapshot(portal, read_snapshot, *, expected_pid=None):
     try:
         if not focus_by_shell_eval(portal, 'app.mouthtype.Acceptance'):
             return None
     except Exception as exc:
         sys.stderr.write('shell eval focus failed: %s\n' % exc)
         return None
-    return read_snapshot()
+    snapshot = read_snapshot()
+    if expected_pid is not None and (snapshot is None or snapshot.get('pid') != expected_pid):
+        return None
+    return snapshot
+
+
+def gnome_clipboard_probe(keyboard, clipboard, refocus):
+    keyboard.tap(0xffe1)
+    time.sleep(.3)
+    selection = clipboard.read_current().get('text/plain;charset=utf-8')
+    if selection is None:
+        refocus()
+    return selection
 
 
 def focus_by_shell_eval(portal, app_id):
@@ -486,17 +498,19 @@ def gnome_portal_component(root, env, processes):
         # starts after the grant is active: a window created earlier never receives keyboard focus.
         clipboard = PortalClipboard(remote).start()
         env['MOUTHTYPE_TARGET_CLIPBOARD'] = sentinel
-        processes.start([sys.executable, str(Path(__file__).with_name('wayland_target.py')), str(text_path)])
+        first = processes.start([sys.executable, str(Path(__file__).with_name('wayland_target.py')), str(text_path)])
         wait_for(lambda: text_path.exists())
+
+        def focus_initial_target():
+            return activated_snapshot(portal, input_snapshot, expected_pid=first.pid)
+
         try:
-            target = wait_for(focused_snapshot, 20)
+            target = wait_for(focus_initial_target, 20)
         except TimeoutError:
             raise ValueError('AT-SPI never reported the target as focused: ' + json.dumps(atspi_outline(atspi))
                              + ' shell: ' + shell_windows(portal))
         def earlier_clipboard():
-            PortalKeyboard(remote).tap(0xffe1)
-            time.sleep(.3)
-            return clipboard.read_current().get('text/plain;charset=utf-8')
+            return gnome_clipboard_probe(PortalKeyboard(remote), clipboard, focus_initial_target)
         try:
             taken = wait_for(earlier_clipboard, 10)
         except TimeoutError:

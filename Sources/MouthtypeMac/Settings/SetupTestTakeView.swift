@@ -24,7 +24,7 @@ struct SetupTestTakeView: View {
             case let .finished(outcome):
                 result(outcome)
             case let .failed(message):
-                Text(message).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.danger)
+                Text(message).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.sideDanger)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Try again", action: take.reset).buttonStyle(.designSecondary)
             }
@@ -42,7 +42,7 @@ struct SetupTestTakeView: View {
                 .accessibilityIdentifier("setup-test-take-transcript")
         } else {
             Text(outcome.kind == .noSignal ? "Nothing came in from \(mic)." : "\(mic) picked up sound but no speech.")
-                .font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.danger)
+                .font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.sideDanger)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("setup-test-take-silent")
             Button("Open Sound settings…") { NSWorkspace.shared.open(DictationController.soundSettingsURL) }
