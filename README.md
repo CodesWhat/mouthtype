@@ -228,7 +228,11 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.10.x** ✅ | History search and playback | Search retained transcripts and app names, and play retained audio from Home |
 | **0.11.x** ✅ | Voice editing and typing calibration | Edit selected text by voice with a review preview, and measure your typing speed in Stats |
 | **0.12.x** ✅ | Achievements and support | A shelf of 27 trophies, optional achievement toasts and support links; Linux packaging remains experimental source |
-| **Planned** | Next | Linux desktop client acceptance and a supported release |
+| **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
+| **0.14** planned | Dictation and automation | Transcribe files from the command line, pause a take, and run a take again with different settings |
+| **0.15** planned | Languages and sync | Translation, longer files and optional iCloud sync for spellings, phrases and settings |
+| **0.16** planned | Meetings and history | Local meeting notes, questions about past takes and drawing on screen while dictating |
+| **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 
 **Still open:** fresh-install, VoiceOver, and Bluetooth and USB microphone verification, and wider app-compatibility testing. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
 

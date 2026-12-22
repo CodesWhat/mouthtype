@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.

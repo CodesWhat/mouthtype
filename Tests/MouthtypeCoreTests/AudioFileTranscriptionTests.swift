@@ -59,6 +59,15 @@ private actor OrderedEngine: Transcriber {
 }
 
 @Suite struct AudioFileTranscriptionTests {
+    @Test func preparationFailureStopsBeforeInference() async throws {
+        let engine = FileEngine()
+        let job = AudioFileTranscription(
+            decoder: FileDecoder(), engine: engine,
+            beforeTranscribing: { throw CocoaError(.fileReadCorruptFile) })
+        await #expect(throws: CocoaError(.fileReadCorruptFile)) { try await job.run(URL(filePath: "/sample.wav")) }
+        #expect(await engine.calls == 0)
+    }
+
     private let source = URL(fileURLWithPath: "/not-opened-by-fake/audio.wav")
     private func entered(_ gate: FileGate) async { for _ in 0..<200 where await !gate.entered { await Task.yield() } }
 
