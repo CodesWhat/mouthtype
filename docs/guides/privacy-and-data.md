@@ -47,7 +47,7 @@ Takes from secure fields are never shown and never counted in stats. Audio you i
 
 ## Deleting a take
 
-Each take on Home has a Delete button. Click it, then click again within three seconds to confirm. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
+On Home, right-click the take, choose **Delete this take** and confirm on the row within three seconds. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
 
 ## Exporting history
 

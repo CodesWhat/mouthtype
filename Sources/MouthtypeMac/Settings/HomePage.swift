@@ -178,21 +178,16 @@ struct HomeAttentionBanner: View {
 }
 
 struct HomeTakeRow: View {
-    private enum Action { case copy, copyRaw, play, recover, delete }
-
     let take: HomeTake
     var model: HomeLogModel
     /// Where the row sits in its day's card, which decides its corners, borders and the line above it.
     var isFirst = true
     var isLast = true
     @State private var hovering = false
-    @FocusState private var focused: Action?
 
-    private var showsActions: Bool {
-        hovering || focused != nil || take.text == nil || model.lastCopiedID == take.id || model.playingID == take.id
-            || model.confirmingDeleteID == take.id
-    }
-
+    private var playing: Bool { model.playingID == take.id }
+    private var copied: Bool { model.lastCopiedID == take.id }
+    private var confirmingDelete: Bool { model.confirmingDeleteID == take.id }
     private var cardShape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
             topLeadingRadius: isFirst ? 12 : 0, bottomLeadingRadius: isLast ? 12 : 0,
@@ -207,46 +202,22 @@ struct HomeTakeRow: View {
                     Text(app).font(DesignFont.sans(11)).foregroundStyle(DesignPalette.ink3).fixedSize(horizontal: false, vertical: true)
                 }
             }.frame(width: 72, alignment: .leading).padding(.top, 2)
-            Text(take.text ?? "No transcript. The audio is saved.")
-                .font(DesignFont.sans(DesignFont.body))
-                .foregroundStyle(take.text == nil ? DesignPalette.ink3 : DesignPalette.ink)
-                .lineSpacing(2)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                if take.text != nil {
-                    Button(model.lastCopiedID == take.id ? "Copied" : "Copy") { model.copy(take) }
-                        .buttonStyle(.designSecondary).focused($focused, equals: .copy)
-                        .accessibilityLabel(model.lastCopiedID == take.id ? "Copied" : "Copy this take")
-                        .accessibilityIdentifier("home-copy-" + take.id)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(take.text ?? "No transcript. The audio is saved.")
+                    .font(DesignFont.sans(DesignFont.body))
+                    .foregroundStyle(take.text == nil ? DesignPalette.ink3 : DesignPalette.ink)
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                takeActions
+                if confirmingDelete {
+                    Button("Click again to delete") { model.requestDelete(take) }
+                        .buttonStyle(.designSecondary)
+                        .accessibilityLabel("Confirm deleting this take")
+                        .accessibilityIdentifier("home-delete-" + take.id)
                 }
-                if take.rawText != nil {
-                    Button("Original") { model.copyRaw(take) }
-                        .buttonStyle(.designSecondary).focused($focused, equals: .copyRaw)
-                        .accessibilityLabel("Copy this take from before cleanup")
-                        .accessibilityIdentifier("home-copy-raw-" + take.id)
-                }
-                if take.recoverable != nil {
-                    Button(model.playingID == take.id ? "Stop" : "Play") { model.togglePlayback(take) }
-                        .buttonStyle(.designSecondary).focused($focused, equals: .play)
-                        .disabled(!model.playbackEnabled)
-                        .accessibilityLabel(model.playingID == take.id ? "Stop this recording" : "Play this recording")
-                        .accessibilityIdentifier("home-play-" + take.id)
-                    Button("Recover") { model.recover(take) }
-                        .buttonStyle(.designSecondary).focused($focused, equals: .recover)
-                        .disabled(!model.recoverEnabled)
-                        .accessibilityLabel("Recover this take from its saved audio")
-                        .accessibilityIdentifier("home-recover-" + take.id)
-                }
-                let confirming = model.confirmingDeleteID == take.id
-                Button(confirming ? "Click again to delete" : "Delete") { model.requestDelete(take) }
-                    .buttonStyle(.designSecondary).focused($focused, equals: .delete)
-                    .accessibilityLabel(confirming ? "Confirm deleting this take" : "Delete this take")
-                    .accessibilityIdentifier("home-delete-" + take.id)
             }
-            .fixedSize()
-            .opacity(showsActions ? 1 : 0)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(hovering ? DesignPalette.hair2 : Color.clear)
@@ -262,10 +233,55 @@ struct HomeTakeRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             if take.text != nil { Button("Copy") { model.copy(take) } }
-            if take.rawText != nil { Button("Copy before cleanup") { model.copyRaw(take) } }
+            secondaryActions
         }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
+        .accessibilityActions { secondaryActions }
+    }
+
+    private var takeActions: some View {
+        HStack(spacing: 6) {
+            if take.text != nil {
+                Button {
+                    model.copy(take)
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "square.on.square")
+                        .frame(width: 12)
+                }
+                .buttonStyle(.designSecondary)
+                .help(copied ? "Copied" : "Copy this take")
+                .accessibilityLabel(copied ? "Copied" : "Copy this take")
+                .accessibilityIdentifier("home-copy-" + take.id)
+            }
+            if take.recoverable != nil {
+                Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }
+                    .buttonStyle(.designSecondary)
+                    .disabled(!model.playbackEnabled)
+                    .accessibilityLabel(playing ? "Stop this recording" : "Play this recording")
+                    .accessibilityIdentifier("home-play-" + take.id)
+                Button("Recover") { model.recover(take) }
+                    .buttonStyle(.designSecondary)
+                    .disabled(!model.recoverEnabled)
+                    .accessibilityLabel("Recover this take from its saved audio")
+                    .accessibilityIdentifier("home-recover-" + take.id)
+                if playing {
+                    HStack(spacing: 4) {
+                        Circle().fill(DesignPalette.accentMark).frame(width: 4, height: 4)
+                            .accessibilityHidden(true)
+                        Text("Playing audio").font(DesignFont.sans(DesignFont.detail))
+                            .foregroundStyle(DesignPalette.accentText)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var secondaryActions: some View {
+        if take.rawText != nil { Button("Copy before cleanup") { model.copyRaw(take) } }
+        Button(confirmingDelete ? "Confirm deleting this take" : "Delete this take", role: .destructive) {
+            model.requestDelete(take)
+        }
     }
 
     static func time(_ take: HomeTake) -> String {
