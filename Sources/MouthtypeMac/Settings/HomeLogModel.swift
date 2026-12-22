@@ -11,6 +11,7 @@ struct HomeTake: Identifiable, Equatable {
     var recoverable: RecoverableDictation?
     /// What the speech engine heard, before cleanup. Nil when it's missing or the same as `text`.
     var rawText: String?
+    var rerunText: String?
 }
 
 /// The data behind the Home page: recent takes from the transcript store, newest first, plus the saved audio
@@ -428,7 +429,7 @@ struct HomeTake: Identifiable, Equatable {
                 HomeTake(
                     id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
                     text: hasText(record) ? record.finalText : nil, appName: record.appName,
-                    rawText: rawText(of: record))
+                    rawText: rawText(of: record), rerunText: hasText(record) ? record.rerunText : nil)
             }
     }
 
@@ -510,6 +511,45 @@ struct HomeTake: Identifiable, Equatable {
         guard let raw = take.rawText else { return }
         copyText(raw)
         markCopied(take.id)
+    }
+
+    @ObservationIgnored var rerunAudio: (@MainActor (RecoverableDictation, TakeRerunOptions) async throws -> String)?
+    private(set) var rerunningID: String?
+
+    func copyRerun(_ take: HomeTake) {
+        guard let text = takes.first(where: { $0.id == take.id })?.rerunText, text == take.rerunText else { return }
+        copyText(text)
+    }
+
+    enum RerunError: LocalizedError {
+        case noAudio, busy, changed, empty
+
+        var errorDescription: String? {
+            switch self {
+            case .noAudio: "This take has no saved audio."
+            case .busy: "Finish the current task before running this take again."
+            case .changed: "The original transcript is no longer available."
+            case .empty: "No speech was found. Your previous text is unchanged."
+            }
+        }
+    }
+
+    func rerun(_ id: String, options: TakeRerunOptions) async throws {
+        guard let store, let take = takes.first(where: { $0.id == id }), let original = take.text else { throw RerunError.changed }
+        guard let audio = take.recoverable, audio.isCompleted else { throw RerunError.noAudio }
+        guard let rerunAudio, rerunningID == nil, canRecover(), !isClearing, !deletingIDs.contains(id), !isInserting(id) else { throw RerunError.busy }
+        rerunningID = id
+        defer { rerunningID = nil }
+        stopPlayback()
+        let text = try await rerunAudio(audio, options)
+        try Task.checkCancellation()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw RerunError.empty }
+        guard self.store === store, !isClearing, !deletingIDs.contains(id),
+            takes.contains(where: { $0.id == id && $0.text == original && $0.recoverable == audio })
+        else { throw RerunError.changed }
+        let saved = try await OffPool.run { try store.saveRerun(id: id, original: original, text: text) }
+        guard saved else { throw RerunError.changed }
+        await loadText()
     }
 
     func recover(_ take: HomeTake) {

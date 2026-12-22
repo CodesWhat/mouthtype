@@ -222,6 +222,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             home.completedAudio = { [weak recovery] rows in await recovery?.loadCompletedRecordings(for: rows) ?? [] }
             home.observeSaved = { [weak recovery] onChange, onError in recovery?.observeSavedRecordings(onChange: onChange, onError: onError) }
             home.canRecover = recovery.canRecover
+            home.rerunAudio = { [weak recovery] item, options in
+                guard let recovery else { throw HomeLogModel.RerunError.busy }
+                return try await recovery.rerun(item, options: options)
+            }
             home.isRecovering = { [weak recovery] id in recovery?.recoveringID == id }
             home.recoverTake = { [weak recovery] item in recovery?.offerSaved(item) }
         }

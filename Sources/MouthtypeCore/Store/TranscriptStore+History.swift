@@ -10,6 +10,23 @@ extension TranscriptStore {
         window_title = NULL, url_domain = NULL
         """
 
+    /// Saves the latest rerun beside the original. The write requires the same finished take with its text still retained.
+    @discardableResult
+    public func saveRerun(id: String, original: String, text: String) throws -> Bool {
+        guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return false }
+
+        return try writing { db in
+            try db.execute(
+                sql: """
+                    UPDATE dictation SET rerun_text = ?
+                    WHERE id = ? AND status = ? AND COALESCE(is_secure, 0) = 0 AND final_text = ?
+                    """, arguments: [text, id, DictationStatus.inserted, original])
+            return db.changesCount > 0
+        }
+    }
+
     /// Wipes the history: every take's text and audio goes, and Stats, streaks and trophies keep what they had.
     ///
     /// A completed, non-secure take stays as a text-free stub (the same shape a secure-field take leaves) because its word

@@ -4,6 +4,64 @@ import Testing
 @testable import MouthtypeCore
 
 @Suite struct TranscriptStoreTests {
+    @Test func savingARerunKeepsTheOriginalAndReplacesOnlyThePreviousRerun() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: Self.noon))
+        try store.recordInsertion(id, InsertionRecord(finalText: "Original take"))
+        let before = try store.dictation(id: id)
+        #expect(try store.saveRerun(id: id, original: "Original take", text: "First pass"))
+        #expect(try store.recentTakes(limit: 1).first?.rerunText == "First pass")
+        #expect(try store.saveRerun(id: id, original: "Original take", text: "Second pass"))
+
+        let reopened = try TranscriptStore(url: dir.appendingPathComponent("nested/mouthtype.sqlite"))
+        let take = try #require(reopened.recentTakes(limit: 1).first)
+        #expect(take.finalText == "Original take")
+        #expect(take.rerunText == "Second pass")
+        #expect(try reopened.dictation(id: id) == before)
+    }
+
+    @Test func changedAbsentAndUnfinishedOriginalsRejectReruns() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: Self.noon))
+        #expect(try !store.saveRerun(id: id, original: "Original", text: "Rerun"))
+        try store.recordInsertion(id, InsertionRecord(finalText: "Original"))
+        #expect(try !store.saveRerun(id: id, original: "Original", text: "  "))
+        #expect(try store.saveRerun(id: id, original: "Original", text: "Rerun"))
+        try store.recordInsertion(id, InsertionRecord(finalText: "Edited"))
+        #expect(try store.recentTakes(limit: 1).first?.rerunText == nil)
+        #expect(try !store.saveRerun(id: id, original: "Original", text: "Stale rerun"))
+        try store.delete(id)
+        #expect(try !store.saveRerun(id: id, original: "Edited", text: "Rerun after deletion"))
+    }
+
+    @Test(arguments: ["prune", "clear", "secure", "paused"])
+    func removingTheOriginalAlsoScrubsTheRerun(_ action: String) throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: Self.noon))
+        try store.recordInsertion(id, InsertionRecord(finalText: "Original"))
+        #expect(try store.saveRerun(id: id, original: "Original", text: "Rerun"))
+        switch action {
+        case "prune": try store.pruneText(olderThan: Self.noon.addingTimeInterval(1))
+        case "clear": try store.clearHistory()
+        case "secure":
+            // Even when an older writer only marks the take as secure.
+            try store.pool.write { db in
+                try db.execute(sql: "UPDATE dictation SET is_secure = 1 WHERE id = ?", arguments: [id])
+            }
+        case "paused": try store.recordInsertion(id, InsertionRecord(finalText: "Original", keepsText: false))
+        default: Issue.record("Unexpected scrub case")
+        }
+
+        #expect(
+            try store.pool.read { db in
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation WHERE id = ? AND rerun_text IS NULL", arguments: [id])
+            } == 1)
+        #expect(try !store.saveRerun(id: id, original: "Original", text: "Stale rerun"))
+    }
+
     @Test func beginSavesTheLanguageAndAutoCandidatesAndCaptureKeepsThem() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -226,7 +284,7 @@ import Testing
         }
         #expect(tables.contains("dictation") && tables.contains("edit_op"))
         #expect(indexes.contains("dictation_local_day") && indexes.contains("dictation_started_at") && indexes.contains("dictation_status"))
-        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"])
+        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun"])
         #expect(indexes.contains("dictation_stats"))
         #expect(tables.contains("correction"))
         for column in [
@@ -336,7 +394,7 @@ import Testing
         let reopened = try TranscriptStore(url: dir.appendingPathComponent("nested/mouthtype.sqlite"))
         #expect(try reopened.dictation(id: id) == before)
         let migrations = try reopened.pool.read { try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations") }
-        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"])
+        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun"])
     }
 
     @Test func stagedLifecycleRoundTrips() throws {
