@@ -1,6 +1,6 @@
 # Automation
 
-Mouthtype has a small local automation surface: a `mouthtype://` URL scheme and a thin `mouthtype` command that wraps it. It's for Shortcuts, Raycast, scripts and keyboard launchers on your own Mac. There's no network listener, no accounts and no MCP server.
+Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription and an opt-in MCP server over stdio. Neither starts a network listener.
 
 The scheme comes from `CFBundleURLTypes` in the built app.
 
@@ -16,6 +16,21 @@ defaults write com.codeswhat.mouthtype automationEnabled -bool true
 ```
 
 Turn it off with `defaults delete com.codeswhat.mouthtype automationEnabled`. A refused URL does nothing, shows "Automation is off" in the pill and is logged (Console, subsystem `com.codeswhat.mouthtype`, category `app`).
+
+## Local MCP server (unreleased)
+
+Only connect a client you trust with your transcripts and local audio. The client receives tool results and may pass them to a remote model. It can also add saved spellings. The server has no HTTP endpoint.
+
+Enable automation as shown above. Set your MCP client’s command to the absolute path of `scripts/mouthtype` and its arguments to `["mcp"]`. Alternatively, use `/Applications/Mouthtype.app/Contents/MacOS/Mouthtype` with the same argument. The client starts the process and closes its input to stop it. When automation is off, the server refuses initialization, listing and calls. Reconnect after re-enabling it.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `search_history` | `query` | Up to 20 matching transcripts, newest first |
+| `last_take` | None | Last delivered text still in history |
+| `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
+| `transcribe_file` | `path` | Transcribes a local audio file by absolute path without saving it in history |
+
+History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
 ## URLs
 
