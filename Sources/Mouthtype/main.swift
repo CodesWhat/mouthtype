@@ -1,6 +1,10 @@
 import AppKit
 import MouthtypeMac
 
+if CommandLine.arguments.dropFirst().first == "mcp" {
+    exit(await MCPServer.run())
+}
+
 if CommandLine.arguments.dropFirst().first == "transcribe" {
     exit(await FileTranscriptionCommand.run(Array(CommandLine.arguments.dropFirst(2))))
 }
