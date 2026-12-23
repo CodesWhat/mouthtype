@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
 - Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the 20-minute timer pauses too.
+- Turn on **Keep Bluetooth mic ready** under Settings > Microphone to leave a Bluetooth microphone running for 1 or 5 minutes after a take, so the next take starts sooner. It's off by default. macOS keeps showing the microphone indicator during that time and headphone sound quality can drop. It hasn't been checked on a real Bluetooth headset yet.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.
 - Choose **Edit Last Take by Voice** or **Draft by Voice** from the Mac menu bar. Review the result and click **Accept** to write it into the original field.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.

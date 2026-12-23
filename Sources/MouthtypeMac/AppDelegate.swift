@@ -150,6 +150,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
                 onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
+                onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
                 onQuietOtherAudioChanged: { [weak self] enabled in if !enabled { self?.audioQuiet.end() } },
                 onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
@@ -296,6 +297,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private let micCapture = MicCapture()
+    private var micReadyInterruptions: MicReadyInterruptions?
     private let audioQuiet = RecordingAudioQuiet(
         output: CoreAudioQuietOutput(), enabled: { QuietAudioPreference.isEnabled() }, marker: DefaultsQuietMuteMarker())
     private let microphoneSection = MicrophoneMenuSection()
@@ -534,6 +536,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         inserter.screenAway = { screenObserver.isAway }
         inserter.screenEpoch = { screenObserver.awayEpoch }
         inserter.liveScreenAway = { screenObserver.liveIsAway() }
+        micReadyInterruptions = MicReadyInterruptions { [weak self] in self?.micCapture.capture.releaseReadyInput() }
         if let store {
             // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
             // Last restored before it finishes is checked against the same cutoff when it does.
@@ -879,6 +882,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        // Waited for only with the setting on, so quitting never waits on the audio queue otherwise.
+        micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
         audioPurgeLoop?.cancel()
         audioQuiet.end()
         fileTranscriptionModel.cancel()
@@ -1362,6 +1367,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func microphoneSelectionChanged() {
         micCapture.invalidatePreparation()
+        micCapture.capture.releaseReadyInput()
         guard dictation?.phase == .idle, micCapture.holder == nil, !isTerminating else { return }
         Task { _ = await prepareCapture() }
     }

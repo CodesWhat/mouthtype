@@ -80,6 +80,40 @@ import Testing
         #expect(defaults.object(forKey: PreferredMicrophone.defaultsKey) == nil)
     }
 
+    @Test func theBluetoothReadyRowShowsWithABluetoothInputOrWhileTheSettingIsOn() throws {
+        let suite = "microphone-settings-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var transport = "usb"
+        let model = MicrophoneSettingsModel(defaults: defaults, devices: { [usb] }, defaultInput: { 42 }, transport: { _ in transport })
+        #expect(model.ready == .off && !model.showsReadyRow)
+        transport = "bluetooth"
+        model.refresh()
+        #expect(model.showsReadyRow)
+        model.setReady(.oneMinute)
+        transport = "usb"
+        model.refresh()
+        #expect(model.ready == .oneMinute && model.showsReadyRow, "still there to turn it off")
+        model.setReady(.off)
+        #expect(!model.showsReadyRow)
+    }
+
+    @Test func changingTheReadySettingSavesItAndNotifiesOnce() throws {
+        let suite = "microphone-settings-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var ready = 0
+        var microphone = 0
+        let model = MicrophoneSettingsModel(
+            defaults: defaults, devices: { [usb] }, defaultInput: { 42 }, onChanged: { microphone += 1 }, onReadyChanged: { ready += 1 })
+        model.setReady(.fiveMinutes)
+        model.setReady(.fiveMinutes)
+        #expect(BluetoothMicReady.current(defaults) == .fiveMinutes)
+        #expect(ready == 1 && microphone == 0)
+        model.setReady(.off)
+        #expect(BluetoothMicReady.current(defaults) == .off && ready == 2)
+    }
+
     private func testModel(
         canStart: Bool = true, startError: (any Error)? = nil, onTick: @escaping @MainActor () -> Void = {}
     ) throws -> (MicrophoneSettingsModel, SetupTestTake, TestTakeCapture, () -> Void) {

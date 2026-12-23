@@ -25,6 +25,18 @@ struct MicrophoneSettingsSection: View {
                     .accessibilityIdentifier("settings-microphone-refresh")
             }
             if let error = model.error { ModalCardNote(text: error, tone: .red) }
+            if model.showsReadyRow {
+                DesignRow(
+                    title: "Keep Bluetooth mic ready",
+                    detail:
+                        "After a take, the next one starts sooner. macOS keeps showing the mic indicator, and headphone sound quality can drop until it ends."
+                ) {
+                    DesignPopup(
+                        title: "Keep Bluetooth mic ready", selection: Binding(get: { model.ready }, set: { model.setReady($0) }),
+                        choices: BluetoothMicReady.allCases.map { DesignChoice($0.label, $0) }
+                    ).accessibilityIdentifier("settings-microphone-ready")
+                }
+            }
             if let take = model.testTake { MicrophoneTestRows(take: take) }
         }
     }

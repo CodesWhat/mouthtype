@@ -103,6 +103,7 @@ import UniformTypeIdentifiers
         isEditingSelection: @escaping @MainActor () -> Bool = { false },
         playAchievementCue: @escaping @MainActor () -> Void = {},
         microphone: MicrophoneSettingsModel? = nil, onMicrophoneChanged: @escaping @MainActor () -> Void = {},
+        onMicrophoneReadyChanged: @escaping @MainActor () -> Void = {},
         onQuietOtherAudioChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onBoostSavedWordsChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onDockIconModeChanged: @escaping @MainActor (DockIconMode) -> Void = { _ in },
@@ -129,7 +130,8 @@ import UniformTypeIdentifiers
             spellings.onLibraryChanged = { [weak spellingSuggestions] in spellingSuggestions?.libraryChanged() }
         }
         self.defaults = defaults
-        self.microphone = microphone ?? MicrophoneSettingsModel(defaults: defaults, onChanged: onMicrophoneChanged)
+        self.microphone =
+            microphone ?? MicrophoneSettingsModel(defaults: defaults, onChanged: onMicrophoneChanged, onReadyChanged: onMicrophoneReadyChanged)
         self.loginItem = loginItem
         self.onCleanupChanged = onCleanupChanged
         self.onSkinChanged = onSkinChanged

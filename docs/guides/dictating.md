@@ -61,6 +61,8 @@ Both are in the menu too, and **Recent Takes** lists earlier ones. If your dicta
 
 There's also an opt-in **Priority list**. Order your microphones and Mouthtype picks the first connected one at the start of each take. System Default fallback is a separate switch. Built-in microphones are the tested path. Bluetooth and USB microphones haven't been verified on a device yet.
 
+With a Bluetooth headset connected there's also **Keep Bluetooth mic ready**, off by default. Set it to 1 or 5 minutes and the microphone keeps running that long after a take, so the next one starts sooner. macOS keeps showing the mic indicator and your headphone sound quality can drop until it ends. Mouthtype doesn't read audio between takes. It hasn't been checked on a real Bluetooth headset yet.
+
 ## Live words
 
 **Settings → General → Live words** is off by default. Turn it on and provisional words appear above the pill while you speak. They can change or drop earlier words. The finished take still goes through full transcription and is inserted once, and the preview text never goes into your history.
