@@ -83,6 +83,7 @@ When something needs repair, a line at the top says what, with a **Fix** button 
 
 - Click the copy icon below a transcript to put the text on the clipboard. A checkmark confirms the copy.
 - To copy what the speech model heard, right-click the take and choose **Copy before cleanup**. This option appears only when the original text is available.
+- Right-click a take with saved audio and choose **Run again…** to try another tone, cleanup level, language or model. New models download on first use. Your defaults stay the same and nothing gets pasted. You can copy the original and the latest rerun separately, even after the audio expires. Running again replaces only the latest rerun.
 - If the audio is still saved, click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
 - To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds.
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.

@@ -107,5 +107,6 @@ Mouthtype keeps your text when delivery goes wrong.
 | "Recover your last dictation?" after a crash or force-quit | Accept the offer on the next launch |
 | Older interrupted or failed recordings | Open **Saved Recordings** in the menu. Recovery pauses new recordings until it finishes. Audio with no history entry is listed too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Recover and Discard stay done |
 | You need an earlier take's text | On Home, click the copy icon below the transcript. For the original text, right-click the take and choose **Copy before cleanup**. If the audio is still saved, **Recover** transcribes it again. |
+| You want to try different settings | Right-click a take with saved audio on Home and choose **Run again…**. Pick a tone, cleanup level, language or model for this take. Copy either version from the comparison. |
 
 More fixes are in [Troubleshooting](../TROUBLESHOOTING.md).

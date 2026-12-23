@@ -30,6 +30,7 @@ enum SavedData {
                 while let row = try cursor.next() {
                     count += 1
                     for (name, value) in zip(row.columnNames, row.databaseValues) where !addedAfterFixtures.contains(name) {
+                        if name == "rerun_text", value.isNull { continue }
                         let type: String
                         let data: Data
                         switch value.storage {

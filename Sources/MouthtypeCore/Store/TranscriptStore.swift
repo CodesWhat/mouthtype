@@ -246,6 +246,18 @@ public final class TranscriptStore: Sendable {
             // An Auto take with several candidate languages has no resolved language, so recovery needs the list itself.
             try db.execute(sql: "ALTER TABLE dictation ADD COLUMN language_candidates TEXT")
         }
+        migrator.registerMigration("v8-take-rerun") { db in
+            try db.execute(
+                sql: """
+                    ALTER TABLE dictation ADD COLUMN rerun_text TEXT;
+                    CREATE TRIGGER dictation_clear_rerun AFTER UPDATE OF final_text, is_secure ON dictation
+                    WHEN new.rerun_text IS NOT NULL
+                        AND (new.final_text IS NOT old.final_text OR new.final_text IS NULL OR new.is_secure = 1)
+                    BEGIN
+                        UPDATE dictation SET rerun_text = NULL WHERE id = new.id;
+                    END;
+                    """)
+        }
         return migrator
     }
 

@@ -53,7 +53,7 @@ import Testing
 
         try store.pool.read { db in
             let migrator = TranscriptStore.migrator
-            try #expect(migrator.appliedMigrations(db) == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"])
+            try #expect(migrator.appliedMigrations(db) == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun"])
             try #expect(migrator.appliedMigrations(db) == migrator.migrations)
             try #expect(!migrator.hasBeenSuperseded(db))
             let eligible = try SavedData.eligibleRowids(db)
@@ -61,6 +61,7 @@ import Testing
             try #expect(SavedData.indexedRowids(db) == eligible)
             try #expect(db.indexes(on: "dictation").contains { $0.name == "dictation_stats" })
             try #expect(db.indexes(on: "dictation").first { $0.name == "dictation_stats" }?.columns.contains("app_name") == true)
+            try #expect(Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation WHERE rerun_text IS NOT NULL") == 0)
             // The v7 column is added to older snapshots as NULL, and a value a v7 database already held survives.
             let candidates: String? = try Row.fetchOne(db, sql: "SELECT language_candidates FROM dictation WHERE id = '00000000-0000-0000-0000-000000000002'")?["language_candidates"]
             #expect(candidates == (fixture.tag == "v0.13.1" ? "en,es" : nil))
@@ -203,7 +204,7 @@ import Testing
         try older.migrate(pool)
         try pool.read { db in
             try #expect(older.hasBeenSuperseded(db))
-            try #expect(older.appliedIdentifiers(db) == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates"])
+            try #expect(older.appliedIdentifiers(db) == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun"])
         }
         try pool.write { db in
             try db.execute(

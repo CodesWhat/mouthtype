@@ -90,6 +90,79 @@ import Testing
             audioURL: URL(fileURLWithPath: "/tmp/\(id).wav"), seconds: 4, isPartial: false)
     }
 
+    private var rerunOptions: TakeRerunOptions {
+        TakeRerunOptions(tone: .casual, level: .basic, language: .english, modelID: DictationLanguageRequest.english.speechEngineID)
+    }
+
+    @Test func missingAudioNeverStartsRerunOrChangesOriginal() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Original")
+        let home = HomeLogModel(store: store, observing: false)
+        home.rerunAudio = { _, _ in
+            Issue.record("No recording to process"); return "Unexpected"
+        }
+        await home.loadText()
+        await #expect(throws: HomeLogModel.RerunError.noAudio) { try await home.rerun(id, options: rerunOptions) }
+        #expect(home.takes.first?.text == "Original")
+        #expect(home.takes.first?.rerunText == nil)
+        #expect(home.rerunningID == nil)
+    }
+
+    @Test func rerunRetainsBothCopiesAndSurvivesAudioExpiry() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Original")
+        var copies: [String] = []
+        let home = HomeLogModel(store: store, copy: { copies.append($0) }, observing: false)
+        await home.loadText()
+        var audio = recording(id, minutes: 1)
+        audio.isCompleted = true
+        home.attach([audio])
+        let requested = rerunOptions
+        home.rerunAudio = { item, options in
+            #expect(item.id == id)
+            #expect(options == requested)
+            return "Alternative"
+        }
+        try await home.rerun(id, options: requested)
+        #expect(home.takes.first?.rerunText == "Alternative")
+        home.rerunAudio = { _, _ in "Another result" }
+        try await home.rerun(id, options: requested)
+        #expect(home.takes.first?.rerunText == "Another result")
+        home.attach([])
+        await home.loadText()
+        let take = try #require(home.takes.first)
+        #expect(home.takes.count == 1)
+        #expect(take.text == "Original")
+        #expect(take.rerunText == "Another result")
+        home.copy(take)
+        home.copyRerun(take)
+        #expect(copies == ["Original", "Another result"])
+        await #expect(throws: HomeLogModel.RerunError.noAudio) { try await home.rerun(id, options: requested) }
+        #expect(await home.clearHistory())
+        home.copyRerun(take)
+        #expect(copies.count == 2)
+    }
+
+    @Test func deletedTakeCannotComeBackWhenRerunFinishes() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Original")
+        let home = HomeLogModel(store: store, observing: false)
+        await home.loadText()
+        var audio = recording(id, minutes: 1)
+        audio.isCompleted = true
+        home.attach([audio])
+        home.rerunAudio = { _, _ in
+            try store.delete(id)
+            return "Late result"
+        }
+        await #expect(throws: HomeLogModel.RerunError.changed) { try await home.rerun(id, options: rerunOptions) }
+        #expect(home.rerunningID == nil)
+        #expect(try store.recentTakes(limit: 1).isEmpty)
+    }
+
     @Test func takesAreNewestFirstAndSkipSecureAndBlankRows() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

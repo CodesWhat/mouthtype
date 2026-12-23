@@ -336,7 +336,7 @@ public struct DictationRecord: Codable, FetchableRecord, Sendable, Equatable {
 /// `word_timings_json`. `TranscriptStore.dictation(id:)` still returns the full `DictationRecord`.
 public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
-    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates"
+    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates, rerun_text"
 
     public var id: String
     public var startedAt: Double
@@ -350,6 +350,7 @@ public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public var language: String?
     /// Comma-separated Auto-detect candidate codes saved for a take whose language was still undecided.
     public var languageCandidates: String?
+    public var rerunText: String? = nil
 }
 
 public struct StatsSummary: Equatable, Sendable {
