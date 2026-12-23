@@ -128,6 +128,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(model: fileTranscriptionModel)
+    /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
+    private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
     /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
@@ -156,6 +158,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
                 translationAvailability: .apple,
+                missingTranslationSources: missingTranslationSources,
                 onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
                 customTransforms: CustomTransformEditor(store: customTransformStore),
@@ -568,7 +571,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
             audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
-            keyboardLanguage: { KeyboardLanguageMatcher().language() }
+            keyboardLanguage: { KeyboardLanguageMatcher().language() },
+            missingTranslationSources: missingTranslationSources
         )
         self.pill = pill
         self.inserter = inserter

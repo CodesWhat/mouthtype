@@ -1,4 +1,6 @@
 import Foundation
+import MouthtypeCore
+import Observation
 import Translation
 
 /// Turns a take's cleaned text into another language before delivery, on this Mac.
@@ -138,6 +140,16 @@ struct AppleTakeTranslator: TakeTranslating {
             }
             if let ready { continuation.resume(with: ready) }
         }
+    }
+}
+
+/// The source languages of takes whose translation wasn't installed, kept for this run of the app. Match keyboard can give
+/// an Auto take a language the Auto-detect list doesn't have, and Settings still has to offer its download.
+@MainActor @Observable final class MissingTranslationSources {
+    private(set) var languages: [DictationLanguage] = []
+
+    func note(_ language: DictationLanguage) {
+        if !languages.contains(language) { languages.append(language) }
     }
 }
 

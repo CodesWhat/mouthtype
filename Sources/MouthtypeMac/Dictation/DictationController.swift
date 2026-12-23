@@ -95,6 +95,7 @@ final class DictationController {
     @ObservationIgnored private let spokenSend: @MainActor () -> SpokenSend?
     @ObservationIgnored private let spokenTone: @MainActor () -> SpokenTone?
     @ObservationIgnored private let translator: any TakeTranslating
+    @ObservationIgnored private let missingTranslationSources: MissingTranslationSources
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var termination: Task<Bool, Never>?
     @ObservationIgnored private var captureFinalizations = 0
@@ -182,9 +183,11 @@ final class DictationController {
         spokenTone: @escaping @MainActor () -> SpokenTone? = { SpokenToneSettings().spokenTone },
         screenInterruptions: ScreenInterruptionObserver? = nil,
         keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
-        translator: any TakeTranslating = AppleTakeTranslator()
+        translator: any TakeTranslating = AppleTakeTranslator(),
+        missingTranslationSources: MissingTranslationSources = MissingTranslationSources()
     ) {
         self.translator = translator
+        self.missingTranslationSources = missingTranslationSources
         self.keyboardLanguage = keyboardLanguage
         self.screenInterruptions = screenInterruptions
         self.spokenSend = spokenSend
@@ -1005,7 +1008,7 @@ final class DictationController {
         let meantSecure = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }
         var translated = false
         var translationFailure: TakeTranslationError?
-        // Text meant for a password field never reaches the translator, and nothing of it is kept.
+        // Text meant for a password field, or with one focused now, never reaches the translator.
         var withheldFromTranslation: FocusSnapshot?
         if let target = session.translationTarget {
             withheldFromTranslation = meantSecure ?? inserter.secureDestination()
@@ -1015,13 +1018,15 @@ final class DictationController {
                     let translation = try await translator.translate(cleaned.text, from: source, to: target)
                     if translation != cleaned.text {
                         translated = true
-                        cleaned.deterministicText = cleaned.deterministicText ?? cleaned.text
+                        // The text that was translated, after any model cleanup.
+                        cleaned.deterministicText = cleaned.text
                         cleaned.text = translation
                     }
                 } catch {
                     // Only the take's own cancellation cancels it. Anything else keeps the words for a Copy card.
                     try Task.checkCancellation()
                     translationFailure = error as? TakeTranslationError ?? .failed
+                    if translationFailure == .notInstalled { missingTranslationSources.note(transcribed.language ?? .english) }
                 }
                 guard await continueProcessing() else { return }
                 try Task.checkCancellation()
@@ -1047,15 +1052,23 @@ final class DictationController {
                 }
             }
             // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card. A
-            // take meant for a password field, or back at one, keeps nothing at all: the hold doesn't outrank the secure discard.
-            if let secure = withheldFromTranslation ?? meantSecure ?? inserter.secureDestination() {
+            // take meant for a password field, or held and back at one, keeps nothing at all: the hold doesn't outrank the
+            // secure discard. A translation that stopped here treats a password field focused after the release as delivery
+            // does: the take goes with it only when it can't be told from the field the take was released in.
+            let current = inserter.secureDestination()
+            let discarding =
+                meantSecure ?? (hold ? current : nil)
+                ?? (withheldFromTranslation ?? current).flatMap { releaseFocus?.hasChanged(to: $0) == true ? nil : $0 }
+            if let secure = discarding {
                 result = DeliveryResult(
                     method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
             } else {
                 inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
                 result = DeliveryResult(
-                    method: .none, outcome: .failed(translationFailure?.reason ?? DeliveryResult.screenAwayReason), focusMoved: true,
-                    target: nil, finalText: cleaned.text)
+                    method: .none,
+                    outcome: .failed(
+                        translationFailure?.reason ?? (hold ? DeliveryResult.screenAwayReason : DeliveryResult.focusChangedReason)),
+                    focusMoved: true, target: nil, finalText: cleaned.text)
             }
         } else {
             result = await inserter.deliver(

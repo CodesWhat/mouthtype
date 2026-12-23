@@ -98,6 +98,7 @@ import Testing
     @Test func thePairsStateIsLookedUpForTheDictationLanguageAndSaidInWords() async {
         let (defaults, cleanup) = makeDefaults()
         defer { cleanup() }
+        DictationLanguageSetting.setAutoDetectLanguages([.english], in: defaults)
         for (state, word) in [
             (TranslationPairState.installed, "Installed"), (.needsDownload, "Not installed"), (.unsupported, "Unsupported"),
         ] {

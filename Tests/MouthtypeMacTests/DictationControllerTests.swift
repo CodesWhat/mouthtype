@@ -747,6 +747,7 @@ private struct Rig {
     let soundSettingsOpened = Counter()
     let preparedTargets = PreparedTargets()
     let translator: FakeTranslator
+    let missingTranslationSources = MissingTranslationSources()
     let workspaceCenter = NotificationCenter()
     let screenState = FakeScreenState()
     let distributedCenter = NotificationCenter()
@@ -771,6 +772,7 @@ private struct Rig {
         boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator()
     ) {
         self.translator = translator
+        let missingSources = missingTranslationSources
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
         store = FakeStore(log: log)
@@ -820,7 +822,8 @@ private struct Rig {
             },
             spokenSend: { spokenSend },
             spokenTone: { spokenTone },
-            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage, translator: translator
+            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage, translator: translator,
+            missingTranslationSources: missingSources
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -5527,6 +5530,16 @@ private final class FakeTranslator: TakeTranslating, @unchecked Sendable {
     }
 }
 
+/// A ready cleanup model that answers with `output`.
+private struct RewritingSmart: SmartCleaning {
+    let output: String
+    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? { SmartCleanerInfo(id: "rewriting", revision: "1") }
+    func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult {
+        await SmartCleanup(cleaner: ScriptedCleaner(returning: output), budget: { _ in .seconds(5) }).run(request)
+    }
+    func recordingStarted() {}
+}
+
 @MainActor
 @Suite struct TranslatedTakeControllerTests {
     private let french = Locale.Language(identifier: "fr")
@@ -5605,21 +5618,145 @@ private final class FakeTranslator: TakeTranslating, @unchecked Sendable {
         }
     }
 
-    @Test(arguments: [0, 1, 2])
-    func aSecureDestinationIsNeverTranslatedAndNothingIsKept(_ where_: Int) async {
+    /// The field a take was released in, and a password field somewhere else in the same app.
+    private let releaseField = FocusedElement(AXUIElementCreateApplication(101))
+    private var otherPassword: FocusSnapshot {
+        var field = password
+        field.element = FocusedElement(AXUIElementCreateApplication(102))
+        return field
+    }
+
+    private func expectNothingKept(_ rig: Rig, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(rig.inserter.delivered.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.remembered.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.returnsPressed.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded, sourceLocation: sourceLocation)
+        #expect(rig.store.insertion?.finalText.isEmpty != false, sourceLocation: sourceLocation)
+    }
+
+    private func expectKept(_ rig: Rig, _ text: String, _ card: DeliveryCard, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(rig.inserter.delivered.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.returnsPressed.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.remembered == [text], sourceLocation: sourceLocation)
+        #expect(rig.cards.presented.last == card, sourceLocation: sourceLocation)
+        #expect(rig.store.insertion?.finalText == text, sourceLocation: sourceLocation)
+        #expect(rig.store.insertion?.outcome == "not landed", sourceLocation: sourceLocation)
+        #expect(rig.store.secureFinishes.isEmpty, sourceLocation: sourceLocation)
+    }
+
+    @Test(arguments: [0, 1])
+    func aTakeMeantForASecureFieldIsNeverTranslatedAndNothingIsKept(_ where_: Int) async {
         let rig = Rig()
+        rig.inserter.focus.element = releaseField
         switch where_ {
         case 0: rig.inserter.focus.isSecure = true
-        case 1: rig.inserter.identitySecure = true
-        default: rig.inserter.secureNow = password
+        default: rig.inserter.identitySecure = true
         }
+        rig.inserter.secureNow = otherPassword
         await translatedTake(rig)
         #expect(rig.translator.calls.isEmpty)
+        expectNothingKept(rig)
+    }
+
+    /// No element was seen at release, or the field found secure is the one released in: it can't be told apart from a
+    /// password field the take was meant for.
+    @Test(arguments: [0, 1])
+    func aSecureFieldThatMayBeTheReleaseFieldKeepsNothing(_ release: Int) async {
+        let rig = Rig()
+        var field = password
+        if release == 1 {
+            rig.inserter.focus.element = releaseField
+            field.element = releaseField
+        }
+        rig.inserter.secureNow = field
+        await translatedTake(rig)
+        #expect(rig.translator.calls.isEmpty)
+        expectNothingKept(rig)
+    }
+
+    @Test func anUndoneTakeHasNoReleaseFocusSoASecureFieldKeepsNothing() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        await start(rig)
+        await rig.controller.handle(.cancelled(reason: .escape))
+        rig.inserter.secureNow = otherPassword
+        await rig.controller.undoCancel()
+        await rig.controller.waitForProcessing()
+        #expect(rig.translator.calls.isEmpty)
+        expectNothingKept(rig)
+    }
+
+    @Test func aPasswordFieldFocusedBeforeTranslationKeepsTheOriginalOnACard() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["See you at six, send it."]
+        rig.inserter.focus.element = releaseField
+        rig.inserter.secureNow = otherPassword
+        await translatedTake(rig)
+        #expect(rig.translator.calls.isEmpty)
+        let original = rig.inserter.remembered.last ?? ""
+        #expect(original.hasPrefix("See you at six"))
+        #expect(original.lowercased().contains("send it"))
+        expectKept(rig, original, .pasteFailed(original))
+    }
+
+    @Test func aPasswordFieldFocusedDuringAFailedTranslationKeepsTheOriginalOnACard() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        rig.translator.result = .failure(TakeTranslationError.failed)
+        let inserter = rig.inserter
+        let field = otherPassword
+        rig.translator.during = { inserter.secureNow = field }
+        await translatedTake(rig)
+        expectKept(rig, "Hello world.", .notTranslated("Hello world.", .failed))
+    }
+
+    /// The translation is already made, so delivery treats it as any take whose focus moved.
+    @Test func aPasswordFieldFocusedDuringTranslationIsNotPastedIntoAndHistoryKeepsTheOriginal() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        let inserter = rig.inserter
+        let field = otherPassword
+        rig.translator.during = {
+            inserter.focus = field
+            inserter.secureNow = field
+        }
+        await translatedTake(rig)
         #expect(rig.inserter.delivered.isEmpty)
-        #expect(rig.inserter.remembered.isEmpty)
-        #expect(rig.inserter.returnsPressed.isEmpty)
-        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
-        #expect(rig.store.insertion?.finalText.isEmpty != false)
+        #expect(rig.inserter.remembered == ["Bonjour le monde."])
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.detText == "Hello world.")
+        #expect(rig.store.secureFinishes.isEmpty)
+    }
+
+    @Test func aHeldTranslatedTakeBackAtAPasswordFieldKeepsNothing() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        let inserter = rig.inserter
+        let field = otherPassword
+        let center = rig.distributedCenter
+        rig.translator.during = {
+            center.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            center.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+            inserter.secureNow = field
+        }
+        await translatedTake(rig)
+        expectNothingKept(rig)
+    }
+
+    @Test func aTranslatedTakeWithModelCleanupKeepsTheCleanedOriginal() async {
+        let rig = Rig(smart: RewritingSmart(output: "Let's grab coffee at two."))
+        rig.engine.texts = ["um let's grab coffee at two"]
+        await translatedTake(rig)
+        #expect(rig.translator.calls.map(\.text) == ["Let's grab coffee at two."])
+        #expect(rig.store.insertion?.detText == "Let's grab coffee at two.")
+    }
+
+    @Test(arguments: TakeTranslationError.allCases)
+    func onlyAMissingLanguageIsNotedForSettings(_ error: TakeTranslationError) async {
+        let rig = Rig()
+        rig.translator.result = .failure(error)
+        await translatedTake(rig)
+        #expect(rig.missingTranslationSources.languages == (error == .notInstalled ? [.english] : []))
     }
 
     @Test func theSecureDiscardWinsOverAFailedTranslation() async {

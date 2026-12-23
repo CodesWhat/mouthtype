@@ -27,6 +27,7 @@ struct DeliveryResult: Sendable {
 
     /// Why a delivery was held back because the screen was locked or asleep.
     static let screenAwayReason = "Screen locked or asleep"
+    static let focusChangedReason = "Focus changed before the text was typed"
 
     var method: Method
     var outcome: Outcome

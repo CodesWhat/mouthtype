@@ -97,7 +97,8 @@ struct CleanedDictation: Sendable {
     var text: String
     var edits: [EditOp]
     var cleanup: CleanupRecord
-    /// The deterministic pass's output, when the model pass changed it. Otherwise `text` is that output.
+    /// The deterministic pass's output, when the model pass changed it. Otherwise `text` is that output. For a translated
+    /// take, the cleaned text that was translated.
     var deterministicText: String?
 }
 

@@ -199,8 +199,8 @@ struct StyleCleanupTab: View {
 
     private var translateTargetRow: some View {
         DesignRow(title: "Translate to", detail: model.translationStatusText) {
-            if model.translationState == .needsDownload {
-                Button("Download") { startDownload() }.buttonStyle(.plain)
+            if let source = model.translationDownloadSource {
+                Button("Download") { startDownload(source) }.buttonStyle(.plain)
                     .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink).underline()
                     .accessibilityLabel("Download the translation language")
                     .accessibilityIdentifier("style-translate-download")
@@ -233,14 +233,21 @@ struct StyleCleanupTab: View {
         return choices
     }
 
-    private func startDownload() {
-        guard download == nil else {
-            download?.invalidate()
-            return
+    private func startDownload(_ source: DictationLanguage) {
+        download = Self.nextDownload(
+            after: download, from: Locale.Language(identifier: source.code),
+            to: Locale.Language(identifier: model.translateTarget))
+    }
+
+    /// Asking for the same pair again runs the task again; the next missing language gets a configuration of its own.
+    static func nextDownload(
+        after current: TranslationSession.Configuration?, from source: Locale.Language, to target: Locale.Language
+    ) -> TranslationSession.Configuration {
+        guard var next = current, next.source == source, next.target == target else {
+            return TranslationSession.Configuration(source: source, target: target)
         }
-        download = TranslationSession.Configuration(
-            source: Locale.Language(identifier: model.translationSource.code),
-            target: Locale.Language(identifier: model.translateTarget))
+        next.invalidate()
+        return next
     }
 
     private var translateShortcutRow: some View {
