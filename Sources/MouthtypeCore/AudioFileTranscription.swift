@@ -52,13 +52,13 @@ public struct AudioFileTranscript: Sendable {
 public actor AudioFileTranscription {
     private let decoder: any AudioFileDecoding
     private let engine: any Transcriber
-    private let beforeTranscribing: @Sendable () async -> Void
+    private let beforeTranscribing: @Sendable () async throws -> Void
     private let language: @Sendable () -> DictationLanguageRequest
     private var current: Task<AudioFileTranscript, Error>?
     /// `beforeTranscribing` runs right before the engine hears the audio, so an import sets its own recognition bias
     /// (the saved words only) instead of inheriting whatever the last dictation left on the shared engine.
     public init(
-        decoder: any AudioFileDecoding, engine: any Transcriber, beforeTranscribing: @escaping @Sendable () async -> Void = {},
+        decoder: any AudioFileDecoding, engine: any Transcriber, beforeTranscribing: @escaping @Sendable () async throws -> Void = {},
         language: @escaping @Sendable () -> DictationLanguageRequest = { .english }
     ) {
         self.decoder = decoder
@@ -105,7 +105,7 @@ public actor AudioFileTranscription {
             }
             await didDecode()
             try Task.checkCancellation()
-            await beforeTranscribing()
+            try await beforeTranscribing()
             try Task.checkCancellation()
             let transcription = try await engine.transcribe(samples: audio.samples, language: language)
             try Task.checkCancellation()

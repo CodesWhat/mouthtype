@@ -9,6 +9,10 @@ Mouthtype can turn one audio file into a raw transcript using the speech model a
 3. Wait for the status chip to finish. Mouthtype reads and resamples the file in small chunks and shows preparation, transcription and cancellation states.
 4. Use **Copy** to put the transcript on the clipboard, or **Save…** to write a UTF-8 file. The save panel has a Format menu: Text, SRT or WebVTT. SRT and WebVTT are built from the speech model’s word timings (cues break at sentence ends, pauses over 0.6 s, 84 characters or 7 seconds) and are greyed out when the model gave no timings. Times are measured from the start of the file. Neither action runs automatically.
 
+## From Terminal (unreleased)
+
+With a matching build of the [command-line script and app](guides/automation.md), run `mouthtype transcribe recording.wav`. Add `--format srt` or `--format vtt` for subtitles, or `--format json` for structured output. Add `--speakers` to identify speakers for this file.
+
 ## Identify speakers
 
 Turn on **Identify speakers** in the window to label who is talking. It is off by default and Mouthtype remembers your choice.

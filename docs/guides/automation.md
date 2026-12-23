@@ -1,6 +1,6 @@
 # Automation
 
-Mouthtype has a small local automation surface: a `mouthtype://` URL scheme and a thin `mouthtype` command that wraps it. Use it from Shortcuts, Raycast, scripts and keyboard launchers on your own Mac. There's no network listener, no account and no MCP server.
+Mouthtype has a small local automation surface: a `mouthtype://` URL scheme and a `mouthtype` command for app controls and file transcription. Use it from Shortcuts, Raycast, scripts and keyboard launchers on your own Mac. There's no network listener, no account and no MCP server.
 
 ## Turn on the automation switch
 
@@ -29,7 +29,7 @@ Every command goes through the same code as the menu and the hotkeys, so busy, p
 
 ## The mouthtype command
 
-`scripts/mouthtype` is a shell wrapper around `open -g mouthtype://...`. Link it somewhere on your path from a checkout or the source archive.
+`scripts/mouthtype` sends app controls through `open -g mouthtype://...`. The `transcribe` command runs the app executable directly and writes the result to standard output. Link it somewhere on your path from a checkout or the source archive.
 
 ```sh
 ln -s "$PWD/scripts/mouthtype" /usr/local/bin/mouthtype
@@ -39,6 +39,19 @@ mouthtype open appearance
 ```
 
 `mouthtype --help` prints usage. A bad verb, a bad page or an extra argument prints usage to stderr and exits 64 without opening anything.
+
+### Transcribe a file (unreleased)
+
+Use the script and app from the same build. The script looks for `/Applications/Mouthtype.app`. Set `MOUTHTYPE_APP` to the full path of the app bundle if you keep it elsewhere. File transcription works without the automation switch and has no URL equivalent.
+
+```sh
+mouthtype transcribe "Interview clip.m4a" --format vtt --speakers > captions.vtt
+mouthtype transcribe recording.wav --format json > transcript.json
+```
+
+Text is the default. Choose `txt`, `srt`, `vtt` or `json` with `--format`. JSON includes the transcription with word timings when available, duration in seconds, speaker turns and any speaker notice. Diagnostics go to standard error. Use a different output path from the input because the shell truncates a redirected file before starting Mouthtype.
+
+The command uses your dictation language. A first run can download speech models. Audio stays on your Mac. The same [file limits and speaker rules](../FILE-TRANSCRIPTION.md) apply as in the app.
 
 ## Shortcuts and Raycast
 
