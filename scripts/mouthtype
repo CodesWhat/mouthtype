@@ -6,6 +6,7 @@ set -euo pipefail
 text() {
     cat <<'USAGE'
 usage: mouthtype <start|stop|toggle|cancel|copy-last|paste-last>
+       mouthtype mcp
        mouthtype transcribe <file> [--format txt|srt|vtt|json] [--speakers]
        mouthtype open [home|settings|stats|records|spellings|phrases|transcribe|general|microphone|writing|appearance|diagnostics]
 USAGE
@@ -27,6 +28,16 @@ case "$verb" in
     start | stop | toggle | cancel | copy-last | paste-last)
         [ $# -eq 1 ] || usage
         url="mouthtype://$verb"
+        ;;
+    mcp)
+        [ $# -eq 1 ] || usage
+        app="${MOUTHTYPE_APP:-/Applications/Mouthtype.app}"
+        if [ ! -x "$app/Contents/MacOS/Mouthtype" ] ||
+            [ "$(/usr/bin/plutil -extract MouthtypeMCP raw "$app/Contents/Info.plist" 2>/dev/null)" != true ]; then
+            echo "mouthtype: install a build with MCP support or set MOUTHTYPE_APP to its .app path" >&2
+            exit 69
+        fi
+        exec "$app/Contents/MacOS/Mouthtype" mcp
         ;;
     transcribe)
         [ $# -ge 2 ] || usage

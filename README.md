@@ -157,6 +157,7 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 | 🎙️ | **Run again** (unreleased) | Right-click a saved recording on Home to try a different tone, cleanup level, language or model. Compare and copy the original and the latest result. |
 | 💊 | **Pill Styles** | A small recording pill in Classic, Hi-Fi, Glass, Matrix, Minimal or Notch, with Light and Dark previews and Standard or Large size. |
 | 🖥️ | **Editor Hints** | Optional. With Boost my saved words on, Mouthtype can add up to 40 code names from VS Code, Cursor, Xcode and Terminal to the boost for one take. Nothing is kept after the take. |
+| 🤖 | **Local MCP** (unreleased) | With automation enabled, run `mouthtype mcp` to search saved takes, read the last take, add a spelling or transcribe a file over standard input and output. |
 | 🤖 | **Automation** | `mouthtype://` URLs and a `mouthtype` command-line script can start, stop, toggle, cancel, copy and paste the last take, and open a page. Dictation commands are off until you turn on the automation switch. |
 | 🔄 | **Built-in Updates** | Signed update checks through Sparkle, with optional automatic checking. |
 

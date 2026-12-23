@@ -9,10 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- On Mac, keep text and finished recordings for 1 or 7 days independently. On Home, use **Select takes** to delete several transcripts and their recordings together.
-- Choose Return, Command–Return or Control–Return for automatic and voice sends in Advanced. Return stays the default.
+- Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
+- On Mac, keep text and finished recordings for 1 or 7 days independently. On Home, use **Select takes** to delete several transcripts and their recordings together.
+- Choose Return, Command–Return or Control–Return for automatic and voice sends in Advanced. Return stays the default.
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
 - Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the 20-minute timer pauses too.

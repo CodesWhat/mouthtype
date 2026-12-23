@@ -71,13 +71,7 @@ public enum FileTranscriptionCommand {
             guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
             let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             guard dup2(STDERR_FILENO, STDOUT_FILENO) >= 0 else { throw CocoaError(.fileWriteUnknown) }
-            let language = DictationLanguageSetting.load().request()
-            let engine = try EngineCatalog.make(id: language.speechEngineID)
-            let job = AudioFileTranscription(
-                decoder: MacAudioFileDecoder(), engine: engine,
-                beforeTranscribing: { try await engine.prepare() }, language: { language })
-            let diarizer = options.speakers ? FluidSpeakerDiarizer() : nil
-            let result = try await job.run(url, speakers: diarizer)
+            let result = try await transcribe(url, speakers: options.speakers)
             if let notice = result.speakerNotice { writeError(notice) }
             try output.write(contentsOf: Data(render(result, format: options.format).utf8))
             return 0
@@ -88,6 +82,16 @@ public enum FileTranscriptionCommand {
             writeError(error.localizedDescription)
             return 1
         }
+    }
+
+    static func transcribe(_ url: URL, speakers: Bool) async throws -> AudioFileTranscript {
+        let language = DictationLanguageSetting.load().request()
+        let engine = try EngineCatalog.make(id: language.speechEngineID)
+        let job = AudioFileTranscription(
+            decoder: MacAudioFileDecoder(), engine: engine,
+            beforeTranscribing: { try await engine.prepare() }, language: { language })
+        let diarizer = speakers ? FluidSpeakerDiarizer() : nil
+        return try await job.run(url, speakers: diarizer)
     }
 
     static func render(_ result: AudioFileTranscript, format: Format) throws -> String {
