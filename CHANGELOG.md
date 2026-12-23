@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Updated FluidAudio to 0.18.8, WhisperKit to 1.2.0 and Sparkle to 2.11.0. On macOS 27, Whisper Turbo uses the CPU and GPU for its encoder on M1 through M3 Macs to avoid a Neural Engine loading failure.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
