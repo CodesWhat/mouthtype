@@ -15,8 +15,9 @@ struct QuietOutput: Equatable, Sendable {
 struct QuietVolumeChannel: Codable, Equatable, Sendable {
     /// Devices round what we write, so values match within this.
     static let tolerance: Float = 0.005
-    /// One volume-key step. Used only while the device hasn't reported what it did with our write.
-    static let unconfirmedTolerance: Float = 0.07
+    /// Half a volume-key step, so one key press isn't taken for our write. Used only while the device hasn't reported what
+    /// it did with our write.
+    static let unconfirmedTolerance: Float = 0.032
 
     var element: UInt32
     var earlier: Float

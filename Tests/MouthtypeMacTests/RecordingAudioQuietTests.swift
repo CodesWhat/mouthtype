@@ -430,6 +430,18 @@ private enum OutputFailure: Error { case unavailable }
         #expect(output.volumes[0] == 0.5)
     }
 
+    @Test(arguments: [Float(0.1625), 0.0375])
+    func aVolumeKeyPressOnADeviceThatAppliesLateIsKept(volume: Float) {
+        let output = QuietOutputFake()
+        output.ignoresWrites = true
+        let quiet = lowering(output)
+        quiet.begin()
+        output.volumes[0] = volume  // One key step from the lowered 0.1.
+        output.ignoresWrites = false
+        quiet.end()
+        #expect(output.volumes[0] == volume)
+    }
+
     @Test func aFailedLoweringWriteLeavesNothingHalfDone() {
         let output = QuietOutputFake()
         output.volumes = [1: 0.8, 2: 0.4]
