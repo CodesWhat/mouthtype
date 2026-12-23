@@ -79,6 +79,37 @@ final class PillController {
     private var messageCancellable = false
     /// When the current recording began; nil outside a recording and its notices.
     private var recordingStart: CFTimeInterval?
+    private var pauseAvailable = false
+    private var pausedAt: CFTimeInterval?
+
+    func setRecordingPaused(_ paused: Bool?) {
+        pauseAvailable = paused != nil
+        if let paused { host.pauseButton.configure(paused: paused) }
+        layoutPauseButton()
+        let now = CACurrentMediaTime()
+        if paused == true, pausedAt == nil {
+            pausedAt = now
+            announcer.announce("Recording paused")
+        } else if paused != true, let start = pausedAt {
+            if paused == false, let recordingStart {
+                self.recordingStart = recordingStart + now - start
+                announcer.announce("Recording resumed")
+            }
+            pausedAt = nil
+        }
+    }
+
+    private func layoutPauseButton() {
+        let button = host.pauseButton
+        button.isHidden = !pauseAvailable || (state != .recording && state != .handsFree)
+        guard !button.isHidden else { return }
+        let body = skin.bodyFrame
+        let scale = pillScale.factor
+        let size = 28 * scale
+        let frame = CGRect(x: body.maxX + 8 * scale, y: body.midY - size / 2, width: size, height: size)
+        if button.frame != frame { button.frame = frame }
+    }
+
     private var messageStart: CFTimeInterval = 0
     /// Bumped by every state change, so a message timer or a hide completion only acts on its own state.
     private var generation = 0
@@ -136,6 +167,9 @@ final class PillController {
         install(skin)
         GlassBackdropCache.shared.startObserving(defaults: defaults)
         host.addSubview(previewView)
+        host.pauseButton.isHidden = true
+        host.pauseButton.onToggle = { [weak self] in self?.onControl?(.pause) }
+        host.addSubview(host.pauseButton)
         _ = NotificationCenter.default.addObserver(
             forName: Typography.didChange, object: nil, queue: .main
         ) { [weak self] _ in
@@ -326,6 +360,7 @@ final class PillController {
     }
 
     func hide() {
+        host.pauseButton.isHidden = true
         previewView.update("")
         if isGrown, let cardReadout {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
@@ -358,6 +393,7 @@ final class PillController {
     private var isShown: Bool { state != .hidden || isGrown }
 
     private func beginMeter() {
+        layoutPauseButton()
         bars.reset()
         lastTimestamp = nil
         skin.showFractions(bars.step(reading: .silence, dt: 0))
@@ -369,7 +405,7 @@ final class PillController {
     /// Timer and REC lamp, from the recording's own clock.
     private func updateChrome(now: CFTimeInterval) {
         guard let start = recordingStart else { return }
-        skin.setElapsed(max(0, now - start))
+        skin.setElapsed(max(0, (pausedAt ?? now) - start))
     }
 
     /// Shows `message`, and runs `after` once it has been up for `duration`, or for as long as it takes to scroll through.
@@ -400,6 +436,7 @@ final class PillController {
         messageCancellable = false
         let wasShown = isShown
         state = next
+        layoutPauseButton()
         if next != .recording && next != .handsFree { previewView.update("") }
         if next != .handsFree { endInteraction() }
         guard !wasShown else { return }
@@ -660,6 +697,11 @@ final class PillController {
     /// folded in, the card's own frame takes clicks too, and only that frame. `pointer` is in screen coordinates.
     func updateInteractivity(pointer: CGPoint) {
         let local = host.convert(panel.convertPoint(fromScreen: pointer), from: nil)
+        if !host.pauseButton.isHidden, host.pauseButton.frame.contains(local), pressedControl == nil {
+            panel.ignoresMouseEvents = false
+            skin.setHovered(nil)
+            return
+        }
         if let card = skin.grownFrame, isGrown {
             let control = state == .handsFree ? PillHit.control(at: local, frames: skin.controlFrames) : nil
             // A press that started on the card keeps the panel live until the button comes up.
@@ -733,11 +775,12 @@ final class PillController {
         case .recording, .handsFree:
             let dt = lastTimestamp.map { min(0.1, max(0.001, now - $0)) } ?? 1.0 / 60
             lastTimestamp = now
-            let fractions = bars.step(reading: levelSource(), dt: dt)
+            let fractions = bars.step(reading: pausedAt == nil ? levelSource() : .silence, dt: dt)
             skin.showFractions(fractions)
             onLevel?(fractions.max() ?? 0)
             updateChrome(now: now)
-            if state == .handsFree || isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) }
+            layoutPauseButton()
+            if pauseAvailable || state == .handsFree || isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) }
         case .processing:
             skin.updateProcessing(time: now - processingStart)
             updateInteractivity(pointer: NSEvent.mouseLocation)

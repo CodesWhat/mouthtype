@@ -184,6 +184,60 @@ func makePCM(sampleRate: Double, channels: AVAudioChannelCount, frames: AVAudioF
         #expect(buffer.buffersWhileClosed == 2)
     }
 
+    @Test func pausedInputNeverEntersTheArchiveOrPreview() throws {
+        let lease = CaptureLease(owner: .dictation)
+        let otherLease = CaptureLease(owner: .dictation)
+        let buffer = CaptureBuffer()
+        let cache = ConverterCache(targetFormat: AudioCapture.targetFormat)
+        let handle = AudioCapture.inputHandler(buffer: buffer, converters: cache, onLevel: nil)
+        let pcm = try makePCM(sampleRate: 48_000, channels: 1, frames: 4_800)
+        let channel = try #require(pcm.floatChannelData)[0]
+
+        func fill(_ sample: Float) {
+            for index in 0..<Int(pcm.frameLength) { channel[index] = sample }
+        }
+
+        buffer.reset(startedAt: 0, lease: lease)
+        #expect(!buffer.setPaused(true, lease: otherLease, at: 0))
+        fill(0.2)
+        handle(pcm, 0, 100_000_000)
+        cache.captureBoundary(
+            {
+                buffer.setPaused(true, lease: lease, at: 100_000_000)
+            }, tail: { buffer.appendTail($0) })
+        let beforePause = buffer.samples(from: 0)
+        #expect((1_500...1_700).contains(beforePause.count))
+        #expect(beforePause.contains { $0 > 0.1 })
+
+        fill(0.9)
+        handle(pcm, 100_000_000, 200_000_000)
+        #expect(buffer.samples(from: 0) == beforePause)
+        #expect(buffer.previewSnapshot(maxSamples: 3_200).samples.isEmpty)
+        #expect(buffer.setPaused(false, lease: lease, at: 250_000_000))
+
+        // A callback containing pause audio can arrive after resume.
+        handle(pcm, 200_000_000, 300_000_000)
+        fill(-0.2)
+        handle(pcm, 300_000_000, 400_000_000)
+        cache.drain { buffer.appendTail($0) }
+        let preview = buffer.previewSnapshot(maxSamples: 4_000)
+        #expect((1_500...1_700).contains(preview.capturedSampleCount - beforePause.count))
+        #expect(Array(preview.samples.prefix(beforePause.count)) == beforePause)
+        #expect(preview.samples.dropFirst(beforePause.count).contains { $0 < -0.1 })
+        #expect(preview.samples.allSatisfy { abs($0) < 0.4 })
+        #expect(buffer.currentStats.inputFrames == 9_600)
+        #expect(try buffer.finish() == preview.samples)
+
+        buffer.reset(startedAt: 0, lease: otherLease)
+        #expect(!buffer.setPaused(true, lease: lease, at: 0))
+        handle(pcm, 0, 100_000_000)
+        #expect(buffer.currentStats.inputFrames == 4_800)
+        #expect(buffer.setPaused(true, lease: otherLease, at: 100_000_000))
+        _ = try buffer.finish()
+        buffer.reset(startedAt: 0, lease: lease)
+        #expect(buffer.admit(firstFrameAt: 0))
+    }
+
     @Test func inputFailuresAreCountedPerRecording() {
         let buffer = CaptureBuffer()
         buffer.reset(startedAt: 0)

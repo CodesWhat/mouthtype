@@ -128,6 +128,10 @@ final class DictationController {
     private static let discardedTakeCap = 1024
     /// The capture's stop for the last release. The next press waits for it before the capture starts again.
     @ObservationIgnored private var stopping: Task<CapturedAudio, Error>?
+    private(set) var isPaused = false
+    @ObservationIgnored var onPauseChanged: (@MainActor (Bool?) -> Void)?
+    @ObservationIgnored private var activeSince: UInt64 = 0
+    @ObservationIgnored private var activeSeconds: TimeInterval = 0
     @ObservationIgnored private var capTimer: Task<Void, Never>?
     @ObservationIgnored private var pendingQuietStart: Task<Void, Never>?
     @ObservationIgnored private var flusher: Task<Void, Never>?
@@ -645,32 +649,9 @@ final class DictationController {
 
     /// The length limit and the in-progress save, both running from the moment the recording starts.
     private func startTimers(for session: DictationSession) {
-        if previewEnabled() {
-            let capture = capture
-            let engine = engine
-            let language = session.languageRequest ?? pipeline.languageRequest()
-            preview.start(
-                source: { await capture.previewSnapshot(maxSamples: $0) }, recognize: { try await engine.preview(samples: $0, language: language) },
-                update: { [weak self] text in
-                    guard let self, self.phase == .recording, self.session?.id == session.id else { return }
-                    self.pill.showPreview(text)
-                })
-        }
-        capTimer?.cancel()
-        let warning = limits.warningAfter
-        let remaining = max(0, limits.stopAfter - warning)
-        let stopsAfter = limits.stopAfter
-        let clock = clock
-        capTimer = Task { [weak self] in
-            do {
-                try await clock.sleep(forSeconds: warning)
-                self?.warnOfLimit(stopsAfter: stopsAfter)
-                try await clock.sleep(forSeconds: remaining)
-            } catch {
-                return
-            }
-            self?.stopAtLimit()
-        }
+        activeSeconds = 0
+        onPauseChanged?(false)
+        startActiveSegment(for: session)
         guard pipeline.archive?.writesPartials == true, !session.historyPaused else { return }
         let interval = limits.partialFlushEvery
         let capture = capture
@@ -682,6 +663,56 @@ final class DictationController {
                 let tail = await capture.partialSamples(from: written)
                 if !tail.isEmpty, await pipeline.appendPartial(tail, session: session) { written += tail.count }
             }
+        }
+    }
+
+    func togglePause() {
+        guard !shuttingDown, phase == .recording, let session else { return }
+        isPaused.toggle()
+        capture.setPaused(isPaused)
+        if isPaused {
+            let now = clock.nowNanos()
+            activeSeconds += Double(max(now, activeSince) - activeSince) / 1_000_000_000
+            capTimer?.cancel()
+            capTimer = nil
+            preview.stop()
+            pill.showPreview("")
+            if limitCardUp {
+                cards.dismiss()
+                limitCardUp = false
+            }
+        } else {
+            startActiveSegment(for: session)
+        }
+        onPauseChanged?(isPaused)
+    }
+
+    private func startActiveSegment(for session: DictationSession) {
+        activeSince = clock.nowNanos()
+        if previewEnabled() {
+            let capture = capture
+            let engine = engine
+            let language = session.languageRequest ?? pipeline.languageRequest()
+            preview.start(
+                source: { await capture.previewSnapshot(maxSamples: $0) }, recognize: { try await engine.preview(samples: $0, language: language) },
+                update: { [weak self] text in
+                    guard let self, self.phase == .recording, !self.isPaused, self.session?.id == session.id else { return }
+                    self.pill.showPreview(text)
+                })
+        }
+        let warning = max(0, limits.warningAfter - activeSeconds)
+        let remaining = max(0, limits.stopAfter - activeSeconds - warning)
+        let stopsAfter = limits.stopAfter
+        let clock = clock
+        capTimer = Task { [weak self] in
+            do {
+                if warning > 0 { try await clock.sleep(forSeconds: warning) }
+                try Task.checkCancellation()
+                self?.warnOfLimit(stopsAfter: stopsAfter)
+                if remaining > 0 { try await clock.sleep(forSeconds: remaining) }
+                try Task.checkCancellation()
+                self?.stopAtLimit()
+            } catch { return }
         }
     }
 
@@ -698,6 +729,8 @@ final class DictationController {
 
     /// Stops the timers and returns the save in progress, which finishes before anything else writes the audio.
     private func endTimers() -> Task<Void, Never>? {
+        isPaused = false
+        onPauseChanged?(nil)
         pendingQuietStart?.cancel()
         pendingQuietStart = nil
         preview.stop()
@@ -804,9 +837,10 @@ final class DictationController {
         onProcessingChanged?(now)
     }
 
-    /// What a click on the pill does: stop or cancel the locked recording, or cancel the takes still processing.
+    /// Pause or resume a take, stop or cancel hands-free, or cancel processing.
     func handle(control: PillControl) {
         switch control {
+        case .pause: togglePause()
         case .stop: stopHandsFree()
         case .cancel: Task { await cancelHandsFree() }
         case .pill: cancelProcessing()

@@ -99,7 +99,7 @@ actor AudioCapture {
         let selected = try resolveInput()
         let device = selected.device
         converters.resetAll()
-        buffer.reset(startedAt: startedAt)
+        buffer.reset(startedAt: startedAt, lease: lease)
         meter.reset()
         let buffer = self.buffer
         let meter = self.meter
@@ -171,6 +171,15 @@ actor AudioCapture {
         )
     }
 
+    nonisolated func setPaused(_ paused: Bool, lease: CaptureLease) {
+        converters.captureBoundary(
+            {
+                guard buffer.setPaused(paused, lease: lease, at: HostClock.now()) else { return false }
+                if paused { meter.reset() }
+                return paused
+            }, tail: { buffer.appendTail($0) })
+    }
+
     /// What `lease`'s recording in progress has captured from sample `offset` on. Empty when it is not recording.
     func partialSamples(from offset: Int, lease: CaptureLease) -> [Float] {
         holder == lease ? buffer.samples(from: offset) : []
@@ -206,14 +215,19 @@ actor AudioCapture {
         onLevel: (@Sendable (UnsafeBufferPointer<Float>) -> Void)?
     ) -> @Sendable (_ pcm: AVAudioPCMBuffer, _ firstFrame: UInt64, _ now: UInt64) -> Void {
         return { pcm, firstFrame, now in
-            guard buffer.admit() else { return }
-            var firstSound: UInt64?
-            if buffer.awaitingSound, pcm.format.sampleRate > 0, let frame = firstNonZeroFrame(pcm) {
-                firstSound = firstFrame &+ UInt64(Double(frame) / pcm.format.sampleRate * 1_000_000_000)
-            }
-            buffer.noteInput(firstFrameAt: firstFrame, firstSoundAt: firstSound)
-            // A format change flushes the previous converter first, so its tail lands ahead of this buffer.
-            let converted = converters.convert(pcm, tail: { buffer.appendTail($0) }) { chunk in
+            // Check admission under the conversion lock so a pause cannot split this callback.
+            let converted = converters.convert(
+                pcm,
+                admitting: {
+                    guard buffer.admit(firstFrameAt: firstFrame) else { return false }
+                    var firstSound: UInt64?
+                    if buffer.awaitingSound, pcm.format.sampleRate > 0, let frame = firstNonZeroFrame(pcm) {
+                        firstSound = firstFrame &+ UInt64(Double(frame) / pcm.format.sampleRate * 1_000_000_000)
+                    }
+                    buffer.noteInput(firstFrameAt: firstFrame, firstSoundAt: firstSound)
+                    return true
+                }, tail: { buffer.appendTail($0) }
+            ) { chunk in
                 buffer.append(chunk, inputFrames: Int(pcm.frameLength), at: now)
                 onLevel?(chunk)
             }

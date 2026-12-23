@@ -684,6 +684,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             if self?.builtSettingsWindow != nil { self?.refreshLatency() }
         }
         dictation.onHandsFreeChanged = { [weak menuBar] active in menuBar?.setHandsFree(active) }
+        dictation.onPauseChanged = { [weak self, weak pill] paused in
+            self?.setPauseShortcut(active: paused != nil)
+            pill?.setRecordingPaused(paused)
+        }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
         dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
         dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
@@ -1198,8 +1202,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshGlobeCheck()
     }
 
+    private func setPauseShortcut(active: Bool) {
+        guard active, ShortcutSettings.load()?.claimsLastAction(keyCode: GlobalShortcuts.Shortcut.pause.keyCode) != true else {
+            shortcuts.setPauseAction(nil)
+            return
+        }
+        shortcuts.setPauseAction { [weak self] in self?.dictation?.togglePause() }
+    }
+
     private func registerGlobalShortcuts() {
         shortcuts.unregisterAll()
+        setPauseShortcut(active: dictation?.phase == .recording)
         let shortcut = ShortcutSettings.load()
         if shortcut?.claimsLastAction(keyCode: GlobalShortcuts.Shortcut.pasteLast.keyCode) != true {
             shortcuts.register(.pasteLast) { [weak self] in self?.pasteLast() }

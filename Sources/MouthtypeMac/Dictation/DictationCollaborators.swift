@@ -12,12 +12,14 @@ protocol DictationCapturing: AnyObject {
     /// What the recording in progress has captured from sample `offset` on.
     func partialSamples(from offset: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
+    func setPaused(_ paused: Bool)
     func cancel() async
     /// Fired on the main actor when the input is lost mid-recording.
     var onInterrupted: (@MainActor () -> Void)? { get set }
 }
 
 extension DictationCapturing {
+    func setPaused(_ paused: Bool) {}
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio { PreviewAudio(samples: [], capturedSampleCount: 0) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
     func partialSamples(from offset: Int) async -> [Float] { [] }
@@ -332,6 +334,10 @@ final class MicCapture: DictationCapturing {
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio {
         guard let held else { return PreviewAudio(samples: [], capturedSampleCount: 0) }
         return await capture.previewSnapshot(maxSamples: maxSamples, lease: held)
+    }
+    func setPaused(_ paused: Bool) {
+        guard let held else { return }
+        capture.setPaused(paused, lease: held)
     }
     func cancel() async {
         guard let held else { return }

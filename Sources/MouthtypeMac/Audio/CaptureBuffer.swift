@@ -36,11 +36,14 @@ final class CaptureBuffer: @unchecked Sendable {
     private var routeChanged = false
     private var startedAt: UInt64 = 0
     private var isOpen = false
+    private var lease: CaptureLease?
+    private var isPaused = false
+    private var resumedAt: UInt64?
     private var closedBuffers = 0
 
     /// Clears everything for a new recording that started at `startedAt`
     /// (`HostClock` nanoseconds).
-    func reset(startedAt: UInt64) {
+    func reset(startedAt: UInt64, lease: CaptureLease? = nil) {
         // Reserved here, on the caller's thread and outside the lock the render callback takes, so `append` never
         // reallocates the take and never waits on this allocation.
         var fresh: [Float] = []
@@ -50,18 +53,30 @@ final class CaptureBuffer: @unchecked Sendable {
         stats = Stats()
         routeChanged = false
         self.startedAt = startedAt
+        self.lease = lease
+        isPaused = false
+        resumedAt = nil
         isOpen = true
         lock.unlock()
         // `fresh` now holds the old storage and is released here, off the lock.
     }
 
-    /// True while a recording is open. A buffer arriving outside one is
-    /// counted and must be dropped: it means the input ran between presses.
-    func admit() -> Bool {
+    /// A callback starting before the most recent resume can still arrive after it.
+    func admit(firstFrameAt: UInt64) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if !isOpen { closedBuffers += 1 }
-        return isOpen
+        return isOpen && !isPaused && resumedAt.map { firstFrameAt >= $0 } != false
+    }
+
+    @discardableResult
+    func setPaused(_ paused: Bool, lease: CaptureLease, at now: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isOpen, self.lease == lease, isPaused != paused else { return false }
+        isPaused = paused
+        if !paused { resumedAt = now }
+        return true
     }
 
     /// Buffers that arrived while no recording was open, over this buffer's
@@ -94,7 +109,7 @@ final class CaptureBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard isOpen, maxSamples > 0 else { return PreviewAudio(samples: [], capturedSampleCount: 0) }
-        return PreviewAudio(samples: Array(samples.suffix(maxSamples)), capturedSampleCount: samples.count)
+        return PreviewAudio(samples: isPaused ? [] : Array(samples.suffix(maxSamples)), capturedSampleCount: samples.count)
     }
 
     /// How many samples fit without growing. Exposed so tests can prove `append` never reallocates the take.
@@ -191,6 +206,7 @@ final class CaptureBuffer: @unchecked Sendable {
         samples = []
         routeChanged = false
         isOpen = false
+        lease = nil
         return (captured, changed)
     }
 }
