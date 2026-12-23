@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- On Mac, keep text and finished recordings for 1 or 7 days independently. On Home, use **Select takes** to delete several transcripts and their recordings together.
+- Choose Return, Command–Return or Control–Return for automatic and voice sends in Advanced. Return stays the default.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.

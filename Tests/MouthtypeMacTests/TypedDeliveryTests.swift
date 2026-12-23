@@ -211,7 +211,7 @@ private final class TypingPoster: PasteEventPosting {
 
     func postPaste(keyCode: CGKeyCode, targetPID: pid_t?) -> Bool { pastes += 1; return true }
 
-    func postReturn(targetPID: pid_t?) -> Bool {
+    func postReturn(chord: SendChord, targetPID: pid_t?) -> Bool {
         if let failFrom, events.count >= failFrom { return false }
         pids.append(targetPID)
         events.append(.returnKey)

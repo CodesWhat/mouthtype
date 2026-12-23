@@ -80,7 +80,8 @@ import UniformTypeIdentifiers
     private(set) var historyPaused = false
     private(set) var boostStatus = VocabularyBoostStatusCenter.current
     private(set) var chunkedTerminals: Set<String> = []
-    /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
+    private(set) var sendChord: SendChord = .returnKey
+    /// Apps that use the send shortcut after a paste, sorted. Empty means off everywhere.
     private(set) var sendAfterInsertBundleIDs: [String] = []
     private(set) var sendAfterInsertError: String?
     private(set) var typedDeliveryBundleIDs: [String] = []
@@ -384,10 +385,12 @@ import UniformTypeIdentifiers
         contextNames = ContextNamesSetting.isEnabled(defaults)
         historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
-        sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
+        let sendSettings = SendAfterInsertSettings(defaults: defaults)
+        sendChord = sendSettings.chord
+        sendAfterInsertBundleIDs = sendSettings.bundleIDs.sorted()
         typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
-        spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
-        spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
+        spokenSendEnabled = sendSettings.spokenSendEnabled
+        spokenSendPhrases = sendSettings.spokenSendPhrases
         spokenToneEnabled = SpokenToneSettings(defaults: defaults).enabled
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
@@ -625,6 +628,11 @@ import UniformTypeIdentifiers
     func setChunks(_ enabled: Bool, bundleID: String) {
         PasteSettings.setChunks(enabled, bundleID: bundleID, defaults: defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
+    }
+
+    func setSendChord(_ chord: SendChord) {
+        SendAfterInsertSettings(defaults: defaults).chord = chord
+        sendChord = chord
     }
 
     func addSendAfterInsert(bundleID: String) {

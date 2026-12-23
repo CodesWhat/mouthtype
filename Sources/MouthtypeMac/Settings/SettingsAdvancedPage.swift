@@ -5,7 +5,7 @@ enum AdvancedSection: String, CaseIterable {
     case recognition = "Recognition"
     case tone = "Tone details"
     case delivery = "Delivery"
-    case send = "Press Return after inserting"
+    case send = "Send after inserting"
     case voice = "Send by voice"
     case typed = "Type instead of paste"
     case storage = "Storage"
