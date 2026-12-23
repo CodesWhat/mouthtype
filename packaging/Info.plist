@@ -3,6 +3,8 @@
 <!-- Adapted from Parrot (https://github.com/humanitas-labs/parrot, 0eb4708), MIT License, Copyright (c) 2026 Humanitas Labs. -->
 <plist version="1.0">
 <dict>
+	<key>MouthtypeMCP</key>
+	<true/>
 	<key>MouthtypeFileCLI</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

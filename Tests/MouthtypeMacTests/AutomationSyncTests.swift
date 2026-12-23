@@ -116,7 +116,7 @@ import MouthtypeCore
     }
 
     @Test(arguments: [
-        [], ["transcribe"], ["bogus"], ["Start"], ["start", "now"], ["stop", "extra"], ["copy-last", "x"],
+        [], ["mcp", "extra"], ["transcribe"], ["bogus"], ["Start"], ["start", "now"], ["stop", "extra"], ["copy-last", "x"],
         ["open", "nowhere"], ["open", "transcribeFile"], ["open", "savedSpellings"], ["open", "General"], ["open", "settings", "extra"], ["open", "page=general"],
         ["--help", "start"], ["-x"], [""],
     ])
@@ -138,8 +138,13 @@ import MouthtypeCore
         let old = try await run(arguments, app: app)
         #expect(old.status == 69)
         #expect(old.out.isEmpty)
-        let info = try PropertyListEncoder().encode(["MouthtypeFileCLI": true])
+        let oldMCP = try await run(["mcp"], app: app)
+        #expect(oldMCP.status == 69)
+        let info = try PropertyListEncoder().encode(["MouthtypeFileCLI": true, "MouthtypeMCP": true])
         try info.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let mcp = try await run(["mcp"], app: app)
+        #expect(mcp.status == 7)
+        #expect(mcp.out == "mcp\n")
         let result = try await run(arguments, app: app)
         #expect(result.status == 7)
         #expect(result.out == arguments.joined(separator: "\n") + "\n")
