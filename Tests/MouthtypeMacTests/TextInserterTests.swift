@@ -127,9 +127,11 @@ private final class FakePoster: PasteEventPosting {
     /// What the clipboard held when the paste event went out.
     var onPost: (() -> Void)?
     var returns: [pid_t?] = []
+    var sentChords: [SendChord] = []
     var onReturn: (() -> Void)?
 
-    func postReturn(targetPID: pid_t?) -> Bool {
+    func postReturn(chord: SendChord, targetPID: pid_t?) -> Bool {
+        sentChords.append(chord)
         onReturn?()
         returns.append(targetPID)
         return true
@@ -351,7 +353,8 @@ private struct Rig {
     }
 
     init(
-        restrictedToPID: pid_t? = nil, chunks: Bool = false, sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false }, gated: Bool = false,
+        restrictedToPID: pid_t? = nil, chunks: Bool = false, sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false },
+        sendChord: @escaping @MainActor () -> SendChord = { .returnKey }, gated: Bool = false,
         observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { _ in }, advancesSleepClock: Bool = false,
         reader: (any FocusReading)? = nil, snapshotLimits: PasteboardSnapshotLimits = .standard
     ) {
@@ -372,7 +375,7 @@ private struct Rig {
                 if chunks { await pauses.pause(delay) }
                 if advancesSleepClock { await clock.advance(delay) }
             }, now: { clock.instant }, inputGeneration: { input.value },
-            restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, observeBoundary: observeBoundary,
+            restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, sendChord: sendChord, observeBoundary: observeBoundary,
             snapshotLimits: snapshotLimits)
     }
 }
@@ -3564,9 +3567,11 @@ private struct Rig {
     private static let grown = FieldReading(value: "Hello world", length: 11, selection: NSRange(location: 11, length: 0))
 
     /// `timed` lets the send's own sleeps run and move the clock, while the read-back stays held.
-    private func rig(optedIn: Bool = true, bundleID: String? = nil, elementKnown: Bool = true, timed: Bool = false) -> Rig {
+    private func rig(
+        optedIn: Bool = true, bundleID: String? = nil, elementKnown: Bool = true, timed: Bool = false, chord: SendChord = .returnKey
+    ) -> Rig {
         let id = bundleID ?? terminal
-        let rig = Rig(sendsReturn: { optedIn && $0 == id }, gated: true, advancesSleepClock: timed)
+        let rig = Rig(sendsReturn: { optedIn && $0 == id }, sendChord: { chord }, gated: true, advancesSleepClock: timed)
         if timed { rig.gate.delayClosed = false }
         rig.focus.current = FocusSnapshot(pid: 100, bundleID: id, role: "AXTextArea", element: elementKnown ? element(100) : nil)
         rig.focus.readings = [Self.before, Self.grown]
@@ -3626,8 +3631,16 @@ private struct Rig {
         await release(rig, nil)
     }
 
+    @Test func aTerminalReceiptSendsTheConfiguredChordOnce() async {
+        let rig = rig(timed: true, chord: .controlReturn)
+        let pending = await arm(rig)
+        await release(rig, pending)
+        #expect(rig.poster.returns == [100])
+        #expect(rig.poster.sentChords == [.controlReturn])
+    }
+
     @Test func noReceiptInsideTheSendWindowSendsNothing() async {
-        let rig = rig(timed: true)
+        let rig = rig(timed: true, chord: .controlReturn)
         let result = await rig.inserter.deliver("world", startFocus: rig.focus.current)
         let start = rig.clock.instant
         rig.inserter.armReturn(after: result)
@@ -3928,9 +3941,11 @@ private struct Rig {
     private static let grown = FieldReading(value: "Hello world", length: 11, selection: NSRange(location: 11, length: 0))
 
     /// A rig whose read-back sleeps are held until `rig.gate.open()`, with a text field the paste grows.
-    private func rig(optedIn: Bool = true, chunks: Bool = false, readings: [FieldReading] = [before, grown]) -> Rig {
+    private func rig(
+        optedIn: Bool = true, chunks: Bool = false, readings: [FieldReading] = [before, grown], chord: SendChord = .returnKey
+    ) -> Rig {
         let app = app
-        let rig = Rig(chunks: chunks, sendsReturn: { optedIn && $0 == app }, gated: true)
+        let rig = Rig(chunks: chunks, sendsReturn: { optedIn && $0 == app }, sendChord: { chord }, gated: true)
         rig.focus.current = FocusSnapshot(pid: 100, bundleID: app, role: "AXTextArea", element: element(100))
         rig.focus.readings = readings
         rig.inserter.observeVerification { _ in }
@@ -4014,12 +4029,13 @@ private struct Rig {
         #expect(rig.poster.posts == 1 && rig.poster.returns.isEmpty)
     }
 
-    @Test func aSendRequestSendsInAnAppThatIsNotOnTheList() async {
-        let rig = rig(optedIn: false)
+    @Test func aSpokenSendUsesTheConfiguredChordInAnUnlistedApp() async {
+        let rig = rig(optedIn: false, chord: .commandReturn)
         let result = await rig.inserter.deliver("world", startFocus: rig.focus.current)
         rig.inserter.armReturn(after: result, sendRequested: true)
         await finish(rig)
         #expect(rig.poster.returns == [100])
+        #expect(rig.poster.sentChords == [.commandReturn])
     }
 
     @Test func anUnlistedAppWithoutASendRequestSendsNothing() async {
@@ -4324,14 +4340,21 @@ private struct Rig {
         #expect(rig.poster.returns.isEmpty)
     }
 
-    @Test func theReturnEventHasNoModifiersAndTheSameStampAndDestination() {
+    @Test(arguments: SendChord.allCases)
+    func theSendEventUsesOnlyTheSelectedModifiersAndKeepsItsStampAndDestination(chord: SendChord) {
         final class Box { var events: [(CGEvent, pid_t)] = [] }
         let box = Box()
         let poster = SystemPasteEventPoster(stamp: 4242, post: { box.events.append(($0, $1)) })
-        #expect(poster.postReturn(targetPID: 321))
+        let expectedFlags: CGEventFlags =
+            switch chord {
+            case .returnKey: []
+            case .commandReturn: .maskCommand
+            case .controlReturn: .maskControl
+            }
+        #expect(poster.postReturn(chord: chord, targetPID: 321))
         #expect(box.events.count == 2)
         for (event, pid) in box.events {
-            #expect(event.flags.isEmpty)
+            #expect(event.flags == expectedFlags)
             #expect(event.getIntegerValueField(.keyboardEventKeycode) == 0x24)
             #expect(event.getIntegerValueField(.eventSourceUserData) == 4242)
             #expect(pid == 321)
@@ -4346,6 +4369,19 @@ private struct Rig {
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         body(defaults)
+    }
+
+    @Test func theSendChordDefaultsToReturnAndRoundTrips() {
+        isolated { defaults in
+            let settings = SendAfterInsertSettings(defaults: defaults)
+            #expect(settings.chord == .returnKey)
+            for chord in SendChord.allCases {
+                settings.chord = chord
+                #expect(SendAfterInsertSettings(defaults: defaults).chord == chord)
+            }
+            defaults.set("unknown", forKey: SendAfterInsertSettings.Key.chord)
+            #expect(settings.chord == .returnKey)
+        }
     }
 
     @Test func spokenSendIsOffByDefaultWithTheTwoStarterPhrases() {

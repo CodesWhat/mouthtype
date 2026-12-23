@@ -278,6 +278,66 @@ import Testing
         #expect(inserter.lastDelivered == nil)
     }
 
+    @Test func deleteSelectedRemovesOnlyVisibleSelectedTakesAndTheirAudio() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try dictate(store, minutes: 1, text: "visible first")
+        let second = try dictate(store, minutes: 2, text: "visible second")
+        let unselected = try dictate(store, minutes: 3, text: "visible unselected")
+        let hidden = try dictate(store, minutes: 4, text: "hidden")
+        let archive = AudioArchive(supportDirectory: dir)
+        for id in [first, second, unselected, hidden] {
+            try archive.write(samples: [0.1], id: id)
+        }
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        model.query = "visible"
+        await model.reload()
+        #expect(!model.takes.contains { $0.id == hidden })
+
+        let removed = await model.deleteSelected([first, second, hidden])
+
+        #expect(removed == [first, second])
+        #expect(model.takes.map(\.id) == [unselected])
+        #expect(model.deleteError == nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [hidden, unselected])
+        for id in [first, second] {
+            #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        }
+        for id in [unselected, hidden] {
+            #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        }
+    }
+
+    @Test func deleteSelectedRetainsBusyTakesAndReportsFailureEvenWhenOtherDeletesSucceed() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let removable = try dictate(store, minutes: 1, text: "remove")
+        let inserting = try dictate(store, minutes: 2, text: "inserting")
+        let recovering = try dictate(store, minutes: 3, text: "recovering")
+        let model = HomeLogModel(store: store, observing: false)
+        model.isRecovering = { $0 == recovering }
+        model.isInserting = { $0 == inserting }
+        var callbacks: [String] = []
+        model.afterDelete = { callbacks.append($0) }
+        await model.reload()
+
+        let removed = await model.deleteSelected([removable, inserting, recovering])
+
+        #expect(removed == [removable])
+        #expect(callbacks == [removable])
+        #expect(model.deleteError?.contains("2 selected takes weren’t deleted") == true)
+        #expect(model.takes.map(\.id) == [recovering, inserting])
+        #expect(!model.isDeletingSelection)
+
+        model.isRecovering = { _ in false }
+        model.isInserting = { _ in false }
+        let retried = await model.deleteSelected([inserting, recovering])
+        #expect(retried == [inserting, recovering])
+        #expect(model.takes.isEmpty)
+        #expect(model.deleteError == nil)
+    }
+
     @Test func clearHistoryEmptiesTheListRemovesAudioKeepsStatsAndForgetsPasteLast() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

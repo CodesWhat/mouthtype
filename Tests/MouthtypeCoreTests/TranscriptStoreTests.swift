@@ -1011,6 +1011,8 @@ import Testing
     @Test func textRetentionAgesCutOffFromNowAndForeverNeverDoes() {
         let now = Self.noon
         #expect(TextRetentionAge.forever.cutoff(at: now) == nil)
+        #expect(TextRetentionAge.day1.cutoff(at: now) == now.addingTimeInterval(-86_400))
+        #expect(TextRetentionAge.days7.cutoff(at: now) == now.addingTimeInterval(-7 * 86_400))
         #expect(TextRetentionAge.days30.cutoff(at: now) == now.addingTimeInterval(-30 * 86_400))
         #expect(TextRetentionAge.days90.cutoff(at: now) == now.addingTimeInterval(-90 * 86_400))
         #expect(TextRetentionAge.days365.cutoff(at: now) == now.addingTimeInterval(-365 * 86_400))

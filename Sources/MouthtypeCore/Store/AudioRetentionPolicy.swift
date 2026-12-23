@@ -1,10 +1,12 @@
 import Foundation
 
 public enum AudioRetentionAge: String, CaseIterable, Sendable {
-    case days14, days30, days90, noAgeLimit
+    case day1, days7, days14, days30, days90, noAgeLimit
 
     public var seconds: TimeInterval? {
         switch self {
+        case .day1: 86_400
+        case .days7: 7 * 86_400
         case .days14: 14 * 86_400
         case .days30: 30 * 86_400
         case .days90: AudioArchive.defaultRetention

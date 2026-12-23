@@ -90,7 +90,7 @@ Some apps ignore a paste, like some Chromium and Electron apps. Add the app unde
 
 ## Say a phrase to send
 
-Turn on **Settings → Advanced → Say a phrase at the end to send** and end a take with "send it" or "send message". Mouthtype cuts the phrase off, pastes the rest and presses Return. It's off by default and follows the same checks as Press Return after inserting. A typed take and a take held by a screen lock don't send. See [usage](../USAGE.md#say-a-phrase-at-the-end-to-send).
+Turn on **Settings → Advanced → Say a phrase at the end to send** and end a take with "send it" or "send message". Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut. It's off by default and follows the same checks as Send after inserting. A typed take and a take held by a screen lock don't send. See [usage](../USAGE.md#say-a-phrase-at-the-end-to-send).
 
 ## When a paste doesn't land
 
