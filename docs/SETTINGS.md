@@ -46,6 +46,8 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | Pause History | Checked while new takes keep no text or audio. Stats still count them. Stays on until you turn it off |
 | Transform Selection | Clean up, Fix grammar, Make shorter, More formal, More casual, then any custom transforms you saved, then Edit Transforms… |
 | Edit Selection by Voice | Records one spoken instruction for the selected text and shows the replacement to accept or cancel. Needs the Thorough model and Accessibility. See [transforms](guides/transforms.md#edit-selection-by-voice) |
+| Edit Last Take by Voice | Put the cursor immediately after your most recent take or select its exact text. Review the edit before choosing **Accept**. |
+| Draft by Voice | Click an empty text field, describe the draft and review it before choosing **Accept**. Both commands need Accessibility and the Thorough model. |
 | Transcribe Audio File… | Opens the Transcribe Audio File window |
 | Saved Recordings | Interrupted or failed recordings |
 | Check for Updates… | Checks for a new version |

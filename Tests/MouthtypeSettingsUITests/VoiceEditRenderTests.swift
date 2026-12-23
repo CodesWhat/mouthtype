@@ -10,12 +10,16 @@ import Testing
     func captureOffMain(budget: TimeInterval) async throws -> SelectedText {
         SelectedText(pid: 1, element: nil, range: NSRange(location: 0, length: text.utf16.count), text: text)
     }
+    func captureOffMain(target: VoiceEditTarget, budget: TimeInterval) async throws -> SelectedText {
+        try await captureOffMain(budget: budget)
+    }
     func replace(_ original: SelectedText, with replacement: String) -> Bool { true }
 }
 
 @MainActor private final class RenderRecorder: VoiceInstructionRecording {
     func start() async throws {}
-    func finish() async throws -> String { "make it shorter" }
+    var spoken = "make it shorter"
+    func finish() async throws -> String { spoken }
     func cancel() async {}
 }
 
@@ -27,16 +31,19 @@ private struct RenderEngine: VoiceEditing {
 }
 
 @MainActor @Suite(.serialized) struct VoiceEditRenderTests {
-    enum Stage: String, CaseIterable { case recording, preview, previewLong, refused }
+    enum Stage: String, CaseIterable { case recording, preview, previewLong, refused, draft, lastTake }
 
     private func coordinator(_ stage: Stage) async -> VoiceEditCoordinator {
         let long = String(repeating: "A longer replacement sentence that keeps going. ", count: 60)
+        let recorder = RenderRecorder()
+        let take = LastTranscriptTake(id: "a", startedAt: Date(), text: "Hello there, this is the original selection.")
+        if stage == .draft { recorder.spoken = "ask Priya to move the meeting to Friday" }
         let flow = VoiceEditCoordinator(
-            editor: RenderEditor(text: stage == .refused ? "" : "Hello there, this is the original selection."),
-            recorder: RenderRecorder(),
-            engine: RenderEngine(replacement: stage == .previewLong ? long : "Hi, this is the original."))
-        await flow.begin()
-        if stage == .preview || stage == .previewLong { await flow.stopRecording() }
+            editor: RenderEditor(text: stage == .refused || stage == .draft ? "" : take.text),
+            recorder: recorder,
+            engine: RenderEngine(replacement: stage == .previewLong ? long : stage == .draft ? "Priya, could we move the meeting to Friday?" : "Hi, this is the original."), lastTake: { take })
+        await flow.begin(stage == .draft ? .draft : stage == .lastTake ? .lastTake : .selection)
+        if stage == .preview || stage == .previewLong || stage == .draft || stage == .lastTake { await flow.stopRecording() }
         return flow
     }
 
@@ -53,7 +60,7 @@ private struct RenderEngine: VoiceEditing {
         #expect(!window.isVisible)
         switch stage {
         case .recording: #expect(flow.phase == .recording)
-        case .preview, .previewLong: #expect(flow.phase == .preview)
+        case .preview, .previewLong, .draft, .lastTake: #expect(flow.phase == .preview)
         case .refused: #expect(flow.phase == .ended(.refused(.noSelection)))
         }
         if stage == .previewLong {

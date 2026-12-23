@@ -81,7 +81,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         VoiceEditCoordinator(
             editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .voiceEdits),
             recorder: VoiceInstructionRecorder(capture: micCapture.owned(by: .voiceEdit), engine: HostEngine(host: engineHost)),
-            engine: cleanerHost,
+            engine: cleanerHost, lastTake: { [weak self] in self?.inserter?.currentTake },
             busy: { [weak self] in
                 guard let self else { return true }
                 return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionModel.isBusy || self.recovery?.isRecovering == true
@@ -641,7 +641,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] },
                 openCustom: { [weak self] in self?.selectionCleanupWindow.present(custom: $0) }))
         menuBar.add(
-            section: VoiceEditMenuSection { [weak self] in self?.openVoiceEdit() }, startsGroup: false)
+            section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
@@ -1229,9 +1229,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openVoiceEdit() {
+    private func openVoiceEdit(_ mode: VoiceEditMode = .selection) {
         VoiceEditAccess.open(
-            trusted: AXIsProcessTrusted(), present: { voiceEditWindow.present() },
+            trusted: AXIsProcessTrusted(), present: { voiceEditWindow.present(mode) },
             refuse: { showNotice($0, duration: 3) })
     }
 

@@ -31,6 +31,7 @@ enum VoiceEditFlowRefusal: Equatable {
     case busy
     case secureField
     case noSelection
+    case noLastTake, takeNotFound, needsEmptyField
     case captureTimedOut
     case selectionTooLong
     case modelUnavailable(String)
@@ -39,6 +40,9 @@ enum VoiceEditFlowRefusal: Equatable {
         switch self {
         case .busy: "Finish the current dictation or file job first."
         case .secureField: "Password and other protected fields aren’t read."
+        case .noLastTake: "There’s no recent take to edit. Dictate something first."
+        case .takeNotFound: "Place the cursor just after your last take or select its exact text."
+        case .needsEmptyField: "Click in an empty, editable text field first."
         case .noSelection: "Select some text in an accessible text field first."
         case .captureTimedOut: "Couldn’t read the selection in time. Try again."
         case .selectionTooLong:
@@ -126,6 +130,7 @@ enum VoiceEditPhase: Equatable {
     nonisolated static let selectionLimit = 8_000
     nonisolated static let defaultRecordingLimit: Duration = .seconds(20)
 
+    private(set) var mode: VoiceEditMode = .selection
     private(set) var phase = VoiceEditPhase.idle
     /// True once the recorder has actually started. `phase` reads `.recording` earlier, while the microphone is still opening.
     private(set) var micLive = false
@@ -135,6 +140,8 @@ enum VoiceEditPhase: Equatable {
     /// The app that owns the selection, for the panel's subtitle.
     private(set) var sourceApp: String?
 
+    @ObservationIgnored private let lastTake: @MainActor () -> LastTranscriptTake?
+    @ObservationIgnored private var capturedTake: LastTranscriptTake?
     @ObservationIgnored private let editor: any SelectionEditing
     @ObservationIgnored private let recorder: any VoiceInstructionRecording
     @ObservationIgnored private let engine: any VoiceEditing
@@ -156,12 +163,14 @@ enum VoiceEditPhase: Equatable {
 
     init(
         editor: any SelectionEditing, recorder: any VoiceInstructionRecording, engine: any VoiceEditing,
+        lastTake: @escaping @MainActor () -> LastTranscriptTake? = { nil },
         busy: @escaping @MainActor () -> Bool = { false }, secureContext: @escaping @MainActor () -> Bool = { false },
         modelUnavailableReason: @escaping @MainActor () -> String? = { nil },
         appName: @escaping @MainActor (pid_t) -> String? = { _ in nil }, changed: @escaping @MainActor () -> Void = {},
         captureBudget: TimeInterval = 0.5, recordingLimit: Duration = VoiceEditCoordinator.defaultRecordingLimit,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.lastTake = lastTake
         self.editor = editor
         self.recorder = recorder
         self.engine = engine
@@ -179,24 +188,46 @@ enum VoiceEditPhase: Equatable {
 
     /// Checks everything that can be checked before recording, reads the selection and starts recording the instruction.
     /// Returns once recording has started or the flow has ended.
-    func begin() async {
+    func begin(_ mode: VoiceEditMode = .selection) async {
         guard !phase.isActive else { return }
         reset()
+        self.mode = mode
         generation += 1
         let id = generation
         if busy() { return end(.refused(.busy)) }
         if secureContext() { return end(.refused(.secureField)) }
         if let reason = modelUnavailableReason() { return end(.refused(.modelUnavailable(reason))) }
+        let target: VoiceEditTarget
+        let refusal: VoiceEditFlowRefusal
+        switch mode {
+        case .selection:
+            target = .selection
+            refusal = .noSelection
+        case .draft:
+            target = .draft
+            refusal = .needsEmptyField
+        case .lastTake:
+            guard let take = lastTake(), !take.text.allSatisfy(\.isWhitespace) else { return end(.refused(.noLastTake)) }
+            guard take.text.count <= Self.selectionLimit else { return end(.refused(.selectionTooLong)) }
+            capturedTake = take
+            target = .lastTake(take.text)
+            refusal = .takeNotFound
+        }
         setPhase(.readingSelection)
         let captured: SelectedText
         do {
-            captured = try await editor.captureOffMain(budget: captureBudget)
+            captured = try await editor.captureOffMain(target: target, budget: captureBudget)
         } catch {
             guard id == generation else { return }
-            return end(.refused((error as? SelectionCleanupError) == .timedOut ? .captureTimedOut : .noSelection))
+            return end(.refused((error as? SelectionCleanupError) == .timedOut ? .captureTimedOut : refusal))
         }
         guard id == generation else { return }
-        if captured.text.allSatisfy(\.isWhitespace) { return end(.refused(.noSelection)) }
+        if mode == .draft {
+            guard captured.text.isEmpty, captured.range == NSRange(location: 0, length: 0) else { return end(.refused(refusal)) }
+        } else {
+            guard !captured.text.allSatisfy(\.isWhitespace) else { return end(.refused(refusal)) }
+            if let capturedTake, capturedTake != lastTake() || captured.text != capturedTake.text { return end(.refused(refusal)) }
+        }
         if captured.text.count > Self.selectionLimit { return end(.refused(.selectionTooLong)) }
         selection = captured
         sourceApp = appName(captured.pid)
@@ -256,7 +287,7 @@ enum VoiceEditPhase: Equatable {
         let spoken = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !spoken.isEmpty else { return end(.noInstruction) }
         setPhase(.generating)
-        let result = await engine.run(VoiceEditRequest(selection: selection.text, instruction: spoken))
+        let result = await engine.run(VoiceEditRequest(selection: selection.text, instruction: spoken, isDraft: mode == .draft))
         guard id == generation else { return }
         switch result {
         case let .preview(text, instruction):
@@ -277,7 +308,8 @@ enum VoiceEditPhase: Equatable {
     func accept() {
         guard canAccept, let selection else { return }
         guard !busy() else { return end(.refused(.busy)) }
-        let text = SelectionCleanupModel.restoringBoundaryWhitespace(of: selection.text, in: replacement)
+        guard !secureContext(), capturedTake == nil || capturedTake == lastTake() else { return end(.stale) }
+        let text = mode == .draft ? replacement : SelectionCleanupModel.restoringBoundaryWhitespace(of: selection.text, in: replacement)
         end(editor.replace(selection, with: text) ? .accepted : .stale)
     }
 
@@ -317,6 +349,7 @@ enum VoiceEditPhase: Equatable {
             holdingModel = false
             engine.releaseModel()
         }
+        capturedTake = nil
         selection = nil
         instruction = ""
         replacement = ""

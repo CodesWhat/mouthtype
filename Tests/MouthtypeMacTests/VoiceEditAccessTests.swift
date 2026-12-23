@@ -21,13 +21,15 @@ import Testing
         #expect(refusals.isEmpty)
     }
 
-    @Test func theMenuItemRunsTheOpenAction() throws {
-        var opened = 0
-        let section = VoiceEditMenuSection { opened += 1 }
-        let item = try #require(section.items.first)
-        let action = try #require(item.action)
-        _ = (item.target as? NSObject)?.perform(action)
-        #expect(opened == 1)
+    @Test func eachVoiceCommandOpensItsOwnMode() throws {
+        var opened: [VoiceEditMode] = []
+        let section = VoiceEditMenuSection { opened.append($0) }
+        #expect(section.items.map(\.title) == ["Edit Selection by Voice", "Edit Last Take by Voice", "Draft by Voice"])
+        for item in section.items {
+            let action = try #require(item.action)
+            _ = (item.target as? NSObject)?.perform(action, with: item)
+        }
+        #expect(opened == [.selection, .lastTake, .draft])
     }
 
     @Test func transformSelectionExplainsWhyItIsDisabledWithoutAccessibility() async throws {

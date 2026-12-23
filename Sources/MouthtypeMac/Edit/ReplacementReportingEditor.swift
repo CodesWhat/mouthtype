@@ -10,6 +10,10 @@ import Foundation
     func capture(budget: TimeInterval) throws -> SelectedText { try base.capture(budget: budget) }
     func captureOffMain(budget: TimeInterval) async throws -> SelectedText { try await base.captureOffMain(budget: budget) }
 
+    func captureOffMain(target: VoiceEditTarget, budget: TimeInterval) async throws -> SelectedText {
+        try await base.captureOffMain(target: target, budget: budget)
+    }
+
     func replace(_ original: SelectedText, with replacement: String) -> Bool {
         let taken = base.replace(original, with: replacement)
         if taken { replaced() }

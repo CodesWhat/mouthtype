@@ -6,6 +6,11 @@ import Testing
 
 @MainActor private final class FakeVoiceEditor: SelectionEditing {
     var selection = SelectedText(pid: 42, element: nil, range: NSRange(location: 0, length: 11), text: "hello world")
+    var targets: [VoiceEditTarget] = []
+    func captureOffMain(target: VoiceEditTarget, budget: TimeInterval) async throws -> SelectedText {
+        targets.append(target)
+        return try await captureOffMain(budget: budget)
+    }
     var captureError: Error?
     var captures = 0
     var replaceAccepted = true
@@ -89,10 +94,10 @@ private final class Counter: @unchecked Sendable {
     var recordingLimit = Duration.seconds(600)
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
-    func coordinator() -> VoiceEditCoordinator {
+    func coordinator(lastTake: @escaping @MainActor () -> LastTranscriptTake? = { nil }) -> VoiceEditCoordinator {
         let busy = busy, secure = secure, unavailable = unavailable
         return VoiceEditCoordinator(
-            editor: editor, recorder: recorder, engine: engine, busy: { busy }, secureContext: { secure },
+            editor: editor, recorder: recorder, engine: engine, lastTake: lastTake, busy: { busy }, secureContext: { secure },
             modelUnavailableReason: { unavailable }, recordingLimit: recordingLimit, sleep: sleep)
     }
 }
@@ -102,6 +107,62 @@ private final class Counter: @unchecked Sendable {
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct VoiceEditFlowTests {
+    @Test(arguments: [VoiceEditMode.draft, .lastTake])
+    func newCommandsPreviewAndWriteExactlyOnceOnAccept(mode: VoiceEditMode) async {
+        let rig = Rig()
+        let take = LastTranscriptTake(id: "take", startedAt: Date(), text: "hello world")
+        if mode == .draft {
+            rig.editor.selection = SelectedText(pid: 42, element: nil, range: NSRange(location: 0, length: 0), text: "")
+            rig.recorder.heard = "write a short greeting"
+        }
+        let flow = rig.coordinator { take }
+        await flow.begin(mode)
+        #expect(rig.editor.targets == [mode == .draft ? .draft : .lastTake(take.text)])
+        flow.accept()
+        #expect(rig.editor.replaceCalls.isEmpty)
+        await flow.stopRecording()
+        #expect(flow.phase == .preview && flow.canAccept)
+        #expect(rig.engine.requests == [VoiceEditRequest(selection: mode == .draft ? "" : take.text, instruction: rig.recorder.heard, isDraft: mode == .draft)])
+        #expect(rig.editor.replaceCalls.isEmpty)
+        await flow.cancel()
+        flow.accept()
+        #expect(rig.editor.replaceCalls.isEmpty)
+        await flow.begin(mode)
+        await flow.stopRecording()
+        flow.accept()
+        flow.accept()
+        #expect(flow.phase == .ended(.accepted))
+        #expect(rig.editor.replaceCalls.map(\.text) == ["hi world"])
+        #expect(flow.replacement.isEmpty && flow.instruction.isEmpty)
+    }
+
+    @Test func aRemovedOrNewerTakeInvalidatesThePreviewEvenWhenTextMatches() async {
+        let rig = Rig()
+        let take = TestCell<LastTranscriptTake?>(LastTranscriptTake(id: "a", startedAt: Date(), text: "hello world"))
+        let flow = rig.coordinator { take.value }
+        await flow.begin(.lastTake)
+        await flow.stopRecording()
+        take.value = LastTranscriptTake(id: "b", startedAt: Date(), text: "hello world")
+        flow.accept()
+        #expect(flow.phase == .ended(.stale))
+        #expect(rig.editor.replaceCalls.isEmpty)
+        take.value = nil
+        await flow.begin(.lastTake)
+        #expect(flow.phase == .ended(.refused(.noLastTake)))
+        #expect(rig.recorder.starts == 1)
+    }
+
+    @Test func nonemptyDraftAndUnrelatedTakeNeverStartRecording() async {
+        let rig = Rig()
+        let flow = rig.coordinator { LastTranscriptTake(id: "a", startedAt: Date(), text: "something else") }
+        await flow.begin(.draft)
+        #expect(flow.phase == .ended(.refused(.needsEmptyField)))
+        await flow.begin(.lastTake)
+        #expect(flow.phase == .ended(.refused(.takeNotFound)))
+        #expect(rig.recorder.starts == 0)
+        #expect(rig.editor.replaceCalls.isEmpty)
+    }
+
     @Test func secureFieldRefusesBeforeReadingOrRecording() async {
         var rig = Rig()
         rig.secure = true

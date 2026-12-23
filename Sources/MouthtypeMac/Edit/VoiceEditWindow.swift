@@ -12,7 +12,7 @@ import SwiftUI
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 200),
             styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Edit Selection by Voice"
+        panel.title = model.mode.rawValue
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating
@@ -29,16 +29,18 @@ import SwiftUI
     required init?(coder: NSCoder) { nil }
 
     /// Opens the panel and starts the flow. The original app keeps activation so Accept can check its exact selection.
-    func present() {
+    func present(_ mode: VoiceEditMode = .selection) {
         guard !model.phase.isActive else {
             window?.orderFrontRegardless()
             return
         }
         flowTask?.cancel()
+        window?.title = mode.rawValue
         window?.orderFrontRegardless()
         flowTask = Task { [weak self] in
             guard let self else { return }
-            await model.begin()
+            guard !Task.isCancelled else { return }
+            await model.begin(mode)
             resizeToFitContent()
         }
     }
@@ -78,13 +80,18 @@ struct VoiceEditView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .idle, .readingSelection:
-            status("Reading the selection.", detail: nil)
+            status(model.mode == .selection ? "Reading the selection." : "Checking the text field.", detail: nil)
             buttons(cancelTitle: "Cancel")
         case .recording:
             if model.micLive {
-                status(
-                    "Listening. Say how to change the selected text.",
-                    detail: "For example: make it shorter, or rephrase it more formally.")
+                switch model.mode {
+                case .selection:
+                    status("Listening. Say how to change the selected text.", detail: "For example, make it shorter or rephrase it more formally.")
+                case .lastTake:
+                    status("Listening. Say how to change your last take.", detail: "For example, make it shorter.")
+                case .draft:
+                    status("Listening. Describe what to write.", detail: "For example, draft a note asking Priya to move the meeting to Friday.")
+                }
             } else {
                 status("Starting the microphone.", detail: nil)
             }
@@ -97,7 +104,7 @@ struct VoiceEditView: View {
             status("Transcribing your instruction.", detail: nil)
             buttons(cancelTitle: "Cancel")
         case .generating:
-            status("Editing on the local model.", detail: "The first edit can take a minute while the model loads. Nothing leaves this Mac.")
+            status(model.mode == .draft ? "Drafting on this Mac." : "Editing on the local model.", detail: "The first edit can take a minute while the model loads. Nothing leaves this Mac.")
             buttons(cancelTitle: "Cancel")
         case .preview:
             preview
@@ -125,7 +132,7 @@ struct VoiceEditView: View {
                 .accessibilityLabel("Instruction: \(model.instruction)").accessibilityIdentifier("voice-edit-instruction")
         }
         VStack(alignment: .leading, spacing: 4) {
-            Text("Replacement").designEyebrow()
+            Text(model.mode == .draft ? "Draft" : "Replacement").designEyebrow()
             ScrollView {
                 Text(model.replacement).font(DesignFont.sans(Self.bodySize)).foregroundStyle(DesignPalette.ink)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
@@ -135,10 +142,10 @@ struct VoiceEditView: View {
             .background(DesignPalette.surface, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Replacement text").accessibilityValue(model.replacement)
+            .accessibilityLabel(model.mode == .draft ? "Draft text" : "Replacement text").accessibilityValue(model.replacement)
             .accessibilityIdentifier("voice-edit-replacement")
         }
-        Text("Nothing changes until you accept. The original stays if you cancel.")
+        Text(model.mode == .draft ? "Nothing is inserted until you accept." : "Nothing changes until you accept. The original stays if you cancel.")
             .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
         buttons(cancelTitle: "Cancel") {
             Button("Accept", action: model.accept).buttonStyle(.designPrimary)
@@ -147,8 +154,14 @@ struct VoiceEditView: View {
         }
     }
 
+    private func endMessage(_ outcome: VoiceEditEnd) -> String {
+        if model.mode != .selection, outcome == .stale { return "The target changed. Nothing was written. Check the field and try again." }
+        if model.mode == .draft, outcome == .accepted { return "Insertion requested. Press Cmd-Z in that app to undo." }
+        return outcome.message
+    }
+
     @ViewBuilder private func ended(_ outcome: VoiceEditEnd) -> some View {
-        Text(outcome.message)
+        Text(endMessage(outcome))
             .font(DesignFont.sans(DesignFont.detail, .medium)).foregroundStyle(DesignPalette.ink)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
