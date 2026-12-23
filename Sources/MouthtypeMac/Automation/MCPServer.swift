@@ -12,15 +12,20 @@ public final class MCPServer {
     private let store: () throws -> TranscriptStore
     private let vocabulary: () -> FileVocabulary
     private let transcribe: (URL) async throws -> String
+    private let notify: (String) -> Void
+    private let progressInterval: Duration
 
     init(
         enabled: @escaping () -> Bool, store: @escaping () throws -> TranscriptStore,
-        vocabulary: @escaping () -> FileVocabulary, transcribe: @escaping (URL) async throws -> String
+        vocabulary: @escaping () -> FileVocabulary, transcribe: @escaping (URL) async throws -> String,
+        notify: @escaping (String) -> Void = { _ in }, progressInterval: Duration = .seconds(10)
     ) {
         self.enabled = enabled
         self.store = store
         self.vocabulary = vocabulary
         self.transcribe = transcribe
+        self.notify = notify
+        self.progressInterval = progressInterval
     }
 
     public static func run() async -> Int32 {
@@ -40,7 +45,8 @@ public final class MCPServer {
             transcribe: { url in
                 let result = try await FileTranscriptionCommand.transcribe(url, speakers: false)
                 return result.transcription.text
-            })
+            },
+            notify: { try? output.write(contentsOf: Data(($0 + "\n").utf8)) })
         while let line = readLine() {
             guard let reply = await server.respond(to: line) else { continue }
             do { try output.write(contentsOf: Data((reply + "\n").utf8)) } catch { return EX_IOERR }
@@ -59,7 +65,7 @@ public final class MCPServer {
             case .search: ["query": "Words to find in saved takes"]
             case .last: [:]
             case .spelling: ["heard": "Phrase as heard", "written": "Correct spelling"]
-            case .file: ["path": "Absolute path to a local audio file"]
+            case .file: ["path": "Absolute path to a local audio or video file"]
             }
         }
 
@@ -68,7 +74,7 @@ public final class MCPServer {
             case .search: "Search up to 20 matching saved transcripts, newest first."
             case .last: "Read the last delivered take still in history."
             case .spelling: "Add a saved spelling without replacing an existing entry."
-            case .file: "Transcribe a local audio file without saving it in history."
+            case .file: "Transcribe a local audio or video file without saving it in history."
             }
         }
 
@@ -99,6 +105,25 @@ public final class MCPServer {
             let url = try FileTranscriptionCommand.Options(["--", path]).inputURL()
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
             return try await transcribe(url)
+        }
+    }
+
+    /// A long file can outlast a client's request timeout. A client that sent a progress credential hears from the server
+    /// while it works, which restarts that timeout where the client allows it.
+    private func reportProgress(for params: Object) -> Task<Void, Never>? {
+        guard let id = (params["_meta"] as? Object)?["progressToken"], id is String || id is NSNumber else { return nil }
+        return Task { [weak self, progressInterval] in
+            var count = 0
+            // A sleep that had already ended when the reply cancelled this must not report after it.
+            while (try? await Task.sleep(for: progressInterval)) != nil, !Task.isCancelled, let self {
+                count += 1
+                let message: Object = [
+                    "jsonrpc": "2.0", "method": "notifications/progress",
+                    "params": ["progressToken": id, "progress": count, "message": "Transcribing"],
+                ]
+                guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+                self.notify(String(decoding: data, as: UTF8.self))
+            }
         }
     }
 
@@ -159,6 +184,8 @@ public final class MCPServer {
         else { return error(-32602, "Unknown tool or invalid arguments") }
         let text: String
         let failed: Bool
+        let progress = tool == .file ? reportProgress(for: params) : nil
+        defer { progress?.cancel() }
         do {
             text = try await call(tool, arguments: arguments)
             failed = false

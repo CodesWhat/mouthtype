@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
+- Transcribe longer files on Mac, up to 2 hours and 4 GB (was 10 minutes and 512 MB). You can now pick Ogg Opus audio and MP4, M4V or MOV video as well, and a video with no sound says so.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.

@@ -388,7 +388,7 @@ Check the original field after Accept. See [writing tools](https://docs.mouthtyp
 
 ## Transcribe an audio file
 
-Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop one WAV, AIFF, M4A, MP3, CAF or FLAC file up to 10 minutes and 512 MB. Mouthtype uses the speech model already loaded on your Mac. Your original file stays unchanged.
+Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop one WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV file up to 2 hours and 4 GB. Mouthtype uses the speech model already loaded on your Mac. Your original file stays unchanged.
 
 - Preparing and Transcribing show actual work stages.
 - Cancel, or close the Transcribe Audio File window, to cancel the import. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.

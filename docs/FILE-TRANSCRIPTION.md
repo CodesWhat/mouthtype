@@ -1,11 +1,11 @@
 # Transcribe an audio file
 
-Mouthtype can turn one audio file into a raw transcript using the speech model already loaded on your Mac. It doesn't record the microphone or upload your audio.
+Mouthtype can turn one audio or video file into a raw transcript using the speech model already loaded on your Mac. It doesn't record the microphone or upload your audio.
 
 ## Transcribe a file
 
 1. Choose **Transcribe Audio File…** in Mouthtype's menu, or the **Transcribe a file…** button on Home. The window opens even when no Mouthtype window is up.
-2. Choose one WAV, AIFF, M4A, MP3, CAF or FLAC file, or drop it on the window. If you drop several, Mouthtype takes the first. Drops are ignored while a transcription is running.
+2. Choose one WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV file, or drop it on the window. If you drop several, Mouthtype takes the first. Drops are ignored while a transcription is running.
 3. Wait for the status chip to finish. Mouthtype reads and resamples the file in small chunks and shows preparation, transcription and cancellation states.
 4. Use **Copy** to put the transcript on the clipboard, or **Save…** to write a UTF-8 file. The save panel has a Format menu: Text, SRT or WebVTT. SRT and WebVTT are built from the speech model’s word timings (cues break at sentence ends, pauses over 0.6 s, 84 characters or 7 seconds) and are greyed out when the model gave no timings. Times are measured from the start of the file. Neither action runs automatically.
 
@@ -25,15 +25,18 @@ Turn on **Identify speakers** in the window to label who is talking. It is off b
 - **Mistakes happen.** Speaker detection can mix up people with similar voices, miss short interruptions or split one person into two. It works best on clear audio with a few people taking turns.
 - **Off means unchanged.** With the checkbox off, the text and every export are exactly what they were before.
 
-The 10-minute and 512 MB limits apply as usual. The model comes from `FluidInference/speaker-diarization-coreml` at a pinned commit in `ModelPins`.
+The 2-hour and 4 GB limits apply as usual. The model comes from `FluidInference/speaker-diarization-coreml` at a pinned commit in `ModelPins`.
 
 ## Limits
 
 | Limit | Value |
 | --- | --- |
-| Formats | WAV, AIFF, M4A, MP3, CAF, FLAC (audio only, no video files) |
-| Length | Up to 10 minutes |
-| Size | Up to 512 MB |
+| Audio | WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus (`.ogg` or `.opus`) |
+| Video | MP4, M4V, MOV. Only the sound is read. |
+| Length | Up to 2 hours |
+| Size | Up to 4 GB. The limit is high because a video's size says little about its audio. |
+
+WebM and Ogg Vorbis aren't supported. A video with no sound is refused with a message that says so.
 
 ## What you get
 

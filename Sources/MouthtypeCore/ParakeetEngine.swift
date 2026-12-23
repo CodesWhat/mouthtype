@@ -219,6 +219,20 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
         }
     }
 
+    /// Longer than any dictation, so only an imported file is checked in blocks.
+    static let wholeSpeechCheckSamples = 20 * 60 * 16_000
+    static let speechCheckBlockSamples = 60 * 16_000
+
+    /// The detector doesn't watch for cancellation, so hours of audio go to it a minute at a time. The first speech ends it.
+    static func hasSpeech(in samples: [Float], detect: ([Float]) async throws -> Bool) async throws -> Bool {
+        guard samples.count > wholeSpeechCheckSamples else { return try await detect(samples) }
+        for start in stride(from: 0, to: samples.count, by: speechCheckBlockSamples) {
+            try Task.checkCancellation()
+            if try await detect(Array(samples[start..<min(samples.count, start + speechCheckBlockSamples)])) { return true }
+        }
+        return false
+    }
+
     private func transcribeWithAccess(
         samples: [Float], request: DictationLanguageRequest, manager: AsrManager, detector: VadManager,
         startedAt: ContinuousClock.Instant
@@ -236,8 +250,8 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
                 return .failure(error)
             }
         }()
-        let speech = try await detector.process(samples)
-        guard speech.contains(where: { $0.isVoiceActive }) else {
+        let heard = try await Self.hasSpeech(in: samples) { try await detector.process($0).contains(where: \.isVoiceActive) }
+        guard heard else {
             return Transcription(
                 text: "",
                 processingSeconds: (clock.now - start).seconds,

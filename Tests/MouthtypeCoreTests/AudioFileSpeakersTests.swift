@@ -207,7 +207,7 @@ private actor Stages {
     @Test func theLimitsStillApplyBeforeAnySpeakerWork() async {
         struct LongDecoder: AudioFileDecoding {
             func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {
-                DecodedAudioFile(samples: [0.1], durationSeconds: 601)
+                DecodedAudioFile(samples: [0.1], durationSeconds: 7_201)
             }
         }
         let diarizer = FakeDiarizer()

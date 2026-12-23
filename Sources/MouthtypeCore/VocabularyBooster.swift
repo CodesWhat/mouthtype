@@ -344,7 +344,7 @@ extension VocabularyBooster {
         while head < old.count, head < new.count, old[head] == new[head] { head += 1 }
         if hasRepeatedSharedWord(old[head...], new[head...]) {
             let rest =
-                alignBanded(old, head..<old.count, new, head..<new.count)
+                alignWidening(old, head..<old.count, new, head..<new.count)
                 ?? alignTable(old, head..<old.count, new, head..<new.count)
             return (0..<head).map { .same(old: $0, new: $0) } + rest
         }
@@ -433,15 +433,28 @@ extension VocabularyBooster {
     /// Table columns kept per row by the banded alignment.
     static var alignBandColumns: Int { 2 * alignBandEdits + 1 }
 
-    /// The full table's alignment, computed only on the diagonals within `alignBandEdits` of the start. Any alignment
+    /// The banded alignment, widened until the edits fit. The full table for a two-hour file's 20,000 words is
+    /// gigabytes, and a long file with saved words in it easily passes 16 edits.
+    static func alignWidening(_ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>) -> [Run]? {
+        for edits in [alignBandEdits, 128, 1_024, 4_096] {
+            if let runs = alignBanded(old, oldRange, new, newRange, edits: edits) { return runs }
+            // A band wider than the table saves nothing.
+            if edits >= newRange.count { break }
+        }
+        return nil
+    }
+
+    /// The full table's alignment, computed only on the diagonals within `edits` of the start. Any alignment
     /// of at most that many edits stays inside the band, so the table values on the traceback match the full table
     /// and the same traversal gives identical runs. Returns nil when the band finds a longer distance.
-    static func alignBanded(_ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>) -> [Run]? {
+    static func alignBanded(
+        _ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>, edits: Int = alignBandEdits
+    ) -> [Run]? {
         let rows = oldRange.count, cols = newRange.count
         guard rows > 0 || cols > 0 else { return [] }
-        guard abs(rows - cols) <= alignBandEdits else { return nil }
+        guard abs(rows - cols) <= edits else { return nil }
         let (o, n) = (oldRange.lowerBound, newRange.lowerBound)
-        let half = alignBandEdits, width = alignBandColumns
+        let half = edits, width = 2 * edits + 1
         let unreachable = Int.min / 2
         var table = [Int](repeating: unreachable, count: (rows + 1) * width)
         // Cell (r, c) lives at r * width + (c - r + half), and only exists while |c - r| <= half and c <= cols.
@@ -467,7 +480,7 @@ extension VocabularyBooster {
             }
         }
         let lcs = value(0, 0)
-        guard lcs >= 0, rows + cols - 2 * lcs <= alignBandEdits else { return nil }
+        guard lcs >= 0, rows + cols - 2 * lcs <= edits else { return nil }
         var runs: [Run] = []
         var r = 0, c = 0
         while r < rows || c < cols {

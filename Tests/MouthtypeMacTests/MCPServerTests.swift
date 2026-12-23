@@ -13,14 +13,24 @@ import MouthtypeCore
     private var enabled = true
     private var transcribed: [URL] = []
     private var nextID = 0
+    private var notifications: [String] = []
+    private var slow = false
     private lazy var server = MCPServer(
         enabled: { [unowned self] in self.enabled },
         store: { [unowned self] in self.store },
         vocabulary: { [unowned self] in self.vocabulary },
         transcribe: { [unowned self] url in
             self.transcribed.append(url)
+            try await self.holdWhileSlow()
             return "Synthetic transcription"
-        })
+        },
+        notify: { [unowned self] in self.notifications.append($0) },
+        progressInterval: .milliseconds(5))
+
+    /// Keeps a slow transcription running until two progress reports have gone out.
+    private func holdWhileSlow() async throws {
+        while slow, notifications.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+    }
 
     init() throws {
         store = try TranscriptStore(url: directory.appendingPathComponent("history.sqlite"))
@@ -30,6 +40,25 @@ import MouthtypeCore
 
     deinit {
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLongTranscriptionReportsProgressToAClientThatAskedForIt() async throws {
+        try await initialize()
+        slow = true
+        _ = try await request(
+            "tools/call", ["name": "transcribe_file", "arguments": ["path": audio.path], "_meta": ["progressToken": "take-1"]])
+        let sent = try notifications.map { try #require(JSONSerialization.jsonObject(with: Data($0.utf8)) as? Object) }
+        #expect(sent.count >= 2 && sent.allSatisfy { $0["method"] as? String == "notifications/progress" && $0["id"] == nil })
+        let values = sent.compactMap { $0["params"] as? Object }
+        #expect(values.allSatisfy { $0["progressToken"] as? String == "take-1" })
+        #expect(values.compactMap { $0["progress"] as? Int } == Array(1...sent.count))
+
+        // The reports stop with the reply, and a request without the credential gets none.
+        let count = notifications.count
+        slow = false
+        _ = try await request("tools/call", ["name": "transcribe_file", "arguments": ["path": audio.path]])
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(notifications.count == count)
     }
 
     private var handshake: Object {

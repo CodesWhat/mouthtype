@@ -195,9 +195,9 @@ private struct ImportEngine: Transcriber {
         model.start(URL(fileURLWithPath: "/a/good.wav"))
         await settled(model)
         let kept = model.text
-        #expect(!model.drop([URL(fileURLWithPath: "/a/clip.mp4")]))
+        #expect(!model.drop([URL(fileURLWithPath: "/a/clip.webm")]))
         #expect(jobs == 1 && model.state == .failed)
-        #expect(model.failedFilename == "clip.mp4" && model.errorMessage == AudioFileError.unsupportedFormat.errorDescription)
+        #expect(model.failedFilename == "clip.webm" && model.errorMessage == AudioFileError.unsupportedFormat.errorDescription)
         #expect(model.text == kept && model.filename == "good.wav")
     }
 
