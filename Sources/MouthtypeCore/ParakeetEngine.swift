@@ -272,7 +272,7 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
         {
             // Replaced spans take the times of the words they replaced; untouched words keep theirs.
             text = boosted.text
-            words = VocabularyBooster.realign(words, to: boosted.text)
+            words = VocabularyBooster.retimed(units, to: boosted)
             applied = boosted.appliedTerms
         }
         return Transcription(

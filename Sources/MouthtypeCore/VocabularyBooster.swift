@@ -74,8 +74,16 @@ protocol VocabularyRescoring: Sendable {
 
 /// A boosted transcript: the new text and the terms that ended up in it.
 struct BoostedText: Sendable, Equatable {
+    /// One block of a long file: the token timings it came from and the text they read as after the boost.
+    struct Block: Sendable, Equatable {
+        var tokens: Range<Int>
+        var text: String
+    }
+
     var text: String
     var appliedTerms: [String]
+    /// Covers every token in order when the audio was rescored in blocks. Empty when it was rescored whole.
+    var blocks: [Block] = []
 }
 
 /// Builds and caches one rescoring session per vocabulary and runs it, bounded, after the primary transcript.
@@ -90,7 +98,8 @@ actor VocabularyBooster {
     static let defaultTimeout: Duration = .milliseconds(1500)
     /// Added per minute of audio. Measured cost is about 75 ms a minute at 5 min, so this leaves roughly 2x headroom.
     static let defaultTimeoutPerMinute: Duration = .milliseconds(150)
-    /// Upper bound. Covers the longest take (20 min) with room to spare and still ends the wait in a few seconds.
+    /// Upper bound for a take. Covers the longest one (20 min) with room to spare and still ends the wait in a few seconds.
+    /// Longer audio is a file, which `defaultLongTimeoutPerMinute` covers instead.
     static let defaultTimeoutCap: Duration = .seconds(6)
     static let defaultRetryAfter: Duration = .seconds(300)
 
@@ -102,6 +111,7 @@ actor VocabularyBooster {
     private let timeout: Duration
     private let timeoutPerMinute: Duration
     private let timeoutCap: Duration
+    private let longTimeoutPerMinute: Duration
     private let retryAfter: Duration
     private let report: @Sendable (VocabularyBoostStatus) -> Void
 
@@ -120,6 +130,7 @@ actor VocabularyBooster {
         timeout: Duration = VocabularyBooster.defaultTimeout,
         timeoutPerMinute: Duration = VocabularyBooster.defaultTimeoutPerMinute,
         timeoutCap: Duration = VocabularyBooster.defaultTimeoutCap,
+        longTimeoutPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute,
         retryAfter: Duration = VocabularyBooster.defaultRetryAfter,
         prepare: @escaping Prepare,
         release: @escaping @Sendable () async -> Void = {},
@@ -129,6 +140,7 @@ actor VocabularyBooster {
         self.timeout = timeout
         self.timeoutPerMinute = timeoutPerMinute
         self.timeoutCap = timeoutCap
+        self.longTimeoutPerMinute = longTimeoutPerMinute
         self.retryAfter = retryAfter
         self.prepare = prepare
         self.release = release
@@ -222,16 +234,26 @@ actor VocabularyBooster {
     var isReady: Bool { session != nil }
 
     /// The rescored text, or nil to keep the unboosted one: not ready, nothing changed, timed out, or the rescorer had nothing.
+    /// Audio longer than `longAudioSeconds` is rescored in blocks, and cancelling the caller stops it after the current one.
     func boost(text: String, tokenTimings: [TokenTiming], samples: [Float]) async -> BoostedText? {
-        guard let session, !tokenTimings.isEmpty, !samples.isEmpty else { return nil }
+        let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
+        guard let session, !tokenTimings.isEmpty, !samples.isEmpty else {
+            if seconds > Self.longAudioSeconds, bias != nil, session == nil {
+                Self.log.warning("the vocabulary model isn't ready for \(Int(seconds.rounded()), privacy: .public) s of audio; using the plain transcript")
+            }
+            return nil
+        }
         guard !rescoring else {
             Self.log.warning("an earlier vocabulary rescoring is still running; using the plain transcript")
             return nil
         }
         rescoring = true
-        let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
         let limit = Self.timeout(
-            forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap)
+            forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap,
+            longPerMinute: longTimeoutPerMinute)
+        guard seconds <= Self.longAudioSeconds else {
+            return await boostInBlocks(session, text: text, tokenTimings: tokenTimings, samples: samples, limit: limit)
+        }
         let clock = ContinuousClock()
         let started = clock.now
         let outcome = await Self.withTimeout(limit) { [weak self] in
@@ -243,17 +265,55 @@ actor VocabularyBooster {
             Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: clock.now - started), privacy: .public)")
             return nil
         }
-        guard let rescore = outcome, rescore.wasModified else { return nil }
+        guard let rescore = outcome else { return nil }
+        return Self.boosted(rescore, over: text, bias: bias)
+    }
+
+    /// Runs the blocks in their own task, so a cancelled caller or a passed limit can stop it between blocks. A cancelled
+    /// caller waits for the block in hand, which leaves nothing running to hold up the next take.
+    private func boostInBlocks(
+        _ session: any VocabularyRescoring, text: String, tokenTimings: [TokenTiming], samples: [Float], limit: Duration
+    ) async -> BoostedText? {
+        let bias = bias
+        let work = Task { [weak self] in
+            let result = await Self.rescoreInBlocks(session, bias: bias, text: text, tokenTimings: tokenTimings, samples: samples)
+            await self?.rescoringFinished()
+            return result
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        let outcome = await withTaskCancellationHandler {
+            await Self.withTimeout(limit) { await work.value }
+        } onCancel: {
+            work.cancel()
+        }
+        guard let outcome else {
+            work.cancel()
+            let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
+            Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: clock.now - started), privacy: .public)")
+            return nil
+        }
+        return Task.isCancelled ? nil : outcome
+    }
+
+    /// The rescorer's answer for `text` with its punctuation put back, or nil when it changes nothing.
+    static func boosted(_ rescore: VocabularyRescore, over text: String, bias: VocabularyBias?) -> BoostedText? {
+        guard rescore.wasModified else { return nil }
         let rebuilt = rescore.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rebuilt.isEmpty else { return nil }
-        let known = Self.knownTerms(bias: bias, replacements: rescore.replacements)
-        let boosted = Self.restoringPunctuation(original: text, boosted: rebuilt, known: known)
+        let known = knownTerms(bias: bias, replacements: rescore.replacements)
+        let boosted = restoringPunctuation(original: text, boosted: rebuilt, known: known)
         guard boosted != text else { return nil }
         return BoostedText(text: boosted, appliedTerms: rescore.appliedTerms)
     }
 
-    /// The floor plus `perMinute` for each minute of audio, never above `cap` (a floor above the cap wins).
-    static func timeout(forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration) -> Duration {
+    /// A take's budget is the floor plus `perMinute` for each minute, never above `cap` (a floor above the cap wins).
+    /// A file longer than `longAudioSeconds` gets the floor plus `longPerMinute` for each minute, with no cap.
+    static func timeout(
+        forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration,
+        longPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute
+    ) -> Duration {
+        guard seconds <= longAudioSeconds else { return floor + longPerMinute * (seconds / 60) }
         let extra = perMinute * (max(0, seconds) / 60)
         return min(floor + extra, max(cap, floor))
     }
