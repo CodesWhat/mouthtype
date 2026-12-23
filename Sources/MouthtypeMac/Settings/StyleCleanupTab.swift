@@ -1,5 +1,6 @@
 import SwiftUI
 import MouthtypeCore
+import Translation
 
 /// The Cleanup tab: the level for every take in every app, each with the same messy take as it comes out, and the contexts that
 /// override it.
@@ -9,6 +10,8 @@ struct StyleCleanupTab: View {
     var open: (StyleContextID) -> Void = { _ in }
 
     private let basic = StyleSamples.basicOutput()
+    /// Set by the Download button; the view's translation task then asks Apple for the languages.
+    @State private var download: TranslationSession.Configuration?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -25,6 +28,7 @@ struct StyleCleanupTab: View {
             }
             differences
             spokenTone
+            translation
             instructions
             if model.showsFastLanguageNote {
                 Text(DictationLanguageSetting.fastEnglishOnlyNote)
@@ -173,6 +177,85 @@ struct StyleCleanupTab: View {
                 choices: ToneShortcut.Choice.allCases.map { DesignChoice(ToneShortcut.displayName($0, tone: tone), $0.rawValue) }
             )
             .accessibilityIdentifier("style-tone-shortcut-\(tone.rawValue)")
+        }
+    }
+
+    // MARK: Translation
+
+    private var translation: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DesignEyebrow("Translation")
+            DesignCard {
+                translateTargetRow
+                translateShortcutRow
+            }
+            if let notice = model.translateShortcutNotice {
+                Text(notice).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+                    .accessibilityIdentifier("style-translate-shortcut-notice")
+            }
+        }
+    }
+
+    private var translateTargetRow: some View {
+        DesignRow(title: "Translate to", detail: model.translationStatusText) {
+            if model.translationState == .needsDownload {
+                Button("Download") { startDownload() }.buttonStyle(.plain)
+                    .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink).underline()
+                    .accessibilityLabel("Download the translation language")
+                    .accessibilityIdentifier("style-translate-download")
+            }
+            DesignPopup(
+                title: "Translate to",
+                selection: Binding(get: { model.translateTarget }, set: { model.setTranslateTarget($0) }),
+                choices: targetChoices
+            )
+            .accessibilityIdentifier("style-translate-target")
+        }
+        .task(id: model.translationPair) {
+            download = nil
+            await model.loadTranslation()
+        }
+        .translationTask(download) { @Sendable [model] session in
+            // Declined or failed downloads leave the row saying it isn't installed.
+            try? await session.prepareTranslation()
+            await model.loadTranslation()
+        }
+    }
+
+    /// The saved language stays listed while the lookup hasn't answered.
+    private var targetChoices: [DesignChoice<String>] {
+        var choices = [DesignChoice("Not set", "")] + model.translationLanguages
+        if !choices.contains(where: { $0.value == model.translateTarget }) {
+            let name = Locale.current.localizedString(forIdentifier: model.translateTarget) ?? model.translateTarget
+            choices.append(DesignChoice(name, model.translateTarget))
+        }
+        return choices
+    }
+
+    private func startDownload() {
+        guard download == nil else {
+            download?.invalidate()
+            return
+        }
+        download = TranslationSession.Configuration(
+            source: Locale.Language(identifier: model.translationSource.code),
+            target: Locale.Language(identifier: model.translateTarget))
+    }
+
+    private var translateShortcutRow: some View {
+        DesignRow(
+            title: "Translate shortcut",
+            detail: "Optional. One press starts a take that is translated and the next press ends it. Hold mode isn't supported."
+        ) {
+            DesignPopup(
+                title: "Translate shortcut",
+                selection: Binding(
+                    get: { model.translateShortcut.rawValue },
+                    set: { if let value = TranslateShortcut.Choice(rawValue: $0) { model.setTranslateShortcut(value) } }),
+                choices: TranslateShortcut.Choice.allCases.map { DesignChoice(TranslateShortcut.displayName($0), $0.rawValue) }
+            )
+            .accessibilityIdentifier("style-translate-shortcut")
         }
     }
 

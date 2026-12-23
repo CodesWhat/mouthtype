@@ -114,6 +114,27 @@ import MouthtypeCore
         }
     }
 
+    /// The translate rows, with the Download button showing. The lookup is a fake, never the framework.
+    @Test(arguments: [false, true])
+    func theTranslateRowsOfferADownloadWhenTheLanguageIsMissing(dark: Bool) async throws {
+        let name = "StylePageRender-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        FontRegistry.registerBundledFonts()
+        let model = SettingsModel(
+            defaults: defaults,
+            translationAvailability: TranslationAvailability(
+                languages: { [Locale.Language(identifier: "fr")] }, state: { _, _ in .needsDownload }))
+        model.refresh()
+        model.setTranslateTarget("fr")
+        model.setTranslateShortcut(.controlOption)
+        await model.loadTranslation()
+        #expect(model.translationState == .needsDownload)
+        let bitmap = try SettingsRender.render(page(model, .cleanup), dark: dark, size: size)
+        #expect(bitmap.pixelsWide >= Int(size.width))
+        try SettingsRender.save(bitmap, name: "style-translate-\(dark ? "dark" : "light")")
+    }
+
     @Test func nothingOnThePageIsTruncated() throws {
         let (model, _, cleanup) = try makeModel()
         defer { cleanup() }

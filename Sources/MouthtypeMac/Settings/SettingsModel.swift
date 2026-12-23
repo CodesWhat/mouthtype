@@ -18,6 +18,8 @@ import UniformTypeIdentifiers
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
     private let onToneShortcutChanged: @MainActor () -> Void
+    private let translationAvailability: TranslationAvailability
+    private let onTranslateShortcutChanged: @MainActor () -> Void
     private var capsLockShortcut = false
     private var escapeShortcut = false
     let microphone: MicrophoneSettingsModel
@@ -49,6 +51,12 @@ import UniformTypeIdentifiers
     private(set) var toneShortcuts: [StylePreset: ToneShortcut.Choice] = [:]
     /// Why the last tone shortcut choice was refused, or nil.
     private(set) var toneShortcutNotice: String?
+    /// The translation target's BCP 47 identifier, empty when none is chosen.
+    private(set) var translateTarget = ""
+    private(set) var translateShortcut = TranslateShortcut.Choice.off
+    private(set) var translateShortcutNotice: String?
+    private(set) var translationLanguages: [DesignChoice<String>] = []
+    private(set) var translationState: TranslationPairState?
     private(set) var audioRetention = AudioRetentionPolicy()
     private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
@@ -108,6 +116,8 @@ import UniformTypeIdentifiers
         onDockIconModeChanged: @escaping @MainActor (DockIconMode) -> Void = { _ in },
         onVoiceEditShortcutChanged: @escaping @MainActor (VoiceEditShortcut) -> Void = { _ in },
         onToneShortcutChanged: @escaping @MainActor () -> Void = {},
+        translationAvailability: TranslationAvailability = .none,
+        onTranslateShortcutChanged: @escaping @MainActor () -> Void = {},
         home: HomeLogModel = HomeLogModel(observing: false),
         stats: StatsModel = StatsModel(observing: false),
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
@@ -118,6 +128,8 @@ import UniformTypeIdentifiers
         self.onDockIconModeChanged = onDockIconModeChanged
         self.onVoiceEditShortcutChanged = onVoiceEditShortcutChanged
         self.onToneShortcutChanged = onToneShortcutChanged
+        self.translationAvailability = translationAvailability
+        self.onTranslateShortcutChanged = onTranslateShortcutChanged
         self.home = home
         self.stats = stats
         self.spellings = spellings
@@ -320,6 +332,74 @@ import UniformTypeIdentifiers
         onToneShortcutChanged()
     }
 
+    func setTranslateTarget(_ identifier: String) {
+        TranslateShortcut.setTarget(identifier, in: defaults)
+        translateTarget = identifier
+        translationState = nil
+        onTranslateShortcutChanged()
+    }
+
+    /// Saves the translate shortcut unless something else already holds that combination.
+    func setTranslateShortcut(_ choice: TranslateShortcut.Choice) {
+        if let conflict = TranslateShortcut.conflict(choice, dictationShortcut: ShortcutSettings.load(defaults), in: defaults) {
+            translateShortcutNotice = conflict
+            return
+        }
+        translateShortcutNotice = nil
+        TranslateShortcut.set(choice, in: defaults)
+        translateShortcut = choice
+        onTranslateShortcutChanged()
+    }
+
+    /// What takes are translated from as Settings sees it: the chosen dictation language, English when Auto.
+    var translationSource: DictationLanguage {
+        if case let .explicit(language) = dictationLanguage { return language }
+        return .english
+    }
+
+    /// Changes when the pair to look up does.
+    var translationPair: String { translationSource.code + ">" + translateTarget }
+
+    var translationStatusText: String {
+        guard !translateTarget.isEmpty else {
+            return "Choose a language to use the translate shortcut. Translation runs on this Mac."
+        }
+        let source = translationSource.englishName
+        if AppleTakeTranslator.isSameLanguage(
+            Locale.Language(identifier: translationSource.code), Locale.Language(identifier: translateTarget))
+        {
+            return "You dictate in this language, so nothing is translated."
+        }
+        switch translationState {
+        case nil: return "Translation runs on this Mac."
+        case .installed: return "Installed. Translates from \(source) on this Mac."
+        case .needsDownload: return "Not installed. Download it from Apple to translate from \(source)."
+        case .unsupported: return "Unsupported. Apple can't translate from \(source) into this language."
+        }
+    }
+
+    /// Reads the supported languages and whether the chosen pair is installed.
+    func loadTranslation() async {
+        let languages = await translationAvailability.languages()
+        translationLanguages = Self.translationChoices(languages)
+        let pair = translationPair
+        guard !translateTarget.isEmpty else { return }
+        let state = await translationAvailability.state(
+            Locale.Language(identifier: translationSource.code), Locale.Language(identifier: translateTarget))
+        // The choice may have moved on while the lookup ran.
+        if pair == translationPair { translationState = state }
+    }
+
+    /// Sorted by the name shown, one row per name.
+    static func translationChoices(_ languages: [Locale.Language], locale: Locale = .current) -> [DesignChoice<String>] {
+        var seen = Set<String>()
+        return languages.map(\.minimalIdentifier)
+            .map { (id: $0, name: locale.localizedString(forIdentifier: $0) ?? $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .filter { seen.insert($0.name).inserted }
+            .map { DesignChoice($0.name, $0.id) }
+    }
+
     func setLivePreview(_ enabled: Bool) {
         LivePreviewPreference.set(enabled, in: defaults)
         livePreview = enabled
@@ -354,6 +434,8 @@ import UniformTypeIdentifiers
         dockIconMode = DockIconMode.current(defaults)
         voiceEditShortcut = VoiceEditShortcut.current(defaults)
         toneShortcuts = Dictionary(uniqueKeysWithValues: ToneShortcut.tones.map { ($0, ToneShortcut.current($0, in: defaults)) })
+        translateTarget = TranslateShortcut.targetIdentifier(defaults) ?? ""
+        translateShortcut = TranslateShortcut.current(defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
         quietOtherAudio = QuietAudioPreference.isEnabled(defaults)

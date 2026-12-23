@@ -746,6 +746,7 @@ private struct Rig {
     let handsFreeChanges = Counter()
     let soundSettingsOpened = Counter()
     let preparedTargets = PreparedTargets()
+    let translator: FakeTranslator
     let workspaceCenter = NotificationCenter()
     let screenState = FakeScreenState()
     let distributedCenter = NotificationCenter()
@@ -767,8 +768,9 @@ private struct Rig {
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
         spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
-        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false
+        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator()
     ) {
+        self.translator = translator
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
         store = FakeStore(log: log)
@@ -818,7 +820,7 @@ private struct Rig {
             },
             spokenSend: { spokenSend },
             spokenTone: { spokenTone },
-            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage
+            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage, translator: translator
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -5507,5 +5509,175 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.handle(.pressed(at: keyDown))
         #expect(rig.controller.phase == .idle)
         #expect(rig.pill.messages == [DictationController.engineLoadingPausedMessage])
+    }
+}
+
+/// Records what it was asked to translate. `during` runs inside the call, to stand in for something changing mid-translation.
+private final class FakeTranslator: TakeTranslating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [(text: String, from: String, to: String)] = []
+    var calls: [(text: String, from: String, to: String)] { lock.withLock { asked } }
+    var result: Result<String, any Error> = .success("Bonjour le monde.")
+    var during: (@MainActor @Sendable () async throws -> Void)?
+
+    func translate(_ text: String, from: Locale.Language, to: Locale.Language) async throws -> String {
+        lock.withLock { asked.append((text, from.minimalIdentifier, to.minimalIdentifier)) }
+        try await during?()
+        return try result.get()
+    }
+}
+
+@MainActor
+@Suite struct TranslatedTakeControllerTests {
+    private let french = Locale.Language(identifier: "fr")
+    private let password = FocusSnapshot(pid: 7, bundleID: "com.apple.Safari", role: "AXTextField", isSecure: true)
+
+    /// A take started and ended the way the translate shortcut does it.
+    private func translatedTake(_ rig: Rig) async {
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+    }
+
+    private func start(_ rig: Rig) async {
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+    }
+
+    @Test func aTranslatedTakePastesTheTranslationAndHistoryKeepsBoth() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await translatedTake(rig)
+        #expect(rig.translator.calls.map(\.text) == ["Hello world."])
+        #expect(rig.translator.calls.first?.from == "en" && rig.translator.calls.first?.to == "fr")
+        #expect(rig.inserter.delivered == ["Bonjour le monde."])
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.detText == "Hello world.")
+        #expect(rig.controller.pendingTranslationTarget == nil)
+    }
+
+    @Test func ordinaryAndToneTakesNeverTouchTheTranslator() async {
+        let rig = Rig()
+        await rig.dictate()
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.count == 2)
+        #expect(rig.translator.calls.isEmpty)
+    }
+
+    @Test func aTranslatedTakeDoesNotOfferCorrections() async {
+        let rig = Rig()
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        await translatedTake(rig)
+        #expect(corrections.pastes.isEmpty)
+        await rig.dictate()
+        #expect(corrections.pastes.count == 1)
+    }
+
+    @Test(arguments: TakeTranslationError.allCases)
+    func aFailedTranslationPastesNothingAndKeepsTheOriginalOnACard(_ error: TakeTranslationError) async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["See you at six, send it."]
+        rig.translator.result = .failure(error)
+        await translatedTake(rig)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        let original = rig.inserter.remembered.last ?? ""
+        #expect(original.hasPrefix("See you at six"))
+        #expect(original.lowercased().contains("send it"))
+        #expect(rig.cards.presented.last == .notTranslated(original, error))
+        #expect(rig.store.insertion?.finalText == original)
+        #expect(rig.store.insertion?.method == "none")
+        #expect(rig.store.insertion?.outcome == "not landed")
+    }
+
+    @Test func anyOtherErrorIsAFailureEvenACancellationThatIsNotTheTakes() async {
+        for error in [Boom() as any Error, CancellationError()] {
+            let rig = Rig()
+            rig.translator.result = .failure(error)
+            await translatedTake(rig)
+            #expect(rig.inserter.delivered.isEmpty)
+            #expect(rig.cards.presented.last == .notTranslated("Hello world.", .failed))
+        }
+    }
+
+    @Test(arguments: [0, 1, 2])
+    func aSecureDestinationIsNeverTranslatedAndNothingIsKept(_ where_: Int) async {
+        let rig = Rig()
+        switch where_ {
+        case 0: rig.inserter.focus.isSecure = true
+        case 1: rig.inserter.identitySecure = true
+        default: rig.inserter.secureNow = password
+        }
+        await translatedTake(rig)
+        #expect(rig.translator.calls.isEmpty)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+        #expect(rig.store.insertion?.finalText.isEmpty != false)
+    }
+
+    @Test func theSecureDiscardWinsOverAFailedTranslation() async {
+        let rig = Rig()
+        rig.translator.result = .failure(TakeTranslationError.failed)
+        let inserter = rig.inserter
+        let password = password
+        rig.translator.during = { inserter.secureNow = password }
+        await translatedTake(rig)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aScreenThatLocksDuringTranslationHoldsTheTake() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["See you at six, send it."]
+        let center = rig.distributedCenter
+        rig.translator.during = { center.post(name: ScreenInterruptionObserver.screenLocked, object: nil) }
+        await translatedTake(rig)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.inserter.remembered == ["Bonjour le monde."])
+        #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
+        #expect(rig.store.insertion?.detText?.lowercased().contains("send it") == true)
+    }
+
+    @Test func cancellingDuringTranslationPastesNothing() async {
+        let rig = Rig()
+        rig.translator.during = { try await Task.sleep(for: .seconds(30)) }
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle)
+        await rig.controller.automationTail?.value
+        await rig.until { !rig.translator.calls.isEmpty }
+        rig.controller.cancelProcessing()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.store.finishes.last?.0 == .cancelled)
+    }
+
+    @Test func aRefusedStartDoesNotLeakIntoTheNextTake() async {
+        let rig = Rig()
+        rig.controller.canStartRecording = { false }
+        await start(rig)
+        #expect(rig.controller.pendingTranslationTarget == nil)
+        rig.controller.canStartRecording = { true }
+        await rig.dictate()
+        #expect(rig.translator.calls.isEmpty)
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func theTargetIsFixedWhenTheTakeStarts() async {
+        let rig = Rig()
+        await start(rig)
+        // The setting changed, and the shortcut pressed again to stop carries the new language.
+        rig.controller.enqueueAutomation(.toggle, translation: Locale.Language(identifier: "de"))
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.translator.calls.map(\.to) == ["fr"])
     }
 }

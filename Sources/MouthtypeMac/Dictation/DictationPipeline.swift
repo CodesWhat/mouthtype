@@ -14,6 +14,8 @@ struct DictationSession: Sendable {
     var cleanupStyle: StyleOptions?
     /// The tone of the shortcut that started this take, for the take only. A spoken tone phrase wins over it.
     var shortcutTone: StylePreset?
+    /// Set when the translate shortcut started this take: its cleaned text is translated into this before delivery.
+    var translationTarget: Locale.Language?
     /// A rule's cleanup level; nil uses the global one.
     var cleanupLevel: CleanupLevel?
     /// A rule's instructions for Thorough; nil uses the global ones.

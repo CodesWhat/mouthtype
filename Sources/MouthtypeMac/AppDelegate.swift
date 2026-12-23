@@ -155,6 +155,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+                translationAvailability: .apple,
+                onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
                 customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
@@ -1230,6 +1232,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         for registration in ToneShortcut.registrations(dictationShortcut: shortcut) {
             let tone = registration.tone
             shortcuts.register(registration.shortcut) { [weak self] in self?.dictation?.enqueueAutomation(.toggle, tone: tone) }
+        }
+        if let translate = TranslateShortcut.registration(dictationShortcut: shortcut) {
+            shortcuts.register(translate) { [weak self] in
+                // Without a language this would start an ordinary take, so it starts nothing.
+                guard let target = TranslateShortcut.target() else { return }
+                self?.dictation?.enqueueAutomation(.toggle, translation: target)
+            }
         }
     }
 

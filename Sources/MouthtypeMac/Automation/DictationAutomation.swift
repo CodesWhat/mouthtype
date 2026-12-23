@@ -14,14 +14,14 @@ enum AutomationEnd: Equatable {
 extension DictationController {
     /// Queues a URL command behind the ones before it. A start suspends while the capture comes up, and a stop or
     /// cancel that follows it has to see that recording, not run ahead and find nothing to stop.
-    func enqueueAutomation(_ step: DictationAutomationStep, tone: StylePreset? = nil) {
+    func enqueueAutomation(_ step: DictationAutomationStep, tone: StylePreset? = nil, translation: Locale.Language? = nil) {
         let previous = automationTail
         automationTail = Task { [self] in
             if let previous { await waitForPreviousAutomation(previous) }
             switch step {
             case .start: await startHandsFree()
             case .stop: stopHandsFree()
-            case .toggle: await toggleHandsFree(tone: tone)
+            case .toggle: await toggleHandsFree(tone: tone, translation: translation)
             case .cancel: await cancelHandsFree()
             }
         }
@@ -54,7 +54,7 @@ extension DictationController {
     /// Starts a hands-free recording the way the toggle shortcut does: a press, then the lock. Does nothing while
     /// recording or while another start is under way, and the press path still refuses when the app is busy,
     /// quitting or the engine isn't ready.
-    func startHandsFree(tone: StylePreset? = nil) async {
+    func startHandsFree(tone: StylePreset? = nil, translation: Locale.Language? = nil) async {
         guard !isStartReserved else {
             Log.app.info("automation start dropped: another start is in flight")
             showNotice(PillMessage("Already starting", detail: "A recording is coming up"))
@@ -73,8 +73,10 @@ extension DictationController {
         }
         defer { release() }
         pendingShortcutTone = tone
+        pendingTranslationTarget = translation
         await handle(.pressed(at: DispatchTime.now().uptimeNanoseconds))
         pendingShortcutTone = nil
+        pendingTranslationTarget = nil
         guard phase == .recording else { return }
         // A stop or cancel that gave up waiting on this start ends the recording as it comes up instead of locking it on.
         if let end = pendingAutomationEnd {
@@ -91,11 +93,11 @@ extension DictationController {
     }
 
     /// Stops a hands-free recording, or starts one when idle. A held-key recording is left alone, same as start.
-    func toggleHandsFree(tone: StylePreset? = nil) async {
+    func toggleHandsFree(tone: StylePreset? = nil, translation: Locale.Language? = nil) async {
         if isHandsFree {
             stopHandsFree()
         } else {
-            await startHandsFree(tone: tone)
+            await startHandsFree(tone: tone, translation: translation)
         }
     }
 }

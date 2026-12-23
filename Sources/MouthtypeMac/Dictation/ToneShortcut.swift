@@ -54,9 +54,18 @@ enum ToneShortcut {
     }
 
     /// The combinations something else already holds, with a name for the message: Paste Last, Copy Last, Edit by voice,
-    /// the dictation shortcut, and every other tone's shortcut.
+    /// the dictation shortcut, every other tone's shortcut and the translate shortcut.
     static func taken(
         excluding tone: StylePreset, dictationShortcut: DictationShortcut?, in defaults: UserDefaults = .standard
+    ) -> [(name: String, shortcut: GlobalShortcuts.Shortcut)] {
+        var held = sharedHolders(dictationShortcut: dictationShortcut, in: defaults) + toneHolders(excluding: tone, in: defaults)
+        if let combo = TranslateShortcut.shortcut(TranslateShortcut.current(defaults)) { held.append(("the translate shortcut", combo)) }
+        return held
+    }
+
+    /// What every take-starting shortcut has to stay clear of.
+    static func sharedHolders(
+        dictationShortcut: DictationShortcut?, in defaults: UserDefaults
     ) -> [(name: String, shortcut: GlobalShortcuts.Shortcut)] {
         var held: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [
             ("Paste Last", .pasteLast), ("Copy Last", .copyLast),
@@ -65,10 +74,15 @@ enum ToneShortcut {
         if let dictationShortcut, !dictationShortcut.isModifier, let combo = carbon(dictationShortcut) {
             held.append(("the dictation shortcut", combo))
         }
-        for other in tones where other != tone {
-            if let combo = shortcut(current(other, in: defaults), tone: other) { held.append(("the \(other.title) tone shortcut", combo)) }
-        }
         return held
+    }
+
+    static func toneHolders(
+        excluding tone: StylePreset?, in defaults: UserDefaults
+    ) -> [(name: String, shortcut: GlobalShortcuts.Shortcut)] {
+        tones.filter { $0 != tone }.compactMap { other in
+            shortcut(current(other, in: defaults), tone: other).map { ("the \(other.title) tone shortcut", $0) }
+        }
     }
 
     /// Why this choice can't be used, or nil when nothing else holds the combination.
@@ -76,14 +90,22 @@ enum ToneShortcut {
         _ choice: Choice, tone: StylePreset, dictationShortcut: DictationShortcut?, in defaults: UserDefaults = .standard
     ) -> String? {
         guard let combo = shortcut(choice, tone: tone) else { return nil }
-        // A modifier-only dictation shortcut starts a take as soon as its modifiers are down, before the tone's letter key
+        return conflict(
+            combo, named: displayName(choice, tone: tone), dictationShortcut: dictationShortcut,
+            holders: taken(excluding: tone, dictationShortcut: dictationShortcut, in: defaults))
+    }
+
+    static func conflict(
+        _ combo: GlobalShortcuts.Shortcut, named name: String, dictationShortcut: DictationShortcut?,
+        holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)]
+    ) -> String? {
+        // A modifier-only dictation shortcut starts a take as soon as its modifiers are down, before the letter key
         // lands, so a combination that begins with those modifiers would start an ordinary take instead.
         if let dictationShortcut, let prefix = modifierPrefix(of: dictationShortcut), combo.modifiers & prefix == prefix {
-            return "\(displayName(choice, tone: tone)) starts with \(dictationShortcut.displayName), which starts a take first. Pick another."
+            return "\(name) starts with \(dictationShortcut.displayName), which starts a take first. Pick another."
         }
-        guard let holder = taken(excluding: tone, dictationShortcut: dictationShortcut, in: defaults).first(where: { $0.shortcut == combo })
-        else { return nil }
-        return "\(displayName(choice, tone: tone)) is already \(holder.name). Pick another."
+        guard let holder = holders.first(where: { $0.shortcut == combo }) else { return nil }
+        return "\(name) is already \(holder.name). Pick another."
     }
 
     /// What to register now: each tone's saved combination that nothing else holds.
