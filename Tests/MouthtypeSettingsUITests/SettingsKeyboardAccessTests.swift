@@ -133,8 +133,8 @@ import Testing
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
         let pageStops = stops.dropFirst(sidebar.count).filter { $0.isProxy && $0.x >= SettingsTheme.sidebarWidth }
         #expect(
-            pageStops.count == 6,
-            "Home: \(pageStops.count) button stops, expected Transcribe a file, Export, Copy, Play, Recover, Copy")
+            pageStops.count == 7,
+            "Home: \(pageStops.count) button stops, expected Transcribe a file, Select takes, Export, Copy, Play, Recover, Copy")
         let chain = try keyViewChain(window)
         for (current, next) in zip(chain, chain.dropFirst()) {
             #expect(next.previousKeyView === current, "previousKeyView of \(type(of: next)) does not mirror nextKeyView")
