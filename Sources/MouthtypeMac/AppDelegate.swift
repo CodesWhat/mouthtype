@@ -150,7 +150,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
                 onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
-                onQuietOtherAudioChanged: { [weak self] enabled in if !enabled { self?.audioQuiet.end() } },
+                onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
                 onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
@@ -297,7 +297,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let micCapture = MicCapture()
     private let audioQuiet = RecordingAudioQuiet(
-        output: CoreAudioQuietOutput(), enabled: { QuietAudioPreference.isEnabled() }, marker: DefaultsQuietMuteMarker())
+        output: CoreAudioQuietOutput(), mode: { QuietAudioPreference.mode() }, marker: DefaultsQuietMuteMarker())
     private let microphoneSection = MicrophoneMenuSection()
     private let systemSection = SystemAccessMenuSection()
     private let accessibility = AccessibilityAccess()

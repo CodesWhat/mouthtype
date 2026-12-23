@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
     private let onMouseTriggerChanged: @MainActor (MouseTrigger) -> String?
     private let onDictationLanguageChanged: @MainActor (DictationLanguageSetting) -> Void
     private let isRecording: @MainActor () -> Bool
-    private let onQuietOtherAudioChanged: @MainActor (Bool) -> Void
+    private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
@@ -55,7 +55,7 @@ import UniformTypeIdentifiers
     private(set) var easyReader = false
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
-    private(set) var quietOtherAudio = true
+    private(set) var quietAudioMode = QuietAudioMode.mute
     private(set) var matchKeyboardLanguage = false
     private(set) var skin: PillSkinKind
     private(set) var pillSize: PillSize
@@ -103,7 +103,7 @@ import UniformTypeIdentifiers
         isEditingSelection: @escaping @MainActor () -> Bool = { false },
         playAchievementCue: @escaping @MainActor () -> Void = {},
         microphone: MicrophoneSettingsModel? = nil, onMicrophoneChanged: @escaping @MainActor () -> Void = {},
-        onQuietOtherAudioChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+        onQuietOtherAudioChanged: @escaping @MainActor (QuietAudioMode) -> Void = { _ in },
         onBoostSavedWordsChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onDockIconModeChanged: @escaping @MainActor (DockIconMode) -> Void = { _ in },
         onVoiceEditShortcutChanged: @escaping @MainActor (VoiceEditShortcut) -> Void = { _ in },
@@ -156,7 +156,7 @@ import UniformTypeIdentifiers
         autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
-        quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
+        quietAudioMode = QuietAudioPreference.mode(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
         pillPosition = PillPositionPreference.current(defaults)
@@ -356,7 +356,7 @@ import UniformTypeIdentifiers
         toneShortcuts = Dictionary(uniqueKeysWithValues: ToneShortcut.tones.map { ($0, ToneShortcut.current($0, in: defaults)) })
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
-        quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
+        quietAudioMode = QuietAudioPreference.mode(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
         pillPosition = PillPositionPreference.current(defaults)
@@ -725,9 +725,9 @@ import UniformTypeIdentifiers
     func setNumbers(_ value: Bool) { update { $0.numbers = value } }
     func setSlashCommands(_ value: Bool) { update { $0.slashCommands = value } }
     func setSpokenEmoji(_ value: Bool) { update { $0.spokenEmoji = value } }
-    func setQuietOtherAudio(_ value: Bool) {
+    func setQuietAudioMode(_ value: QuietAudioMode) {
         QuietAudioPreference.set(value, in: defaults)
-        quietOtherAudio = value
+        quietAudioMode = value
         onQuietOtherAudioChanged(value)
     }
     func setSounds(_ value: Bool) { SoundPreference.set(value, in: defaults); sounds = value }
