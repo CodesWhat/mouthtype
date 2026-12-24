@@ -141,6 +141,17 @@ import Testing
         await until { !downloading.isBusy }
     }
 
+    /// The only window with three buttons on the card: a single waiting file that can be resumed, swapped or removed.
+    @Test func aSingleWaitingFileRendersWithRemove() throws {
+        let long = "Quarterly planning call with the whole design and engineering group, second half, recorded on the laptop.m4a"
+        for (name, file, size) in [("one-paused", "standup.m4a", FileTranscriptionView.size), ("minimum-one-paused", long, FileTranscriptionView.minimumSize)] {
+            let queue = queue(canBegin: { false })
+            queue.add(urls([file]))
+            #expect(queue.canResume && queue.items.count == 1)
+            try renderBoth(queue, name: name, size: size)
+        }
+    }
+
     @Test func aDoneFileOfferingRunAgainRenders() async throws {
         let long = "Quarterly planning call with the whole design and engineering group, second half, recorded on the laptop.m4a"
         for (name, file, size) in [("one-run-again", "standup.m4a", FileTranscriptionView.size), ("minimum-run-again", long, FileTranscriptionView.minimumSize)] {

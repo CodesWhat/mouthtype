@@ -19,7 +19,7 @@ With two or more files, the window lists them with a status for each. You can ad
 - **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting or running does nothing.
 - **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays.
 - **Unsupported files** and folders in a drop are listed as Failed, with the reason.
-- **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. **Clear Finished** removes the files that are done, and asks first if that would drop a transcript you haven't copied or saved. Neither touches anything on disk.
+- **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. A single waiting file has no list, so it has a **Remove** button beside it. **Clear Finished** removes the files that are done, and asks first if that would drop a transcript you haven't copied or saved. Neither touches anything on disk.
 - **Save All…** appears once two or more transcripts are ready. Pick a folder and one format, and each transcript is written as the source file's name with `.txt`, `.srt` or `.vtt`. Nothing is overwritten: a name that is taken gets " 2", " 3" and so on. SRT and WebVTT skip files with no word timings and say which.
 - **If Mouthtype is busy** with a dictation, voice edit, selected-text preview, recovery or update when the next file is due, the list pauses and says why. Press Resume when it's done.
 - **If the speech model isn't ready**, the list pauses and the files keep waiting. Press Resume when it has loaded.
@@ -30,8 +30,8 @@ The list is kept while Mouthtype is running, and quitting clears it.
 
 A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save All…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save All skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
 
-- **Quitting** asks first while there are unsaved transcripts or waiting files. Cancel keeps Mouthtype open. This includes logging out and shutting down.
-- **Installing an update** waits while files are running or waiting, paused ones included, and while any transcript is unsaved. Copy or save the transcripts, or remove them, and finish or remove the waiting files. The install then goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime.
+- **Quitting** asks first while there are unsaved transcripts, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
+- **Installing an update** waits while files are running or waiting, paused ones included, and while any transcript is unsaved. Copy or save the transcripts, and finish or remove the waiting files. The install then goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime. If you quit while an install is still waiting, the update installs as Mouthtype closes and it doesn't reopen.
 
 ## From Terminal (unreleased)
 

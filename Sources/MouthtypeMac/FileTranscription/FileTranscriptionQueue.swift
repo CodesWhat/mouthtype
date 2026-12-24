@@ -56,6 +56,13 @@ final class FileTranscriptionQueue {
         let unsavedCount: Int
     }
 
+    /// What quitting now would lose from the list.
+    struct QuitLosses: Equatable {
+        var unsaved = 0
+        var transcribing = 0
+        var waiting = 0
+    }
+
     static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
     static let busyReason = "Finish dictation, editing, recovery or updating before transcribing a file."
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
@@ -108,6 +115,11 @@ final class FileTranscriptionQueue {
     /// The files whose transcript hasn't been copied or saved.
     var unsavedCount: Int { items.count { $0.model.isUnsaved } }
     var waitingCount: Int { items.count { $0.model.state == .idle } }
+    /// A run that is only cancelling has nothing left to lose.
+    var quitLosses: QuitLosses {
+        QuitLosses(
+            unsaved: unsavedCount, transcribing: items.count { $0.model.isBusy && $0.model.state != .cancelling }, waiting: waitingCount)
+    }
     var finishedFiles: FinishedFiles {
         let done = items.filter(Self.isDone)
         return FinishedFiles(

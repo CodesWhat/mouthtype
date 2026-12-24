@@ -43,15 +43,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, retrySpeech: { [weak self] in self?.engineHost.start() },
             inputSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.health)) }))
     private let fontChooser = TextFontMenuSection()
-    lazy var appUpdater: AppUpdater = AppUpdater(
+    lazy var appUpdater: AppUpdater = makeUpdater(
         driver: UpdateLaunchPolicy.allows(
             arguments: CommandLine.arguments, bundleURL: Bundle.main.bundleURL,
             info: Bundle.main.infoDictionary ?? [:]) ? SparkleDriver() : nil,
-        activity: { [weak self] in
-            .resolve(
-                phase: self?.dictation?.phase, recovering: self?.recovery?.isRecovering == true,
-                transcribingFile: self?.fileTranscriptionQueue.isBusy == true, editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
-        }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
+        phase: { [weak self] in self?.dictation?.phase })
+    /// The updater wired to the app's work. Tests pass their own driver and dictation phase, which only a launched app has.
+    func makeUpdater(driver: (any UpdateDriving)?, phase: @escaping @MainActor () -> DictationController.Phase?) -> AppUpdater {
+        AppUpdater(
+            driver: driver,
+            activity: { [weak self] in
+                .resolve(
+                    phase: phase(), recovering: self?.recovery?.isRecovering == true,
+                    transcribingFile: self?.fileTranscriptionQueue.isBusy == true,
+                    editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
+            }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
+    }
     var updateInstallHold: UpdateInstallHold {
         UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
     }
@@ -184,7 +191,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 editDictionary: { [weak self] in self?.editDictionary() },
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
                 chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
-    private(set) var settingsWindowBuilt = false
+    var settingsWindowBuilt = false
     var settingsStore: TranscriptStore?
     var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
@@ -317,11 +324,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let accessibility = AccessibilityAccess()
     private let fnRemap = FnRemap()
     var signalShutdown = false
-    /// Asks about the unsaved transcripts and waiting files a quit would lose. Shows the list first, as the draft question
+    /// Asks about the unsaved transcripts and unfinished files a quit would lose. Shows the list first, as the draft question
     /// shows its page. Tests replace it.
-    lazy var confirmQuitWithFiles: @MainActor (Int, Int) -> Bool = { [weak self] unsaved, waiting in
+    lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in
         self?.fileTranscriptionWindow.present()
-        return FileTranscriptionPanels.quitAlert(unsaved: unsaved, waiting: waiting).runModal() == .alertSecondButtonReturn
+        return FileTranscriptionPanels.quitAlert(losses).runModal() == .alertSecondButtonReturn
     }
     /// Set while a quit question is up, so a second quit doesn't put another one on top of it.
     private var askingToQuit = false
@@ -862,6 +869,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         askingToQuit = true
+        appUpdater.quitBegan()
         let mayQuit = Self.mayQuit(
             allowsTermination: appUpdater.allowsTermination,
             resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) },
@@ -869,6 +877,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         askingToQuit = false
         guard mayQuit else {
             appUpdater.installWasDeferred()
+            // A signal can quit while a question is up, and that quit is still going ahead.
+            if !isTerminating { appUpdater.quitWasCancelled() }
             return .terminateCancel
         }
         isTerminating = true
@@ -891,6 +901,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     alert.addButton(withTitle: "OK")
                     alert.runModal()
                 }
+                // After the alert, so a pending install doesn't ask for another quit under it.
+                if !ready { appUpdater.quitWasCancelled() }
             })
         return .terminateLater
     }
@@ -906,8 +918,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The file list is only in memory, so a quit that would lose part of it asks. A signal can't, and nothing is written for it.
     private func resolveFilesForQuit() -> Bool {
-        let unsaved = fileTranscriptionQueue.unsavedCount, waiting = fileTranscriptionQueue.waitingCount
-        return (unsaved == 0 && waiting == 0) || confirmQuitWithFiles(unsaved, waiting)
+        let named = fileTranscriptionQueue.quitLosses
+        guard named != FileTranscriptionQueue.QuitLosses() else { return true }
+        guard confirmQuitWithFiles(named) else { return false }
+        // Files keep finishing under the question. A transcript it didn't count is asked about, once.
+        let now = fileTranscriptionQueue.quitLosses
+        return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
     }
 
     static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {

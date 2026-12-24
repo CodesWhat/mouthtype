@@ -26,9 +26,9 @@ struct UpdateInstallHold: Equatable {
     /// What the user has to do before the install can go. Nil when nothing holds it.
     var advice: String? {
         switch (waitingFiles, unsavedTranscripts) {
-        case (true, true): "Finish or clear the waiting files, and copy, save or clear the transcripts, before the update installs."
-        case (true, false): "Finish or clear the waiting files before the update installs."
-        case (false, true): "Copy or save the transcripts, or clear them, before the update installs."
+        case (true, true): "Finish or remove the waiting files, and copy or save the transcripts, before the update installs."
+        case (true, false): "Finish or remove the waiting files before the update installs."
+        case (false, true): "Copy or save the transcripts before the update installs."
         case (false, false): nil
         }
     }
@@ -71,6 +71,8 @@ enum UpdateLaunchPolicy {
     private var observing = false
     private var started = false
     private var pendingInstall: (() -> Void)?
+    /// A quit is being asked about or carried out, so no install starts: it would ask for a second quit.
+    private var quitting = false
     private var driverCanCheck = false
     private var currentActivity = UpdateActivity.starting
     private(set) var blocksNewWork = false
@@ -101,7 +103,9 @@ enum UpdateLaunchPolicy {
     var canCheckForUpdates: Bool {
         driver != nil && currentActivity == .idle && !blocksNewWork && pendingInstall == nil && (!started || driverCanCheck)
     }
-    var allowsTermination: Bool { (!blocksNewWork && pendingInstall == nil) || activity() == .idle }
+    /// Only an install that is under way refuses a quit during work. A pending one doesn't: the quit preserves dictation as
+    /// any other does, and Sparkle's waiting installer installs once the app has exited, without reopening it.
+    var allowsTermination: Bool { !blocksNewWork || activity() == .idle }
     var statusText: String {
         guard isAvailable else { return "Updates are available in installed Mouthtype releases." }
         if blocksNewWork { return "Installing the update. Mouthtype will reopen when it is ready." }
@@ -124,6 +128,15 @@ enum UpdateLaunchPolicy {
         refreshActivity()
     }
 
+    func quitBegan() { quitting = true }
+
+    /// The quit was cancelled or failed, so a pending install may go. On a later turn, so the quit is answered before an
+    /// install asks for another one.
+    func quitWasCancelled() {
+        quitting = false
+        Task { [weak self] in self?.refreshActivity() }
+    }
+
     func refreshActivity() {
         applyActivity(activity())
     }
@@ -131,7 +144,7 @@ enum UpdateLaunchPolicy {
     private func applyActivity(_ value: UpdateActivity) {
         currentActivity = value
         if requestedStart, !started, currentActivity == .idle, !blocksNewWork { requestedStart = false; startDriver() }
-        if currentActivity == .idle, let install = pendingInstall, installHold() == UpdateInstallHold() {
+        if !quitting, currentActivity == .idle, let install = pendingInstall, installHold() == UpdateInstallHold() {
             pendingInstall = nil
             blocksNewWork = true
             install()
@@ -187,7 +200,7 @@ enum UpdateLaunchPolicy {
     }
 
     func postponeInstallation(_ install: @escaping () -> Void) -> Bool {
-        if mayInstall { blocksNewWork = true; return false }
+        if !quitting, mayInstall { blocksNewWork = true; return false }
         pendingInstall = install
         return true
     }

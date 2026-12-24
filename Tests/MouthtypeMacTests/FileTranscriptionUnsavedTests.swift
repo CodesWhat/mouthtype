@@ -286,7 +286,7 @@ private struct UnsavedEngine: Transcriber {
 
     @Test(arguments: ["\r", "\u{1b}"])
     func returnAndEscapeBothCancelTheQuestions(key: String) throws {
-        for alert in [FileTranscriptionPanels.clearAlert(unsaved: 1), FileTranscriptionPanels.quitAlert(unsaved: 1, waiting: 1)] {
+        for alert in [FileTranscriptionPanels.clearAlert(unsaved: 1), FileTranscriptionPanels.quitAlert(FileTranscriptionQueue.QuitLosses(unsaved: 1, waiting: 1))] {
             let spy = PressSpy()
             for button in alert.buttons {
                 button.target = spy
@@ -305,17 +305,26 @@ private struct UnsavedEngine: Transcriber {
 
     // MARK: Quit
 
+    private typealias Losses = FileTranscriptionQueue.QuitLosses
+
     private func delegate(_ queue: FileTranscriptionQueue, answer: Bool) -> (AppDelegate, QuitLog) {
         let delegate = AppDelegate()
         let log = QuitLog()
         log.answer = answer
         delegate.fileTranscriptionQueue = queue
-        delegate.confirmQuitWithFiles = { unsaved, waiting in
-            log.asked.append([unsaved, waiting])
+        delegate.confirmQuitWithFiles = { losses in
+            log.asked.append(losses)
             return log.answer
         }
         delegate.replyToTermination = { _, ready in log.replies.append(ready) }
         return (delegate, log)
+    }
+
+    /// The app's own updater, with a driver and the dictation phase a launched app would have.
+    private func launchedUpdater(_ delegate: AppDelegate, phase: PhaseBox = PhaseBox()) -> AppUpdater {
+        delegate.appUpdater = delegate.makeUpdater(driver: UnsavedDriver(), phase: { phase.value })
+        delegate.appUpdater.start()
+        return delegate.appUpdater
     }
 
     private func unsavedAndWaiting() async -> FileTranscriptionQueue {
@@ -329,15 +338,42 @@ private struct UnsavedEngine: Transcriber {
         return queue
     }
 
+    private func running(_ names: String...) async -> (FileTranscriptionQueue, UnsavedGate) {
+        let gate = UnsavedGate()
+        await gate.hold(names[0])
+        let queue = queue(gate)
+        queue.add(names.map { URL(fileURLWithPath: "/a/\($0)") })
+        await pollUntil { queue.isBusy }
+        return (queue, gate)
+    }
+
+    private func settle() async {
+        for _ in 0..<50 { await Task.yield() }
+    }
+
     @Test func quitAsksAboutUnsavedTranscriptsAndWaitingFilesAndCancelStays() async {
         let queue = await unsavedAndWaiting()
         let (delegate, log) = delegate(queue, answer: false)
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
-        #expect(log.asked == [[1, 1]] && queue.items.count == 2 && queue.unsavedCount == 1)
+        #expect(log.asked == [Losses(unsaved: 1, waiting: 1)] && queue.items.count == 2 && queue.unsavedCount == 1)
         log.answer = true
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
         await pollUntil { log.replies == [true] }
         #expect(log.asked.count == 2)
+    }
+
+    @Test func quitCountsTheRunningFileButNotOneThatIsOnlyCancelling() async {
+        let (queue, gate) = await running("one.wav", "two.wav")
+        let (delegate, log) = delegate(queue, answer: false)
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(log.asked == [Losses(transcribing: 1, waiting: 1)] && queue.isBusy)
+        queue.remove(queue.items[1].id)
+        queue.cancel()
+        #expect(queue.items[0].model.state == .cancelling && queue.quitLosses == Losses())
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        #expect(log.asked.count == 1)
+        await gate.release("one.wav")
+        await pollUntil { log.replies == [true] }
     }
 
     @Test func quitDoesNotAskWhenNothingWouldBeLost() async {
@@ -351,6 +387,76 @@ private struct UnsavedEngine: Transcriber {
         #expect(log.asked.isEmpty)
     }
 
+    /// Quits from a run loop block, as a menu or Apple event quit arrives, so a loop run under the question can finish files.
+    private func quitFromTheRunLoop(_ delegate: AppDelegate) async -> NSApplication.TerminateReply {
+        await withCheckedContinuation { done in
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+                MainActor.assumeIsolated { done.resume(returning: delegate.applicationShouldTerminate(NSApplication.shared)) }
+            }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+        }
+    }
+
+    @Test(arguments: [("one.wav", false), ("one.wav", true), ("silent.wav", false)])
+    func aFileFinishingUnderTheQuestionIsAskedAboutOnlyWhenItAddsATranscript(name: String, secondAnswer: Bool) async {
+        let (queue, gate) = await running(name)
+        let (delegate, log) = delegate(queue, answer: true)
+        delegate.confirmQuitWithFiles = { losses in
+            log.asked.append(losses)
+            guard log.asked.count == 1 else { return secondAnswer }
+            Task.detached { await gate.release(name) }
+            // The alert's own loop, which lets the run complete while the question is up.
+            let end = Date().addingTimeInterval(10)
+            while queue.isBusy, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+            return true
+        }
+        let reply = await quitFromTheRunLoop(delegate)
+        #expect(!queue.isBusy)
+        if name.hasPrefix("silent") {
+            #expect(log.asked == [Losses(transcribing: 1)] && reply == .terminateLater)
+        } else {
+            #expect(log.asked == [Losses(transcribing: 1), Losses(unsaved: 1)])
+            #expect(reply == (secondAnswer ? .terminateLater : .terminateCancel))
+        }
+    }
+
+    @Test func theDraftQuestionComesFirstAndTheFileQuestionAfterIt() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let spellings = SpellingEditor(store: FileVocabulary(url: dir.appendingPathComponent("dictionary.json")))
+        let model = SettingsModel(defaults: UserDefaults(suiteName: "file-quit-\(UUID().uuidString)")!, spellings: spellings)
+        model.page = .dictionary
+        spellings.newSpelling()
+        spellings.heardInput = "mouth type"
+        let (delegate, log) = delegate(await unsavedAndWaiting(), answer: false)
+        let window = SettingsWindow(model: model, reduceTransparency: { true })
+        defer { window.close() }
+        delegate.settingsWindow = window
+        delegate.settingsWindowBuilt = true
+        var questions: [String] = []
+        var discard = false
+        model.confirmDiscard = { _, _ in
+            questions.append("draft")
+            return discard
+        }
+        delegate.confirmQuitWithFiles = { _ in
+            questions.append("files")
+            return log.answer
+        }
+        // Keep Editing ends it there.
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(questions == ["draft"])
+        // Discard, then Cancel on the files: the draft is still there.
+        discard = true
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(questions == ["draft", "draft", "files"] && spellings.isDirty)
+        log.answer = true
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        await pollUntil { log.replies == [true] }
+        #expect(questions == ["draft", "draft", "files", "draft", "files"] && !spellings.isDirty)
+    }
+
     @Test func aSignalQuitNeverAsks() async {
         let (delegate, log) = delegate(await unsavedAndWaiting(), answer: false)
         delegate.signalShutdown = true
@@ -362,8 +468,8 @@ private struct UnsavedEngine: Transcriber {
     @Test func aSecondQuitDoesNotStackAnotherQuestion() async {
         let (delegate, log) = delegate(await unsavedAndWaiting(), answer: false)
         var nested: [NSApplication.TerminateReply] = []
-        delegate.confirmQuitWithFiles = { unsaved, waiting in
-            log.asked.append([unsaved, waiting])
+        delegate.confirmQuitWithFiles = { losses in
+            log.asked.append(losses)
             if log.asked.count == 1 { nested.append(delegate.applicationShouldTerminate(NSApplication.shared)) }
             return false
         }
@@ -374,54 +480,117 @@ private struct UnsavedEngine: Transcriber {
         #expect(log.asked.count == 2)
     }
 
-    /// Stands in for a launched app that is idle: an unlaunched delegate reports starting, which refuses the quit before any question.
-    private func idleUpdater(_ delegate: AppDelegate) -> AppUpdater {
-        delegate.appUpdater = AppUpdater(driver: nil, activity: { .idle }, installHold: { delegate.updateInstallHold })
-        return delegate.appUpdater
-    }
-
     @Test func aCancelledSparkleQuitDefersTheInstall() async {
         let (delegate, log) = delegate(await unsavedAndWaiting(), answer: false)
-        let updater = idleUpdater(delegate)
+        let updater = launchedUpdater(delegate)
         updater.updateWillRelaunch()
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
-        #expect(log.asked == [[1, 1]] && !updater.blocksNewWork && updater.installDeferred)
+        #expect(log.asked == [Losses(unsaved: 1, waiting: 1)] && !updater.blocksNewWork && updater.installDeferred)
     }
 
-    @Test func cancellingAQuitKeepsAWaitingInstallWhichGoesOnceTheListAllowsIt() async {
+    @Test func theAppsUpdaterNoticesTheListClearingByItself() async {
         let queue = await unsavedAndWaiting()
-        let (delegate, log) = delegate(queue, answer: false)
+        let (delegate, _) = delegate(queue, answer: false)
         #expect(delegate.updateInstallHold == UpdateInstallHold(waitingFiles: true, unsavedTranscripts: true))
-        let updater = idleUpdater(delegate)
+        let updater = launchedUpdater(delegate)
         var installed = 0
         #expect(updater.postponeInstallation { installed += 1 })
-        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
-        #expect(log.asked == [[1, 1]] && !updater.installDeferred && installed == 0)
         queue.items[0].model.copy()
+        await settle()
+        #expect(installed == 0)
         queue.remove(queue.items[1].id)
-        #expect(delegate.updateInstallHold == UpdateInstallHold())
-        updater.refreshActivity()
+        await pollUntil { installed == 1 }
         #expect(installed == 1 && updater.blocksNewWork)
     }
 
-    @Test func theQuitQuestionSaysWhatWouldBeLost() {
-        let unsaved = FileTranscriptionPanels.quitAlert(unsaved: 1, waiting: 0)
-        #expect(unsaved.messageText == "Quit with 1 unsaved transcript?")
-        #expect(unsaved.informativeText == "Copy or save it before quitting, or it\u{2019}s lost.")
-        #expect(unsaved.buttons.map(\.title) == ["Cancel", "Quit"])
-        #expect(unsaved.buttons.map(\.keyEquivalent) == ["\r", ""])
-        let many = FileTranscriptionPanels.quitAlert(unsaved: 2, waiting: 0)
-        #expect(many.messageText == "Quit with 2 unsaved transcripts?")
-        #expect(many.informativeText == "Copy or save them before quitting, or they\u{2019}re lost.")
-        let one = FileTranscriptionPanels.quitAlert(unsaved: 0, waiting: 1)
-        #expect(one.messageText == "Quit with 1 file waiting?")
-        #expect(one.informativeText == "It won\u{2019}t be transcribed. Your original file stays unchanged.")
-        let waiting = FileTranscriptionPanels.quitAlert(unsaved: 0, waiting: 3)
-        #expect(waiting.messageText == "Quit with 3 files waiting?")
-        #expect(waiting.informativeText == "They won\u{2019}t be transcribed. Your original files stay unchanged.")
-        let both = FileTranscriptionPanels.quitAlert(unsaved: 1, waiting: 2)
-        #expect(both.messageText == "Quit with 1 unsaved transcript and 2 files waiting?")
-        #expect(both.informativeText == "Copy or save it before quitting, or it\u{2019}s lost. Waiting files won\u{2019}t be transcribed.")
+    @Test func cancellingAQuitKeepsAPendingInstallWhichGoesLater() async {
+        let queue = await unsavedAndWaiting()
+        let (delegate, log) = delegate(queue, answer: false)
+        let updater = launchedUpdater(delegate)
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(log.asked.count == 1 && !updater.installDeferred && installed == 0)
+        queue.items[0].model.copy()
+        queue.remove(queue.items[1].id)
+        await pollUntil { installed == 1 }
+        #expect(installed == 1 && updater.blocksNewWork)
+    }
+
+    @Test func anAgreedQuitDuringARunningFileNeverStartsThePendingInstall() async {
+        let (queue, gate) = await running("one.wav")
+        let (delegate, log) = delegate(queue, answer: true)
+        let updater = launchedUpdater(delegate)
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        #expect(log.asked == [Losses(transcribing: 1)])
+        // The file ends and everything clears while the app is on its way out.
+        await gate.release("one.wav")
+        await idle(queue)
+        queue.items[0].model.copy()
+        await pollUntil { log.replies == [true] }
+        updater.refreshActivity()
+        await settle()
+        #expect(installed == 0 && !updater.blocksNewWork)
+    }
+
+    @Test(arguments: [DictationController.Phase.recording, .processing])
+    func aQuitDuringDictationWithAPendingInstallGoesAheadWithoutStartingIt(phase: DictationController.Phase) async {
+        let (delegate, log) = delegate(queue(), answer: false)
+        let box = PhaseBox()
+        box.value = phase
+        let updater = launchedUpdater(delegate, phase: box)
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        box.value = .idle
+        updater.refreshActivity()
+        await pollUntil { log.replies == [true] }
+        await settle()
+        #expect(installed == 0 && log.asked.isEmpty)
+    }
+
+    @Test func aStartedInstallStillRefusesAQuitDuringWork() async {
+        let (queue, gate) = await running("one.wav")
+        let (delegate, log) = delegate(queue, answer: true)
+        let updater = launchedUpdater(delegate)
+        updater.updateWillRelaunch()
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(log.asked.isEmpty && updater.installDeferred)
+        await gate.release("one.wav")
+        await idle(queue)
+    }
+
+    @Test(arguments: [
+        (1, 0, 0, "1 unsaved transcript", "Copy or save it before quitting, or it\u{2019}s lost."),
+        (2, 0, 0, "2 unsaved transcripts", "Copy or save them before quitting, or they\u{2019}re lost."),
+        (0, 0, 1, "1 file waiting", "It won\u{2019}t be transcribed. Your original file stays unchanged."),
+        (0, 0, 3, "3 files waiting", "They won\u{2019}t be transcribed. Your original files stay unchanged."),
+        (0, 1, 0, "1 file still being transcribed", "It won\u{2019}t be transcribed. Your original file stays unchanged."),
+        (
+            0, 1, 2, "1 file still being transcribed and 2 files waiting",
+            "They won\u{2019}t be transcribed. Your original files stay unchanged."
+        ),
+        (
+            1, 0, 2, "1 unsaved transcript and 2 files waiting",
+            "Copy or save it before quitting, or it\u{2019}s lost. Waiting files won\u{2019}t be transcribed."
+        ),
+        (
+            1, 1, 0, "1 unsaved transcript and 1 file still being transcribed",
+            "Copy or save it before quitting, or it\u{2019}s lost. The file being transcribed won\u{2019}t be finished."
+        ),
+        (
+            2, 1, 3, "2 unsaved transcripts, 1 file still being transcribed and 3 files waiting",
+            "Copy or save them before quitting, or they\u{2019}re lost. Unfinished files won\u{2019}t be transcribed."
+        ),
+    ])
+    func theQuitQuestionSaysWhatWouldBeLost(unsaved: Int, transcribing: Int, waiting: Int, named: String, detail: String) {
+        let alert = FileTranscriptionPanels.quitAlert(Losses(unsaved: unsaved, transcribing: transcribing, waiting: waiting))
+        #expect(alert.messageText == "Quit with \(named)?")
+        #expect(alert.informativeText == detail)
+        #expect(alert.buttons.map(\.title) == ["Cancel", "Quit"])
+        #expect(alert.buttons.map(\.keyEquivalent) == ["\r", ""])
     }
 }
 
@@ -432,6 +601,10 @@ private struct UnsavedEngine: Transcriber {
 
 @MainActor private final class QuitLog {
     var answer = false
-    var asked: [[Int]] = []
+    var asked: [FileTranscriptionQueue.QuitLosses] = []
     var replies: [Bool] = []
+}
+
+@MainActor private final class PhaseBox {
+    var value = DictationController.Phase.idle
 }

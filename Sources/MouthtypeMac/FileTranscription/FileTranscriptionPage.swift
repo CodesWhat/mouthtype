@@ -50,24 +50,33 @@ import UniformTypeIdentifiers
         return alert
     }
 
-    /// Asked when quitting would lose transcripts or drop waiting files. At least one count is above zero.
-    static func quitAlert(unsaved: Int, waiting: Int) -> NSAlert {
-        let transcripts = "\(unsaved) unsaved \(unsaved == 1 ? "transcript" : "transcripts")"
-        let files = "\(waiting) \(waiting == 1 ? "file" : "files") waiting"
-        let save = unsaved == 1 ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost."
+    /// Asked when quitting would lose transcripts or unfinished files. At least one count is above zero.
+    static func quitAlert(_ losses: FileTranscriptionQueue.QuitLosses) -> NSAlert {
+        func files(_ count: Int) -> String { "\(count) \(count == 1 ? "file" : "files")" }
+        var named: [String] = []
+        if losses.unsaved > 0 { named.append("\(losses.unsaved) unsaved \(losses.unsaved == 1 ? "transcript" : "transcripts")") }
+        if losses.transcribing > 0 { named.append("\(files(losses.transcribing)) still being transcribed") }
+        if losses.waiting > 0 { named.append("\(files(losses.waiting)) waiting") }
+        let last = named.removeLast()
         let alert = NSAlert()
-        if unsaved == 0 {
-            alert.messageText = "Quit with \(files)?"
+        alert.messageText = "Quit with " + (named.isEmpty ? last : named.joined(separator: ", ") + " and " + last) + "?"
+        let unfinished = losses.transcribing + losses.waiting
+        if losses.unsaved == 0 {
             alert.informativeText =
-                waiting == 1
+                unfinished == 1
                 ? "It won\u{2019}t be transcribed. Your original file stays unchanged."
                 : "They won\u{2019}t be transcribed. Your original files stay unchanged."
-        } else if waiting == 0 {
-            alert.messageText = "Quit with \(transcripts)?"
-            alert.informativeText = save
         } else {
-            alert.messageText = "Quit with \(transcripts) and \(files)?"
-            alert.informativeText = save + " Waiting files won\u{2019}t be transcribed."
+            var detail =
+                losses.unsaved == 1 ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost."
+            if losses.transcribing > 0, losses.waiting > 0 {
+                detail += " Unfinished files won\u{2019}t be transcribed."
+            } else if losses.transcribing > 0 {
+                detail += " The file being transcribed won\u{2019}t be finished."
+            } else if losses.waiting > 0 {
+                detail += " Waiting files won\u{2019}t be transcribed."
+            }
+            alert.informativeText = detail
         }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit")
@@ -281,7 +290,7 @@ struct FileTranscriptionView: View {
             }
             Spacer(minLength: 8)
             chip
-            // Only a window with one file ever has two.
+            // Only a window with one file ever has more than one.
             if stacked, !listed { VStack(alignment: .trailing, spacing: 6) { cardButtons } } else { cardButtons }
         }.padding(.horizontal, 16).padding(.vertical, listed ? 8 : 12)
     }
@@ -305,6 +314,11 @@ struct FileTranscriptionView: View {
                 if !listed, !queue.isBusy {
                     Button("Choose Another\u{2026}", action: choose).buttonStyle(.designSecondary)
                         .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
+                }
+                // The list has a remove button on each row. A single waiting file has no row.
+                if !listed, item.model.state == .idle {
+                    Button("Remove") { queue.remove(item.id) }.buttonStyle(.designSecondary)
+                        .accessibilityLabel("Remove \(item.model.filename)").accessibilityIdentifier("file-remove")
                 }
             }
         } else {

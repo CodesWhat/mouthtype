@@ -132,7 +132,7 @@ import Testing
         activity.value = .recording
         var installed = 0
         #expect(updater.postponeInstallation { installed += 1 })
-        #expect(!updater.allowsTermination)
+        #expect(updater.allowsTermination)
         activity.value = .recovering
         activity.value = .idle
         for _ in 0..<10 where installed == 0 { await Task.yield() }
@@ -231,7 +231,7 @@ import Testing
         var installed = 0
         #expect(updater.postponeInstallation { installed += 1 })
         updater.installWasDeferred()
-        #expect(!updater.installDeferred && !updater.allowsTermination)
+        #expect(!updater.installDeferred && updater.allowsTermination)
         activity.value = .idle
         updater.refreshActivity()
         #expect(installed == 1 && updater.blocksNewWork)
@@ -257,11 +257,11 @@ import Testing
     }
 
     @Test(arguments: [
-        (UpdateInstallHold(waitingFiles: true), "Finish or clear the waiting files before the update installs."),
-        (UpdateInstallHold(unsavedTranscripts: true), "Copy or save the transcripts, or clear them, before the update installs."),
+        (UpdateInstallHold(waitingFiles: true), "Finish or remove the waiting files before the update installs."),
+        (UpdateInstallHold(unsavedTranscripts: true), "Copy or save the transcripts before the update installs."),
         (
             UpdateInstallHold(waitingFiles: true, unsavedTranscripts: true),
-            "Finish or clear the waiting files, and copy, save or clear the transcripts, before the update installs."
+            "Finish or remove the waiting files, and copy or save the transcripts, before the update installs."
         ),
     ])
     func anInstallWaitsForFilesThenGoesByItself(hold: UpdateInstallHold, status: String) async {
@@ -286,6 +286,38 @@ import Testing
         files.hold = UpdateInstallHold()
         await pollUntil { installed == 1 }
         #expect(installed == 1 && updater.blocksNewWork)
+    }
+
+    @Test func aQuitHoldsAPendingInstallUntilItIsCancelled() async {
+        let activity = Activity(), driver = Driver()
+        let updater = AppUpdater(driver: driver, activity: { activity.value })
+        updater.start()
+        activity.value = .recording
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        updater.quitBegan()
+        // Preserving the recording makes the app idle, which must not start the install under the quit.
+        activity.value = .idle
+        updater.refreshActivity()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(installed == 0 && !updater.blocksNewWork)
+        updater.quitWasCancelled()
+        // Not before the cancelled quit has been answered.
+        #expect(installed == 0)
+        await pollUntil { installed == 1 }
+        #expect(installed == 1 && updater.blocksNewWork)
+    }
+
+    @Test func anInstallAskedForDuringAQuitWaits() async {
+        let driver = Driver()
+        let updater = AppUpdater(driver: driver, activity: { .idle })
+        updater.start()
+        updater.quitBegan()
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        #expect(installed == 0 && !updater.blocksNewWork)
+        updater.quitWasCancelled()
+        await pollUntil { installed == 1 }
     }
 
     @Test func activityIncludesRecoveryAndMissingControllerIsNotIdle() {
