@@ -198,7 +198,7 @@ extension DictationInserting {
         if let releaseFocus, releaseFocus.hasChanged(to: snapshotFocus()) {
             remember(text)
             return DeliveryResult(
-                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil, finalText: text)
+                method: .none, outcome: .failed(DeliveryResult.focusChangedReason), focusMoved: true, target: nil, finalText: text)
         }
         return await deliver(text, startFocus: startFocus)
     }

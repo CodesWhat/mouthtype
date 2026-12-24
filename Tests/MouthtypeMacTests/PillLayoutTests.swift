@@ -175,6 +175,55 @@ import Testing
         #expect(abs(long.frame.midY - short.frame.midY) <= 1 * scale.factor)
     }
 
+    /// The next take starts short again on the same skin.
+    @Test(arguments: [PillSkinKind.matrix, .minimal, .hifi, .notch], [PillScale.standard, .large])
+    func aClockThatShowedFiveCharactersGoesBackToFour(kind: PillSkinKind, scale: PillScale) throws {
+        _ = NSApplication.shared
+        func skin() throws -> any PillSkinView {
+            let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: kind, scale: scale))
+            let skin = try PillSkinFactory.make(kind, frame: frame, scale: scale)
+            if let squircle = skin as? SquirclePillView { squircle.reduceMotionOverride = true }
+            skin.appear(reduceMotion: true)
+            skin.showRecording(locked: true)
+            return skin
+        }
+        let fresh = try skin()
+        fresh.setElapsed(5)
+        let used = try skin()
+        used.setElapsed(3599)
+        used.beginProcessing()
+        used.showRecording(locked: true)
+        used.setElapsed(5)
+        let expected = try #require(fresh.clockFit), actual = try #require(used.clockFit)
+        #expect(actual.frame == expected.frame)
+        #expect(actual.textWidth == expected.textWidth)
+    }
+
+    @Test(arguments: [PillScale.standard, .large])
+    func theHiFiPadlockIsBackInItsPlaceOnTheNextTake(scale: PillScale) throws {
+        _ = NSApplication.shared
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .hifi, scale: scale))
+        let skin = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+        skin.showRecording(locked: true)
+        skin.setElapsed(5)
+        let home = skin.padlockFrame
+        skin.setElapsed(3599)
+        #expect(skin.padlockFrame.minX < home.minX)
+        // The take ends, and the next one is held before it is locked.
+        skin.beginProcessing()
+        skin.showRecording(locked: false)
+        skin.showRecording(locked: true)
+        #expect(skin.padlockFrame == home)
+        skin.setElapsed(5)
+        #expect(skin.padlockFrame == home)
+        // A pill that went away without processing keeps its old reading until the next one arrives.
+        skin.setElapsed(3599)
+        skin.showRecording(locked: false)
+        skin.showRecording(locked: true)
+        skin.setElapsed(5)
+        #expect(skin.padlockFrame == home)
+    }
+
     @Test func aPausedLongReadingStaysClearOfThePauseButton() throws {
         _ = NSApplication.shared
         for kind in PillSkinKind.allCases where !Self.clockless.contains(kind) {

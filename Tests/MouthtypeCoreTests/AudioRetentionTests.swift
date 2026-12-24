@@ -18,7 +18,7 @@ import Testing
         #expect(policy.cutoff(at: Date()) == Date.distantPast)
     }
 
-    @Test(arguments: [(AudioRetentionAge.days14, 14), (.days30, 30), (.days90, 90)])
+    @Test(arguments: [(AudioRetentionAge.day1, 1), (.days7, 7), (.days14, 14), (.days30, 30), (.days90, 90)])
     func selectedAgeAppliesToExpirationAndPurgeCutoff(age: AudioRetentionAge, days: Int) {
         let policy = AudioRetentionPolicy(age: age)
         let now = Date(timeIntervalSince1970: 1_000_000_000)

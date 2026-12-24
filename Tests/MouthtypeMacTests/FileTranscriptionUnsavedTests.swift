@@ -551,6 +551,61 @@ private struct UnsavedEngine: Transcriber {
         #expect(installed == 0 && log.asked.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func aFailedSaveOnQuitLetsAPendingInstallGoUnlessAnotherQuitWasAgreed(quitAgain: Bool) async {
+        let (delegate, log) = delegate(queue(), answer: false)
+        let box = PhaseBox()
+        box.value = .recording
+        let updater = launchedUpdater(delegate, phase: box)
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        // Only the first save fails.
+        log.saves = [false, true]
+        delegate.preserveForQuit = { log.saves.removeFirst() }
+        delegate.reportUnsavedRecording = {
+            log.warnings += 1
+            if quitAgain { log.nested.append(delegate.applicationShouldTerminate(NSApplication.shared)) }
+        }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        await pollUntil { log.replies == (quitAgain ? [false, true] : [false]) }
+        box.value = .idle
+        updater.refreshActivity()
+        await settle()
+        #expect(log.warnings == 1 && log.nested == (quitAgain ? [.terminateLater] : []))
+        #expect(installed == (quitAgain ? 0 : 1))
+    }
+
+    @Test func quitAnsweredAfterASignalQuitFailedUnderTheQuestionHoldsTheInstallAgain() async {
+        let queue = await unsavedAndWaiting()
+        let (delegate, log) = delegate(queue, answer: true)
+        let box = PhaseBox()
+        box.value = .recording
+        let updater = launchedUpdater(delegate, phase: box)
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        log.saves = [false, true]
+        delegate.preserveForQuit = { log.saves.removeFirst() }
+        delegate.confirmQuitWithFiles = { losses in
+            log.asked.append(losses)
+            delegate.signalShutdown = true
+            log.nested.append(delegate.applicationShouldTerminate(NSApplication.shared))
+            // The alert's own loop, which lets the signal quit fail while the question is up.
+            let end = Date().addingTimeInterval(10)
+            while log.replies.isEmpty, Date() < end { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+            return true
+        }
+        let reply = await quitFromTheRunLoop(delegate)
+        #expect(reply == .terminateLater && log.nested == [.terminateLater])
+        await pollUntil { log.replies == [false, true] }
+        // Nothing else holds the install now: not the dictation, and not the file list.
+        queue.items[0].model.copy()
+        queue.remove(queue.items[1].id)
+        box.value = .idle
+        updater.refreshActivity()
+        await settle()
+        #expect(installed == 0 && log.asked.count == 1)
+    }
+
     @Test func aStartedInstallStillRefusesAQuitDuringWork() async {
         let (queue, gate) = await running("one.wav")
         let (delegate, log) = delegate(queue, answer: true)
@@ -603,6 +658,9 @@ private struct UnsavedEngine: Transcriber {
     var answer = false
     var asked: [FileTranscriptionQueue.QuitLosses] = []
     var replies: [Bool] = []
+    var saves: [Bool] = []
+    var warnings = 0
+    var nested: [NSApplication.TerminateReply] = []
 }
 
 @MainActor private final class PhaseBox {

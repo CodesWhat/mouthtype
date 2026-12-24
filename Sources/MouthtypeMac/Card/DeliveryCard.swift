@@ -108,6 +108,12 @@ struct DeliveryCard: Equatable, Sendable {
             actions: [.copy], countdown: nil)
     }
 
+    /// A translation that couldn't be made. The untranslated text was not pasted; it is here to copy.
+    static func notTranslated(_ text: String, _ error: TakeTranslationError) -> DeliveryCard {
+        DeliveryCard(
+            kind: .pasteFailed, header: "\(error.reason)\n\(error.advice)", transcript: text, actions: [.copy], countdown: nil)
+    }
+
     /// Every part of a split paste went in, but the last one couldn't be confirmed. Nothing is left to copy.
     static let pastedUnconfirmed = DeliveryCard(
         kind: .pasteFailed, header: "Pasted\nCouldn't confirm the last part", transcript: nil, actions: [], countdown: offerWindow)
@@ -216,7 +222,8 @@ struct DeliveryCard: Equatable, Sendable {
         case (_, .failed(DeliveryResult.screenAwayReason)):
             // Held by the screen: nothing sent copies the clean transcript, not the field-formatted text. An empty rest means every part went in, a partial rest offers only what never did.
             return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? transcript, partial: result.untypedText != nil)
-        case (_, .failed): return .pasteFailed(text)
+        case (_, .failed(let reason)):
+            return TakeTranslationError.allCases.first { $0.reason == reason }.map { .notTranslated(text, $0) } ?? .pasteFailed(text)
         case (.clipboardOnly, _): return .nowhere(text)
         default: return nil
         }

@@ -198,6 +198,9 @@ final class HiFiPillView: NSView, PillSkinView {
 
     /// The colour a meter row is drawn in, for tests.
     func segmentColor(column: Int, row: Int) -> CGColor? { segments[column][row].backgroundColor }
+    /// Where the padlock sits, for tests.
+    var padlockFrame: CGRect { padlock.frame }
+
     var clockFit: (frame: CGRect, textWidth: CGFloat)? {
         guard !timer.isHidden, let layer, let parent = timer.superlayer else { return nil }
         let frame = layer.convert(timer.frame, from: parent)

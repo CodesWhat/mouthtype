@@ -3,7 +3,7 @@ import GRDB
 
 /// How long a take keeps its text. Forever by default, so an upgrade changes nothing until the user picks a limit.
 public enum TextRetentionAge: String, CaseIterable, Sendable {
-    case forever, days365, days90, days30
+    case forever, days365, days90, days30, days7, day1
 
     public var seconds: TimeInterval? {
         switch self {
@@ -11,6 +11,8 @@ public enum TextRetentionAge: String, CaseIterable, Sendable {
         case .days365: 365 * 86_400
         case .days90: 90 * 86_400
         case .days30: 30 * 86_400
+        case .days7: 7 * 86_400
+        case .day1: 86_400
         }
     }
 
