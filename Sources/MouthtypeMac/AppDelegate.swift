@@ -126,7 +126,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
                 recovering: self.recovery?.isRecovering == true, updating: self.appUpdater.blocksNewWork, terminating: self.isTerminating,
                 voiceEditActive: self.builtVoiceEditModel?.phase.isActive == true,
-                selectionPreview: self.builtSelectionCleanupModel?.hasPreview == true, microphoneHeld: self.micCapture.holder != nil
+                selectionPreview: self.builtSelectionCleanupModel?.holdsFiles == true, microphoneHeld: self.micCapture.holder != nil
             ).admitsFileRun
         },
         activityChanged: { [weak self] in

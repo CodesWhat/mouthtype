@@ -133,17 +133,18 @@ public actor AudioFileTranscription {
             try Task.checkCancellation()
             let transcription = try await engine.transcribe(samples: audio.samples, language: language)
             try Task.checkCancellation()
+            // Without word timings that cover the text there is nothing to label, however often it runs.
+            let labelable = SpeakerLabeling.words(transcription.words, cover: transcription.text)
+            let reason =
+                transcription.words.isEmpty
+                ? "This engine gave no word timings, so speakers can't be labeled."
+                : "This engine's word timings don't match the transcript, so speakers can't be labeled."
             guard let diarizer else {
-                // Without word timings that cover the text there is nothing to label, however often it runs.
                 return AudioFileTranscript(
-                    transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: notice,
-                    speakerStepFailed: prepareFailed && SpeakerLabeling.words(transcription.words, cover: transcription.text))
+                    transcription: transcription, durationSeconds: audio.durationSeconds,
+                    speakerNotice: prepareFailed && !labelable ? reason : notice, speakerStepFailed: prepareFailed && labelable)
             }
-            guard SpeakerLabeling.words(transcription.words, cover: transcription.text) else {
-                let reason =
-                    transcription.words.isEmpty
-                    ? "This engine gave no word timings, so speakers can't be labeled."
-                    : "This engine's word timings don't match the transcript, so speakers can't be labeled."
+            guard labelable else {
                 return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason)
             }
             await stage(.identifyingSpeakers)

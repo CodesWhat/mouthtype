@@ -493,6 +493,8 @@ struct AcceptRecheck {
     var isAITransform: Bool { transform != nil || customTransform != nil }
     private(set) var isTransforming = false
     var hasPreview: Bool { captured != nil }
+    /// Whether queued files wait for this panel. Accept writes before it returns, so a submitted panel only offers copying.
+    var holdsFiles: Bool { hasPreview && !submitted }
     var canAccept: Bool {
         captured != nil && !submitted && !refused && !isTransforming && !result.isEmpty && result.utf16.count <= 16_000
     }

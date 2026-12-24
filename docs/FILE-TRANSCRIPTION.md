@@ -16,7 +16,7 @@ With two or more files, the window lists them with a status for each. You can ad
 - **Picking a file.** The window shows the running file until you pick one. Click a row, or use the arrow keys, to see that file's transcript or error. Copy and Save act on the file shown.
 - **Pause** lets the running file finish and then stops, so you can dictate. **Resume** carries on with the next waiting file.
 - **Cancel** stops the running file and pauses the rest.
-- **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting, running or done does nothing.
+- **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting or running does nothing.
 - **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays.
 - **Unsupported files** and folders in a drop are listed as Failed, with the reason.
 - **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. **Clear Finished** removes the files that are done. Neither touches anything on disk.

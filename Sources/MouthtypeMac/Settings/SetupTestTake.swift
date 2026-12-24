@@ -66,7 +66,7 @@ import Observation
         min(max((db - meterFloorDb) / -meterFloorDb, 0), 1)
     }
 
-    static let busyMessage = "Mouthtype is busy with a dictation. Try again in a moment."
+    static let busyMessage = "Mouthtype is busy with a dictation or a file. Try again in a moment."
 
     /// Starts a take. Does nothing while one runs or while a dictation holds the microphone.
     func start(owner: Owner = .setup) {
