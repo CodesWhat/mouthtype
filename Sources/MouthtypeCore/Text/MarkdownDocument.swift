@@ -161,7 +161,10 @@ public struct MarkdownDocument: Equatable, Sendable {
             rest = rest.dropFirst(2)
         } else {
             let digits = rest.prefix(10).prefix(while: { $0.isASCII && $0.isNumber })
-            guard (1...9).contains(digits.count), rest.dropFirst(digits.count).hasPrefix(". ") else { return nil }
+            // "007. " isn't an item: a list would count it as 7.
+            guard (1...9).contains(digits.count), digits.count == 1 || digits.first != "0",
+                rest.dropFirst(digits.count).hasPrefix(". ")
+            else { return nil }
             number = Int(digits)
             rest = rest.dropFirst(digits.count + 2)
         }
@@ -236,26 +239,44 @@ public struct MarkdownDocument: Equatable, Sendable {
     private static func spans(_ c: [Character], _ range: Range<Int>, links: Bool) -> [Span] {
         let pieces = pieces(c, range, links: links)
         // Which delimiter pieces pair, as CommonMark does: a closer takes the nearest opener of its own mark and length,
-        // and openers left between them are text. Each opener is pushed and popped once.
-        var open: [(piece: Int, key: String, end: Int)] = []
+        // and openers left between them are text. Each opener is pushed and popped once. Stricter than CommonMark, because
+        // losing a character that was said is worse than missing some formatting: a pair needs a letter or digit inside it
+        // and the same brackets around both ends, so "(*) and (*)", "***-***" and "(*fn)(void*)" stay as typed.
+        var open: [(piece: Int, key: String, end: Int, bracket: Int)] = []
         var waiting: [String: [Int]] = [:]
         var lastSpace = -1
-        var spacesSeen = range.lowerBound
+        var lastWord = -1
+        // The brackets still open, innermost last, by where each one is. A stray closer goes on too and never comes off.
+        var unclosed: [(at: Int, close: Character?)] = []
+        var scanned = range.lowerBound
         var pairs: [Int: Int] = [:]
         var closers: Set<Int> = []
         for (index, piece) in pieces.enumerated() {
             guard case let .delimiter(run, mark) = piece else { continue }
-            while spacesSeen < run.lowerBound {
-                if c[spacesSeen].isWhitespace { lastSpace = spacesSeen }
-                spacesSeen += 1
+            while scanned < run.lowerBound {
+                let character = c[scanned]
+                if character.isWhitespace {
+                    lastSpace = scanned
+                } else if isWord(character) {
+                    lastWord = scanned
+                } else if let close = brackets[character] {
+                    unclosed.append((scanned, close))
+                } else if closingBrackets.contains(character) {
+                    if unclosed.last?.close == character { unclosed.removeLast() } else { unclosed.append((scanned, nil)) }
+                }
+                scanned += 1
             }
             let previous = run.lowerBound > range.lowerBound ? c[run.lowerBound - 1] : nil
             let next = run.upperBound < range.upperBound ? c[run.upperBound] : nil
+            // "(*)", "'_'": the marker is the thing being talked about.
+            if isWrapped(previous, next) { continue }
             let key = "\(mark)\(run.count)"
-            if canClose(previous, next, mark), let position = waiting[key]?.last {
+            let bracket = unclosed.last?.at ?? -1
+            if canClose(previous, next, mark, run.count), let position = waiting[key]?.last {
+                let opener = open[position]
                 // "__init__" is a name, so underscores only make bold around more than one word.
-                if mark != "_" || run.count < 2 || lastSpace >= open[position].end {
-                    pairs[open[position].piece] = index
+                if lastWord >= opener.end, bracket == opener.bracket, mark != "_" || run.count < 2 || lastSpace >= opener.end {
+                    pairs[opener.piece] = index
                     closers.insert(index)
                     while open.count > position {
                         let dropped = open.removeLast()
@@ -265,9 +286,9 @@ public struct MarkdownDocument: Equatable, Sendable {
                 }
             }
             let after = run.upperBound + 1 < range.upperBound ? c[run.upperBound + 1] : nil
-            if canOpen(previous, next, after, mark) {
+            if canOpen(previous, next, after, mark, run.count) {
                 waiting[key, default: []].append(open.count)
-                open.append((index, key, run.upperBound))
+                open.append((index, key, run.upperBound, bracket))
             }
         }
 
@@ -362,9 +383,18 @@ public struct MarkdownDocument: Equatable, Sendable {
                 var at = nextTick[length] ?? 0
                 while at < starts.count, starts[at] < end { at += 1 }
                 nextTick[length] = at
-                // Three or more are a fence, not inline code, and code doesn't start or end with a space.
-                if length <= 2, at < starts.count, starts[at] > end, !c[end].isWhitespace, !c[starts[at] - 1].isWhitespace {
-                    take(.spans([Span(String(c[end..<starts[at]]), code: true)]), to: starts[at] + length)
+                // Three or more are a fence, not inline code. Code doesn't start or end with a space, and stands apart from
+                // the words around it, so 5`10` stays feet and inches.
+                if length <= 2, at < starts.count, starts[at] > end, !c[end].isWhitespace, !c[starts[at] - 1].isWhitespace,
+                    standsAsCode(c, index..<end, range, opening: true),
+                    standsAsCode(c, starts[at]..<starts[at] + length, range, opening: false)
+                {
+                    if c[end..<starts[at]].contains(where: isWord) {
+                        take(.spans([Span(String(c[end..<starts[at]]), code: true)]), to: starts[at] + length)
+                    } else {
+                        // "`*`" stays as typed, and what is inside it isn't a marker.
+                        take(nil, to: starts[at] + length)
+                    }
                 } else {
                     take(nil, to: end)
                 }
@@ -374,13 +404,13 @@ public struct MarkdownDocument: Equatable, Sendable {
                     let link = link(c, open: index, close: brackets[nextBracket], closing: closing)
                 {
                     let whole = index..<link.end
-                    // An image, or an address that isn't web or mail, stays as typed.
+                    // An image, a label with nothing to read, or an address that isn't web or mail, stays as typed.
                     if index > range.lowerBound, c[index - 1] == "!" {
                         take(nil, to: whole.upperBound)
-                    } else if isAllowed(link.address) {
+                    } else if c[index + 1..<brackets[nextBracket]].contains(where: isWord), let address = encodedAddress(link.address) {
                         let label = spans(c, index + 1..<brackets[nextBracket], links: false).map { span in
                             var span = span
-                            span.link = link.address
+                            span.link = address
                             return span
                         }
                         take(.spans(label), to: whole.upperBound)
@@ -424,18 +454,92 @@ public struct MarkdownDocument: Equatable, Sendable {
         return (String(c[close + 2..<last]), last + 1)
     }
 
-    /// http, https and mailto with something after them, and nothing that would need escaping inside RTF.
-    private static func isAllowed(_ address: String) -> Bool {
-        let lower = address.lowercased()
+    /// The address a link carries in HTML and RTF, all in ASCII, because an RTF reader cuts one off at the first other
+    /// character. Nil leaves the link as typed: not web or mail, something that would need escaping inside RTF, or a host
+    /// name with no punycode form.
+    private static func encodedAddress(_ address: String) -> String? {
         let schemes = ["http://", "https://", "mailto:"]
-        guard let scheme = schemes.first(where: lower.hasPrefix), lower.count > scheme.count else { return false }
-        return !address.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || "\"<>\\{}".unicodeScalars.contains($0) }
+        guard let scheme = schemes.first(where: address.lowercased().hasPrefix), address.count > scheme.count,
+            !address.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F || "\"<>\\{}".unicodeScalars.contains($0) })
+        else { return nil }
+        let head = String(address.prefix(scheme.count))
+        let rest = address.dropFirst(scheme.count)
+        if scheme == "mailto:" {
+            let query = rest.firstIndex(of: "?") ?? rest.endIndex
+            var recipients: [String] = []
+            for recipient in rest[..<query].split(separator: ",", omittingEmptySubsequences: false) {
+                guard let at = recipient.lastIndex(of: "@") else {
+                    recipients.append(percentEncoded(recipient))
+                    continue
+                }
+                guard let domain = punycode(recipient[recipient.index(after: at)...]) else { return nil }
+                recipients.append(percentEncoded(recipient[...at]) + domain)
+            }
+            return head + recipients.joined(separator: ",") + percentEncoded(rest[query...])
+        }
+        let authority = rest[..<(rest.firstIndex(where: { "/?#".contains($0) }) ?? rest.endIndex)]
+        let hostStart = authority.lastIndex(of: "@").map(authority.index(after:)) ?? authority.startIndex
+        let hostEnd = authority[hostStart...].lastIndex(of: ":") ?? authority.endIndex
+        guard let host = punycode(authority[hostStart..<hostEnd]) else { return nil }
+        return head + percentEncoded(rest[..<hostStart]) + host + percentEncoded(rest[hostEnd...])
     }
 
-    private static let openers: Set<Character> = ["(", "[", "{", "\"", "'", "“", "‘", "«", "—", "–", "-", ":", "¿", "¡"]
-    private static let closers: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}", "\"", "'", "”", "’", "»", "—", "–", "-", "…"]
+    private static func punycode(_ host: Substring) -> String? {
+        if host.utf8.allSatisfy({ $0 < 0x80 }) { return String(host) }
+        guard let encoded = URLComponents(string: "https://\(host)/")?.encodedHost,
+            encoded.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) })
+        else { return nil }
+        return encoded
+    }
 
-    /// Scripts written without spaces, and emoji, can sit right against a marker.
+    /// Percent-encodes what an address can't hold as it is. An existing "%C3" is left alone.
+    private static func percentEncoded(_ text: Substring) -> String {
+        let bytes = Array(text.utf8)
+        var out = ""
+        for (index, byte) in bytes.enumerated() {
+            let character = Character(UnicodeScalar(byte))
+            let escape =
+                byte == UInt8(ascii: "%") && index + 2 < bytes.count
+                && bytes[index + 1...index + 2].allSatisfy({ Character(UnicodeScalar($0)).isHexDigit })
+            if escape || (byte < 0x80 && (character.isLetter || character.isNumber || "-._~:/?#[]@!$&'()*+,;=".contains(character))) {
+                out.append(character)
+            } else {
+                out += byte < 0x10 ? "%0" : "%"
+                out += String(byte, radix: 16, uppercase: true)
+            }
+        }
+        return out
+    }
+
+    private static let openers: Set<Character> = [
+        "(", "[", "{", "\"", "'", "“", "‘", "«", "—", "–", "-", ":", "¿", "¡",
+        "。", "、", "，", "！", "？", "：", "；", "（", "「", "『", "【", "《", "〈", "［", "｛", "〔",
+    ]
+    private static let closers: Set<Character> = [
+        ".", ",", ";", ":", "!", "?", ")", "]", "}", "\"", "'", "”", "’", "»", "—", "–", "-", "…",
+        "。", "、", "，", "！", "？", "：", "；", "）", "」", "』", "】", "》", "〉", "］", "｝", "〕",
+    ]
+    private static let brackets: [Character: Character] = [
+        "(": ")", "[": "]", "{": "}", "（": "）", "「": "」", "『": "』", "【": "】", "《": "》", "〈": "〉", "［": "］", "｛": "｝",
+        "〔": "〕",
+    ]
+    private static let closingBrackets = Set(brackets.values)
+    /// What can sit on both sides of a marker that is only being named.
+    private static let wrappers: [Character: String] = [
+        "<": ">", "\"": "\"", "'": "'", "`": "`", "“": "”“", "”": "”", "‘": "’‘", "’": "’", "„": "“”", "‚": "‘’", "«": "»",
+        "»": "«»", "‹": "›", "›": "‹",
+    ]
+
+    private static func isWrapped(_ previous: Character?, _ next: Character?) -> Bool {
+        guard let previous, let next else { return false }
+        return brackets[previous] == next || wrappers[previous]?.contains(next) == true
+    }
+
+    private static func isWord(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber || character.unicodeScalars.first?.properties.isEmojiPresentation == true
+    }
+
+    /// Scripts written without spaces, and emoji, can sit right against a doubled marker.
     private static func standsApart(_ character: Character) -> Bool {
         guard let scalar = character.unicodeScalars.first else { return false }
         switch scalar.value {
@@ -444,20 +548,31 @@ public struct MarkdownDocument: Equatable, Sendable {
         }
     }
 
-    private static func canOpen(_ previous: Character?, _ next: Character?, _ after: Character?, _ mark: Character) -> Bool {
+    private static func canOpen(_ previous: Character?, _ next: Character?, _ after: Character?, _ mark: Character, _ length: Int) -> Bool {
         guard let next, !next.isWhitespace else { return false }
-        // "*.swift", "**/*.md": globs, not emphasis.
-        if next == "/" { return false }
+        // "*.swift", "**/*.md", "***-***-1234": globs and masked numbers, not emphasis.
+        if next == "/" || next == "-" { return false }
         if next == ".", let after, after.isLetter || after.isNumber || after == "*" { return false }
         guard let previous else { return true }
-        return previous.isWhitespace || openers.contains(previous) || standsApart(previous)
+        // A single "*" or "_" between Chinese characters is a times sign or part of a file name.
+        return previous.isWhitespace || openers.contains(previous) || (length >= 2 && standsApart(previous))
             || (mark == "*" && previous == "_") || (mark == "_" && previous == "*")
     }
 
-    private static func canClose(_ previous: Character?, _ next: Character?, _ mark: Character) -> Bool {
-        guard let previous, !previous.isWhitespace else { return false }
+    private static func canClose(_ previous: Character?, _ next: Character?, _ mark: Character, _ length: Int) -> Bool {
+        guard let previous, !previous.isWhitespace, previous != "/", previous != "-" else { return false }
         guard let next else { return true }
-        return next.isWhitespace || closers.contains(next) || standsApart(next)
+        return next.isWhitespace || closers.contains(next) || (length >= 2 && standsApart(next))
             || (mark == "*" && next == "_") || (mark == "_" && next == "*")
+    }
+
+    /// Whether the backtick run at `run` can open or close code: the side away from the code isn't part of a word, and
+    /// the run isn't just being named, as in "(`)".
+    private static func standsAsCode(_ c: [Character], _ run: Range<Int>, _ range: Range<Int>, opening: Bool) -> Bool {
+        let previous = run.lowerBound > range.lowerBound ? c[run.lowerBound - 1] : nil
+        let next = run.upperBound < range.upperBound ? c[run.upperBound] : nil
+        if isWrapped(previous, next) { return false }
+        guard let outer = opening ? previous : next else { return true }
+        return outer.isWhitespace || (opening ? openers : closers).contains(outer) || standsApart(outer) || "*_/".contains(outer)
     }
 }

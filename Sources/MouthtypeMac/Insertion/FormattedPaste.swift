@@ -1,26 +1,39 @@
 import Foundation
 import MouthtypeCore
 
-/// One paste with formatting: the same words as HTML, RTF and plain text. No fonts, sizes or colours, so the text takes
-/// the target's own style.
+/// One paste with formatting: the same words as HTML, RTF and plain text. No fonts, sizes or colours are written, so the
+/// target fills in its own defaults. A Cocoa text view's are Helvetica 12 and black, whatever it was showing (see
+/// docs/KNOWN-LIMITS.md).
 struct FormattedPaste: Equatable, Sendable {
     /// The rendered words, with "• " or "1. " on list lines. What a plain-text field receives.
     var plain: String
     /// `plain` without the list markers, as a field that draws its own holds it. Nil when there is no list.
     var unmarked: String?
+    /// There is a numbered list, whose numbers a field that draws its own lists doesn't hold.
+    var numbered: Bool
     var html: String
     var rtf: String
 
-    /// `spaced` is `original` with the space or newline that spacing put in front of it. Nil means paste as plain text.
-    static func make(original: String, spaced: String) -> FormattedPaste? {
+    /// `before` is what spacing is decided from, against the rendered words: "**a**" pastes as "a". Nil means paste as
+    /// plain text.
+    static func make(original: String, before: TextBeforeCursor) -> FormattedPaste? {
         guard let document = MarkdownDocument.read(original) else { return nil }
-        var lead = String(String.UnicodeScalarView(spaced.unicodeScalars.dropLast(original.unicodeScalars.count)))
-        // A heading or a list begins on its own line, as "- " does in plain text.
-        if lead == " ", document.lines.first?.kind.isBlock == true { lead = "\n" }
-        let plain = lead + document.plainText()
+        let words = document.plainText()
+        var lead = ""
+        if document.lines.first?.kind.isBlock == true {
+            // A heading or a list begins on its own line, as "- " does in plain text.
+            if case let .character(preceding) = before, !preceding.isNewline { lead = "\n" }
+        } else {
+            let spaced = Spacing.spaced(words, before: before)
+            lead = String(String.UnicodeScalarView(spaced.unicodeScalars.dropLast(words.unicodeScalars.count)))
+        }
+        let plain = lead + words
         let unmarked = lead + document.plainText(markers: false)
+        let numbered = document.lines.contains {
+            if case .number = $0.kind { true } else { false }
+        }
         return FormattedPaste(
-            plain: plain, unmarked: unmarked == plain ? nil : unmarked, html: html(document.lines, lead: lead),
+            plain: plain, unmarked: unmarked == plain ? nil : unmarked, numbered: numbered, html: html(document.lines, lead: lead),
             rtf: rtf(document.lines, lead: lead))
     }
 

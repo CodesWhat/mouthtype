@@ -56,6 +56,8 @@ struct DeliveryResult: Sendable {
     /// What the field was given when a paste with formatting made it differ from `finalText`: the words without their
     /// Markdown symbols. Nil otherwise.
     var fieldText: String? = nil
+    /// The paste had a numbered list. A field that draws real lists holds no "1. ", so it can't be compared for edits.
+    var fieldMayDropNumbers: Bool = false
     /// When typing stopped early, the text that was never typed: what the Copy card offers. Nil otherwise.
     var untypedText: String? = nil
     /// Typing stopped partway because the screen locked or the Mac slept. Only meaningful with a typed `.partialPaste`.

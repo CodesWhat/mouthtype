@@ -1,6 +1,7 @@
 import AppKit
 import Testing
 
+@testable import MouthtypeCore
 @testable import MouthtypeMac
 
 private let listed = "test.formatted"
@@ -111,8 +112,8 @@ private final class Rig {
 @Suite(.timeLimit(.minutes(1))) struct FormattedPasteTests {
     // MARK: Formats
 
-    private func formats(_ text: String, lead: String = "") throws -> FormattedPaste {
-        try #require(FormattedPaste.make(original: text, spaced: lead + text))
+    private func formats(_ text: String, before: TextBeforeCursor = .unknown) throws -> FormattedPaste {
+        try #require(FormattedPaste.make(original: text, before: before))
     }
 
     private func imported(_ paste: FormattedPaste) throws -> NSAttributedString {
@@ -120,7 +121,7 @@ private final class Rig {
     }
 
     @Test func textWithNoSupportedMarkdownMakesNoFormats() {
-        #expect(FormattedPaste.make(original: "2 * 3 * 4", spaced: " 2 * 3 * 4") == nil)
+        #expect(FormattedPaste.make(original: "2 * 3 * 4", before: .character("o")) == nil)
     }
 
     @Test func htmlCarriesStructureAndEscapesEverything() throws {
@@ -177,19 +178,51 @@ private final class Rig {
         #expect(lists("after").isEmpty)
     }
 
+    @Test(arguments: [
+        "https://a.example/café?q=ü", "https://bücher.example/a", "https://a.example/caf%C3%A9", "mailto:jürgen@例え.jp",
+    ])
+    func htmlAndRTFCarryTheSameWholeAddress(address: String) throws {
+        let encoded = try #require(MarkdownDocument.read("[x](\(address))")?.lines.first?.spans.first?.link)
+        let paste = try formats("[x](\(address))")
+        #expect(paste.html == "<meta charset=\"utf-8\"><a href=\"\(encoded)\">x</a>")
+        let link = try imported(paste).attribute(.link, at: 0, effectiveRange: nil)
+        #expect((link as? URL)?.absoluteString == encoded)
+    }
+
+    /// The space is decided from what lands in the field: "**重要**" needs none after a letter, because "重要" needs none.
+    @Test(arguments: [("**重要**", "重要"), ("**สำคัญ**", "สำคัญ")])
+    func spacingFollowsTheRenderedWords(text: String, words: String) async {
+        let rig = Rig()
+        rig.field.before = .character("o")
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(rig.board.string(forType: .string) == words && result.fieldText == words)
+        #expect(rig.board.data(forType: .html)?.starts(with: Data("<meta charset=\"utf-8\"><strong>".utf8)) == true)
+        // History and Copy keep what they would have had for a plain paste.
+        #expect(result.finalText == " " + text)
+    }
+
+    @Test func aNumberedListIsMarkedSoItIsNotWatched() async {
+        let numbered = Rig()
+        #expect(await numbered.inserter.deliver("1. jon\n2. sam", startFocus: nil).fieldMayDropNumbers)
+        let bulleted = Rig()
+        #expect(await bulleted.inserter.deliver("- jon\n- **sam**", startFocus: nil).fieldMayDropNumbers == false)
+        let unlisted = Rig(bundleID: "test.other")
+        #expect(await unlisted.inserter.deliver("1. jon\n2. sam", startFocus: nil).fieldMayDropNumbers == false)
+    }
+
     @Test func theSpaceOrNewLineFromSpacingSurvivesInEveryFormat() throws {
-        let spaced = try formats("**a**", lead: " ")
+        let spaced = try formats("**a**", before: .character("o"))
         #expect(spaced.plain == " a")
         #expect(spaced.html == "<meta charset=\"utf-8\">&nbsp;<strong>a</strong>")
         #expect(try imported(spaced).string == " a")
-        let broken = try formats("- a\n- b", lead: "\n")
+        let broken = try formats("- a\n- b", before: .character("o"))
         #expect(broken.plain == "\n• a\n• b" && broken.unmarked == "\na\nb")
         #expect(broken.html.hasPrefix("<meta charset=\"utf-8\"><br><ul>"))
         #expect(try imported(broken).string == "\na\nb")
     }
 
     @Test(arguments: ["* a\n* b", "# Heading"]) func aBlockNeverStartsMidLine(text: String) throws {
-        #expect(try formats(text, lead: " ").plain.hasPrefix("\n"))
+        #expect(try formats(text, before: .character("o")).plain.hasPrefix("\n"))
     }
 
     // MARK: The pasteboard
@@ -203,7 +236,7 @@ private final class Rig {
         let types = items[0].types
         #expect(richTypes.allSatisfy(types.contains))
         #expect(PasteboardSession.transientMarkers.allSatisfy { types.contains(.init($0)) })
-        let expected = try #require(FormattedPaste.make(original: markdown, spaced: markdown))
+        let expected = try #require(FormattedPaste.make(original: markdown, before: .unknown))
         #expect(rig.board.string(forType: .string) == rendered)
         #expect(rig.board.data(forType: .html) == Data(expected.html.utf8))
         #expect(rig.board.data(forType: .rtf) == Data(expected.rtf.utf8))

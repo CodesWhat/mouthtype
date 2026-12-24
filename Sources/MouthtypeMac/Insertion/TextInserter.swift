@@ -588,7 +588,7 @@ final class TextInserter {
             // Terminals stay plain: they would show the text either way, and a Return after one rests on the clipboard read.
             let formatted: FormattedPaste? = now.bundleID.flatMap { bundleID in
                 formatsPaste(bundleID) && !PasteTargetPolicy.unconfirmedSendBundleIDs.contains(bundleID)
-                    ? FormattedPaste.make(original: text, spaced: spaced) : nil
+                    ? FormattedPaste.make(original: text, before: before) : nil
             }
             let keyCode = keys.pasteKeyCode()
             // Accessibility reads can wait on another app. Recheck before borrowing the clipboard or posting keys.
@@ -706,7 +706,8 @@ final class TextInserter {
             )
             return DeliveryResult(
                 method: .paste, outcome: .unknown, focusMoved: moved, target: now, finalText: spaced,
-                verificationID: generation, transcriptStaysOnClipboard: clipboard.transcriptStays, fieldText: rich?.plain
+                verificationID: generation, transcriptStaysOnClipboard: clipboard.transcriptStays, fieldText: rich?.plain,
+                fieldMayDropNumbers: rich?.numbered == true
             )
         }
     }

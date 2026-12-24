@@ -87,6 +87,49 @@ private typealias Line = MarkdownDocument.Line
         #expect(MarkdownDocument.read(text) == nil)
     }
 
+    /// Losing a character that was said is worse than missing some formatting, in any script.
+    @Test(arguments: [
+        "单价*数量*税率", "报告_最终_版本.docx", "(*) required, see (*) below", "the '*' wildcard and the '*' key",
+        "Type \"_\" or \"_\" here", "call ***-***-1234",
+        "単価*数量*税率で計算", "報告書_最終_版.pdf", "（*）は必須、（*）は任意", "「*」と「*」の違い", "（**）と（**）", "詳細は（*1）を参照。（*2）",
+        "단가*수량*세율", "보고서_최종_버전.docx", "'*' 키와 '*' 기호",
+        "ราคา*จำนวน*ภาษี", "รายงาน_ฉบับ_สุดท้าย.docx", "กด (*) แล้วกด (*)",
+        "السعر*الكمية*الضريبة", "تقرير_نهائي_نسخة.docx", "اضغط (*) ثم (*)",
+        "कीमत*मात्रा*कर", "रिपोर्ट_अंतिम_संस्करण.docx", "'_' या '_' दबाएँ",
+        "Preis*Menge*Steuer", "Lehrer*innen und Schüler*innen", "Die Zeichen „*“ und „*“", "Die Zeichen »*« und »*«",
+        "the ”*” sign and the ”*” sign", "les touches « * » et « * »", "Feld <*> oder <*>",
+        "card ****-****-1234", "SSN ***-**-6789", "PIN **-**", "int (*fn)(void*)", "*args in src/*", "copy *-old to backup-*",
+        "[*] and [*]", "*see (a* b)",
+        "it's 5` 10`` for feet and inches", "it's 5`10``, 6`2``", "the ` key and the ` key", "(`) or (`)", "'`' or '`'",
+        "press `,` or `.`", "type `*` or `**` here", "[*](https://a.example) [](https://a.example)",
+        "007. Bond\n008. Moneypenny", "[x](https://-ü-.example/)",
+    ])
+    func nothingSaidIsReadAsAMarker(text: String) {
+        #expect(MarkdownDocument.read(text) == nil)
+    }
+
+    @Test(arguments: [
+        ("这是**重要**的", "这是重要的"), ("ไม่**สำคัญ**มาก", "ไม่สำคัญมาก"), ("「*注意*」", "「注意」"), ("（**必須**）", "（必須）"),
+        ("运行`npm install`命令", "运行npm install命令"), ("run `/usr/bin/env` now", "run /usr/bin/env now"), ("**`x`**, `a`.", "x, a."),
+        ("'**important**' and \"*this*\"", "'important' and \"this\""), ("**Note (draft):** ok", "Note (draft): ok"),
+        ("*see (a) and [b]*", "see (a) and [b]"), ("**🎉** **100**", "🎉 100"),
+    ])
+    func formattingBesideOtherTextIsStillRead(text: String, plain: String) {
+        #expect(MarkdownDocument.read(text)?.plainText() == plain)
+    }
+
+    @Test(arguments: [
+        ("https://a.example/café?q=ü", "https://a.example/caf%C3%A9?q=%C3%BC"),
+        ("https://a.example/caf%C3%A9?q=%C3%BC", "https://a.example/caf%C3%A9?q=%C3%BC"),
+        ("https://a.example/100%|x", "https://a.example/100%25%7Cx"),
+        ("https://bücher.example", "https://xn--bcher-kva.example"),
+        ("https://user@例え.jp:8080/パス#節", "https://user@xn--r8jz45g.jp:8080/%E3%83%91%E3%82%B9#%E7%AF%80"),
+        ("mailto:jürgen@bücher.example?subject=Grüße", "mailto:j%C3%BCrgen@xn--bcher-kva.example?subject=Gr%C3%BC%C3%9Fe"),
+    ])
+    func linkAddressesAreCarriedInASCII(address: String, encoded: String) {
+        #expect(lines("[x](\(address))") == [Line(.text, [Span("x", link: encoded)])])
+    }
+
     @Test(arguments: [
         "[x](ftp://a.example)", "[x](file:///etc/passwd)", "[x](javascript:alert(1))", "[x](data:text/html,hi)", "[x](x-apple:y)",
         "[x](/relative)", "[x](https://)", "[x](mailto:)", "[x](https://a.example/\"onclick)", "[x](https://a.example/<b>)",
