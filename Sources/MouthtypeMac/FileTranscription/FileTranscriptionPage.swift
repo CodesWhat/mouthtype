@@ -322,8 +322,8 @@ struct FileTranscriptionView: View {
                 }
             }
         } else {
-            Button("Choose Audio File\u{2026}", action: choose).buttonStyle(.designPrimary)
-                .accessibilityLabel("Choose an audio or video file").accessibilityIdentifier("file-choose")
+            Button("Choose Files\u{2026}", action: choose).buttonStyle(.designPrimary)
+                .accessibilityLabel("Choose audio or video files").accessibilityIdentifier("file-choose")
         }
     }
 

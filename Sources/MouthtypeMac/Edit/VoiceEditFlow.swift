@@ -77,7 +77,7 @@ enum VoiceEditEnd: Equatable {
         case .modelUnavailable: "The Thorough cleanup model isn’t available. The text is unchanged."
         case .modelFailed: "The local model failed. The text is unchanged."
         case .stale: "The selection or focus changed, so nothing was replaced. Select the text again and retry."
-        case .accepted: "Replacement requested. Press Cmd-Z in that app to undo."
+        case .accepted: "Replacement requested. Press Command-Z in that app to undo."
         }
     }
 

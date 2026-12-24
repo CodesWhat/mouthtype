@@ -330,7 +330,7 @@ Open **Settings…** to change the dictation shortcut, recording behavior, micro
 | --- | --- | --- |
 | Recording behavior | General | **Hold to talk** is the default. **Press to toggle** starts recording on one press and stops and inserts on the next. Changing behavior cancels an active recording. |
 | Microphone | General | System Default, a named microphone or an opt-in Priority list. A change applies to the next take. |
-| Quiet other audio | General | On by default from 0.4.0 and still off for anyone who turned it off, for supported output devices. |
+| Quiet other audio | General | Off, Lower or Mute, on supported output devices. Mute is the default from 0.4.0, and it stays Off for anyone who turned it off. |
 | Live words | General | Optional and off by default. Shows provisional words above the pill. |
 | Writing | Style | Cleanup level, global tone, saved spellings, phrases and optional per-app and website rules. |
 | Appearance | Appearance | Classic/Hi-Fi, Hi-Fi sizing and fonts. |
@@ -370,7 +370,7 @@ Live words finishes through full transcription and inserts once. Preview work is
 
 - Website domains include subdomains; the most specific domain wins before the app rule and the default when the browser exposes its document URL. Missing URL support falls back, and URLs are not retained.
 - Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
-- Saved spellings supports Import CSV with name or heard,written headers. Review the preview and confirm before applying; malformed or conflicting rows block the import. More… also imports Wispr Flow CSV and VoiceInk JSON dictionaries and exports the Dictionary as CSV.
+- Saved spellings supports Import CSV with name or heard,written headers. Review the preview and confirm before applying; malformed or conflicting rows block the import. More… also imports from Wispr Flow, VoiceInk, FluidVoice, TypeWhisper, Aqua Voice and plain word lists, and exports the Dictionary as CSV.
 - Formal removes swear words used as exclamations or emphasis at Basic, Fast and Thorough (Off bypasses cleanup). Thorough also swaps a swear noun for a plain word, while Basic and Fast only remove exclamations and emphasis; tone does not otherwise authorize paraphrasing.
 - Default appearance stays simple; Override individual fonts reveals independent Heading, Body and Readout choices.
 
@@ -414,7 +414,7 @@ For fixes to common problems and the full list of what this release doesn't cove
 
 - Names and context-dependent recognition can be wrong. A real example was testing recognized as dusting across takes. Check text before sending. Mouthtype does not read previous chat messages to resolve it.
 - Broader browser/terminal/Electron behavior, clipboard restoration, microphone removal, silence, stop-cue counts and explicit Undo need more live coverage. The false-failure warning behavior is not fully verified.
-- Long terminal paste splitting is off by default. Splitting adds no Return between parts. If the app is on the Press Return after inserting list, one Return can follow the whole paste. Listed terminals can send after a short delay without confirming the paste; other apps require confirmation.
+- Long terminal paste splitting is off by default. Splitting adds no Return between parts. If the app is on the Send after inserting list, the send shortcut can follow the whole paste. Listed terminals can send after a short delay without confirming the paste; other apps require confirmation.
 - Setup’s microphone status can lag a recovered input until you return to the app and refresh it. Device transitions still need live coverage.
 - First installation and model downloads on another Mac need confirmation. Existing developer-machine grants and caches do not verify that path.
 - Linux has an experimental source-only daemon/CLI candidate. The full flow has run on one Arch/Omarchy desk; HiDPI, multi-monitor and other distros are untried. Container and headless component checks do not establish physical microphone or Hyprland support. See Linux source testing below.

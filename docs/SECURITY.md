@@ -83,7 +83,7 @@ This section ties Mouthtype's security requirements to its threat model, design 
 Mouthtype is meant to:
 
 - keep recordings and transcripts on the user's Mac, with no audio sent over the network;
-- never deliver text into a secure field, and never press Return automatically after focus moved since the take started or when the starting field was unknown;
+- never deliver text into a secure field, and never send automatically after focus moved since the take started or when the starting field was unknown;
 - fetch only pinned speech and cleanup models (including the Whisper tokenizer, which is hash-checked), and install only updates signed with the project's Sparkle key;
 - request the narrowest macOS permissions that make dictation work; and
 - ship builds that are signed, notarized and traceable to a reviewed release.

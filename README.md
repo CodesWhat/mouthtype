@@ -92,7 +92,7 @@ The Mac app is at 0.13.8, a stable release. It supports **Apple Silicon and macO
 
 1. Download the signed, notarized DMG from [mouthtype.app/download](https://mouthtype.app/download).
 2. Open the DMG, drag Mouthtype to Applications and open it.
-3. Grant Microphone and Accessibility access when prompted. Wait for the speech model and speech detector to finish downloading. Setup shows the progress. You can try a short test recording in Setup without saving or pasting anything.
+3. Grant Microphone and Accessibility access when prompted. Wait for the speech model and speech detector to finish downloading. Setup shows the progress. You can try a test take in Setup without saving or pasting anything.
 4. Click an ordinary text field, hold **Fn**, speak, then release.
 
 Prefer Homebrew? `brew install --cask codeswhat/tap/mouthtype` installs the same signed DMG build from the CodesWhat tap. The app still updates itself.
@@ -233,8 +233,8 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.11.x** ✅ | Voice editing and typing calibration | Edit selected text by voice with a review preview, and measure your typing speed in Stats |
 | **0.12.x** ✅ | Achievements and support | A shelf of 27 trophies, optional achievement toasts and support links; Linux packaging remains experimental source |
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
-| **0.14** planned | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice and transcribe files from the command line |
-| **0.15** planned | Languages and sync | Translate dictation, queue longer files and optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
+| **0.14** planned | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice, translate dictation, queue longer files and transcribe files from the command line |
+| **0.15** planned | Sync | Optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
 | **0.16** planned | Meetings and history | Capture meeting notes locally from the mic and system audio without a bot, ask about saved takes and mark up a screenshot while dictating |
 | **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 

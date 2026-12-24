@@ -35,7 +35,7 @@ struct SendAfterInsertSection: View {
         DesignSection(eyebrow: "SEND BY VOICE") {
             ModalToggleRow(
                 title: "Say a phrase at the end to send",
-                detail: "Mouthtype removes the phrase and uses the send shortcut after confirming the paste or a terminal read. Typed delivery skips sending.",
+                detail: "Mouthtype removes the phrase and uses the send shortcut once it confirms the paste, or once a terminal reads it. It doesn’t send in apps on the Type instead of paste list.",
                 isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {

@@ -64,7 +64,7 @@ final class FileTranscriptionQueue {
     }
 
     static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
-    static let busyReason = "Finish dictation, editing, recovery or updating before transcribing a file."
+    static let busyReason = "Mouthtype is busy with dictation, an edit, recovery or an update. Press Resume when it’s done."
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
 
     private(set) var items: [Item] = []

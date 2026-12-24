@@ -24,11 +24,11 @@ Press <kbd>Esc</kbd> to cancel a take. You get a five-second Undo window. If <kb
 
 Esc also works after you let go, while a take is still processing. So does clicking the pill, which shows "Click to cancel this take" on hover. Nothing gets pasted. Esc still reaches the app you're in, so it does whatever it normally does there.
 
-> [!NOTE]
-During a take, click the round Pause button beside the pill or press <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>P</kbd> to pause. Click the green Resume button or press the shortcut again to resume. For a long break, start hands-free so you can let go of the dictation key. The shortcut is available only while recording, unless another shortcut already uses it.
+During a take, click the round Pause button beside the pill or press <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>P</kbd> to pause. Click the green Resume button or press the shortcut again to resume. For a long break, start hands-free so you can let go of the dictation key. The keyboard shortcut works only while you're recording, and not if your dictation shortcut already uses that combination.
 
 The microphone stays open while paused, so macOS can still show its microphone indicator. Mouthtype skips the audio during the pause. When you stop, you get one transcript. Locking your screen or putting your Mac to sleep ends the take without pasting.
 
+> [!NOTE]
 > A single recording stops after 60 minutes of active recording, or 20 when Whisper will transcribe it (a language setting that includes Japanese, Hindi or Tamil, and any recording started while Whisper is filling in for a model that isn't loaded). A "One minute left" card appears a minute before. Paused time doesn’t count.
 
 ## Switch to press to toggle

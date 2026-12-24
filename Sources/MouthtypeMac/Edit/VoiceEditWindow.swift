@@ -104,7 +104,7 @@ struct VoiceEditView: View {
             status("Transcribing your instruction.", detail: nil)
             buttons(cancelTitle: "Cancel")
         case .generating:
-            status(model.mode == .draft ? "Drafting on this Mac." : "Editing on the local model.", detail: "The first edit can take a minute while the model loads. Nothing leaves this Mac.")
+            status(model.mode == .draft ? "Drafting on this Mac." : "Editing on this Mac.", detail: "The first edit can take a minute while the model loads.")
             buttons(cancelTitle: "Cancel")
         case .preview:
             preview
@@ -155,8 +155,8 @@ struct VoiceEditView: View {
     }
 
     private func endMessage(_ outcome: VoiceEditEnd) -> String {
-        if model.mode != .selection, outcome == .stale { return "The target changed. Nothing was written. Check the field and try again." }
-        if model.mode == .draft, outcome == .accepted { return "Insertion requested. Press Cmd-Z in that app to undo." }
+        if model.mode != .selection, outcome == .stale { return "The text field changed. Nothing was written. Check the field and try again." }
+        if model.mode == .draft, outcome == .accepted { return "Draft sent to the app. Press Command-Z there to undo." }
         return outcome.message
     }
 

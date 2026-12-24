@@ -650,7 +650,7 @@ struct AcceptRecheck {
         customTransform = custom
         isTransforming = true
         result = ""
-        message = "\(title) is running on the local model. Nothing leaves this Mac."
+        message = "\(title) is running. Nothing leaves this Mac."
         let text = original
         transformTask = Task { [weak self] in
             do {

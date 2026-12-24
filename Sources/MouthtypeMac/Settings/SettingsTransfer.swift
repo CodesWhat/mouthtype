@@ -57,7 +57,7 @@ struct SettingsFile {
     /// Pretty printed with sorted keys. Throws for a file that import would refuse.
     func encoded(app: String) throws -> Data {
         guard dictionary.count <= SpellingCSV.maximumRows, phrases.count <= SpellingCSV.maximumRows else {
-            throw Refusal(message: "A settings file holds up to 5,000 spellings and 5,000 phrases.")
+            throw Refusal(message: "A settings file holds up to 5,000 spellings and 5,000 phrases. Delete some, then export again.")
         }
         let root = SettingsValue.object([
             "format": .string(Self.format), "version": .int(Self.version), "app": .string(app),
@@ -67,7 +67,9 @@ struct SettingsFile {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         var data = try encoder.encode(root)
         data.append(0x0A)
-        guard data.count <= Self.maximumBytes else { throw Refusal(message: "These settings are larger than a 5 MiB settings file.") }
+        guard data.count <= Self.maximumBytes else {
+            throw Refusal(message: "Your settings, spellings and phrases come to more than 5 MiB, the most a settings file holds. Delete some spellings or phrases, then export again.")
+        }
         return data
     }
 }
@@ -188,7 +190,7 @@ struct SettingsImportResult: Equatable {
             // The spellings went in first; take them out again so a failed import leaves nothing behind.
             if !plan.spellings.isEmpty, let vocabulary {
                 do { try vocabulary.restore(contents: plan.dictionaryContents) } catch {
-                    throw SettingsFile.Refusal(message: "The phrases couldn't be saved. The new spellings were saved and couldn't be removed.")
+                    throw SettingsFile.Refusal(message: "The phrases couldn't be saved, but the new spellings were. Delete them on the Dictionary page if you don't want them.")
                 }
             }
             throw error

@@ -406,13 +406,13 @@ It doesn't hold these, and importing a file that names them changes nothing:
 
 History, audio, transcripts, stats, device names and file paths are never in the file. Launch at login and update checks are macOS and updater settings, so they aren't in it either. The file does hold your instructions, app and website rules, dictionary and phrases as plain text, so treat it like any other document with that in it.
 
-**Import…** shows what will happen before anything changes: the settings that will change, new spellings and phrases, ones you already have, and anything skipped. Nothing is applied until you click **Import**. Nothing in the list is shortened. For apps, websites, contexts and phrases it says what gets added, removed or changed.
+**Import…** shows what will happen before anything changes: the settings that will change, new spellings and phrases, ones you already have, and anything skipped. Nothing is applied until you click **Import**. The list shows every value in full. For apps, websites, contexts and phrases it says what gets added, removed or changed.
 
 - Spellings and phrases are only added. If you already have the same heard form or phrase, yours is kept.
 - A shortcut that clashes with another one is skipped and listed. So is a value that's the wrong type or out of range, including a dictation shortcut whose name doesn't match its key.
 - If your dictation shortcut can't be changed, your other shortcuts stay as they were too.
-- Names Mouthtype doesn't know are skipped and counted, so a file from a later version still imports.
-- If the dictionary or phrases can't be saved, nothing is imported.
+- Settings this version of Mouthtype doesn't know are skipped and counted, so a file from a later version still imports.
+- If the dictionary or phrases can't be saved, nothing is imported. In the rare case that new spellings can't be taken back out, Mouthtype says so.
 - If something changes while the preview is open, Import shows the new list first.
 - You can't import during a dictation, voice edit or recovery, while you're recording a new shortcut, or with an unsaved spelling, phrase or cleanup instructions.
 - Mouthtype refuses a file that isn't a settings file, comes from a newer version, is over 5 MiB or has more than 5,000 spellings or phrases.

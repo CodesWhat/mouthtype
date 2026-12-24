@@ -87,7 +87,7 @@ import Observation
             error = nil
             notice = nil
         } catch {
-            self.error = "Nothing was imported into your settings. \(error.localizedDescription)"
+            self.error = "Your settings weren't changed. \(error.localizedDescription)"
             plan = SettingsTransferEngine.plan(file, for: settings)
         }
     }

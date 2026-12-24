@@ -276,7 +276,7 @@ private actor FlakyDiarizer: SpeakerDiarizing {
         let queue = queue()
         queue.add(urls("one.wav", "two.wav"))
         #expect(recorder.jobs == 0 && !queue.isBusy && queue.isPaused)
-        #expect(queue.pauseReason == "Finish dictation, editing, recovery or updating before transcribing a file.")
+        #expect(queue.pauseReason == "Mouthtype is busy with dictation, an edit, recovery or an update. Press Resume when it’s done.")
         #expect(states(queue) == [.idle, .idle] && recorder.activity.isEmpty)
         queue.resume()
         #expect(queue.isPaused && queue.pauseReason != nil && recorder.jobs == 0)
