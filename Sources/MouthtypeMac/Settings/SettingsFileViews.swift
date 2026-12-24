@@ -229,7 +229,7 @@ struct SettingsImportView: View {
 }
 
 /// Its one subview at the height it asks for, or `height` if that's less.
-private struct HeightCap: Layout {
+struct HeightCap: Layout {
     let height: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

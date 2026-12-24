@@ -12,6 +12,8 @@ struct HomeTake: Identifiable, Equatable {
     /// What the speech engine heard, before cleanup. Nil when it's missing or the same as `text`.
     var rawText: String?
     var rerunText: String?
+    /// The app an imported take came from, as stored.
+    var importedFrom: String?
 }
 
 /// The data behind the Home page: recent takes from the transcript store, newest first, plus the saved audio
@@ -430,7 +432,8 @@ struct HomeTake: Identifiable, Equatable {
                 HomeTake(
                     id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
                     text: hasText(record) ? record.finalText : nil, appName: record.appName,
-                    rawText: rawText(of: record), rerunText: hasText(record) ? record.rerunText : nil)
+                    rawText: rawText(of: record), rerunText: hasText(record) ? record.rerunText : nil,
+                    importedFrom: record.importedFrom)
             }
     }
 

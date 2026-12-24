@@ -60,7 +60,8 @@ struct DismissedSuggestions: Codable, Equatable {
     @ObservationIgnored private let dismissedURL: URL
     @ObservationIgnored var onRulesChanged: @MainActor () -> Void = {}
     @ObservationIgnored var fetchRecent: @Sendable (TranscriptStore, Int) throws -> [TakeRecord] = { store, limit in
-        try store.recentTakes(limit: limit)
+        // Another app's engine heard an imported take, so it says nothing about what this one gets wrong.
+        try store.recentTakes(limit: limit, includingImported: false)
     }
     @ObservationIgnored var isKnownWord: @Sendable (String) -> Bool = { SystemWordChecker.shared.isKnown($0) }
     @ObservationIgnored private var dismissed: DismissedSuggestions

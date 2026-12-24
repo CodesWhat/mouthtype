@@ -258,6 +258,10 @@ public final class TranscriptStore: Sendable {
                     END;
                     """)
         }
+        migrator.registerMigration("v9-imported-history") { db in
+            // Which app a take was imported from. NULL for every take dictated here.
+            try db.execute(sql: "ALTER TABLE dictation ADD COLUMN imported_from TEXT")
+        }
         return migrator
     }
 
@@ -642,17 +646,23 @@ public final class TranscriptStore: Sendable {
     /// The newest takes with usable text, secure-field rows excluded, filtered in SQL so the limit is the row count.
     /// With `includingAudioOnly` and no search, a completed take whose text was pruned but whose audio is still kept is
     /// listed too, so its recording stays reachable. A search only matches rows that still have text.
-    public func recentTakes(limit: Int, query: String = "", includingAudioOnly: Bool = false) throws -> [TakeRecord] {
+    public func recentTakes(
+        limit: Int, query: String = "", includingAudioOnly: Bool = false, includingImported: Bool = true
+    ) throws -> [TakeRecord] {
+        let fetch = { (db: Database) in
+            try Self.fetchRecentTakes(
+                db, limit: limit, query: query, includingAudioOnly: includingAudioOnly, includingImported: includingImported)
+        }
         do {
-            return try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+            return try pool.read(fetch)
         } catch  where Self.isCorrupt(error) && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             try repairSearchIndex()
-            return try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+            return try pool.read(fetch)
         }
     }
 
     private static func fetchRecentTakes(
-        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false
+        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false, includingImported: Bool = true
     ) throws -> [TakeRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var search = ""
@@ -674,6 +684,7 @@ public final class TranscriptStore: Sendable {
             sql: """
                 SELECT \(TakeRecord.columns) FROM dictation
                 WHERE \(usable) AND COALESCE(is_secure, 0) = 0
+                \(includingImported ? "" : " AND imported_from IS NULL")
                 \(search)
                 ORDER BY started_at DESC, id DESC LIMIT ?
                 """, arguments: arguments)

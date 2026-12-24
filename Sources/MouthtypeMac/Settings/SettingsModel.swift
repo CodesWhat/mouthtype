@@ -54,6 +54,7 @@ import UniformTypeIdentifiers
     }
     /// Export and import of the settings file.
     @ObservationIgnored private(set) lazy var transfer = SettingsTransferModel(settings: self)
+    @ObservationIgnored private(set) lazy var historyImport = HistoryImportModel(settings: self)
     var page = SettingsPage.home
     /// The Settings modal over the window: whether it is up, and which of its pages shows.
     var settingsOpen = false

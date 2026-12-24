@@ -37,6 +37,10 @@ struct SettingsModalView: View {
         .sheet(isPresented: Binding(get: { model.transfer.showingImport }, set: { if !$0 { model.transfer.cancelImport() } })) {
             SettingsImportView(transfer: model.transfer).environment(\.designReading, reading)
         }
+        .sheet(isPresented: Binding(get: { model.historyImport.showing }, set: { if !$0 { model.historyImport.cancel() } })) {
+            HistoryImportView(importer: model.historyImport).environment(\.designReading, reading)
+                .interactiveDismissDisabled(model.historyImport.isImporting)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in keyboardNavigation = fullKeyboardAccess() }
     }
 

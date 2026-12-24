@@ -45,6 +45,12 @@ Details are in [saved audio](../AUDIO-RETENTION.md).
 
 Takes from secure fields are never shown and never counted in stats. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
 
+## Importing history
+
+**Settings → Advanced → History → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them like any other take.
+
+To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear History…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
+
 ## Deleting a take
 
 To remove several takes from Home, click **Select takes**, check the ones you want to remove, then click **Delete selected** and confirm. Changing the search clears your selection. Takes being recovered or inserted stay in your history.
