@@ -120,8 +120,12 @@ actor CohereNanoEngine: MeasuredTranscriber {
     static let englishID = "cohere-nano-en"
     static let autoID = "cohere-nano-auto"
     static let repo = Repo.cohereTranscribe2NanoCoreml
-    /// The `main` commit of `FluidInference/cohere-transcribe-2.0-nano-coreml` on 2026-12-10.
-    static let revision = "98f452ae43451bd13c66d9a9ef697f439c5e8a61"
+    /// The `main` commit of `FluidInference/cohere-transcribe-2.0-nano-coreml` on 2026-12-23. FluidAudio 0.18.8 downloads the
+    /// v5 decoder and `cohere_cross_kv`, which the 12-10 pin (`98f452ae`) doesn't have.
+    static let revision = "e7abe35295a4d6e7cea3d8c81655f7223f10b31f"
+    /// A folder per revision: FluidAudio deletes a cached repo folder whose revision marker doesn't match the request.
+    static let modelsDirectory = MLModelConfigurationUtils.defaultModelsDirectory()
+        .appendingPathComponent("bench-\(revision.prefix(8))", isDirectory: true)
 
     nonisolated let id: String
     nonisolated let displayName: String
@@ -134,7 +138,7 @@ actor CohereNanoEngine: MeasuredTranscriber {
         self.language = language
         id = language == nil ? Self.autoID : Self.englishID
         displayName = "Cohere Transcribe 2.0 Nano (INT8, \(language == nil ? "auto language" : "en passed"))"
-        modelDirectory = MLModelConfigurationUtils.defaultModelsDirectory(for: Self.repo)
+        modelDirectory = Self.modelsDirectory.appendingPathComponent(Self.repo.folderName, isDirectory: true)
     }
 
     func prepare() async throws { _ = try await prepareMeasured() }
@@ -143,17 +147,19 @@ actor CohereNanoEngine: MeasuredTranscriber {
         if models != nil { return PrepareTimings(downloadSeconds: 0, loadSeconds: 0, downloaded: false) }
         ModelRegistry.revisionOverrides[Self.repo.remotePath] = Self.revision
         let clock = ContinuousClock()
-        let required = ModelNames.CohereTranscribe.requiredModels
+        let required = ModelNames.CohereTranscribe.requiredModelsNanoWithWordTimestamps
         let alreadyPresent = required.allSatisfy {
             FileManager.default.fileExists(atPath: modelDirectory.appendingPathComponent($0).path)
         }
         let downloadTime = try await clock.measure {
-            try await ModelHub.download(Self.repo, to: MLModelConfigurationUtils.defaultModelsDirectory())
+            try await ModelHub.download(Self.repo, to: Self.modelsDirectory)
         }
         var loaded: CoherePipeline.LoadedModels?
         let loadTime = try await clock.measure {
+            // Dictation delivers text, so the word timestamp heads stay off, as in the 12-10 run.
             let next = try await CoherePipeline.loadModels(
-                encoderDir: modelDirectory, decoderDir: modelDirectory, vocabDir: modelDirectory, model: .transcribe2Nano)
+                encoderDir: modelDirectory, decoderDir: modelDirectory, vocabDir: modelDirectory, model: .transcribe2Nano,
+                wordTimestamps: false)
             _ = try await pipeline.transcribeLong(audio: [Float](repeating: 0, count: 16_000), models: next, language: language)
             loaded = next
         }
