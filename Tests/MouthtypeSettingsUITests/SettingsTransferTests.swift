@@ -500,6 +500,62 @@ import Testing
         #expect(change.details == expected.map { "\(work): \($0)" })
     }
 
+    @Test func aNewFallbackLanguageOrOrderIsSaid() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.setAutoDetectLanguages([.english, .french])
+        func details(_ codes: [String]) throws -> [String] {
+            fixture.preview(try Fixture.file(settings: ["language.autoDetect": codes]))
+            return try #require(fixture.model.transfer.plan?.changes.first).details
+        }
+        #expect(try details(["fr", "en", "de"]) == ["Add German", "New order: French, English, German"])
+        #expect(try details(["de", "en", "fr"]) == ["Add German", "New order: German, English, French"])
+        #expect(try details(["en", "de", "fr"]) == ["Add German"])
+        #expect(try details(["fr"]) == ["Remove English", "New order: French"])
+        #expect(try details(["fr", "en"]) == ["Now: English, French", "New: French, English"])
+    }
+
+    @Test func charactersThatHideOrReorderAreShownAsEscapes() {
+        #expect(ShownText.line("Safe\u{202E}txt.exe") == "Safe\\u{202E}txt.exe")
+        #expect(ShownText.line("a\u{200B}b\u{2028}c\u{2029}d\u{7}e\tf") == "a\\u{200B}b\\u{2028}c\\u{2029}d\\u{7}e\tf")
+        #expect(ShownText.block("Be brief.\u{E0041}\u{E007F}") == "Be brief.\\u{E0041}\\u{E007F}")
+        #expect(ShownText.line("one\ntwo\r\nthree\rfour") == "one\u{23CE}two\u{23CE}three\\u{D}four")
+        #expect(ShownText.block("one\ntwo\r\nthree") == "one\ntwo\nthree")
+        // Joined emoji, a joined script, and the three flags spelled with tags.
+        let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+        let plain = "👩‍👩‍👧 🏳️‍🌈 🇫🇷 می\u{200C}خواهم \(england)"
+        #expect(ShownText.line(plain) == plain)
+        #expect(ShownText.line(plain + "\u{202E}") == plain + "\\u{202E}")
+        // A black flag followed by any other tags can be hiding text: the flag stays and the tags are written out.
+        #expect(ShownText.line("\u{1F3F4}\u{E0068}\u{E0069}\u{E007F}") == "\u{1F3F4}\\u{E0068}\\u{E0069}\\u{E007F}")
+    }
+
+    @Test func thePreviewEscapesFileTextAndTheImportKeepsIt() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let appName = "Note\u{202E}pad\nTwo"
+        let instructions = "Be brief.\u{E0041} Skipped"
+        let written = "first\nsecond"
+        fixture.preview(
+            try Fixture.file(
+                settings: [
+                    "cleanup.instructions": instructions,
+                    "style.appRules": ["apps": [["bundleID": "test.editor", "appName": appName, "level": "off"]], "websites": []],
+                ],
+                dictionary: [["heard": "two lines", "written": written]]))
+        let plan = try #require(fixture.model.transfer.plan)
+        let details = plan.changes.flatMap(\.details)
+        #expect(details.contains { $0.hasPrefix("Add app Note\\u{202E}pad\u{23CE}Two (test.editor)") })
+        #expect(plan.spellings.map(\.written) == [written])
+
+        fixture.model.transfer.confirmImport()
+
+        #expect(fixture.model.transfer.result?.notApplied.isEmpty == true)
+        #expect(fixture.model.cleanup.instructions == instructions)
+        #expect(try AppCleanupStyles.load(fixture.defaults).entries.map(\.appName) == [appName])
+        #expect(try #require(fixture.model.spellings).store.allRules().map(\.written) == [written])
+    }
+
     @Test func listsAndTextAreShownInFull() throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }

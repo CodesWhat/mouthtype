@@ -186,7 +186,7 @@ import MouthtypeCore
                     !codes.isEmpty && Set(codes).count == codes.count && codes.allSatisfy { DictationLanguage(rawValue: $0) != nil }
                 },
                 describe: { $0.compactMap { DictationLanguage(rawValue: $0)?.englishName }.joined(separator: ", ") },
-                differences: { listChanges($0, $1) { DictationLanguage(rawValue: $0)?.englishName ?? $0 } },
+                differences: { listChanges($0, $1, ordered: true) { DictationLanguage(rawValue: $0)?.englishName ?? $0 } },
                 apply: { codes, model in
                     model.setAutoDetectLanguages(codes.compactMap { DictationLanguage(rawValue: $0) })
                     return nil
@@ -445,17 +445,17 @@ import MouthtypeCore
         var lines: [String] = []
         for rule in after {
             guard let was = saved[rule.key] else {
-                lines.append("Add \(rule.title): \(rule.summary)")
+                lines.append("Add \(ShownText.line(rule.title)): \(rule.summary)")
                 continue
             }
             guard was.title != rule.title || was.summary != rule.summary else { continue }
             func field(_ name: String, _ old: String, _ new: String) -> String { old == new ? "\(name) \(new)" : "\(name) \(old) \u{2192} \(new)" }
-            let renamed = was.title == rule.title ? "" : " (was \(was.title))"
+            let renamed = was.title == rule.title ? "" : " (was \(ShownText.line(was.title)))"
             lines.append(
-                "Change \(rule.title)\(renamed): " + field("tone", was.tone, rule.tone) + ", " + field("cleanup", was.level, rule.level) + ", "
+                "Change \(ShownText.line(rule.title))\(renamed): " + field("tone", was.tone, rule.tone) + ", " + field("cleanup", was.level, rule.level) + ", "
                     + field("instructions", was.instructions, rule.instructions))
         }
-        lines += before.filter { !incoming.contains($0.key) }.map { "Remove \($0.title): \($0.summary)" }
+        lines += before.filter { !incoming.contains($0.key) }.map { "Remove \(ShownText.line($0.title)): \($0.summary)" }
         return lines
     }
 
@@ -472,7 +472,7 @@ import MouthtypeCore
                 config.level.flatMap(CleanupLevel.init(rawValue:))?.title ?? "Same as everywhere"
             }
             func field(_ name: String, _ old: String, _ new: String) -> String { old == new ? "\(name) \(new)" : "\(name) \(old) \u{2192} \(new)" }
-            func line(_ text: String) { lines.append("\(id.title): \(text)") }
+            func line(_ text: String) { lines.append("\(id.title): \(ShownText.line(text))") }
             line(field("tone", tone(was), tone(now)) + ", " + field("cleanup", level(was), level(now)))
             let count = lines.count
             let oldNames = Dictionary(was.apps.map { ($0.bundleID, $0.appName) }) { first, _ in first }
@@ -733,7 +733,7 @@ import MouthtypeCore
                     FontGroup.allCases.compactMap { group in
                         let was = old[group.rawValue] ?? "Base font"
                         let now = new[group.rawValue] ?? "Base font"
-                        return was == now ? nil : "\(group.title): \(was) \u{2192} \(now)"
+                        return was == now ? nil : ShownText.line("\(group.title): \(was) \u{2192} \(now)")
                     }
                 },
                 apply: { families, model in
@@ -798,12 +798,20 @@ import MouthtypeCore
 
     private static func listed(_ ids: [String]) -> String { ids.isEmpty ? "None" : ids.joined(separator: ", ") }
 
-    private static func listChanges(_ old: [String], _ new: [String], _ name: (String) -> String) -> [String] {
+    /// `ordered` is for a list whose order does something: the first auto-detect language is the fallback.
+    private static func listChanges(
+        _ old: [String], _ new: [String], ordered: Bool = false, _ name: (String) -> String
+    ) -> [String] {
         let had = Set(old)
         let has = Set(new)
-        let lines = new.filter { !had.contains($0) }.map { "Add " + name($0) } + old.filter { !has.contains($0) }.map { "Remove " + name($0) }
-        if !lines.isEmpty { return lines }
-        return ["Now: " + old.map(name).joined(separator: ", "), "New: " + new.map(name).joined(separator: ", ")]
+        func shown(_ item: String) -> String { ShownText.line(name(item)) }
+        func all(_ items: [String]) -> String { items.map(shown).joined(separator: ", ") }
+        var lines = new.filter { !had.contains($0) }.map { "Add " + shown($0) } + old.filter { !has.contains($0) }.map { "Remove " + shown($0) }
+        if lines.isEmpty { return ["Now: " + all(old), "New: " + all(new)] }
+        if ordered, old.first != new.first || old.filter(has.contains) != new.filter(had.contains) {
+            lines.append("New order: " + all(new))
+        }
+        return lines
     }
 
     /// What Send after inserting, Type instead of paste and the Style contexts save: whatever an app calls itself. The

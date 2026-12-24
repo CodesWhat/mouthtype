@@ -76,6 +76,37 @@ import Testing
         try renderSheet(fixture, enlarged: enlarged, name: "settings-import-long-end\(enlarged ? "-easy" : "")", atEnd: true)
     }
 
+    /// A few rows can still be far taller than the window: the sheet's height must not depend on how little there is.
+    @Test(arguments: [false, true]) func awkwardCharactersRender(enlarged: Bool) throws {
+        let fixture = try SettingsTransferFixture()
+        defer { fixture.tearDown() }
+        FontRegistry.registerBundledFonts()
+        let flag = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
+        fixture.preview(
+            try SettingsTransferFixture.file(
+                settings: ["cleanup.instructions": "Be brief.\u{E0041} \u{202E}sdrawkcab"],
+                dictionary: [["heard": "two lines", "written": "first\nsecond \u{202E}desrever"]],
+                phrases: [["trigger": "sign off \u{200B}now", "expansion": "Thanks, 👩‍👩‍👧 \(flag)\nSam\n3 already saved."]]))
+        try renderSheet(fixture, enlarged: enlarged, name: "settings-import-awkward\(enlarged ? "-easy" : "")")
+    }
+
+    @Test(arguments: [false, true]) func aShortListOfTallRowsStaysInsideTheWindow(enlarged: Bool) throws {
+        let fixture = try SettingsTransferFixture()
+        defer { fixture.tearDown() }
+        FontRegistry.registerBundledFonts()
+        let suffix = enlarged ? "-easy" : ""
+        let tall = [
+            ("newlines", "a" + String(repeating: "\n", count: 370) + "b"),
+            ("wide", String(repeating: "\u{FDFD}", count: 370)),
+            ("hidden", "a" + String(repeating: "\u{202E}", count: 370)),
+        ]
+        for (name, expansion) in tall {
+            fixture.preview(try SettingsTransferFixture.file(phrases: [["trigger": "x", "expansion": expansion]]))
+            #expect(fixture.model.transfer.canImport)
+            try renderSheet(fixture, enlarged: enlarged, name: "settings-import-tall-\(name)\(suffix)")
+        }
+    }
+
     @Test func fiveThousandSpellingsAndPhrasesOpenAndScrollWithoutBuildingEveryRow() async throws {
         let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }

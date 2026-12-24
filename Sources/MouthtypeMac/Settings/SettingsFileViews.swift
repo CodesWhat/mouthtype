@@ -64,7 +64,7 @@ struct SettingsImportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: reading.enlarged ? 18 : 14) {
             HStack(alignment: .top) {
-                DesignEyebrow(transfer.fileName.isEmpty ? "Import settings" : "Import settings \u{00B7} \(transfer.fileName)")
+                DesignEyebrow(transfer.fileName.isEmpty ? "Import settings" : "Import settings \u{00B7} \(ShownText.line(transfer.fileName))")
                 Spacer(minLength: 12)
                 DesignCloseButton(label: transfer.result == nil ? "Close without importing" : "Close") { transfer.cancelImport() }
             }
@@ -76,7 +76,7 @@ struct SettingsImportView: View {
             } else {
                 preview
             }
-            if let message = transfer.error ?? transfer.plan?.problem { problem(message) }
+            if let message = transfer.error ?? transfer.plan?.problem { problem(ShownText.block(message)) }
             if let reason = transfer.blocked { problem(reason) }
             footer
         }
@@ -99,7 +99,7 @@ struct SettingsImportView: View {
         line(
             "\(count(result.settings, "setting")), \(count(result.spellings, "spelling")) and \(count(result.phrases, "phrase")) imported.",
             color: DesignPalette.ink)
-        list(section("Not applied", result.notApplied.map { .entry($0.label, $0.reason) }))
+        list(section("Not applied", result.notApplied.map { entry($0.label, $0.reason) }))
     }
 
     /// One row of the list. A long list is flat, so only the rows in view are built.
@@ -108,14 +108,10 @@ struct SettingsImportView: View {
         case entry(String, String?)
         case detail(String)
         case note(String)
-
-        var length: Int {
-            switch self {
-            case .header(let text), .detail(let text), .note(let text): text.count
-            case .entry(let title, let detail): title.count + (detail?.count ?? 0)
-            }
-        }
     }
+
+    /// A row whose title and detail are one line each. Either can quote the file.
+    private func entry(_ title: String, _ detail: String) -> Row { .entry(ShownText.line(title), ShownText.line(detail)) }
 
     private func section(_ title: String, _ rows: [Row], count: Int? = nil) -> [Row] {
         rows.isEmpty ? [] : [.header("\(title) \u{00B7} \(count ?? rows.count)")] + rows
@@ -125,17 +121,17 @@ struct SettingsImportView: View {
         var changes: [Row] = []
         for change in plan.changes {
             if change.details.isEmpty {
-                changes.append(.entry(change.label, "\(change.current) \u{2192} \(change.new)"))
+                changes.append(entry(change.label, "\(change.current) \u{2192} \(change.new)"))
             } else {
                 changes.append(.entry(change.label, nil))
-                changes += change.details.map { .detail($0) }
+                changes += change.details.map { .detail(ShownText.block($0)) }
             }
         }
         var rows = section("Settings that will change", changes, count: plan.changes.count)
-        rows += section("New spellings", plan.spellings.map { .entry($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
-        rows += section("New phrases", plan.phrases.map { .entry($0.trigger, $0.expansion) })
-        rows += section("Kept as they are", plan.kept.map { .entry($0.label, $0.reason) })
-        rows += section("Skipped", plan.skipped.map { .entry($0.label, $0.reason) })
+        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
+        rows += section("New phrases", plan.phrases.map { .entry(ShownText.line($0.trigger), ShownText.block($0.expansion)) })
+        rows += section("Kept as they are", plan.kept.map { entry($0.label, $0.reason) })
+        rows += section("Skipped", plan.skipped.map { entry($0.label, $0.reason) })
         if plan.alreadySaved > 0 { rows.append(.note("\(plan.alreadySaved) already saved.")) }
         if plan.unknown > 0 {
             rows.append(.note("\(count(plan.unknown, "unknown setting")) skipped. A newer Mouthtype may have made this file."))
@@ -143,20 +139,24 @@ struct SettingsImportView: View {
         return rows
     }
 
-    /// A list this small is laid out at its own height. Anything bigger scrolls in a fixed one, which is what keeps the
+    /// A few rows take their own height, up to the list's. A long list scrolls in a fixed height, which is what keeps its
     /// rows lazy: asking a scroll view how tall it would like to be builds every row.
     @ViewBuilder private func list(_ rows: [Row]) -> some View {
-        if rows.count <= 6, rows.reduce(0, { $0 + $1.length }) < 400 {
-            if !rows.isEmpty {
-                VStack(alignment: .leading, spacing: 6) { ForEach(rows.indices, id: \.self) { built(rows, $0) } }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else {
+        let height: CGFloat = reading.enlarged ? 280 : 300
+        if rows.count > 6 {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) { ForEach(rows.indices, id: \.self) { built(rows, $0) } }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: reading.enlarged ? 280 : 300)
+            .frame(height: height)
+        } else if !rows.isEmpty {
+            HeightCap(height: height) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) { ForEach(rows.indices, id: \.self) { built(rows, $0) } }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
     }
 
@@ -172,18 +172,31 @@ struct SettingsImportView: View {
         case .entry(let title, let detail):
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
-                if let detail { Text(detail).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary) }
+                if let detail { caption(detail) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
         case .detail(let text):
-            Text(text).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
+            caption(text)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
         case .note(let text):
             line(text, color: reading.secondary)
         }
+    }
+
+    /// Everything after a row's first line break sits indented beside a rule, so it can't pass for a row of its own.
+    @ViewBuilder private func caption(_ text: String) -> some View {
+        let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(parts.first ?? "")
+            if parts.count > 1 {
+                Text(parts[1]).padding(.leading, 12)
+                    .overlay(alignment: .leading) { Rectangle().fill(DesignPalette.ink3).frame(width: 2) }
+            }
+        }
+        .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
     }
 
     private var footer: some View {
@@ -213,4 +226,18 @@ struct SettingsImportView: View {
     }
 
     private func count(_ value: Int, _ noun: String) -> String { "\(value) \(noun)\(value == 1 ? "" : "s")" }
+}
+
+/// Its one subview at the height it asks for, or `height` if that's less.
+private struct HeightCap: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: size.width, height: min(size.height, height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
 }
