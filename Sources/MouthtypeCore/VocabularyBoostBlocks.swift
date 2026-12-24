@@ -1,6 +1,7 @@
 import FluidAudio
 import Foundation
 import os
+import Synchronization
 
 /// Rescoring audio too long to hand over in one call. FluidAudio holds the CTC output for everything it is given, and
 /// stitches its 15 s windows about 5 ms long each, so over one call the word times drift from that output (0.6 s at
@@ -77,10 +78,45 @@ extension VocabularyBooster {
         timings.map(\.token).joined().replacingOccurrences(of: "\u{2581}", with: " ").split(whereSeparator: \.isWhitespace)
     }
 
+    /// The blocks rescored so far, so a passed limit can keep them.
+    final class BlockProgress: Sendable {
+        private struct State {
+            var plain: [BoostedText.Block] = []
+            var done: [BoostedText.Block] = []
+            var applied: [String] = []
+            var changed = false
+        }
+
+        private let state = Mutex(State())
+
+        func plan(_ plain: [BoostedText.Block]) { state.withLock { $0.plain = plain } }
+
+        func record(_ block: BoostedText.Block, applied: [String], changed: Bool) {
+            state.withLock {
+                $0.done.append(block)
+                $0.applied = applied
+                $0.changed = changed
+            }
+        }
+
+        /// The finished blocks followed by the rest as the engine read them. `boosted` is nil when nothing finished
+        /// changed, which leaves the plain transcript.
+        func partial() -> (boosted: BoostedText?, done: Int, total: Int) {
+            state.withLock { state in
+                let blocks = state.done + state.plain.dropFirst(state.done.count)
+                let boosted =
+                    state.changed
+                    ? BoostedText(text: blocks.map(\.text).joined(separator: " "), appliedTerms: state.applied, blocks: blocks) : nil
+                return (boosted, state.done.count, state.plain.count)
+            }
+        }
+    }
+
     /// Rescores block by block, each against its own audio and word times. Nil when nothing changed, when the task was
     /// cancelled, or when the tokens don't spell the transcript and so can't be cut with it.
     static func rescoreInBlocks(
-        _ session: any VocabularyRescoring, bias: VocabularyBias?, text: String, tokenTimings: [TokenTiming], samples: [Float]
+        _ session: any VocabularyRescoring, bias: VocabularyBias?, text: String, tokenTimings: [TokenTiming], samples: [Float],
+        progress: BlockProgress? = nil
     ) async -> BoostedText? {
         let blocks = blocks(tokenTimings, sampleCount: samples.count)
         let originals = blocks.map { spelled(tokenTimings[$0.tokens]) }
@@ -88,6 +124,7 @@ extension VocabularyBooster {
             blockLog.warning("the word times don't match the transcript; using the plain transcript")
             return nil
         }
+        progress?.plan(zip(blocks, originals).map { BoostedText.Block(tokens: $0.tokens, text: $1.joined(separator: " ")) })
         var rescored: [BoostedText.Block] = []
         var applied: [String] = []
         var seen = Set<String>()
@@ -108,6 +145,7 @@ extension VocabularyBooster {
                 applied += boosted.appliedTerms.filter { seen.insert($0.lowercased()).inserted }
             }
             rescored.append(BoostedText.Block(tokens: block.tokens, text: boosted?.text ?? original))
+            progress?.record(rescored[rescored.count - 1], applied: applied, changed: changed)
         }
         guard changed, !Task.isCancelled else { return nil }
         return BoostedText(text: rescored.map(\.text).joined(separator: " "), appliedTerms: applied, blocks: rescored)

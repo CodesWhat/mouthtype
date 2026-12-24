@@ -64,7 +64,7 @@ enum RecoverySelfTest {
             )
         }
 
-        func partialSamples(from offset: Int) async -> [Float] {
+        func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
             let upTo = min(current.count, Int(Date().timeIntervalSince(startedAt) * 16_000))
             return offset < upTo ? Array(current[offset..<upTo]) : []
         }
@@ -418,7 +418,7 @@ enum RecoverySelfTest {
         let warned = await wait(timeout: 3) { presenter.state?.card.kind == .limitWarning }
         check("the warning card appeared", warned)
         check("it reads one minute left with the stop time", presenter.state?.card.header == "One minute left\nRecording stops at 3 seconds")
-        // The same card with the real 20 minute limit for the screenshot; the run above used 3 seconds.
+        // The same card with the real 60 minute limit for the screenshot; the run above used 3 seconds.
         presenter.present(.limitWarning(stopsAfter: DictationController.Limits.standard.stopAfter))
         try? await Task.sleep(for: .milliseconds(700))
         await saveShot(window: cards.panel.windowNumber, name: "card-one-minute-left.png")

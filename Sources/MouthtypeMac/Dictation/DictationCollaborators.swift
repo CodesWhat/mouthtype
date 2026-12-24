@@ -3,14 +3,31 @@ import MouthtypeCore
 
 // The seams the controller and pipeline run against, so the sequencing is tested with fakes.
 
+/// Keeps the display from idle sleep while audio is being recorded: a hands-free take has no key held and no input, and
+/// a sleeping display ends it.
+@MainActor
+protocol RecordingActivityHolding: AnyObject {
+    func begin() -> NSObjectProtocol
+    func end(_ activity: NSObjectProtocol)
+}
+
+@MainActor
+final class ProcessRecordingActivity: RecordingActivityHolding {
+    func begin() -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "Recording a dictation")
+    }
+
+    func end(_ activity: NSObjectProtocol) { ProcessInfo.processInfo.endActivity(activity) }
+}
+
 @MainActor
 protocol DictationCapturing: AnyObject {
     func start(keyDownAtNanos: UInt64) async throws
     func stop() async throws -> CapturedAudio
     /// Like `stop`, but a capture cut short by the input going away is returned instead of thrown.
     func stopSalvaging() async throws -> CapturedAudio
-    /// What the recording in progress has captured from sample `offset` on.
-    func partialSamples(from offset: Int) async -> [Float]
+    /// What the recording in progress has captured from sample `offset` on, at most `maxCount` samples of it.
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
     func setPaused(_ paused: Bool)
     func cancel() async
@@ -22,7 +39,8 @@ extension DictationCapturing {
     func setPaused(_ paused: Bool) {}
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio { PreviewAudio(samples: [], capturedSampleCount: 0) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
-    func partialSamples(from offset: Int) async -> [Float] { [] }
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
+    func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
     var onInterrupted: (@MainActor () -> Void)? {
         get { nil }
         set {}
@@ -331,9 +349,9 @@ final class MicCapture: DictationCapturing {
     }
     func stop() async throws -> CapturedAudio { try await stop(salvaging: false) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop(salvaging: true) }
-    func partialSamples(from offset: Int) async -> [Float] {
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
         guard let held else { return [] }
-        return await capture.partialSamples(from: offset, lease: held)
+        return await capture.partialSamples(from: offset, maxCount: maxCount, lease: held)
     }
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio {
         guard let held else { return PreviewAudio(samples: [], capturedSampleCount: 0) }

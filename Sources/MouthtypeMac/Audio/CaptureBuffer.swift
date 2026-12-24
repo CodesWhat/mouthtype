@@ -98,11 +98,11 @@ final class CaptureBuffer: @unchecked Sendable {
     }
 
     /// A copy of what has been captured from sample `offset` on, for the in-progress copy on disk.
-    func samples(from offset: Int) -> [Float] {
+    func samples(from offset: Int, maxCount: Int = .max) -> [Float] {
         lock.lock()
         defer { lock.unlock() }
         guard offset < samples.count else { return [] }
-        return Array(samples[max(0, offset)...])
+        return Array(samples[max(0, offset)...].prefix(maxCount))
     }
 
     /// Copies only the newest bounded window under the same lock as the render callback.

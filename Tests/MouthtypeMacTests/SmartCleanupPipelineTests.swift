@@ -35,10 +35,14 @@ private final class StubSmart: SmartCleaning, @unchecked Sendable {
     let service: SmartCleanup
     var info: SmartCleanerInfo? = SmartCleanerInfo(id: "superwhisper-s1-mini", revision: "rev1")
     private(set) var recordings = 0
+    private(set) var readinessWaits = 0
 
     init(_ service: SmartCleanup) { self.service = service }
 
-    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? { info }
+    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
+        readinessWaits += 1
+        return info
+    }
     func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult { await service.run(request) }
     func recordingStarted() { recordings += 1 }
 }
@@ -338,6 +342,18 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         let (pipeline, _) = pipeline(cleaner, ready: false)
         let cleaned = await clean(pipeline)
         #expect(cleaner.calls == 0 && cleaned.text == det && cleaned.cleanup.level == "basic" && cleaned.cleanup.outcome == "model-not-ready")
+    }
+
+    @Test(arguments: [true, false])
+    func aTakeOverTheWordLimitDoesNotWaitForTheModel(ready: Bool) async {
+        let cleaner = ScriptedCleaner(returning: "must not run")
+        let rules = [DictionaryRule(heard: "mouth type", written: "Mouthtype")]
+        let (pipeline, smart) = pipeline(cleaner, rules: rules, ready: ready)
+        let long = "the mouth type build " + (0..<SmartCleanup.maxWords).map { "w\($0)" }.joined(separator: " ")
+        let cleaned = await clean(pipeline, text: long)
+        #expect(smart.readinessWaits == 0 && cleaner.calls == 0)
+        #expect(cleaned.cleanup.outcome == "skipped" && cleaned.cleanup.cleanerID == "deterministic")
+        #expect(cleaned.text.contains("Mouthtype"))
     }
 
     @Test(arguments: [CleanupLevel.light, .medium], [false, true])

@@ -302,6 +302,7 @@ enum BoostLog {
 
     static func outcome(messages: [String], applied: Bool) -> String {
         if messages.contains(where: { $0.contains(VocabularyBoostLogText.stillRunning) }) { return "skipped-busy" }
+        if messages.contains(where: { $0.contains(VocabularyBoostLogText.partial) }) { return "timed-out-partial" }
         if messages.contains(where: { $0.contains(VocabularyBoostLogText.timedOut) }) { return "timed-out" }
         return applied ? "applied" : "no-change"
     }

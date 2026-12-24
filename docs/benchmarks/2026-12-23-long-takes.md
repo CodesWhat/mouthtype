@@ -10,6 +10,8 @@ The pinned 409-clip corpus was not on disk and nothing was downloaded. These tak
 
 ## Release-to-final
 
+These times stop when the engine returns its text. They leave out cleanup and pasting, so a real release takes longer.
+
 Parakeet TDT 0.6B v3, English. Median of 3, seconds. "Names on" is the measured path with its engine call replaced by the boosted one (28 saved words, none spoken).
 
 | Take | Audio | Names off (worst run) | Names on | Peak footprint | WER | Rescoring |

@@ -181,8 +181,8 @@ actor AudioCapture {
     }
 
     /// What `lease`'s recording in progress has captured from sample `offset` on. Empty when it is not recording.
-    func partialSamples(from offset: Int, lease: CaptureLease) -> [Float] {
-        holder == lease ? buffer.samples(from: offset) : []
+    func partialSamples(from offset: Int, maxCount: Int = .max, lease: CaptureLease) -> [Float] {
+        holder == lease ? buffer.samples(from: offset, maxCount: maxCount) : []
     }
 
     func previewSnapshot(maxSamples: Int, lease: CaptureLease) -> PreviewAudio {

@@ -62,6 +62,9 @@ final class DictationController {
     @ObservationIgnored private let pill: any DictationPill
     @ObservationIgnored private let sounds: any SoundPlayer
     @ObservationIgnored private let audioQuiet: (any RecordingAudioQuieting)?
+    @ObservationIgnored private let activity: (any RecordingActivityHolding)?
+    /// The one activity held while audio is being recorded.
+    @ObservationIgnored private var awake: NSObjectProtocol?
     @ObservationIgnored private let clock: any DictationClock
     @ObservationIgnored private let cards: any DictationCards
     @ObservationIgnored private let openSoundSettings: @MainActor () -> Void
@@ -185,6 +188,7 @@ final class DictationController {
         capture: any DictationCapturing, engine: any DictationEngine, pipeline: DictationPipeline,
         inserter: any DictationInserting, pill: any DictationPill, sounds: any SoundPlayer, clock: any DictationClock,
         cards: any DictationCards, limits: Limits = .standard, audioQuiet: (any RecordingAudioQuieting)? = nil,
+        activity: (any RecordingActivityHolding)? = nil,
         preview: LivePreviewSession = LivePreviewSession(), previewEnabled: @escaping @MainActor () -> Bool = { false },
         openSoundSettings: @escaping @MainActor () -> Void = DictationController.openSystemSoundSettings,
         prepareSendTarget: @escaping @MainActor (FocusSnapshot) -> SendTargetReadiness? = SendTargetPreparation.prepareSystem,
@@ -209,6 +213,7 @@ final class DictationController {
         self.pill = pill
         self.sounds = sounds
         self.audioQuiet = audioQuiet
+        self.activity = activity
         self.clock = clock
         self.cards = cards
         cards.onUndo = { [weak self] in
@@ -430,6 +435,7 @@ final class DictationController {
         if startError == nil {
             // The cue and the pill come the moment the capture is running, ahead of every read below: a focus read can stall
             // on the foreground app, and nothing the user sees should wait on one.
+            keepDisplayAwake()
             sounds.playStart()
             beginQuietAfterStartCue()
             pill.showRecording()
@@ -675,8 +681,14 @@ final class DictationController {
             var written = 0
             while !Task.isCancelled {
                 do { try await clock.sleep(forSeconds: interval) } catch { return }
-                let tail = await capture.partialSamples(from: written)
-                if !tail.isEmpty, await pipeline.appendPartial(tail, session: session) { written += tail.count }
+                // A failed write leaves a long tail behind, and a copy holds the lock the audio callback takes.
+                let most = 30 * SilenceTrimmer.sampleRate
+                var tail: [Float]
+                repeat {
+                    tail = await capture.partialSamples(from: written, maxCount: most)
+                    guard !tail.isEmpty, await pipeline.appendPartial(tail, session: session) else { break }
+                    written += tail.count
+                } while tail.count == most && !Task.isCancelled
             }
         }
     }
@@ -686,6 +698,7 @@ final class DictationController {
         isPaused.toggle()
         capture.setPaused(isPaused)
         if isPaused {
+            letDisplaySleep()
             let now = clock.nowNanos()
             activeSeconds += Double(max(now, activeSince) - activeSince) / 1_000_000_000
             capTimer?.cancel()
@@ -697,6 +710,7 @@ final class DictationController {
                 limitCardUp = false
             }
         } else {
+            keepDisplayAwake()
             startActiveSegment(for: session)
         }
         onPauseChanged?(isPaused)
@@ -743,8 +757,20 @@ final class DictationController {
         released(at: clock.nowNanos())
     }
 
+    private func keepDisplayAwake() {
+        guard awake == nil else { return }
+        awake = activity?.begin()
+    }
+
+    private func letDisplaySleep() {
+        guard let held = awake else { return }
+        awake = nil
+        activity?.end(held)
+    }
+
     /// Stops the timers and returns the save in progress, which finishes before anything else writes the audio.
     private func endTimers() -> Task<Void, Never>? {
+        letDisplaySleep()
         isPaused = false
         onPauseChanged?(nil)
         pendingQuietStart?.cancel()
