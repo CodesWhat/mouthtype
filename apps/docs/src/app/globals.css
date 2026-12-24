@@ -18,7 +18,8 @@
      TOC entries) uses the darker #4A6A12: 6.25:1 on white, 5.88:1 on #F7F8FA. */
   --color-fd-primary: #4a6a12;
   --color-fd-primary-foreground: #ffffff;
-  --color-fd-ring: #76a11a;
+  /* #76A11A is under 3:1 on the card and code surfaces. */
+  --color-fd-ring: #4a6a12;
   --mt-link: #4a6a12;
 }
 
@@ -31,6 +32,18 @@
 
 body {
   font-family: var(--mt-sans);
+}
+
+/* One keyboard focus ring for every control. Where the preset's outline is --color-fd-ring at half
+   strength, it was under 3:1 in both themes. */
+:focus-visible {
+  outline: 2px solid var(--color-fd-ring);
+  outline-offset: 2px;
+}
+
+/* Sidebar and table of contents rows sit in containers that clip a ring drawn outside them. */
+a[data-active]:focus-visible {
+  outline-offset: -2px;
 }
 
 ::selection {
