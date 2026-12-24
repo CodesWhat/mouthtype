@@ -54,12 +54,18 @@ public struct AudioFileTranscript: Sendable {
     public let speakerTurns: [SpeakerTurn]
     /// Why a run that asked for speakers has none. The transcript is still the plain one.
     public let speakerNotice: String?
+    /// The speaker model or the speaker pass failed, so running the file again can still label it.
+    public let speakerStepFailed: Bool
 
-    init(transcription: Transcription, durationSeconds: Double, speakerTurns: [SpeakerTurn] = [], speakerNotice: String? = nil) {
+    init(
+        transcription: Transcription, durationSeconds: Double, speakerTurns: [SpeakerTurn] = [], speakerNotice: String? = nil,
+        speakerStepFailed: Bool = false
+    ) {
         self.transcription = transcription
         self.durationSeconds = durationSeconds
         self.speakerTurns = speakerTurns
         self.speakerNotice = speakerNotice
+        self.speakerStepFailed = speakerStepFailed
     }
 }
 
@@ -103,6 +109,7 @@ public actor AudioFileTranscription {
             guard !audio.samples.isEmpty else { throw AudioFileError.empty }
             guard audio.samples.allSatisfy(\.isFinite) else { throw AudioFileError.invalidAudio }
             var notice: String?
+            var prepareFailed = false
             var diarizer = speakers
             if let ready = speakers {
                 do {
@@ -116,6 +123,7 @@ public actor AudioFileTranscription {
                 } catch {
                     try Task.checkCancellation()
                     diarizer = nil
+                    prepareFailed = true
                     notice = "The speaker model couldn't be downloaded, so this is the plain transcript. Check your connection and try again."
                 }
             }
@@ -126,7 +134,10 @@ public actor AudioFileTranscription {
             let transcription = try await engine.transcribe(samples: audio.samples, language: language)
             try Task.checkCancellation()
             guard let diarizer else {
-                return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: notice)
+                // Without word timings that cover the text there is nothing to label, however often it runs.
+                return AudioFileTranscript(
+                    transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: notice,
+                    speakerStepFailed: prepareFailed && SpeakerLabeling.words(transcription.words, cover: transcription.text))
             }
             guard SpeakerLabeling.words(transcription.words, cover: transcription.text) else {
                 let reason =
@@ -145,7 +156,8 @@ public actor AudioFileTranscription {
             } catch {
                 try Task.checkCancellation()
                 let reason = "Speakers couldn't be identified, so this is the plain transcript."
-                return AudioFileTranscript(transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason)
+                return AudioFileTranscript(
+                    transcription: transcription, durationSeconds: audio.durationSeconds, speakerNotice: reason, speakerStepFailed: true)
             }
         }
         current = task

@@ -17,11 +17,11 @@ With two or more files, the window lists them with a status for each. You can ad
 - **Pause** lets the running file finish and then stops, so you can dictate. **Resume** carries on with the next waiting file.
 - **Cancel** stops the running file and pauses the rest.
 - **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting, running or done does nothing.
-- **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. Without that change, adding a done file does nothing. If the second run fails or you cancel it, the earlier transcript stays.
+- **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays.
 - **Unsupported files** and folders in a drop are listed as Failed, with the reason.
 - **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. **Clear Finished** removes the files that are done. Neither touches anything on disk.
 - **Save All…** appears once two or more transcripts are ready. Pick a folder and one format, and each transcript is written as the source file's name with `.txt`, `.srt` or `.vtt`. Nothing is overwritten: a name that is taken gets " 2", " 3" and so on. SRT and WebVTT skip files with no word timings and say which.
-- **If Mouthtype is busy** with a dictation, recovery or update when the next file is due, the list pauses and says why. Press Resume when it's done.
+- **If Mouthtype is busy** with a dictation, voice edit, selected-text preview, recovery or update when the next file is due, the list pauses and says why. Press Resume when it's done.
 - **If the speech model isn't ready**, the list pauses and the files keep waiting. Press Resume when it has loaded.
 
 The list is kept while Mouthtype is running. Quitting clears it, along with any transcript you haven't saved.
@@ -34,7 +34,7 @@ With a matching build of the [command-line script and app](guides/automation.md)
 
 Turn on **Identify speakers** in the window to label who is talking. It is off by default and Mouthtype remembers your choice.
 
-- **First use downloads a model.** The speaker model is about 22 MB and downloads once, with a progress bar in the file row. After that it works offline. If the download fails or you have no network, you get the plain transcript and a note saying why.
+- **First use downloads a model.** The speaker model is about 22 MB and downloads once, with a progress bar in the file row. After that it works offline. If the download fails or you have no network, you get the plain transcript and a note saying why. To try again, keep the checkbox on and press **Run Again**, or add the file again.
 - **It runs on your Mac.** Mouthtype finds the speakers in the same decoded audio it transcribes, in the background. Nothing is uploaded.
 - **How words get a speaker.** Each word goes to the speaker who is talking at the middle of that word. Words in a pause take the speaker before them. Neighboring words from the same speaker are merged into one turn, and speakers are numbered in the order they first talk.
 - **What you see.** The transcript, Copy and the Text export show `Speaker 1:`, `Speaker 2:` and so on at each change of speaker, with a blank line between turns. In SRT, the first cue of each turn starts with the label. In WebVTT, every cue carries a `<v Speaker 1>` voice tag.
@@ -73,4 +73,4 @@ Cancel stops further work when the current recognition operation returns. A file
 > [!NOTE]
 > Closing the Transcribe Audio File window also cancels the running file and pauses the rest. Finished transcripts are there when you reopen it. Closing or switching the Mouthtype window cancels nothing.
 
-Dictation, saved-recording recovery and update installation wait while a file is running or cancelling, and through the whole list unless you pause it. Finish any dictation or recovery before importing a file.
+Dictation, saved-recording recovery and update installation wait while a file is running or cancelling, and through the whole list unless you pause it. Finish any dictation, selected-text editing or recovery before importing a file.

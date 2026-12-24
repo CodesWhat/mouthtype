@@ -43,8 +43,10 @@ final class FileTranscriptionModel {
     private(set) var errorMessage: String?
     /// The "Identify speakers" setting of the last run that completed. Nil until one has.
     private(set) var completedWithSpeakers: Bool?
+    /// The last completed run asked for speakers and lost them to a failure that another run can fix.
+    private(set) var speakerStepFailed = false
     /// Size is known from the moment a file is added; duration only once it has been decoded and transcribed.
-    let fileSize: Int64?
+    private(set) var fileSize: Int64?
     private(set) var duration: Double?
     let filename: String
     var wordCount: Int { TextMetrics.wordCount(plainText) }
@@ -56,6 +58,12 @@ final class FileTranscriptionModel {
     }
     var hasResult: Bool { !text.isEmpty }
     var hasWords: Bool { hasResult && !words.isEmpty }
+    /// True when the file's size or date differ from what the last run started on. One that can't be read hasn't changed.
+    var changedOnDisk: Bool {
+        guard let started else { return false }
+        let now = Stamp(source)
+        return Stamp.differs(started.size, now.size) || Stamp.differs(started.modified, now.modified)
+    }
     /// The status as the list, the file card and VoiceOver word it.
     var statusText: String {
         switch state {
@@ -72,6 +80,7 @@ final class FileTranscriptionModel {
         }
     }
     @ObservationIgnored private let source: URL
+    @ObservationIgnored private var started: Stamp?
     @ObservationIgnored private var job: AudioFileTranscription?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let makeJob: @MainActor () throws -> AudioFileTranscription
@@ -85,7 +94,7 @@ final class FileTranscriptionModel {
     ) {
         self.source = source
         filename = source.lastPathComponent
-        fileSize = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init)
+        fileSize = Stamp(source).size
         self.makeJob = makeJob
         self.makeSpeakerDiarizer = makeSpeakerDiarizer
         copyText = copy
@@ -97,6 +106,9 @@ final class FileTranscriptionModel {
     func start(identifySpeakers: Bool, finished: @escaping @MainActor () -> Void) -> Bool {
         guard state == .idle, let job = try? makeJob() else { return false }
         let diarizer = identifySpeakers ? makeSpeakerDiarizer() : nil
+        let stamp = Stamp(source)
+        started = stamp
+        fileSize = stamp.size ?? fileSize
         self.job = job
         speakerModelProgress = nil
         speakerModelSettled = false
@@ -122,6 +134,7 @@ final class FileTranscriptionModel {
                 self.speakerTurns = speechless ? [] : result.speakerTurns
                 self.speakerNotice = speechless ? nil : result.speakerNotice
                 self.completedWithSpeakers = identifySpeakers
+                self.speakerStepFailed = !speechless && result.speakerStepFailed
                 self.state = speechless ? .empty : .finished
             } catch is CancellationError {
                 self.state = .cancelled
@@ -145,6 +158,7 @@ final class FileTranscriptionModel {
         guard !isBusy else { return }
         state = .idle
         errorMessage = nil
+        fileSize = Stamp(source).size ?? fileSize
     }
 
     private func decoded() {
@@ -180,21 +194,63 @@ final class FileTranscriptionModel {
 
     func save(to destination: URL, as format: TranscriptFormat = .text) throws {
         guard !isBusy else { throw AudioFileError.busy }
-        let output = try export(as: format)
-        guard destination.standardizedFileURL.resolvingSymlinksInPath() != source.standardizedFileURL.resolvingSymlinksInPath() else {
-            throw AudioFileError.cannotReplaceSource
-        }
-        try Data(output.utf8).write(to: destination, options: .atomic)
+        try contents.save(to: destination, as: format)
     }
 
     /// What a saved file of `format` holds.
+    func export(as format: TranscriptFormat) throws -> String { try contents.export(as: format) }
+
+    /// The transcript as it is now, for a save panel to write from even if the file runs again while it is open. Nil while
+    /// the file runs or when there is nothing to save.
+    func snapshot() -> TranscriptSnapshot? { !isBusy && hasResult ? contents : nil }
+
+    private var contents: TranscriptSnapshot {
+        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns)
+    }
+}
+
+/// One transcript and the file it came from, with everything each save format needs.
+struct TranscriptSnapshot {
+    let source: URL
+    let text: String
+    let words: [WordTiming]
+    let speakerTurns: [SpeakerTurn]
+    var filename: String { source.lastPathComponent }
+    var hasWords: Bool { !text.isEmpty && !words.isEmpty }
+
     func export(as format: TranscriptFormat) throws -> String {
-        guard hasResult else { throw AudioFileError.empty }
+        guard !text.isEmpty else { throw AudioFileError.empty }
         if format != .text, words.isEmpty { throw AudioFileError.noWordTimings }
         return switch format {
         case .text: text
         case .srt: speakerTurns.isEmpty ? SubtitleFormatter.srt(words: words) : SubtitleFormatter.srt(turns: speakerTurns)
         case .webVTT: speakerTurns.isEmpty ? SubtitleFormatter.vtt(words: words) : SubtitleFormatter.vtt(turns: speakerTurns)
         }
+    }
+
+    /// Never writes over the file the transcript came from.
+    func save(to destination: URL, as format: TranscriptFormat) throws {
+        let output = try export(as: format)
+        guard destination.standardizedFileURL.resolvingSymlinksInPath() != source.standardizedFileURL.resolvingSymlinksInPath() else {
+            throw AudioFileError.cannotReplaceSource
+        }
+        try Data(output.utf8).write(to: destination, options: .atomic)
+    }
+}
+
+/// A file's size and modification date. `FileManager` reads them fresh, where a `URL` caches them.
+private struct Stamp {
+    var size: Int64?
+    var modified: Date?
+
+    init(_ url: URL) {
+        let attributes = url.isFileURL ? try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path) : nil
+        size = (attributes?[.size] as? NSNumber)?.int64Value
+        modified = attributes?[.modificationDate] as? Date
+    }
+
+    static func differs<Value: Equatable>(_ old: Value?, _ new: Value?) -> Bool {
+        guard let old, let new else { return false }
+        return old != new
     }
 }

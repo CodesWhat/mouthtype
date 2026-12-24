@@ -396,7 +396,7 @@ Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio F
 - The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes every finished transcript into one folder and never overwrites a file.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
-Finish any dictation or recovery before importing; new recording, recovery and update installation wait while a file is running or cancelling.
+Finish any dictation, selected-text editing or recovery before importing; new recording, recovery and update installation wait while a file is running or cancelling.
 
 ## Updates
 

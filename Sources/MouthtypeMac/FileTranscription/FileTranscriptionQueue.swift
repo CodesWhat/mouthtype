@@ -2,6 +2,24 @@ import Foundation
 import MouthtypeCore
 import Observation
 
+/// What has to be out of the way before a file may take the speech engine.
+struct FileRunConditions {
+    /// Nil until dictation is built, which also holds files back.
+    var dictationPhase: DictationController.Phase?
+    var startReserved = false
+    var recovering = false
+    var updating = false
+    var terminating = false
+    var voiceEditActive = false
+    var selectionPreview = false
+    var microphoneHeld = false
+
+    var admitsFileRun: Bool {
+        dictationPhase == .idle && !startReserved && !recovering && !updating && !terminating && !voiceEditActive && !selectionPreview
+            && !microphoneHeld
+    }
+}
+
 /// The files in the Transcribe Audio File window, transcribed one at a time in list order. The next file starts from the
 /// previous run's completion, so the queue stays busy across the hand-off and nothing else can take the engine there.
 @MainActor @Observable
@@ -33,7 +51,7 @@ final class FileTranscriptionQueue {
     }
 
     static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
-    static let busyReason = "Finish dictation, recovery or updating before transcribing a file."
+    static let busyReason = "Finish dictation, editing, recovery or updating before transcribing a file."
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
 
     private(set) var items: [Item] = []
@@ -86,8 +104,11 @@ final class FileTranscriptionQueue {
         items.filter { $0.model.state == .finished || (($0.model.state == .failed || $0.model.state == .cancelled) && $0.model.hasResult) }
     }
 
-    /// A done file is only worth running again when "Identify speakers" has changed since.
-    func canRunAgain(_ item: Item) -> Bool { Self.isDone(item) && item.model.completedWithSpeakers != identifySpeakers }
+    /// A done file is only worth running again when "Identify speakers" has changed since, or it is still wanted and the
+    /// speaker step failed.
+    func canRunAgain(_ item: Item) -> Bool {
+        Self.isDone(item) && (item.model.completedWithSpeakers != identifySpeakers || (identifySpeakers && item.model.speakerStepFailed))
+    }
 
     func setIdentifySpeakers(_ value: Bool) {
         guard !isBusy else { return }
@@ -95,8 +116,8 @@ final class FileTranscriptionQueue {
         defaults.set(value, forKey: Self.identifySpeakersKey)
     }
 
-    /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, and
-    /// a file the decoder doesn't read is listed as failed.
+    /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, or
+    /// has changed on disk since it was done. A file the decoder doesn't read is listed as failed.
     @discardableResult
     func add(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty else { return false }
@@ -107,7 +128,11 @@ final class FileTranscriptionQueue {
             if let index = items.firstIndex(where: { $0.key == key }) {
                 if isSupported {
                     items[index].isSupported = true
-                    requeue(items[index])
+                    if Self.isDone(items[index]), items[index].model.changedOnDisk {
+                        items[index].model.requeue()
+                    } else {
+                        requeue(items[index])
+                    }
                 }
                 continue
             }

@@ -65,14 +65,15 @@ import UniformTypeIdentifiers
     }
 
     static func saveText(model: FileTranscriptionModel, over window: NSWindow?) {
-        guard !model.isBusy, model.hasResult, let window else { return }
+        // Taken now, so the save still works if the queue reaches this file while the panel is open.
+        guard let snapshot = model.snapshot(), let window else { return }
         let panel = NSSavePanel()
         panel.title = "Save transcript"
         panel.allowsOtherFileTypes = false
-        let sourceName = (model.filename as NSString).deletingPathExtension
+        let sourceName = (snapshot.filename as NSString).deletingPathExtension
         var opened = false
         let formats = TranscriptFormat.allCases
-        let popup = formatPopup(hasWords: model.hasWords)
+        let popup = formatPopup(hasWords: snapshot.hasWords)
         func apply(_ format: TranscriptFormat) {
             let type = format == .text ? UTType.utf8PlainText : UTType(filenameExtension: format.fileExtension)
             panel.allowedContentTypes = type.map { [$0] } ?? []
@@ -89,7 +90,7 @@ import UniformTypeIdentifiers
         panel.beginSheetModal(for: window) { response in
             withExtendedLifetime(picker) {}
             guard response == .OK, let url = panel.url else { return }
-            do { try model.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
+            do { try snapshot.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
                 let alert = NSAlert()
                 alert.messageText = "Couldn't save the transcript"
                 alert.informativeText = error.localizedDescription

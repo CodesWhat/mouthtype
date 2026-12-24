@@ -21,7 +21,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
             canStart: { [weak self] in
                 guard let self else { return true }
-                return Self.testTakeAdmitted(dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest))
+                return Self.testTakeAdmitted(
+                    dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest),
+                    transcribingFile: self.fileTranscriptionQueue.isBusy)
             })
         take.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
         return take
@@ -52,29 +54,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         })
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
-    private lazy var selectionCleanupModel: SelectionCleanupModel = SelectionCleanupModel(
-        // Only an AI transform the app took counts. Basic cleanup is not a rewrite.
-        editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .transforms) { [weak self] in
-            self?.selectionCleanupModel.isAITransform == true
-        }, transformer: cleanerHost,
-        busy: { [weak self] in
-            guard let self else { return true }
-            return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionQueue.isBusy || self.recovery?.isRecovering == true || self.appUpdater.blocksNewWork
-        }, changed: { [weak self] in self?.appUpdater.refreshActivity() },
-        styleFor: { selection in
-            let styles = (try? AppCleanupStyles.load()) ?? AppCleanupStyles()
-            return await SelectionCleanupStyle.resolve(
-                selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
-                styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
-        },
-        languageResolver: LanguageResolver(detector: NLLanguageDetector()),
-        primaryLanguage: {
-            switch DictationLanguageSetting.load() {
-            case let .explicit(language): language
-            case .auto: DictationLanguageSetting.candidates().first ?? .english
-            }
-        },
-        customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] })
+    private lazy var selectionCleanupModel: SelectionCleanupModel = remember(\.builtSelectionCleanupModel, makeSelectionCleanupModel())
+    private func makeSelectionCleanupModel() -> SelectionCleanupModel {
+        SelectionCleanupModel(
+            // Only an AI transform the app took counts. Basic cleanup is not a rewrite.
+            editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .transforms) { [weak self] in
+                self?.selectionCleanupModel.isAITransform == true
+            }, transformer: cleanerHost,
+            busy: { [weak self] in
+                guard let self else { return true }
+                return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionQueue.isBusy || self.recovery?.isRecovering == true || self.appUpdater.blocksNewWork
+            }, changed: { [weak self] in self?.appUpdater.refreshActivity() },
+            styleFor: { selection in
+                let styles = (try? AppCleanupStyles.load()) ?? AppCleanupStyles()
+                return await SelectionCleanupStyle.resolve(
+                    selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
+                    styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
+            },
+            languageResolver: LanguageResolver(detector: NLLanguageDetector()),
+            primaryLanguage: {
+                switch DictationLanguageSetting.load() {
+                case let .explicit(language): language
+                case .auto: DictationLanguageSetting.candidates().first ?? .english
+                }
+            },
+            customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] })
+    }
     private lazy var selectionCleanupWindow = SelectionCleanupWindow(model: selectionCleanupModel)
     private lazy var voiceEditModel = remember(
         \.builtVoiceEditModel,
@@ -95,6 +100,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set by the lazy accessors above, so a check for "is a voice edit up" reads these and never builds the panel.
     private var builtVoiceEditModel: VoiceEditCoordinator?
     private var builtVoiceEditWindow: VoiceEditWindow?
+    private var builtSelectionCleanupModel: SelectionCleanupModel?
 
     private func remember<T>(_ slot: ReferenceWritableKeyPath<AppDelegate, T?>, _ value: T) -> T {
         self[keyPath: slot] = value
@@ -115,8 +121,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }, language: { language })
         },
         canBegin: { [weak self] in
-            guard let self, !self.isTerminating else { return false }
-            return self.dictation?.phase == .idle && self.recovery?.isRecovering != true && !self.appUpdater.blocksNewWork
+            guard let self else { return false }
+            return FileRunConditions(
+                dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
+                recovering: self.recovery?.isRecovering == true, updating: self.appUpdater.blocksNewWork, terminating: self.isTerminating,
+                voiceEditActive: self.builtVoiceEditModel?.phase.isActive == true,
+                selectionPreview: self.builtSelectionCleanupModel?.hasPreview == true, microphoneHeld: self.micCapture.holder != nil
+            ).admitsFileRun
         },
         activityChanged: { [weak self] in
             self?.appUpdater.refreshActivity()
@@ -1348,10 +1359,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A test take starts only while no dictation is recording or processing (none built counts as idle) and nothing
-    /// else holds the microphone.
-    static func testTakeAdmitted(dictationPhase: DictationController.Phase?, microphoneHeldElsewhere: Bool) -> Bool {
-        (dictationPhase ?? .idle) == .idle && !microphoneHeldElsewhere
+    /// A test take starts only while no dictation is recording or processing (none built counts as idle), nothing else
+    /// holds the microphone and no file is on the engine.
+    static func testTakeAdmitted(dictationPhase: DictationController.Phase?, microphoneHeldElsewhere: Bool, transcribingFile: Bool) -> Bool {
+        (dictationPhase ?? .idle) == .idle && !microphoneHeldElsewhere && !transcribingFile
     }
 
     /// True while a consumer other than `owner` is recording from the shared microphone. Dictation, the setup test

@@ -46,6 +46,30 @@ private struct QueueEngine: Transcriber {
     }
 }
 
+/// Labels everything as one speaker, after failing as many times as it is told to.
+private actor FlakyDiarizer: SpeakerDiarizing {
+    private var prepareFailures: Int
+    private var spanFailures: Int
+    private let findsSpeakers: Bool
+    init(prepareFailures: Int = 0, spanFailures: Int = 0, findsSpeakers: Bool = true) {
+        self.prepareFailures = prepareFailures
+        self.spanFailures = spanFailures
+        self.findsSpeakers = findsSpeakers
+    }
+    func prepare(report: @escaping @Sendable (EnginePreparation) async -> Void) async throws {
+        guard prepareFailures > 0 else { return }
+        prepareFailures -= 1
+        throw URLError(.notConnectedToInternet)
+    }
+    func spans(in samples: [Float]) async throws -> [SpeakerSpan] {
+        if spanFailures > 0 {
+            spanFailures -= 1
+            throw SpeakerDiarizationError.notPrepared
+        }
+        return findsSpeakers ? [SpeakerSpan(speaker: "a", start: 0, end: 1)] : []
+    }
+}
+
 @MainActor private final class Recorder {
     var mayBegin = true
     var modelReady = true
@@ -58,7 +82,7 @@ private struct QueueEngine: Transcriber {
 @MainActor @Suite struct FileTranscriptionQueueTests {
     private let recorder = Recorder()
 
-    private func queue(_ gate: QueueGate = QueueGate(), defaults: UserDefaults? = nil) -> FileTranscriptionQueue {
+    private func queue(_ gate: QueueGate = QueueGate(), defaults: UserDefaults? = nil, diarizer: (any SpeakerDiarizing)? = nil) -> FileTranscriptionQueue {
         let recorder = recorder
         var seen: FileTranscriptionQueue?
         let queue = FileTranscriptionQueue(
@@ -69,7 +93,7 @@ private struct QueueEngine: Transcriber {
             }, canBegin: { recorder.mayBegin }, activityChanged: { recorder.activity.append(seen?.isBusy == true) },
             makeSpeakerDiarizer: {
                 recorder.diarizers += 1
-                return nil
+                return diarizer
             }, defaults: defaults ?? Self.freshDefaults(), copy: { recorder.copies.append($0) })
         seen = queue
         return queue
@@ -251,7 +275,7 @@ private struct QueueEngine: Transcriber {
         let queue = queue()
         queue.add(urls("one.wav", "two.wav"))
         #expect(recorder.jobs == 0 && !queue.isBusy && queue.isPaused)
-        #expect(queue.pauseReason == "Finish dictation, recovery or updating before transcribing a file.")
+        #expect(queue.pauseReason == "Finish dictation, editing, recovery or updating before transcribing a file.")
         #expect(states(queue) == [.idle, .idle] && recorder.activity.isEmpty)
         queue.resume()
         #expect(queue.isPaused && queue.pauseReason != nil && recorder.jobs == 0)
@@ -411,6 +435,127 @@ private struct QueueEngine: Transcriber {
         queue.resume()
         await idle(queue)
         #expect(states(queue) == [.finished] && recorder.diarizers == 1)
+    }
+
+    @Test(arguments: [(1, 0), (0, 1)])
+    func aFailedSpeakerStepCanBeRunAgainWithTheSameSetting(prepareFailures: Int, spanFailures: Int) async {
+        let queue = queue(diarizer: FlakyDiarizer(prepareFailures: prepareFailures, spanFailures: spanFailures))
+        queue.setIdentifySpeakers(true)
+        queue.add(urls("timed.wav"))
+        await idle(queue)
+        let model = queue.items[0].model
+        #expect(model.state == .finished && model.speakerNotice != nil && model.speakerTurns.isEmpty)
+        #expect(queue.canRunAgain(queue.items[0]))
+        queue.retry(queue.items[0].id)
+        #expect(queue.isBusy && model.text == "timed.wav")
+        await idle(queue)
+        #expect(model.speakerNotice == nil && model.speakerTurns.count == 1 && !queue.canRunAgain(queue.items[0]))
+        queue.add(urls("timed.wav"))
+        #expect(!queue.isBusy && recorder.jobs == 2)
+    }
+
+    @Test func addingAFileWhoseSpeakerStepFailedRunsItAgainOnlyWhileSpeakersAreWanted() async {
+        let queue = queue(diarizer: FlakyDiarizer(prepareFailures: 2))
+        queue.setIdentifySpeakers(true)
+        queue.add(urls("timed.wav"))
+        await idle(queue)
+        queue.add(urls("timed.wav"))
+        #expect(queue.isBusy && recorder.jobs == 2)
+        await idle(queue)
+        // Off is a changed setting, so it runs once more. After that the old failure no longer matters.
+        queue.setIdentifySpeakers(false)
+        queue.add(urls("timed.wav"))
+        await idle(queue)
+        #expect(recorder.jobs == 3 && !queue.canRunAgain(queue.items[0]))
+    }
+
+    @Test(arguments: ["plain.wav", "timed.wav", "silent.wav"])
+    func aSpeakerResultThatRunningAgainCannotChangeIsNotOffered(name: String) async {
+        // "plain" has no word timings, "timed" finds no separate speakers and "silent" has no speech.
+        let diarizer = FlakyDiarizer(prepareFailures: name == "timed.wav" ? 0 : 1, findsSpeakers: false)
+        let queue = queue(diarizer: diarizer)
+        queue.setIdentifySpeakers(true)
+        queue.add(urls(name))
+        await idle(queue)
+        #expect(!queue.canRunAgain(queue.items[0]))
+        queue.add(urls(name))
+        #expect(!queue.isBusy && recorder.jobs == 1)
+    }
+
+    // MARK: A file that changed on disk
+
+    @Test func addingADoneFileThatChangedOnDiskRunsItAgain() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("talk.wav")
+        try Data("audio".utf8).write(to: file)
+        let gate = QueueGate()
+        let queue = queue(gate)
+        queue.add([file])
+        await idle(queue)
+        let model = queue.items[0].model
+        queue.add([file])
+        #expect(recorder.jobs == 1 && model.fileSize == 5)
+
+        try Data("longer audio".utf8).write(to: file)
+        await gate.hold("talk.wav")
+        queue.add([file])
+        #expect(queue.items.count == 1 && queue.isBusy && recorder.jobs == 2)
+        #expect(model.fileSize == 12 && model.text == "talk.wav")
+        await gate.release("talk.wav")
+        await idle(queue)
+        queue.add([file])
+        #expect(recorder.jobs == 2)
+
+        // The same size with a new date counts as changed too.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: file.path)
+        queue.add([file])
+        #expect(recorder.jobs == 3)
+        await idle(queue)
+
+        // A file that can't be read any more counts as unchanged.
+        try FileManager.default.removeItem(at: file)
+        queue.add([file])
+        #expect(recorder.jobs == 3 && !queue.isBusy && model.text == "talk.wav")
+    }
+
+    // MARK: Saving while the file runs again
+
+    @Test func aSnapshotStillSavesWhileItsFileRunsAgain() async throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = QueueGate()
+        let queue = queue(gate)
+        queue.add(urls("timed.wav"))
+        await idle(queue)
+        let model = queue.items[0].model
+        let snapshot = try #require(model.snapshot())
+        queue.setIdentifySpeakers(true)
+        await gate.hold("timed.wav")
+        queue.retry(queue.items[0].id)
+        #expect(model.isBusy && model.snapshot() == nil && snapshot.hasWords)
+        for format in TranscriptFormat.allCases {
+            let destination = root.appendingPathComponent("saved.\(format.fileExtension)")
+            try snapshot.save(to: destination, as: format)
+            #expect(try String(contentsOf: destination, encoding: .utf8).contains("timed.wav"))
+        }
+        #expect(throws: AudioFileError.cannotReplaceSource) { try snapshot.save(to: URL(fileURLWithPath: "/a/timed.wav"), as: .text) }
+        await gate.release("timed.wav")
+        await idle(queue)
+    }
+
+    // MARK: What a file waits for
+
+    @Test func aFileStartsOnlyWhenNothingElseNeedsTheEngineOrTheMicrophone() {
+        #expect(FileRunConditions(dictationPhase: .idle).admitsFileRun)
+        let blocked: [FileRunConditions] = [
+            .init(dictationPhase: nil), .init(dictationPhase: .recording), .init(dictationPhase: .processing),
+            .init(dictationPhase: .idle, startReserved: true), .init(dictationPhase: .idle, recovering: true),
+            .init(dictationPhase: .idle, updating: true), .init(dictationPhase: .idle, terminating: true),
+            .init(dictationPhase: .idle, voiceEditActive: true), .init(dictationPhase: .idle, selectionPreview: true),
+            .init(dictationPhase: .idle, microphoneHeld: true),
+        ]
+        for conditions in blocked { #expect(!conditions.admitsFileRun, "\(conditions)") }
     }
 
     // MARK: Remove
