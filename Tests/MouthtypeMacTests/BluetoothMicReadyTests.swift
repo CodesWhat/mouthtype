@@ -28,8 +28,8 @@ private final class FakeHardware: Sendable {
         var restart: [String] = []
         var failing: String?
         var away = false
-        /// Added to the clock, so a test can let time pass.
-        var elapsed: UInt64 = 0
+        /// The fake clock in mach ticks. It stands still until `advance` moves it.
+        var hostTime = mach_absolute_time()
         var snapshot = DeviceWatcher.Snapshot(defaultInput: nil, isAlive: true, device: headset)
         var timers: [(seconds: TimeInterval, fire: @Sendable () -> Void)] = []
     }
@@ -53,8 +53,11 @@ private final class FakeHardware: Sendable {
     var failures: Int { failed.withLock { $0 } }
 
     func set(_ change: (inout State) -> Void) { state.withLock { change(&$0) } }
-    func advance(seconds: UInt64) { set { $0.elapsed += seconds * 1_000_000_000 } }
-    func advance(milliseconds: UInt64) { set { $0.elapsed += milliseconds * 1_000_000 } }
+    var hostTime: UInt64 { state.withLock { $0.hostTime } }
+    /// The fake clock in `HostClock` nanoseconds. A buffer stamped `hostTime` reads as captured exactly now.
+    var now: UInt64 { HostClock.nanoseconds(fromHostTime: hostTime) }
+    func advance(seconds: UInt64) { advance(milliseconds: seconds * 1000) }
+    func advance(milliseconds: UInt64) { set { $0.hostTime += AudioConvertNanosToHostTime(milliseconds * 1_000_000) } }
 
     /// Runs timer `index`, stale or not, as the scheduler would.
     func fire(_ index: Int) { state.withLock { $0.timers[index].fire }() }
@@ -67,7 +70,7 @@ private final class FakeHardware: Sendable {
 
     /// Records a render of the take in progress as having succeeded, without delivering a buffer.
     func renderSucceeded() throws {
-        try context.gate.rendered(lasting: 1, at: HostClock.now() + state.withLock { $0.elapsed })
+        try context.gate.rendered(lasting: 1, at: now)
     }
 
     /// `HALInput.restart`'s Core Audio calls, logged instead of made. `failing` names one that fails.
@@ -97,12 +100,13 @@ private final class FakeHardware: Sendable {
         return calls
     }
 
-    /// What the realtime callback does for a buffer stamped `hostTime` (mach ticks). `noErr` when the unit isn't asked.
-    func render(at hostTime: UInt64 = mach_absolute_time(), frames: UInt32 = 512) throws -> OSStatus {
+    /// What the realtime callback does for a buffer stamped `captured` (mach ticks), by default now. `noErr` when the unit
+    /// isn't asked.
+    func render(at captured: UInt64? = nil, frames: UInt32 = 512) throws -> OSStatus {
         var flags = AudioUnitRenderActionFlags()
         var stamp = AudioTimeStamp()
         stamp.mFlags = .hostTimeValid
-        stamp.mHostTime = hostTime
+        stamp.mHostTime = captured ?? hostTime
         return try context.render(&flags, &stamp, 1, frames)
     }
 
@@ -126,7 +130,7 @@ private final class FakeHardware: Sendable {
                 pull: { [self] unit, flags, timestamp, bus, frames, list in
                     state.withLock { $0.renderStatus } ?? AudioUnitRender(unit, flags, timestamp, bus, frames, list)
                 },
-                clock: { [self] in HostClock.now() + state.withLock { $0.elapsed } })
+                clock: { [self] in now })
             built.withLock { $0 = context }
             state.withLock {
                 $0.builds += 1
@@ -168,7 +172,7 @@ private final class FakeHardware: Sendable {
         }
         driver.screenAway = { [self] in state.withLock { $0.away } }
         driver.setting = { [self] in state.withLock { $0.setting } }
-        driver.now = { [self] in HostClock.now() + state.withLock { $0.elapsed } }
+        driver.now = { [self] in now }
         driver.schedule = { [self] seconds, fire in state.withLock { $0.timers.append((seconds, fire)) } }
         return HALInput(keepsPrepared: true, driver: driver)
     }
@@ -314,12 +318,12 @@ private final class SinkProbe: Sendable {
         let capture = AudioCapture(input: input, resolveInput: { CaptureInputSelection(device: headset, followsDefault: false) })
         let lease = CaptureLease(owner: .dictation)
 
-        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try await capture.start(keyDownAtNanos: hardware.now, lease: lease)
         try hardware.renderSucceeded()
         _ = try await capture.stop(lease)
         #expect(input.isKeptReady && hardware.stops == 0)
 
-        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try await capture.start(keyDownAtNanos: hardware.now, lease: lease)
         try hardware.renderSucceeded()
         #expect(await capture.cancel(lease))
         #expect(input.isKeptReady && hardware.stops == 0 && hardware.starts == 1)
@@ -330,7 +334,7 @@ private final class SinkProbe: Sendable {
         #expect(!input.isKeptReady && hardware.stops == 1)
 
         hardware.set { $0.setting = .oneMinute }
-        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try await capture.start(keyDownAtNanos: hardware.now, lease: lease)
         try hardware.renderSucceeded()
         _ = try await capture.stop(lease)
         capture.releaseReadyInput(wait: true)
@@ -343,7 +347,8 @@ private final class SinkProbe: Sendable {
         try input.take(hardware)
         input.stop()
 
-        let before = mach_absolute_time()
+        let before = hardware.hostTime
+        hardware.advance(milliseconds: 1)
         try input.take(hardware)
         #expect(try hardware.render(at: before) == noErr)
         #expect(hardware.failures == 0, "an earlier buffer is dropped without being read")
@@ -354,7 +359,8 @@ private final class SinkProbe: Sendable {
     @Test func aColdTakeKeepsABufferStampedBeforeTheSink() throws {
         let hardware = FakeHardware()
         let input = hardware.input()
-        let before = mach_absolute_time()
+        let before = hardware.hostTime
+        hardware.advance(milliseconds: 1)
         try input.take(hardware)
         #expect(try hardware.render(at: before) != noErr)
         #expect(hardware.failures == 1)
@@ -556,8 +562,8 @@ private final class SinkProbe: Sendable {
         _ = try input.start(device: headset, followsDefault: false, sink: sink)
         let gate = try hardware.context.gate
         let realtime: @Sendable () -> Void = {
-            _ = gate.deliver(firstFrame: HostClock.now()) { sink in
-                gate.rendered(lasting: 1, at: HostClock.now())
+            _ = gate.deliver(firstFrame: hardware.now) { sink in
+                gate.rendered(lasting: 1, at: hardware.now)
                 if let pcm = try? makePCM(sampleRate: 48_000, channels: 1, frames: 16) { sink.deliver(pcm, 0, 0) }
                 return noErr
             }
@@ -669,7 +675,7 @@ private final class SinkProbe: Sendable {
         let capture = AudioCapture(input: input, resolveInput: { CaptureInputSelection(device: headset, followsDefault: false) })
         let lease = CaptureLease(owner: .dictation)
 
-        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try await capture.start(keyDownAtNanos: hardware.now, lease: lease)
         #expect(try hardware.render() == noErr)
         if paused { capture.setPaused(true, lease: lease) }
         hardware.advance(seconds: 30)
