@@ -27,7 +27,8 @@ private struct CostedRescorer: VocabularyRescoring {
     }
 }
 
-/// Answers its first `quickCalls` calls at once, like `CostedRescorer`, and takes a second over each one after.
+/// Answers its first `quickCalls` calls at once, like `CostedRescorer`, and takes a second over each one after. The
+/// second scales on CI with the limits it has to outlast.
 private struct StallingRescorer: VocabularyRescoring {
     var quickCalls: Int
     let calls = CostedRescorer.Calls()
@@ -39,7 +40,7 @@ private struct StallingRescorer: VocabularyRescoring {
         }
         if number > quickCalls {
             await withCheckedContinuation { continuation in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 1) { continuation.resume() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + TextTestSupport.budget(1.0)) { continuation.resume() }
             }
         }
         guard text.contains("Maia") else { return nil }

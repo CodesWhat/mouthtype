@@ -10,15 +10,16 @@ import Synchronization
 /// A sink replaced or removed is let go by the caller of `begin` or `end`, outside `lock` and past the barrier, so its last
 /// reference is never dropped on the realtime thread.
 ///
-/// `@unchecked Sendable`: `sink` and `notBefore` are only touched under `lock`, and `renderSucceeded` is atomic.
+/// `@unchecked Sendable`: `sink` and `notBefore` are only touched under `lock`, and `deliveringUntil` is atomic.
 final class SinkGate: @unchecked Sendable {
     private let lock = NSLock()
     private let delivering = NSLock()
     private var sink: InputSink?
     /// Buffers captured before this (`HostClock` nanoseconds) are not the sink's. Nil takes everything.
     private var notBefore: UInt64?
-    /// Whether the take's latest render succeeded. False until one does. Atomic, as the realtime thread writes it.
-    private let renderSucceeded = Atomic<Bool>(false)
+    /// When the take's input counts as stopped unless another render succeeds. Zero with none, or after a failed one.
+    /// Atomic, as the realtime thread writes it.
+    private let deliveringUntil = Atomic<UInt64>(0)
 
     /// The sink in place now, if any.
     var current: InputSink? {
@@ -27,13 +28,21 @@ final class SinkGate: @unchecked Sendable {
         return sink
     }
 
-    var lastRenderSucceeded: Bool { renderSucceeded.load(ordering: .acquiring) }
+    /// Whether the latest render succeeded and was recent enough at `now` for the input still to be running.
+    func isDelivering(at now: UInt64) -> Bool { now < deliveringUntil.load(ordering: .acquiring) }
 
-    /// Records how a render went, or with false that the unit has yet to prove itself.
-    func rendered(_ succeeded: Bool) { renderSucceeded.store(succeeded, ordering: .releasing) }
+    /// A render of a buffer `seconds` long succeeded at `now`.
+    func rendered(lasting seconds: TimeInterval, at now: UInt64) {
+        // Callbacks come one buffer apart, so ten without one means they stopped; half a second at least, for a busy Mac.
+        let grace = UInt64(max(seconds * 10, 0.5) * 1_000_000_000)
+        deliveringUntil.store(now &+ grace, ordering: .releasing)
+    }
+
+    /// A render failed, or the unit has yet to prove itself.
+    func renderFailed() { deliveringUntil.store(0, ordering: .releasing) }
 
     func begin(_ sink: InputSink, notBefore: UInt64? = nil) {
-        rendered(false)
+        renderFailed()
         lock.lock()
         let old = self.sink
         self.sink = sink
