@@ -25,6 +25,26 @@ A history database saved by a newer Mouthtype is left untouched, and the app tel
 
 Uninstalling the app doesn't remove the folder. Quit Mouthtype before you remove it, and delete the data folder only if you mean to erase it.
 
+## Removing downloaded models
+
+Downloaded models stay on your Mac after you uninstall, even with Homebrew's `--zap`. They can take up several gigabytes. To remove them, quit Mouthtype and delete the ones you have:
+
+| Folder | Holds |
+| --- | --- |
+| `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3` | Parakeet speech recognition. |
+| `~/Library/Application Support/FluidAudio/Models/parakeet-ctc-110m-coreml` | Matching your saved spellings. |
+| `~/Library/Application Support/FluidAudio/Models/silero-vad` | Speech detection. |
+| `~/Library/Application Support/FluidAudio/Models/speaker-diarization` | Speaker labels. |
+| `~/Documents/huggingface/models/argmaxinc/whisperkit-coreml` | Whisper speech recognition. |
+| `~/Documents/huggingface/pinned-vocabularies` | Small text files Whisper needs. Older versions kept them in `~/Documents/huggingface/models/openai`. |
+| `~/.cache/huggingface/hub/models--superwhisper--s1-mini` | The Fast cleanup model. |
+| `~/.cache/huggingface/hub/models--mlx-community--gemma-4-e4b-it-4bit` | The Thorough cleanup model. |
+
+> [!WARNING]
+> Other apps can use these folders too. Don't delete a whole `huggingface` or `FluidAudio` folder unless you're sure nothing else needs it. An app that does will have to download its models again.
+
+If you set `HF_HUB_CACHE` or `HF_HOME`, the cleanup models may be in that location instead of `~/.cache/huggingface/hub`.
+
 ## Retention
 
 Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
