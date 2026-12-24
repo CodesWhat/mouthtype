@@ -1047,7 +1047,7 @@ class SquirclePillView: NSView, PillSkinView {
     func appear(reduceMotion: Bool) {
         let resumed = fadingOutOpacity()
         presented = true
-        opening = true
+        opening = resumed == nil
         fadeOut = nil
         appearStartOpacity = resumed ?? 0
         if resumed == nil {

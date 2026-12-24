@@ -265,6 +265,19 @@ import Testing
         }
     }
 
+    /// A cancelled take with no audio kept hides the pill and shows "Cancelled" in the same turn.
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [false, true])
+    func aPillShownAgainWhileItFadesSpringsToTheMessage(kind: PillSkinKind, locked: Bool) throws {
+        try withPill(kind) { pill, _ in
+            let skin = try #require(pill.skin as? SquirclePillView)
+            skin.reduceMotionOverride = false
+            if locked { pill.showHandsFree() } else { pill.showRecording() }
+            pill.hide()
+            pill.showMessage("No")
+            #expect(skin.widthInMotion)
+        }
+    }
+
     @Test(arguments: marked, [PillSize.standard, .large])
     func thePauseButtonStaysUnderThePointer(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
