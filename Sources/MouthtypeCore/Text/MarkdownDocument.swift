@@ -262,7 +262,11 @@ public struct MarkdownDocument: Equatable, Sendable {
                 } else if let close = brackets[character] {
                     unclosed.append((scanned, close))
                 } else if closingBrackets.contains(character) {
-                    if unclosed.last?.close == character { unclosed.removeLast() } else { unclosed.append((scanned, nil)) }
+                    if unclosed.last?.close == character {
+                        unclosed.removeLast()
+                    } else if !(character == ")" && endsListMarker(c, scanned, range)) {
+                        unclosed.append((scanned, nil))
+                    }
                 }
                 scanned += 1
             }
@@ -383,17 +387,16 @@ public struct MarkdownDocument: Equatable, Sendable {
                 var at = nextTick[length] ?? 0
                 while at < starts.count, starts[at] < end { at += 1 }
                 nextTick[length] = at
-                // Three or more are a fence, not inline code. Code doesn't start or end with a space, and stands apart from
-                // the words around it, so 5`10` stays feet and inches.
-                if length <= 2, at < starts.count, starts[at] > end, !c[end].isWhitespace, !c[starts[at] - 1].isWhitespace,
-                    standsAsCode(c, index..<end, range, opening: true),
-                    standsAsCode(c, starts[at]..<starts[at] + length, range, opening: false)
-                {
-                    if c[end..<starts[at]].contains(where: isWord) {
-                        take(.spans([Span(String(c[end..<starts[at]]), code: true)]), to: starts[at] + length)
+                // Three or more are a fence, not inline code, and code doesn't start or end with a space.
+                if length <= 2, at < starts.count, starts[at] > end, !c[end].isWhitespace, !c[starts[at] - 1].isWhitespace {
+                    let close = starts[at]..<starts[at] + length
+                    if standsAsCode(c, index..<end, range, opening: true), standsAsCode(c, close, range, opening: false),
+                        c[end..<close.lowerBound].contains(where: isWord)
+                    {
+                        take(.spans([Span(String(c[end..<close.lowerBound]), code: true)]), to: close.upperBound)
                     } else {
-                        // "`*`" stays as typed, and what is inside it isn't a marker.
-                        take(nil, to: starts[at] + length)
+                        // A pair that isn't code, like "`*`", stays as typed, and what is inside it isn't a marker.
+                        take(nil, to: close.upperBound)
                     }
                 } else {
                     take(nil, to: end)
@@ -566,13 +569,23 @@ public struct MarkdownDocument: Equatable, Sendable {
             || (mark == "*" && next == "_") || (mark == "_" && next == "*")
     }
 
-    /// Whether the backtick run at `run` can open or close code: the side away from the code isn't part of a word, and
-    /// the run isn't just being named, as in "(`)".
+    /// "**1) build**", "*a) first*": a ")" after a number or one letter at the start of what the stars hold.
+    private static func endsListMarker(_ c: [Character], _ close: Int, _ range: Range<Int>) -> Bool {
+        var start = close
+        while start > range.lowerBound, c[start - 1].isNumber { start -= 1 }
+        if start == close, start > range.lowerBound, c[start - 1].isLetter { start -= 1 }
+        guard start < close, start > range.lowerBound else { return false }
+        return c[start - 1] == "*" || c[start - 1] == "_"
+    }
+
+    /// Whether the backtick run at `run` can open or close code, and isn't just being named, as in "(`)". Code doesn't
+    /// open against a word, so 5`10` stays feet and inches. It closes against anything but a digit: "`git`을", "`foo`s".
     private static func standsAsCode(_ c: [Character], _ run: Range<Int>, _ range: Range<Int>, opening: Bool) -> Bool {
         let previous = run.lowerBound > range.lowerBound ? c[run.lowerBound - 1] : nil
         let next = run.upperBound < range.upperBound ? c[run.upperBound] : nil
         if isWrapped(previous, next) { return false }
-        guard let outer = opening ? previous : next else { return true }
-        return outer.isWhitespace || (opening ? openers : closers).contains(outer) || standsApart(outer) || "*_/".contains(outer)
+        guard opening else { return next?.unicodeScalars.first?.properties.generalCategory != .decimalNumber }
+        guard let previous else { return true }
+        return previous.isWhitespace || openers.contains(previous) || standsApart(previous) || "*_/".contains(previous)
     }
 }

@@ -103,6 +103,7 @@ private typealias Line = MarkdownDocument.Line
         "it's 5` 10`` for feet and inches", "it's 5`10``, 6`2``", "the ` key and the ` key", "(`) or (`)", "'`' or '`'",
         "press `,` or `.`", "type `*` or `**` here", "[*](https://a.example) [](https://a.example)",
         "007. Bond\n008. Moneypenny", "[x](https://-ü-.example/)",
+        "x 5`a *b` or 6`c* d`", "`x *y`5 or `z* w`5", "**fn) x**",
     ])
     func nothingSaidIsReadAsAMarker(text: String) {
         #expect(MarkdownDocument.read(text) == nil)
@@ -113,6 +114,8 @@ private typealias Line = MarkdownDocument.Line
         ("运行`npm install`命令", "运行npm install命令"), ("run `/usr/bin/env` now", "run /usr/bin/env now"), ("**`x`**, `a`.", "x, a."),
         ("'**important**' and \"*this*\"", "'important' and \"this\""), ("**Note (draft):** ok", "Note (draft): ok"),
         ("*see (a) and [b]*", "see (a) and [b]"), ("**🎉** **100**", "🎉 100"),
+        ("`git`을 실행", "git을 실행"), ("`npm install`를 입력", "npm install를 입력"), ("two `foo`s", "two foos"), ("call `init`()", "call init()"),
+        ("`x *y`s or `z* w`s", "x *ys or z* ws"), ("**1) build**", "1) build"), ("**12) ship**", "12) ship"), ("*a) first*", "a) first"),
     ])
     func formattingBesideOtherTextIsStillRead(text: String, plain: String) {
         #expect(MarkdownDocument.read(text)?.plainText() == plain)
