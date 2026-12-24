@@ -27,6 +27,31 @@ private struct CostedRescorer: VocabularyRescoring {
     }
 }
 
+/// Records what each call is handed and changes nothing.
+private struct RecordingRescorer: VocabularyRescoring {
+    struct Call {
+        var startTimes: [Double]
+        var endTimes: [Double]
+        var firstSample: Float?
+        var lastSample: Float?
+        var sampleCount: Int
+    }
+
+    final class Calls: Sendable {
+        let list = Mutex<[Call]>([])
+    }
+
+    let calls = Calls()
+
+    func rescore(text: String, tokenTimings: [TokenTiming], samples: [Float]) async -> VocabularyRescore? {
+        let call = Call(
+            startTimes: tokenTimings.map(\.startTime), endTimes: tokenTimings.map(\.endTime), firstSample: samples.first,
+            lastSample: samples.last, sampleCount: samples.count)
+        calls.list.withLock { $0.append(call) }
+        return nil
+    }
+}
+
 /// A word every two seconds with a longer pause after every twentieth, and "Maia" every `nameEvery` words.
 private struct LongTake {
     var timings: [TokenTiming]
@@ -167,6 +192,27 @@ private let maya = VocabularyBias(terms: ["Maya"])
         let retimed = VocabularyBooster.retimed(units, to: boosted)
         #expect(retimed == VocabularyBooster.realign(WordAssembly.assemble(units), to: whole))
         #expect(retimed.last?.word == "Maya")
+    }
+
+    @Test func eachBlockIsRescoredAgainstItsOwnAudioAndTimes() async throws {
+        var take = LongTake(minutes: 31)
+        // Each sample is its own position. Float holds these integers exactly well past a 31 minute take.
+        take.samples = (0..<take.samples.count).map { Float($0) }
+        let recorder = RecordingRescorer()
+        _ = await VocabularyBooster.rescoreInBlocks(
+            recorder, bias: maya, text: take.text, tokenTimings: take.timings, samples: take.samples)
+        let blocks = VocabularyBooster.blocks(take.timings, sampleCount: take.samples.count)
+        let calls = recorder.calls.list.withLock { $0 }
+        try #require(calls.count == blocks.count && blocks.count > 1)
+        let block = blocks[1]
+        let call = calls[1]
+        let offset = Double(block.samples.lowerBound) / 16_000
+        #expect(offset > 0)
+        #expect(call.startTimes == take.timings[block.tokens].map { $0.startTime - offset })
+        #expect(call.endTimes == take.timings[block.tokens].map { $0.endTime - offset })
+        #expect(call.firstSample == Float(block.samples.lowerBound))
+        #expect(call.lastSample == Float(block.samples.upperBound - 1))
+        #expect(call.sampleCount == block.samples.count)
     }
 
     @Test func wordTimesThatDoNotSpellTheTranscriptLeaveItPlain() async {
