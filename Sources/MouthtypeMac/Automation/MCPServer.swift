@@ -14,15 +14,18 @@ public final class MCPServer {
     private let store: () throws -> TranscriptStore
     private let vocabulary: () -> FileVocabulary
     private let transcribe: (URL) async throws -> String
+    private let progressPause: @MainActor () async throws -> Void
 
     init(
         enabled: @escaping () -> Bool, store: @escaping () throws -> TranscriptStore,
-        vocabulary: @escaping () -> FileVocabulary, transcribe: @escaping (URL) async throws -> String
+        vocabulary: @escaping () -> FileVocabulary, transcribe: @escaping (URL) async throws -> String,
+        progressPause: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     ) {
         self.enabled = enabled
         self.store = store
         self.vocabulary = vocabulary
         self.transcribe = transcribe
+        self.progressPause = progressPause
     }
 
     public static func run() async -> Int32 {
@@ -58,6 +61,7 @@ public final class MCPServer {
     /// doesn't hold up `ping` or `notifications/cancelled`.
     func serve(_ lines: AsyncStream<String>, write: @escaping (String) throws -> Void) async -> Int32 {
         var status: Int32 = 0
+        let (finished, finish) = AsyncStream.makeStream(of: Void.self)
         var reader: Task<Void, Never>?
         var last: Task<Void, Never>?
         func send(_ reply: String?) {
@@ -66,17 +70,34 @@ public final class MCPServer {
                 status = EX_IOERR
                 reader?.cancel()
                 transcriptions.values.forEach { $0.cancel() }
+                // Nobody is left to answer, so don't wait for cancelled work to stop.
+                finish.finish()
             }
         }
         reader = Task {
             for await line in lines {
                 switch receive(line) {
                 case .reply(let reply): send(reply)
-                case .transcription(let id, let run):
+                case .transcription(let id, let progressID, let run):
                     let previous = last
+                    var started = false
+                    // A long file, or the wait behind one, can outlast a client's request timeout. A client that sent a
+                    // progress credential hears from the server until its reply, which restarts that timeout where allowed.
+                    let progress = progressID.map { progressID in
+                        Task {
+                            var count = 0
+                            // Cancelled work can be slow to stop, and a pause can end just as the reply goes out.
+                            while (try? await progressPause()) != nil, !Task.isCancelled, transcriptions[id]?.isCancelled == false {
+                                count += 1
+                                send(Self.progress(progressID, count, started ? "Transcribing" : "Waiting"))
+                            }
+                        }
+                    }
                     last = Task {
                         await previous?.value
+                        started = true
                         let reply = Task.isCancelled ? nil : await run()
+                        progress?.cancel()
                         transcriptions[id] = nil
                         if !Task.isCancelled { send(reply) }
                     }
@@ -84,10 +105,11 @@ public final class MCPServer {
                 }
                 if status != 0 { break }
             }
+            // End of input: finish what was accepted.
+            await last?.value
+            finish.finish()
         }
-        await reader?.value
-        // End of input: finish what was accepted. After a failed write there is nobody left to answer.
-        if status == 0 { await last?.value }
+        for await _ in finished {}
         return status
     }
 
@@ -102,7 +124,7 @@ public final class MCPServer {
             case .search: ["query": "Words to find in saved takes"]
             case .last: [:]
             case .spelling: ["heard": "Phrase as heard", "written": "Correct spelling"]
-            case .file: ["path": "Absolute path to a local audio file"]
+            case .file: ["path": "Absolute path to a local audio or video file"]
             }
         }
 
@@ -111,7 +133,7 @@ public final class MCPServer {
             case .search: "Search up to 20 matching saved transcripts, newest first."
             case .last: "Read the last delivered take still in history."
             case .spelling: "Add a saved spelling without replacing an existing entry."
-            case .file: "Transcribe a local audio file without saving it in history."
+            case .file: "Transcribe a local audio or video file without saving it in history."
             }
         }
 
@@ -151,13 +173,13 @@ public final class MCPServer {
 
     private enum Incoming {
         case reply(String?)
-        case transcription(id: NSObject, run: () async -> String?)
+        case transcription(id: NSObject, progressID: Any?, run: () async -> String?)
     }
 
     func respond(to line: String) async -> String? {
         switch receive(line) {
         case .reply(let reply): reply
-        case .transcription(_, let run): await run()
+        case .transcription(_, _, let run): await run()
         }
     }
 
@@ -169,6 +191,15 @@ public final class MCPServer {
 
     private static func message(_ id: Any, _ key: String, _ value: Object) -> String? {
         let message: Object = ["jsonrpc": "2.0", "id": id, key: value]
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func progress(_ progressID: Any, _ count: Int, _ text: String) -> String? {
+        let message: Object = [
+            "jsonrpc": "2.0", "method": "notifications/progress",
+            "params": ["progressToken": progressID, "progress": count, "message": text],
+        ]
         guard let data = try? JSONSerialization.data(withJSONObject: message) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
@@ -256,7 +287,9 @@ public final class MCPServer {
             arguments.values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return error(-32602, "Unknown tool or invalid arguments") }
         guard tool == .file else { return .reply(result(id, tool, Result { try call(tool, arguments: arguments) })) }
-        return .transcription(id: requestID) { [id] in
+        var progressID = (params["_meta"] as? Object)?["progressToken"]
+        if !(progressID is String || progressID is NSNumber) { progressID = nil }
+        return .transcription(id: requestID, progressID: progressID) { [id] in
             // It may have waited behind another transcription.
             guard self.enabled() else { return self.disabled(id) }
             do {

@@ -237,8 +237,8 @@ private let maya = VocabularyBias(terms: ["Maya"])
         #expect(limit(60) == .milliseconds(1650))
         #expect(limit(300) == .milliseconds(2250))
         #expect(limit(1200) == .milliseconds(4500))
-        #expect(limit(3600) == .seconds(6))
-        #expect(limit(1_000_000) == .seconds(6))
+        #expect(limit(3600) == .milliseconds(19_500))
+        #expect(limit(7200) == .milliseconds(37_500))
         #expect(limit(-3) == .milliseconds(1500))
     }
 

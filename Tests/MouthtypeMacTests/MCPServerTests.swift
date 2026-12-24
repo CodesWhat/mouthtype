@@ -15,11 +15,24 @@ import MouthtypeCore
     private var nextID = 0
     /// Set by the loop tests: each transcription waits here until the test releases it or the server cancels it.
     private var holds: AsyncStream<Hold>.Continuation?
+    /// Work that is slow to stop: a cancelled hold still waits for its release.
+    private var stubborn = false
+    /// Each progress pause ends when the test releases it.
+    private var ticks: AsyncStream<AsyncStream<Void>.Continuation>.Continuation?
+    private var pauses = 0
     private lazy var server = MCPServer(
         enabled: { [unowned self] in self.enabled },
         store: { [unowned self] in self.store },
         vocabulary: { [unowned self] in self.vocabulary },
-        transcribe: { [unowned self] url in try await self.transcription(of: url) })
+        transcribe: { [unowned self] url in try await self.transcription(of: url) },
+        progressPause: { [unowned self] in try await self.pause() })
+
+    private func pause() async throws {
+        pauses += 1
+        let (gate, release) = AsyncStream.makeStream(of: Void.self)
+        ticks?.yield(release)
+        guard await Self.next(gate) != nil else { throw CancellationError() }
+    }
 
     private func transcription(of url: URL) async throws -> String {
         transcribed.append(url)
@@ -27,7 +40,8 @@ import MouthtypeCore
         let (gate, release) = AsyncStream.makeStream(of: Void.self)
         let (stopped, stop) = AsyncStream.makeStream(of: Bool.self)
         holds.yield(Hold(name: url.lastPathComponent, release: release, stopped: stopped))
-        let released = await Self.next(gate) != nil
+        // An unstructured task does not see the cancellation, which is what makes a stubborn hold.
+        let released = stubborn ? await Task { await Self.next(gate) != nil }.value : await Self.next(gate) != nil
         stop.yield(Task.isCancelled)
         if !released { throw CancellationError() }
         return "Transcript of \(url.lastPathComponent)"
@@ -189,13 +203,17 @@ import MouthtypeCore
         private let input: AsyncStream<String>.Continuation
         private let replies: AsyncStream<String>
         private let started: AsyncStream<Hold>
+        private let pauses: AsyncStream<AsyncStream<Void>.Continuation>
         let status: Task<Int32, Never>
 
         init(_ suite: MCPServerTests, failingOn marker: String? = nil) {
             let (lines, input) = AsyncStream.makeStream(of: String.self)
             let (replies, output) = AsyncStream.makeStream(of: String.self)
             let (started, holds) = AsyncStream.makeStream(of: Hold.self)
+            let (pauses, ticks) = AsyncStream.makeStream(of: AsyncStream<Void>.Continuation.self)
             suite.holds = holds
+            suite.ticks = ticks
+            self.pauses = pauses
             self.input = input
             self.replies = replies
             self.started = started
@@ -234,6 +252,22 @@ import MouthtypeCore
             try #require(await MCPServerTests.next(started), "Transcription did not start")
         }
 
+        /// The next progress pause. Yield to it to let that interval pass.
+        func pause() async throws -> AsyncStream<Void>.Continuation {
+            try #require(await MCPServerTests.next(pauses), "No progress pause")
+        }
+
+        /// The next line, which must be a progress report, as "credential count message".
+        func progress() async throws -> String {
+            let line = try await reply()
+            #expect(line["method"] as? String == "notifications/progress" && line["id"] == nil, "\(line)")
+            let params = try #require(line["params"] as? Object, "\(line)")
+            let credential = try #require(params["progressToken"])
+            let count = try #require(params["progress"] as? Int)
+            let message = try #require(params["message"] as? String)
+            return "\(credential) \(count) \(message)"
+        }
+
         func ping(_ id: Any) async throws {
             try send(["id": id, "method": "ping"])
             let reply = try await reply()
@@ -241,8 +275,10 @@ import MouthtypeCore
             #expect(reply["result"] != nil)
         }
 
-        func transcribe(_ id: Any, _ file: URL) throws {
-            try send(["id": id, "method": "tools/call", "params": ["name": "transcribe_file", "arguments": ["path": file.path]]])
+        func transcribe(_ id: Any, _ file: URL, progress: Any? = nil) throws {
+            var params: Object = ["name": "transcribe_file", "arguments": ["path": file.path]]
+            if let progress { params["_meta"] = ["progressToken": progress] }
+            try send(["id": id, "method": "tools/call", "params": params])
         }
 
         func cancel(_ id: Any) throws {
@@ -485,6 +521,91 @@ import MouthtypeCore
         #expect((original["error"] as? Object)?["code"] as? Int == -32001)
         loop.closeInput()
         #expect(await loop.status.value == 0)
+        await loop.noMoreReplies()
+    }
+
+    @Test func aLongTranscriptionReportsProgressToAClientThatAskedForItUntilTheReply() async throws {
+        let loop = try await startLoop()
+        try loop.transcribe(1, audio, progress: "take-1")
+        let held = try await loop.hold()
+        for count in 1...2 {
+            try await loop.pause().yield()
+            #expect(try await loop.progress() == "take-1 \(count) Transcribing")
+        }
+        let pending = try await loop.pause()
+        held.finish()
+        try await loop.transcript(1, audio)
+        pending.yield()
+        try await loop.ping(2)
+
+        try loop.transcribe(3, audio)
+        try await loop.hold().finish()
+        try await loop.transcript(3, audio)
+        #expect(pauses == 3, "A request without the credential gets no reports")
+        loop.closeInput()
+        #expect(await loop.status.value == 0)
+        await loop.noMoreReplies()
+    }
+
+    @Test func aWaitingTranscriptionReportsItsOwnProgressAlsoAfterEndOfInput() async throws {
+        let loop = try await startLoop()
+        let second = try file("second.wav")
+        try loop.transcribe(1, audio, progress: "first")
+        try loop.transcribe(2, second, progress: 7)
+        loop.closeInput()
+        let held = try await loop.hold()
+        var pending = [try await loop.pause(), try await loop.pause()]
+        for count in 1...2 {
+            var reports: Set<String> = []
+            for pause in pending {
+                pause.yield()
+                reports.insert(try await loop.progress())
+            }
+            #expect(reports == ["first \(count) Transcribing", "7 \(count) Waiting"])
+            pending = [try await loop.pause(), try await loop.pause()]
+        }
+        held.finish()
+        try await loop.transcript(1, audio)
+        let next = try await loop.hold()
+        // One of these belongs to the answered request and must stay silent.
+        pending.forEach { $0.yield() }
+        #expect(try await loop.progress() == "7 3 Transcribing")
+        next.finish()
+        try await loop.transcript(2, second)
+        #expect(await loop.status.value == 0)
+        await loop.noMoreReplies()
+    }
+
+    @Test func noProgressFollowsACancelWhileTheWorkIsStillStopping() async throws {
+        stubborn = true
+        let loop = try await startLoop()
+        try loop.transcribe(1, audio, progress: "take-1")
+        let held = try await loop.hold()
+        let pending = try await loop.pause()
+        try loop.cancel(1)
+        try await loop.ping(2)
+        pending.yield()
+        try await loop.ping(3)
+        held.finish()
+        #expect(await held.wasCancelled() == true)
+        loop.closeInput()
+        #expect(await loop.status.value == 0)
+        await loop.noMoreReplies()
+        #expect(pauses == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func failedProgressWriteExitsWithAnIOErrorWithoutWaitingForTheWork(inputEnded: Bool) async throws {
+        stubborn = true
+        let loop = try await startLoop(failingOn: "progressToken")
+        try loop.transcribe(1, audio, progress: "take-1")
+        let held = try await loop.hold()
+        let pending = try await loop.pause()
+        if inputEnded { loop.closeInput() }
+        pending.yield()
+        #expect(await loop.status.value == EX_IOERR)
+        held.finish()
+        #expect(await held.wasCancelled() == true)
         await loop.noMoreReplies()
     }
 }

@@ -78,6 +78,14 @@ import Testing
         #expect(output == "1\n00:00:00,000 --> 00:00:00,800\nありがとう ok\n")
     }
 
+    @Test func timestampsKeepCountingPastOneHour() {
+        let words = [word("Late.", 3_661.5, 3_662.25), word("Later.", 7_199, 7_199.999)]
+        #expect(
+            SubtitleFormatter.srt(words: words)
+                == "1\n01:01:01,500 --> 01:01:02,250\nLate.\n\n2\n01:59:59,000 --> 01:59:59,999\nLater.\n")
+        #expect(SubtitleFormatter.vtt(words: words).contains("01:01:01.500 --> 01:01:02.250\nLate."))
+    }
+
     @Test func aSingleOversizedUnitIsSplitIntoBoundedCues() {
         let long = String(repeating: "a", count: 200)
         let byLength = SubtitleFormatter.cues(from: [word(long, 0, 3)])
