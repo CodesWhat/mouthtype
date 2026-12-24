@@ -32,6 +32,7 @@ Downloaded models stay on your Mac after you uninstall, even with Homebrew's `--
 | Folder | Holds |
 | --- | --- |
 | `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3` | Parakeet speech recognition. |
+| `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v2` | An English-only Parakeet model, if you picked it in **Run again…**. |
 | `~/Library/Application Support/FluidAudio/Models/parakeet-ctc-110m-coreml` | Matching your saved spellings. |
 | `~/Library/Application Support/FluidAudio/Models/silero-vad` | Speech detection. |
 | `~/Library/Application Support/FluidAudio/Models/speaker-diarization` | Speaker labels. |
