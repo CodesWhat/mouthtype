@@ -303,14 +303,59 @@ import Testing
         }
     }
 
-    @Test func theTextLimitAppliesToImportedTakesLikeAnyOther() throws {
+    @Test func theTextLimitDeletesOldImportedTakesAndTheirSearchEntries() throws {
         try withDirectory { directory in
             let store = try store(in: directory)
-            let old = take("old words", ago: 10 * 86_400)
-            try store.importHistory([old], source: .voiceInk)
-            #expect(try store.pruneText(olderThan: now.addingTimeInterval(-86_400)) == 1)
-            #expect(try store.dictation(id: old.id)?.finalText == nil)
-            #expect(try store.recentTakes(limit: 10, includingAudioOnly: true).isEmpty)
+            let old = take("zebra imported", ago: 10 * 86_400)
+            let fresh = take("fresh imported", ago: 60)
+            try store.importHistory([old, fresh], source: .voiceInk)
+            try store.begin(DictationStart(id: "mine", startedAt: now.addingTimeInterval(-10 * 86_400)))
+            try store.recordInsertion("mine", InsertionRecord(finalText: "zebra of my own"))
+
+            #expect(try store.pruneText(olderThan: now.addingTimeInterval(-86_400)) == 2)
+
+            // Mine stays as a row for Stats; the imported one is gone.
+            #expect(try store.dictation(id: "mine") != nil && store.dictation(id: "mine")?.finalText == nil)
+            #expect(try store.dictation(id: old.id) == nil)
+            #expect(try store.dictation(id: fresh.id)?.finalText == "fresh imported")
+            #expect(try store.importedTakeCount() == 1)
+            #expect(try store.recentTakes(limit: 10, query: "zebra").isEmpty)
+            try store.pool.read { db in
+                try #expect(SavedData.indexedRowids(db) == SavedData.eligibleRowids(db))
+            }
+            // Nothing is left to say it was already imported.
+            let file = try HistoryImport.parse(
+                Data((HistoryImportSamples.voiceInkHeader + "\n" + HistoryImportSamples.voiceInkRow("zebra imported")).utf8),
+                source: .voiceInk, now: now)
+            try store.importHistory(file.takes, source: .voiceInk)
+            try store.pruneText(olderThan: now.addingTimeInterval(-60))
+            let again = try store.planHistoryImport(file, textCutoff: nil)
+            #expect(again.alreadyImported == 0 && again.takes == file.takes)
+        }
+    }
+
+    /// Imported takes are newer than the person's own, so these must not walk them to reach one.
+    @Test func theLatestTakeLookupsReadTheIndexOfTakesDictatedHere() throws {
+        try withDirectory { directory in
+            let store = try store(in: directory)
+            let queries: [(String, StatementArguments)] = [
+                (TranscriptStore.lastTranscriptSQL, [DictationStatus.inserted]),
+                (TranscriptStore.latencySQL, [DictationStatus.inserted, 50]),
+                (TranscriptStore.latestTerminalSQL, ["inserted", "cancelled", "too_short", "empty", "failed"]),
+                (TranscriptStore.recentPaceSQL, []),
+            ]
+            for (sql, arguments) in queries {
+                let plan = try store.pool.read { db in
+                    try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: arguments)
+                        .map { $0["detail"] as String }.joined(separator: " | ")
+                }
+                #expect(plan.contains("USING INDEX dictation_dictated"), "plan: \(plan)")
+                #expect(!plan.contains("USE TEMP B-TREE"), "plan: \(plan)")
+            }
+            let index = try store.pool.read {
+                try String.fetchOne($0, sql: "SELECT sql FROM sqlite_master WHERE name = 'dictation_dictated'")
+            }
+            #expect(index?.hasSuffix("ON dictation(started_at) WHERE imported_from IS NULL") == true)
         }
     }
 
@@ -338,6 +383,7 @@ import Testing
             try store.pool.read { db in
                 try #expect(TranscriptStore.migrator.appliedMigrations(db).last == "v9-imported-history")
                 try #expect(db.columns(in: "dictation").map(\.name).contains("imported_from"))
+                try #expect(db.indexes(on: "dictation").contains { $0.name == "dictation_dictated" })
                 try #expect(Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation WHERE imported_from IS NOT NULL") == 0)
                 try #expect(SavedData.indexedRowids(db) == SavedData.eligibleRowids(db))
             }

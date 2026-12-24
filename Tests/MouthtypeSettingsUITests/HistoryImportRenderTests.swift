@@ -24,6 +24,8 @@ import Testing
         await fixture.confirm()
         #expect(fixture.model.importedCount == 12)
         try renderSection("history-section-imported")
+        fixture.model.blocker = { "Finish or cancel the current dictation first." }
+        try renderSection("history-section-blocked")
     }
 
     @Test(arguments: [false, true]) func theImportSheetRendersEveryState(enlarged: Bool) async throws {
@@ -46,6 +48,9 @@ import Testing
         try renderSheet("history-import-reading")
         await fixture.model.task?.value
         try renderSheet("history-import-preview")
+        fixture.model.blocker = { "Finish or cancel the current dictation first." }
+        try renderSheet("history-import-blocked")
+        fixture.model.blocker = { nil }
 
         // Every reason a row can be left out, at once.
         fixture.settings.model.setTextRetention(.days90)

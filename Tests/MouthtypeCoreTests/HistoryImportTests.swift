@@ -62,6 +62,88 @@ enum HistoryImportSamples {
 
     // MARK: VoiceInk
 
+    /// VoiceInk doesn't wrap a field whose only line breaks are `\r\n`, and ends each row with a bare `\n`.
+    @Test(arguments: [
+        "Original Transcript,Enhanced Transcript,Timestamp", "Timestamp,Original Transcript,Enhanced Transcript",
+        "Timestamp,Enhanced Transcript,Original Transcript",
+    ])
+    func voiceInkKeepsWindowsLineBreaksInUnwrappedText(_ header: String) throws {
+        let columns = header.components(separatedBy: ",")
+        for enhanced in [false, true] {
+            for text in ["first line\r\nsecond line", "\r\nstarts and ends\r\n", "one\r\ntwo\r\nthree \"\"quoted\"\""] {
+                let expected = text.replacingOccurrences(of: "\"\"", with: "\"")
+                func row(_ text: String, _ time: String) -> String {
+                    let values = [
+                        "Original Transcript": enhanced ? "heard" : text, "Enhanced Transcript": enhanced ? text : "",
+                        "Timestamp": time,
+                    ]
+                    return columns.map { values[$0] ?? "" }.joined(separator: ",")
+                }
+                let lines = [header, row(text, "2025-06-01T10:00:00Z"), row("next row", "2025-06-01T10:00:01Z")]
+                let data = lines.joined(separator: "\n") + "\n"
+                let file = try parse(Data(data.utf8), .voiceInk)
+                #expect(file.takes.map { Array($0.text.utf8) } == [Array(expected.utf8), Array("next row".utf8)], "\(header) \(enhanced)")
+                #expect(file.takes.first?.rawText == (enhanced ? "heard" : expected))
+                #expect((file.unreadable, file.badTime, file.noText) == (0, 0, 0))
+            }
+        }
+    }
+
+    @Test func voiceInkSavedAgainWithWindowsRowEndingsSplitsRowsThere() throws {
+        let data = Data(
+            ("Timestamp,Enhanced Transcript,Original Transcript\r\n2025-06-01T10:00:00Z,,plain\r\n"
+                + "2025-06-01T10:00:01Z,,\"two\r\nlines\"\r\n2025-06-01T10:00:02Z,,last\r\n").utf8)
+        let file = try parse(data, .voiceInk)
+        #expect(file.takes.map { Array($0.text.utf8) } == ["plain", "two\r\nlines", "last"].map { Array($0.utf8) })
+        #expect(file.unreadable == 0)
+    }
+
+    @Test func voiceInkRowsWithTooManyColumnsCannotBeRead() throws {
+        let commas = String(repeating: ",", count: 500_000)
+        let file = try parse(
+            Samples.voiceInk([Samples.voiceInkRow("before"), commas, Samples.voiceInkRow("after", at: "2025-06-01T10:00:01Z")]),
+            .voiceInk)
+        #expect(file.takes.map(\.text) == ["before", "after"])
+        #expect(file.unreadable == 1)
+
+        // A header may have other columns, up to the cap.
+        let wide = Samples.voiceInkHeader + String(repeating: ",x", count: VoiceInkCSV.maximumColumns - 10)
+        #expect(refusal(Data(wide.utf8), .voiceInk) == nil)
+        #expect(refusal(Data((wide + ",x").utf8), .voiceInk)?.contains("VoiceInk") == true)
+        #expect(refusal(Data(commas.utf8), .voiceInk)?.contains("VoiceInk") == true)
+    }
+
+    // MARK: Times
+
+    /// All say 10:00 UTC on 1 June 2025.
+    @Test(arguments: [
+        "2025-06-01T10:00:00Z", "2025-06-01T10:00:00.000Z", "2025-06-01T12:00:00+02:00", "2025-06-01T12:00:00+0200",
+        "2025-06-01T04:30:00-05:30", "2025-06-01T12:00:00.000000+02:00",
+    ])
+    func wholeISO8601TimesAreRead(_ time: String) throws {
+        let file = try parse(Samples.voiceInk([Samples.voiceInkRow("x", at: time)]), .voiceInk)
+        #expect(file.takes.map(\.startedAt) == [june])
+        #expect(file.badTime == 0)
+    }
+
+    @Test(arguments: [
+        "2025-06-01T10:00:00Zjunk", "2025-06-01T10:00:00Z ", " 2025-06-01T10:00:00Z", "2025-06-01T10:00:00+02:00x",
+        "2025-02-30T10:00:00Z", "2025-02-29T10:00:00Z", "2025-06-31T10:00:00Z", "2025-13-01T10:00:00Z", "2025-00-10T10:00:00Z",
+        "2025-06-00T10:00:00Z", "2025-06-01T24:00:00Z", "2025-06-01T10:60:00Z", "2025-06-01T10:00:60Z", "2025-06-01 10:00:00Z",
+        "2025-06-01T10:00:00", "2025-06-01", "2025-6-1T10:00:00Z", "2025-06-01T10:00:00.Z", "2025-06-01T10:00:00+24:00",
+        "2025-06-01T10:00Z",
+    ])
+    func anythingElseIsAnUnusableTime(_ time: String) throws {
+        let file = try parse(try Samples.fluidVoice([Samples.fluidEntry("x", at: time)]), .fluidVoice)
+        #expect(file.takes.isEmpty)
+        #expect(file.badTime == 1)
+    }
+
+    @Test func leapDaysAreReadInLeapYears() throws {
+        let file = try parse(Samples.voiceInk([Samples.voiceInkRow("x", at: "2024-02-29T10:00:00Z")]), .voiceInk)
+        #expect(file.takes.count == 1)
+    }
+
     @Test func voiceInkTakesTheEnhancedTextAndKeepsTheOriginal() throws {
         let file = try parse(
             Samples.voiceInk([

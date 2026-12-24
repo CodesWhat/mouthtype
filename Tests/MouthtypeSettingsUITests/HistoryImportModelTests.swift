@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import MouthtypeCore
 import Testing
 
@@ -18,7 +19,7 @@ import Testing
         store = try TranscriptStore(url: settings.directory.appendingPathComponent("history.sqlite"))
         settings.model.home.store = store
         settings.model.historyImport.now = { Self.now }
-        settings.model.historyImport.timeZone = TimeZone(identifier: "UTC")!
+        settings.model.historyImport.timeZone = { TimeZone(identifier: "UTC")! }
     }
 
     func tearDown() { settings.tearDown() }
@@ -43,6 +44,13 @@ import Testing
     }
 
     func rows() throws -> Int { try store.dictationIDs().count }
+
+    func makeInsertsFail() throws {
+        let queue = try DatabaseQueue(path: settings.directory.appendingPathComponent("history.sqlite").path)
+        try queue.write {
+            try $0.execute(sql: "CREATE TRIGGER stop BEFORE INSERT ON dictation BEGIN SELECT RAISE(ABORT, 'no room'); END")
+        }
+    }
 }
 
 @MainActor @Suite(.serialized) struct HistoryImportModelTests {
@@ -140,6 +148,104 @@ import Testing
         await fixture.model.removeImported()
         #expect(fixture.model.importedCount == 0 && fixture.model.removeError == nil)
         #expect(try fixture.store.dictationIDs() == ["mine"])
+    }
+
+    @Test func aDictationInFlightHoldsImportAndRemoveButNotThePreview() async throws {
+        let fixture = try HistoryImportFixture()
+        defer { fixture.tearDown() }
+        var reason: String? = "Finish or cancel the current dictation first."
+        fixture.model.blocker = { reason }
+        var writes: [Bool] = []
+        fixture.model.writingChanged = { writes.append($0) }
+
+        await fixture.preview(try fixture.file(Self.rows))
+        #expect(fixture.model.phase == .preview && fixture.model.plan?.takes.count == 2)
+        #expect(fixture.model.writeBlockReason == reason)
+        await fixture.confirm()
+        #expect(fixture.model.phase == .preview && writes.isEmpty)
+        #expect(try fixture.rows() == 0)
+
+        reason = nil
+        await fixture.confirm()
+        #expect(fixture.model.phase == .done(added: 2) && writes == [true, false] && !fixture.model.isWriting)
+
+        reason = "Wait for the recovery to finish."
+        await fixture.model.removeImported()
+        #expect(fixture.model.removeError == reason && writes == [true, false])
+        #expect(try fixture.rows() == 2)
+        reason = nil
+        await fixture.model.removeImported()
+        #expect(fixture.model.removeError == nil && writes == [true, false, true, false])
+        #expect(try fixture.rows() == 0)
+    }
+
+    @Test func everyWayAWriteEndsReportsItOver() async throws {
+        let fixture = try HistoryImportFixture()
+        defer { fixture.tearDown() }
+        var writes: [Bool] = []
+        fixture.model.writingChanged = { writes.append($0) }
+
+        // The list changed under the preview.
+        await fixture.preview(try fixture.file(Self.rows))
+        try fixture.store.importHistory(Array(try #require(fixture.model.plan?.takes.prefix(1))), source: .voiceInk)
+        await fixture.confirm()
+        #expect(fixture.model.phase == .preview && writes == [true, false] && !fixture.model.isWriting)
+
+        fixture.model.confirmImport()
+        #expect(fixture.model.isWriting)
+        let writing = fixture.model.task
+        fixture.model.cancel()
+        await writing?.value
+        #expect(writes == [true, false, true, false] && !fixture.model.isWriting)
+
+        // A store that can't be written to.
+        await fixture.preview(try fixture.file([("another", "2026-10-09T11:00:00Z")]))
+        try fixture.makeInsertsFail()
+        await fixture.confirm()
+        #expect(fixture.model.error?.hasPrefix("Nothing was imported.") == true)
+        #expect(writes == [true, false, true, false, true, false] && !fixture.model.isWriting)
+    }
+
+    @Test func nothingIsReadOrImportedWhileHistoryIsClearingOrImportedTakesAreRemoved() async throws {
+        let fixture = try HistoryImportFixture()
+        defer { fixture.tearDown() }
+        let url = try fixture.file(Self.rows)
+        await fixture.preview(url)
+        var seen: [String?] = []
+        fixture.settings.model.home.clearingChanged = { clearing in
+            guard clearing else { return }
+            fixture.model.confirmImport()
+            seen.append(fixture.model.isWriting ? "wrote" : nil)
+            fixture.model.preview(fileURL: url, source: .voiceInk)
+            seen.append(fixture.model.error)
+        }
+        #expect(await fixture.settings.model.home.clearHistory())
+        #expect(seen == [nil, "Wait for history to finish clearing."])
+        #expect(try fixture.rows() == 0)
+
+        await fixture.preview(url)
+        await fixture.confirm()
+        seen = []
+        fixture.model.writingChanged = { writing in
+            guard writing else { return }
+            fixture.model.preview(fileURL: url, source: .voiceInk)
+            seen.append(fixture.model.error)
+        }
+        await fixture.model.removeImported()
+        #expect(seen == ["Wait for the imported takes to be removed."])
+    }
+
+    @Test func theZoneIsReadWhenTheImportIsConfirmed() async throws {
+        let fixture = try HistoryImportFixture()
+        defer { fixture.tearDown() }
+        var zone = TimeZone(identifier: "UTC")!
+        fixture.model.timeZone = { zone }
+        await fixture.preview(try fixture.file([("late words", "2026-10-09T23:30:00Z")]))
+        zone = TimeZone(identifier: "Asia/Tokyo")!
+        await fixture.confirm()
+        let id = try #require(try fixture.store.dictationIDs().first)
+        let record = try #require(try fixture.store.dictation(id: id))
+        #expect(record.localDay == "2026-10-10" && record.utcOffsetS == 32_400)
     }
 
     @Test func homeSaysWhereATakeCameFromAndSuggestionsLeaveItOut() async throws {

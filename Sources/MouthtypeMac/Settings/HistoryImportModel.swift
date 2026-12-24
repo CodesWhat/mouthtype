@@ -32,12 +32,20 @@ import Observation
     private(set) var importedCount = 0
     private(set) var removeError: String?
     private(set) var isRemoving = false
+    /// True while an import or a removal is writing.
+    private(set) var isWriting = false
     @ObservationIgnored private var file: HistoryImportFile?
     @ObservationIgnored private var generation = 0
     /// The work in flight, readable so a test can wait for it.
     @ObservationIgnored private(set) var task: Task<Void, Never>?
     @ObservationIgnored var now: @Sendable () -> Date = { Date() }
-    @ObservationIgnored var timeZone = TimeZone.current
+    /// Read when an import is confirmed, so it follows the Mac's time zone.
+    @ObservationIgnored var timeZone: @MainActor () -> TimeZone = { .current }
+    /// Why history can't be written right now because of work outside it, or nil. A dictation or recovery in flight.
+    @ObservationIgnored var blocker: @MainActor () -> String? = { nil }
+    /// Called with true before an import or a removal writes and false when it ends, so dictation and recovery can't
+    /// start in the gap. A take started then would wait on the write with the microphone open.
+    @ObservationIgnored var writingChanged: @MainActor (Bool) -> Void = { _ in }
 
     init(settings: SettingsModel) {
         self.settings = settings
@@ -45,6 +53,18 @@ import Observation
 
     var isImporting: Bool { phase == .importing }
     var canImport: Bool { phase == .preview && plan?.takes.isEmpty == false }
+    /// Why no file should be read either: history is being cleared or imported takes removed. Nil otherwise.
+    var historyBusyReason: String? {
+        if settings.home.isClearing { return "Wait for history to finish clearing." }
+        return isRemoving ? "Wait for the imported takes to be removed." : nil
+    }
+    /// Why Import and Remove can't start now, or nil. Reading a file and previewing it never wait for a dictation.
+    var writeBlockReason: String? { historyBusyReason ?? blocker() }
+
+    private func setWriting(_ writing: Bool) {
+        isWriting = writing
+        writingChanged(writing)
+    }
 
     /// Reads the picked file and shows what an import would add.
     func preview(fileURL: URL, source: HistoryImportSource) {
@@ -53,6 +73,11 @@ import Observation
         self.source = source
         fileName = fileURL.lastPathComponent
         showing = true
+        if let reason = historyBusyReason {
+            phase = .failed
+            error = reason
+            return
+        }
         guard let store = settings.home.store else {
             phase = .failed
             error = "History is unavailable, so nothing can be imported."
@@ -82,45 +107,54 @@ import Observation
 
     /// Adds the takes on screen. When history or the text limit changed since they were listed, shows the new list instead.
     func confirmImport() {
-        guard canImport, let file, let shown = plan, let store = settings.home.store else { return }
+        guard canImport, writeBlockReason == nil, let file, let shown = plan, let store = settings.home.store else { return }
+        // Set in the same main-actor turn as the check above, so nothing can start in between.
+        setWriting(true)
         phase = .importing
         error = nil
         notice = nil
         textAge = settings.textRetention
         let age = textAge
         let instant = now()
-        let zone = timeZone
+        let zone = timeZone()
         let mine = generation
+        // Held apart from the model, so the write is reported over even if the model has gone.
+        let writingEnded = writingChanged
         task = Task { [weak self] in
+            let result: Result<Outcome, any Error>
             do {
-                let outcome = try await OffPool.run { () -> Outcome in
-                    let fresh = try store.planHistoryImport(file, textCutoff: age.cutoff(at: instant))
-                    guard fresh == shown else { return .changed(fresh) }
-                    return .added(
-                        try store.importHistory(fresh.takes, source: fresh.source, timeZone: zone, isCancelled: { OffPool.isCancelled }))
-                }
-                guard let self, self.generation == mine else { return }
-                switch outcome {
-                case .changed(let fresh):
-                    self.plan = fresh
-                    self.phase = .preview
-                    self.notice = "Your history or its text limit changed. Check the list again, then import."
-                    if self.isCancelling { self.close() }
-                case .added(let added):
-                    // A cancel that came too late still says what went in.
-                    self.isCancelling = false
-                    self.phase = .done(added: added)
-                    await self.refreshCount()
-                }
+                result = .success(
+                    try await OffPool.run { () -> Outcome in
+                        let fresh = try store.planHistoryImport(file, textCutoff: age.cutoff(at: instant))
+                        guard fresh == shown else { return .changed(fresh) }
+                        return .added(
+                            try store.importHistory(
+                                fresh.takes, source: fresh.source, timeZone: zone, isCancelled: { OffPool.isCancelled }))
+                    })
             } catch {
-                guard let self, self.generation == mine else { return }
-                if error is CancellationError {
-                    self.close()
-                } else {
-                    self.isCancelling = false
-                    self.phase = .preview
-                    self.error = "Nothing was imported. \(error.localizedDescription)"
-                }
+                result = .failure(error)
+            }
+            guard let self else { return writingEnded(false) }
+            // Said once, as soon as the write has stopped: a removal started later has its own.
+            self.setWriting(false)
+            guard self.generation == mine else { return }
+            switch result {
+            case .success(.changed(let fresh)):
+                self.plan = fresh
+                self.phase = .preview
+                self.notice = "Your history or its text limit changed. Check the list again, then import."
+                if self.isCancelling { self.close() }
+            case .success(.added(let added)):
+                // A cancel that came too late still says what went in.
+                self.isCancelling = false
+                self.phase = .done(added: added)
+                await self.refreshCount()
+            case .failure(is CancellationError):
+                self.close()
+            case .failure(let error):
+                self.isCancelling = false
+                self.phase = .preview
+                self.error = "Nothing was imported. \(error.localizedDescription)"
             }
         }
     }
@@ -166,14 +200,17 @@ import Observation
 
     func removeImported() async {
         guard let store = settings.home.store, !isRemoving, !isImporting else { return }
+        removeError = writeBlockReason
+        guard removeError == nil else { return }
         isRemoving = true
-        defer { isRemoving = false }
-        removeError = nil
+        setWriting(true)
         do {
             _ = try await OffPool.run { try store.removeImportedHistory() }
         } catch {
             removeError = "Couldn\u{2019}t remove the imported history: \(error.localizedDescription)"
         }
+        setWriting(false)
+        isRemoving = false
         await refreshCount()
     }
 }

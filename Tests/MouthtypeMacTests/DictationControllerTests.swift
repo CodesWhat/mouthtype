@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import GRDB
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -874,6 +875,107 @@ private struct Rig {
         await controller.handle(.pressed(at: keyDown))
         await controller.handle(.released(at: keyUp))
         await controller.waitForProcessing()
+    }
+}
+
+/// The app's own flags, the history import model and the controller together: a take doesn't start while history is being
+/// written, and Import and Remove don't start while a take is in flight.
+@MainActor
+@Suite(.serialized) struct HistoryImportGateTests {
+    private func makeImporter(in directory: URL, delegate: AppDelegate) async throws -> (HistoryImportModel, URL) {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let database = directory.appendingPathComponent("history.sqlite")
+        delegate.settingsStore = try TranscriptStore(url: database)
+        let importer = delegate.settingsWindow.model.historyImport
+        let file = directory.appendingPathComponent("history.csv")
+        try Data(
+            "Original Transcript,Enhanced Transcript,Timestamp\ninvented words,,2025-06-01T10:00:00Z\n".utf8
+        ).write(to: file)
+        importer.preview(fileURL: file, source: .voiceInk)
+        await importer.task?.value
+        #expect(importer.canImport)
+        return (importer, database)
+    }
+
+    private func temporaryDirectory() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("import-gate-\(UUID().uuidString)")
+    }
+
+    @Test(arguments: ["success", "failure", "cancel"])
+    func aTakeWaitsForAnImportAndStartsAfterIt(_ ending: String) async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let delegate = AppDelegate()
+        let (importer, database) = try await makeImporter(in: directory, delegate: delegate)
+        if ending == "failure" {
+            try await DatabaseQueue(path: database.path).write {
+                try $0.execute(sql: "CREATE TRIGGER stop BEFORE INSERT ON dictation BEGIN SELECT RAISE(ABORT, 'no'); END")
+            }
+        }
+        let rig = Rig()
+        // The check the app's `canStartRecording` makes.
+        rig.controller.canStartRecording = { !delegate.isWritingHistory }
+
+        importer.confirmImport()
+        let writing = importer.task
+        if ending == "cancel" { importer.cancel() }
+        #expect(delegate.isWritingHistory)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(!rig.log.contains("capture.start"))
+        #expect(rig.pill.messages.map(\.headline) == [DictationController.busyMessage.headline])
+
+        await writing?.value
+        #expect(!delegate.isWritingHistory)
+        switch ending {
+        case "success": #expect(importer.phase == .done(added: 1))
+        case "failure": #expect(importer.error?.hasPrefix("Nothing was imported.") == true)
+        default: #expect(!importer.showing)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+
+        if ending == "success" {
+            var held: [Bool] = []
+            let forward = importer.writingChanged
+            importer.writingChanged = {
+                forward($0)
+                held.append(delegate.isWritingHistory)
+            }
+            await importer.removeImported()
+            #expect(held == [true, false])
+        }
+    }
+
+    @Test func importAndRemoveWaitForARecordingAndItsDelivery() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let delegate = AppDelegate()
+        let (importer, _) = try await makeImporter(in: directory, delegate: delegate)
+        let rig = Rig()
+        delegate.dictation = rig.controller
+        #expect(importer.writeBlockReason == nil)
+        let busy = "Finish or cancel the current dictation first."
+
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording && importer.writeBlockReason == busy)
+        importer.confirmImport()
+        #expect(importer.phase == .preview && !importer.isWriting)
+
+        rig.engine.holds = 1
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        #expect(rig.controller.phase == .processing && importer.writeBlockReason == busy)
+        importer.confirmImport()
+        await importer.removeImported()
+        #expect(importer.phase == .preview && importer.removeError == busy)
+        #expect(try delegate.settingsStore?.importedTakeCount() == 0)
+
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(importer.writeBlockReason == nil)
+        importer.confirmImport()
+        await importer.task?.value
+        #expect(importer.phase == .done(added: 1))
     }
 }
 

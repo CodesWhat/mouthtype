@@ -122,6 +122,45 @@ public enum HistoryImport {
         !data.prefix(2).contains(0) && String(data: data, encoding: .utf8) != nil
     }
 
+    /// Whether the text is one whole ISO 8601 date and time naming a real moment: `YYYY-MM-DDTHH:MM:SS`, an optional
+    /// fraction, then `Z` or an offset. Foundation's parser also takes trailing text, the 30th of February and hour 24.
+    static func isWholeISO8601(_ text: String) -> Bool {
+        guard text.utf8.count <= 40 else { return false }
+        let bytes = [UInt8](text.utf8)
+        var index = 0
+        func number(_ digits: Int) -> Int? {
+            var value = 0
+            for _ in 0..<digits {
+                guard index < bytes.count, bytes[index] >= UInt8(ascii: "0"), bytes[index] <= UInt8(ascii: "9") else { return nil }
+                value = value * 10 + Int(bytes[index] - UInt8(ascii: "0"))
+                index += 1
+            }
+            return value
+        }
+        func skip(_ allowed: String) -> Bool {
+            guard index < bytes.count, allowed.utf8.contains(bytes[index]) else { return false }
+            index += 1
+            return true
+        }
+        guard let year = number(4), skip("-"), let month = number(2), skip("-"), let day = number(2), skip("T"),
+            let hour = number(2), skip(":"), let minute = number(2), skip(":"), let second = number(2),
+            (1...12).contains(month), hour < 24, minute < 60, second < 60
+        else { return false }
+        let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+        let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard day >= 1, day <= days[month - 1] else { return false }
+        if skip(".") {
+            guard number(1) != nil else { return false }
+            while number(1) != nil {}
+        }
+        if !skip("Z") {
+            guard skip("+-"), let hours = number(2), hours < 24 else { return false }
+            _ = skip(":")
+            guard let minutes = number(2), minutes < 60 else { return false }
+        }
+        return index == bytes.count
+    }
+
     // MARK: Shared row checks
 
     /// One row's fields after its source's own parsing, before the shared checks.
@@ -156,7 +195,8 @@ public enum HistoryImport {
                 file.tooLong += 1
                 return
             }
-            guard let time = fields.time, let date = (try? plain.parse(time)) ?? (try? fractional.parse(time)),
+            guard let time = fields.time, HistoryImport.isWholeISO8601(time),
+                let date = (try? plain.parse(time)) ?? (try? fractional.parse(time)),
                 date >= HistoryImport.earliest, date <= now
             else {
                 file.badTime += 1
@@ -339,15 +379,21 @@ public enum HistoryImport {
     }
 }
 
-/// VoiceInk's CSV, read from bytes. Its writer doubles every quote but only wraps a field that has a comma or a line
-/// break, so a field opening with an odd number of quotes is wrapped and one opening with an even number isn't. Either
-/// way `""` means `"`.
+/// VoiceInk's CSV, read from bytes. Its writer doubles every quote but only wraps a field that has a comma or `\n`, so a
+/// field opening with an odd number of quotes is wrapped and one opening with an even number isn't. Either way `""`
+/// means `"`. To that writer `\r\n` is one character, not `\n`, so text with Windows line breaks goes out unwrapped: when
+/// the header ends in a bare `\n`, as VoiceInk writes it, `\r\n` in an unwrapped field is text. A file whose header ends
+/// in `\r\n` was saved again by something else, and there `\r\n` ends a row.
 struct VoiceInkCSV {
+    /// VoiceInk writes ten columns. A row with more than this can't be read, and nothing past the limit is kept.
+    static let maximumColumns = 64
+
     struct Field {
         let range: Range<Int>
     }
 
     private let bytes: UnsafeBufferPointer<UInt8>
+    private let windowsRows: Bool
     private var position = 0
     /// A wrapped field has already run to the end of the file once, so the next one that does isn't retried line by line.
     private var ranOut = false
@@ -357,7 +403,16 @@ struct VoiceInkCSV {
     private static let newline = UInt8(ascii: "\n")
     private static let carriageReturn = UInt8(ascii: "\r")
 
-    init(bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
+    init(bytes: UnsafeBufferPointer<UInt8>) {
+        self.bytes = bytes
+        let headerEnd = bytes.firstIndex(of: Self.newline)
+        windowsRows = headerEnd.map { $0 > 0 && bytes[$0 - 1] == Self.carriageReturn } ?? false
+    }
+
+    /// Whether the byte here ends a row, outside a wrapped field.
+    private func endsRow(_ index: Int) -> Bool {
+        bytes[index] == Self.newline && (windowsRows || index == 0 || bytes[index - 1] != Self.carriageReturn)
+    }
 
     func string(_ field: Field) -> String {
         let value = String(decoding: UnsafeBufferPointer(rebasing: bytes[field.range]), as: UTF8.self)
@@ -369,7 +424,9 @@ struct VoiceInkCSV {
         while position < bytes.count {
             let rowStart = position
             var fields: [Field] = []
+            var tooWide = false
             while true {
+                let value: Range<Int>
                 var quotes = position
                 while quotes < bytes.count, bytes[quotes] == Self.quote { quotes += 1 }
                 let wrapped = !(quotes - position).isMultiple(of: 2)
@@ -392,7 +449,7 @@ struct VoiceInkCSV {
                         ranOut = true
                         return .some(nil)
                     }
-                    fields.append(Field(range: (position + 1)..<closing))
+                    value = (position + 1)..<closing
                     position = closing + 1
                     if position + 1 < bytes.count, bytes[position] == Self.carriageReturn, bytes[position + 1] == Self.newline {
                         position += 1
@@ -403,27 +460,31 @@ struct VoiceInkCSV {
                     }
                 } else {
                     var end = position
-                    while end < bytes.count, bytes[end] != Self.comma, bytes[end] != Self.newline { end += 1 }
+                    while end < bytes.count, bytes[end] != Self.comma, !endsRow(end) { end += 1 }
                     var last = end
-                    if last > position, end == bytes.count || bytes[end] == Self.newline, bytes[last - 1] == Self.carriageReturn {
+                    // The `\r` of a Windows row ending isn't part of the field.
+                    if windowsRows, last > position, end == bytes.count || bytes[end] == Self.newline,
+                        bytes[last - 1] == Self.carriageReturn
+                    {
                         last -= 1
                     }
-                    fields.append(Field(range: position..<last))
+                    value = position..<last
                     position = end
                 }
+                if fields.count < Self.maximumColumns { fields.append(Field(range: value)) } else { tooWide = true }
                 let more = position < bytes.count && bytes[position] == Self.comma
                 if position < bytes.count { position += 1 }
                 if !more { break }
             }
             if fields.count == 1, fields[0].range.isEmpty { continue }
-            return .some(fields)
+            return tooWide ? .some(nil) : .some(fields)
         }
         return nil
     }
 
     private mutating func skipLine(from start: Int) {
         var index = start
-        while index < bytes.count, bytes[index] != Self.newline { index += 1 }
+        while index < bytes.count, !endsRow(index) { index += 1 }
         position = min(index + 1, bytes.count)
     }
 }

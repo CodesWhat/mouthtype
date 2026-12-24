@@ -30,7 +30,7 @@ Uninstalling the app doesn't remove the folder. Quit Mouthtype before you remove
 Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
 
 - **Keep text for:** Forever (the default), 1 year, 90 days, 30 days, 7 days or 1 day. A take older than the limit loses its text, the text from before cleanup, its search entry, word timings, page title and website, and the words in its edit and correction records.
-- The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export.
+- The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export. An [imported take](#importing-history) counts in none of those, so its row is deleted.
 - The limit applies at launch and again every six hours while Mouthtype is idle, the same pass that applies the audio limits. Picking a shorter limit clears text at the next pass, not at the moment you choose it, and cleared text can't be restored.
 - Recordings aren't touched by this setting. They follow the audio limits below.
 
@@ -47,7 +47,7 @@ Takes from secure fields are never shown and never counted in stats. Audio you i
 
 ## Importing history
 
-**Settings → Advanced → History → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them like any other take.
+**Settings → Advanced → History → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them too: an imported take older than the limit is deleted outright, since there's nothing else to keep it for.
 
 To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear History…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
 

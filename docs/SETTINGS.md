@@ -298,7 +298,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - **Type instead of paste**, a list of apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types your dictation into them as key presses and never touches the clipboard. The list starts empty. See [usage](USAGE.md#type-instead-of-paste).
 - **Paste with formatting**, a list of apps where Markdown in your text, like bold, links and lists, pastes as formatting. That includes Markdown you typed into a phrase. The list starts empty. Terminals and split pastes stay plain, and Type instead of paste wins if an app is on both lists. Some Mac apps switch to Helvetica 12 after a formatted paste and keep it for what you type next, and some dark text fields may show the text in black. Taking the app off the list stops both. See [usage](USAGE.md#paste-with-formatting).
 - **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut, in any app. It follows the same checks as Send after inserting. In an app on the Type instead of paste list, Mouthtype still cuts the phrase but doesn't use the send shortcut, because it can't confirm typed text landed. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
-- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
+- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats, and older imported takes are deleted), Dictionary file, and Remap Fn.
 - **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
 - While history is paused, **Resume history** on Home turns saving back on.
 - **History > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
@@ -319,9 +319,11 @@ The preview shows how many takes would be added, their date range, how many are 
 
 Nothing is saved until you click **Import**, and a cancel or a failure leaves your history as it was. Importing the same file again adds nothing. **Pause history** doesn't stop an import.
 
+You can pick a file and preview it at any time. **Import** and **Remove imported history…** wait until no dictation is recording, transcribing or being inserted, and you can't start a dictation while either is saving.
+
 Audio, window titles, website addresses, prompts, model names and settings are never imported. Imported takes show on Home, in search and in **Export all history…**, marked with the app they came from. They don't count in Stats, streaks, trophies or speed, **Paste Last Take** skips them, and spelling suggestions don't read them. There's no saved audio, so they can't be played, recovered or run again.
 
-History from Superwhisper, Wispr Flow, Handy, MacWhisper and Spokenly can't be imported. None of them has a confirmed history file format to read.
+Superwhisper, Wispr Flow, Handy, MacWhisper and Spokenly history isn't supported.
 
 ### Boost saved words
 

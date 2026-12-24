@@ -25,7 +25,7 @@ struct HistoryDataSection: View {
             ) {
                 Button("Clear History\u{2026}") { confirmClear = true }
                     .buttonStyle(.designSecondary).fixedSize()
-                    .disabled(model.home.isClearing)
+                    .disabled(model.home.isClearing || model.historyImport.isWriting)
                     .accessibilityIdentifier("settings-clear-history")
             }
         }

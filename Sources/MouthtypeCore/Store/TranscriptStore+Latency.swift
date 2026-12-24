@@ -23,11 +23,11 @@ extension TranscriptStore {
     /// Fewer completed takes than this and a median says nothing, so `latencySummary` returns nil.
     static let latencyMinimumTakes = 5
 
-    /// Walks the chronological index newest first, as `lastTranscriptSQL` does. Left to itself the planner picks the
+    /// Walks the takes dictated here newest first, as `lastTranscriptSQL` does. Left to itself the planner picks the
     /// status index and sorts every inserted row.
     static let latencySQL = """
-        SELECT asr_ms, cleanup_ms, asr_done_ms, cleanup_done_ms, key_up_ms, insert_done_ms FROM dictation INDEXED BY dictation_started_at
-        WHERE status = ? AND COALESCE(is_secure, 0) = 0 AND COALESCE(insert_outcome, '') != 'not landed'
+        SELECT asr_ms, cleanup_ms, asr_done_ms, cleanup_done_ms, key_up_ms, insert_done_ms FROM dictation INDEXED BY dictation_dictated
+        WHERE status = ? AND imported_from IS NULL AND COALESCE(is_secure, 0) = 0 AND COALESCE(insert_outcome, '') != 'not landed'
         ORDER BY started_at DESC LIMIT ?
         """
 

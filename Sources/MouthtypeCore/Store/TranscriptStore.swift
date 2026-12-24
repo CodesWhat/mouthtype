@@ -261,6 +261,8 @@ public final class TranscriptStore: Sendable {
         migrator.registerMigration("v9-imported-history") { db in
             // Which app a take was imported from. NULL for every take dictated here.
             try db.execute(sql: "ALTER TABLE dictation ADD COLUMN imported_from TEXT")
+            // Takes dictated here, newest first, so a large import newer than them isn't walked to reach one.
+            try db.execute(sql: "CREATE INDEX dictation_dictated ON dictation(started_at) WHERE imported_from IS NULL")
         }
         return migrator
     }
@@ -600,15 +602,16 @@ public final class TranscriptStore: Sendable {
         }
     }
 
-    /// The newest ended attempt's start, including activity after launch. Uses the existing chronological index.
+    static let latestTerminalSQL = """
+        SELECT started_at FROM dictation INDEXED BY dictation_dictated
+        WHERE status IN (?, ?, ?, ?, ?) AND imported_from IS NULL ORDER BY started_at DESC LIMIT 1
+        """
+
+    /// The newest ended attempt's start, including activity after launch. Walks the takes dictated here, newest first.
     public func latestTerminalStartedAt() throws -> Date? {
         try pool.read { db in
             try Double.fetchOne(
-                db,
-                sql: """
-                    SELECT started_at FROM dictation INDEXED BY dictation_started_at
-                    WHERE status IN (?, ?, ?, ?, ?) ORDER BY started_at DESC LIMIT 1
-                    """,
+                db, sql: Self.latestTerminalSQL,
                 arguments: [
                     DictationStatus.inserted, DictationStatus.cancelled, DictationStatus.tooShort,
                     DictationStatus.empty, DictationStatus.failed,
@@ -703,11 +706,12 @@ public final class TranscriptStore: Sendable {
         return TakesObservation(cancellable)
     }
 
-    /// Walks the chronological index newest first and stops at the first usable row, so the cost doesn't grow with history.
-    /// Left to itself the planner picks the status index and sorts every inserted row.
+    /// Walks the takes dictated here newest first and stops at the first usable one, so imported history costs it
+    /// nothing. It does pass every newer take that can't be used, such as one with no text left. Left to itself the
+    /// planner picks the status index and sorts every inserted row.
     static let lastTranscriptSQL = """
-        SELECT id, started_at, final_text FROM dictation INDEXED BY dictation_started_at
-        WHERE status = ? AND final_text IS NOT NULL AND TRIM(final_text) != ''
+        SELECT id, started_at, final_text FROM dictation INDEXED BY dictation_dictated
+        WHERE status = ? AND imported_from IS NULL AND final_text IS NOT NULL AND TRIM(final_text) != ''
             AND COALESCE(is_secure, 0) = 0
         ORDER BY started_at DESC LIMIT 1
         """
@@ -779,13 +783,7 @@ public final class TranscriptStore: Sendable {
                     db, sql: "SELECT COALESCE(SUM(words_final), 0) FROM dictation WHERE local_day = ?", arguments: [today]
                 ) ?? 0
 
-            let recent = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT words_final, COALESCE(voiced_ms, audio_ms) AS duration_ms FROM dictation
-                    WHERE words_final > 0 AND audio_ms < \(Self.wpmMaxAudioMs)
-                    ORDER BY started_at DESC LIMIT \(Self.wpmSampleSize)
-                    """)
+            let recent = try Row.fetchAll(db, sql: Self.recentPaceSQL)
             let words = recent.reduce(0) { $0 + ($1["words_final"] as Int) }
             let durationMs = recent.reduce(0) { $0 + ($1["duration_ms"] as Int? ?? 0) }
             let wpm = durationMs > 0 ? Double(words) / (Double(durationMs) / 60_000) : 0
@@ -807,6 +805,12 @@ public final class TranscriptStore: Sendable {
 
     static let wpmSampleSize = 100
     static let wpmMaxAudioMs = 400_000
+    /// The newest takes that have a pace to measure, for recent words per minute.
+    static let recentPaceSQL = """
+        SELECT words_final, COALESCE(voiced_ms, audio_ms) AS duration_ms FROM dictation INDEXED BY dictation_dictated
+        WHERE imported_from IS NULL AND words_final > 0 AND audio_ms < \(wpmMaxAudioMs)
+        ORDER BY started_at DESC LIMIT \(wpmSampleSize)
+        """
 
     // MARK: Internals
 

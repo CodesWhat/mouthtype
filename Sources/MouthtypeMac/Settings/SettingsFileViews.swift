@@ -86,7 +86,7 @@ struct SettingsImportView: View {
     }
 
     @ViewBuilder private var preview: some View {
-        if let notice = transfer.notice { line(notice, color: DesignPalette.orange) }
+        if let notice = transfer.notice { line(notice, color: DesignPalette.ink) }
         if let plan = transfer.plan {
             if plan.isEmpty, plan.problem == nil {
                 line("Nothing to change. Everything in this file that can be imported is already set.", color: DesignPalette.ink)

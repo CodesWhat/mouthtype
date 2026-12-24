@@ -189,7 +189,7 @@ import Testing
             try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + TranscriptStore.lastTranscriptSQL, arguments: [DictationStatus.inserted])
                 .map { $0["detail"] as String }.joined(separator: " | ")
         }
-        #expect(plan.contains("USING INDEX dictation_started_at"), "plan: \(plan)")
+        #expect(plan.contains("USING INDEX dictation_dictated"), "plan: \(plan)")
         #expect(!plan.contains("USE TEMP B-TREE FOR ORDER BY"), "plan: \(plan)")
         #expect(try store.lastTranscript() == "take 49")
     }
@@ -201,7 +201,7 @@ import Testing
             try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + TranscriptStore.latencySQL, arguments: [DictationStatus.inserted, 50])
                 .map { $0["detail"] as String }.joined(separator: " | ")
         }
-        #expect(plan.contains("USING INDEX dictation_started_at"), "plan: \(plan)")
+        #expect(plan.contains("USING INDEX dictation_dictated"), "plan: \(plan)")
         #expect(!plan.contains("USE TEMP B-TREE FOR ORDER BY"), "plan: \(plan)")
     }
 

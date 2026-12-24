@@ -18,13 +18,17 @@ struct HistoryImportRows: View {
                 Text("Import from\u{2026}")
             }
             .fixedSize()
+            .disabled(importer.historyBusyReason != nil)
             .accessibilityLabel("Import history from another app").accessibilityIdentifier("settings-import-history")
         }
         if importer.importedCount > 0 {
-            DesignRow(title: "Imported history", detail: "\(Self.takes(importer.importedCount)) from other apps.") {
+            DesignRow(
+                title: "Imported history",
+                detail: importer.writeBlockReason ?? "\(Self.takes(importer.importedCount)) from other apps."
+            ) {
                 Button("Remove imported history\u{2026}") { confirmRemove = true }
                     .buttonStyle(.designSecondary).fixedSize()
-                    .disabled(importer.isRemoving)
+                    .disabled(importer.writeBlockReason != nil)
                     .accessibilityIdentifier("settings-remove-imported")
             }
             .confirmationDialog(Self.removeTitle, isPresented: $confirmRemove, titleVisibility: .visible) {
@@ -113,7 +117,7 @@ struct HistoryImportView: View {
         } else if importer.phase == .reading {
             line("Reading the file\u{2026}", color: reading.secondary)
         } else if let plan = importer.plan {
-            if let notice = importer.notice { line(notice, color: DesignPalette.orange) }
+            if let notice = importer.notice { line(notice, color: DesignPalette.ink) }
             preview(plan)
         }
     }
@@ -199,7 +203,8 @@ struct HistoryImportView: View {
             } else {
                 Button("Cancel") { importer.cancel() }.buttonStyle(.designSecondary).keyboardShortcut(.cancelAction).fixedSize()
                     .disabled(importer.isCancelling)
-                Button("Import") { importer.confirmImport() }.buttonStyle(.designPrimary).disabled(!importer.canImport).fixedSize()
+                Button("Import") { importer.confirmImport() }.buttonStyle(.designPrimary)
+                    .disabled(!importer.canImport || importer.writeBlockReason != nil).fixedSize()
                     .accessibilityLabel("Import history").accessibilityIdentifier("history-confirm-import")
             }
         }
@@ -208,7 +213,9 @@ struct HistoryImportView: View {
     private var footnote: String {
         if isDone { return "" }
         if importer.isCancelling { return "Cancelling\u{2026}" }
-        return importer.isImporting ? "Importing\u{2026}" : "Nothing is written until you import."
+        if importer.isImporting { return "Importing\u{2026}" }
+        if importer.canImport, let reason = importer.writeBlockReason { return reason }
+        return "Nothing is written until you import."
     }
 
     private func line(_ text: String, color: Color) -> some View {
