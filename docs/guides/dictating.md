@@ -12,6 +12,7 @@ How to start, stop and recover a take, and the settings that change how recordin
 | Cancel a take | <kbd>Esc</kbd> (five-second Undo window), or click the pill while it's processing |
 | Paste Last Take | <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd> |
 | Copy Last Take | <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd> |
+| Dictate and translate (off until you set it up) | <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>T</kbd> or <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>Command</kbd>+<kbd>T</kbd> |
 
 ## Hold to talk or hands-free
 
@@ -84,6 +85,10 @@ Click is the default sound set: a key-down thunk to start, a duller key-up thunk
 If Mouthtype crashes mid-take it can't restore right then. It remembers what it changed and restores that output on the next launch, even if your default output has changed since.
 
 Lower hasn't been checked on Bluetooth or USB outputs.
+
+## Translate a take
+
+Under **Style → Cleanup**, choose a language in **Translate to** and a **Translate shortcut**. Press the shortcut, speak, and press it again. Mouthtype pastes the translation. It needs a language download from Apple and runs on your Mac. If it can't translate, nothing is pasted and your words wait on a Copy card. Translation quality wasn't measured.
 
 ## Spoken commands
 

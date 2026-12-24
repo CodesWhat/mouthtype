@@ -29,6 +29,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Say a phrase at the end to send | Off | Settings > Advanced |
 | Switch tone by voice | Off | Style > Cleanup |
 | Tone shortcuts (Formal, Casual, Very casual) | Off | Style > Cleanup |
+| Translate to, Translate shortcut | Not set, Off | Style > Cleanup |
 | Identify speakers | Off | Transcribe Audio File window |
 | Override individual fonts | Off | Appearance |
 
@@ -226,6 +227,8 @@ Tone changes capitalization and ending punctuation. Formal removes or softens sw
 Excited ends a short message with an exclamation mark instead of a full stop, and Thorough also uses exclamation marks where you sound enthusiastic (English takes only). It never adds or changes a word.
 
 **Switch tone by voice** on the Cleanup tab is off by default. With it on, a take that starts with "formal mode", "casual mode" or "very casual mode" and a pause is cleaned in that tone, and the phrase is cut from the text. The same tab has an optional shortcut for each of Formal, Casual and Very casual. One press starts a take in that tone and the next press ends it. Hold mode isn't supported for these, and a spoken tone phrase wins. Your saved tones don't change. See [usage](USAGE.md#choose-cleanup-strength-and-writing-style).
+
+**Translate to** and **Translate shortcut** on the same tab are off by default. The shortcut can be Control+Option+T or Control+Option+Command+T, and needs a language chosen. One press starts a take whose cleaned text is translated before it's pasted, and the next press ends it. Ordinary takes and tone takes aren't translated. It uses Apple's translation on your Mac and needs a language download from Apple, which the Download button on that tab starts. With Auto-detect, the tab checks each language in your Auto-detect list and offers missing ones one at a time. If a translation can't be made, nothing is pasted and your original words are on a Copy card. Nothing is translated for a password field. Translation quality wasn't measured.
 
 Cleanup Off bypasses the tone-detail switches, which are under Settings > Advanced. Custom tone combinations remain available. Raw file actions use your Mac's default editor and preserve unreadable originals.
 

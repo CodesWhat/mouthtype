@@ -128,6 +128,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(model: fileTranscriptionModel)
+    /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
+    private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
     /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
@@ -156,6 +158,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+                translationAvailability: .apple,
+                missingTranslationSources: missingTranslationSources,
+                onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
                 customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
@@ -569,7 +574,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
             audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
-            keyboardLanguage: { KeyboardLanguageMatcher().language() }
+            keyboardLanguage: { KeyboardLanguageMatcher().language() },
+            missingTranslationSources: missingTranslationSources
         )
         self.pill = pill
         self.inserter = inserter
@@ -1235,6 +1241,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         for registration in ToneShortcut.registrations(dictationShortcut: shortcut) {
             let tone = registration.tone
             shortcuts.register(registration.shortcut) { [weak self] in self?.dictation?.enqueueAutomation(.toggle, tone: tone) }
+        }
+        if let translate = TranslateShortcut.registration(dictationShortcut: shortcut) {
+            shortcuts.register(translate) { [weak self] in
+                // Without a language this would start an ordinary take, so it starts nothing.
+                guard let target = TranslateShortcut.target() else { return }
+                self?.dictation?.enqueueAutomation(.toggle, translation: target)
+            }
         }
     }
 

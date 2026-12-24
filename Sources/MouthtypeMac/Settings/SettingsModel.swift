@@ -18,6 +18,9 @@ import UniformTypeIdentifiers
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
     private let onToneShortcutChanged: @MainActor () -> Void
+    private let translationAvailability: TranslationAvailability
+    private let missingTranslationSources: MissingTranslationSources
+    private let onTranslateShortcutChanged: @MainActor () -> Void
     private var capsLockShortcut = false
     private var escapeShortcut = false
     let microphone: MicrophoneSettingsModel
@@ -49,6 +52,14 @@ import UniformTypeIdentifiers
     private(set) var toneShortcuts: [StylePreset: ToneShortcut.Choice] = [:]
     /// Why the last tone shortcut choice was refused, or nil.
     private(set) var toneShortcutNotice: String?
+    /// The translation target's BCP 47 identifier, empty when none is chosen.
+    private(set) var translateTarget = ""
+    private(set) var translateShortcut = TranslateShortcut.Choice.off
+    private(set) var translateShortcutNotice: String?
+    private(set) var translationLanguages: [DesignChoice<String>] = []
+    /// What the last lookup answered for each source language, and the `translationPair` it was asked for.
+    private var translationLookup: (pair: String, states: [(source: DictationLanguage, state: TranslationPairState)])?
+    @ObservationIgnored private var translationGeneration = 0
     private(set) var audioRetention = AudioRetentionPolicy()
     private(set) var textRetention = TextRetentionAge.forever
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
@@ -110,6 +121,9 @@ import UniformTypeIdentifiers
         onDockIconModeChanged: @escaping @MainActor (DockIconMode) -> Void = { _ in },
         onVoiceEditShortcutChanged: @escaping @MainActor (VoiceEditShortcut) -> Void = { _ in },
         onToneShortcutChanged: @escaping @MainActor () -> Void = {},
+        translationAvailability: TranslationAvailability = .none,
+        missingTranslationSources: MissingTranslationSources = MissingTranslationSources(),
+        onTranslateShortcutChanged: @escaping @MainActor () -> Void = {},
         home: HomeLogModel = HomeLogModel(observing: false),
         stats: StatsModel = StatsModel(observing: false),
         spellings: SpellingEditor? = nil, spellingSuggestions: SpellingSuggestionsModel? = nil, phrases: PhraseEditor? = nil,
@@ -120,6 +134,9 @@ import UniformTypeIdentifiers
         self.onDockIconModeChanged = onDockIconModeChanged
         self.onVoiceEditShortcutChanged = onVoiceEditShortcutChanged
         self.onToneShortcutChanged = onToneShortcutChanged
+        self.translationAvailability = translationAvailability
+        self.missingTranslationSources = missingTranslationSources
+        self.onTranslateShortcutChanged = onTranslateShortcutChanged
         self.home = home
         self.stats = stats
         self.spellings = spellings
@@ -323,6 +340,111 @@ import UniformTypeIdentifiers
         onToneShortcutChanged()
     }
 
+    func setTranslateTarget(_ identifier: String) {
+        TranslateShortcut.setTarget(identifier, in: defaults)
+        translateTarget = identifier
+        translationLookup = nil
+        onTranslateShortcutChanged()
+    }
+
+    /// Saves the translate shortcut unless something else already holds that combination.
+    func setTranslateShortcut(_ choice: TranslateShortcut.Choice) {
+        if let conflict = TranslateShortcut.conflict(choice, dictationShortcut: ShortcutSettings.load(defaults), in: defaults) {
+            translateShortcutNotice = conflict
+            return
+        }
+        translateShortcutNotice = nil
+        TranslateShortcut.set(choice, in: defaults)
+        translateShortcut = choice
+        onTranslateShortcutChanged()
+    }
+
+    /// The languages a take can need translating from. An explicit dictation language is the only one. Auto is the
+    /// Auto-detect list, plus any language outside it that a take found not installed. The target needs no translation.
+    var translationSources: [DictationLanguage] {
+        let spoken: [DictationLanguage] =
+            switch dictationLanguage {
+            case .explicit(let language): [language]
+            case .auto: autoDetectLanguages + missingTranslationSources.languages.filter { !autoDetectLanguages.contains($0) }
+            }
+        let target = Locale.Language(identifier: translateTarget)
+        return spoken.filter { !AppleTakeTranslator.isSameLanguage(Locale.Language(identifier: $0.code), target) }
+    }
+
+    /// Changes when the pairs to look up do.
+    var translationPair: String { translationSources.map(\.code).joined(separator: ",") + ">" + translateTarget }
+
+    private var translationStates: [(source: DictationLanguage, state: TranslationPairState)] {
+        guard let translationLookup, translationLookup.pair == translationPair else { return [] }
+        return translationLookup.states
+    }
+
+    /// One state for the row. A missing language comes first, so an unsupported one never hides a download.
+    var translationState: TranslationPairState? {
+        let states = translationStates.map(\.state)
+        if states.isEmpty { return nil }
+        if states.contains(.needsDownload) { return .needsDownload }
+        return states.contains(.unsupported) ? .unsupported : .installed
+    }
+
+    /// The language Download fetches. Several missing ones are taken one at a time, in the list's order.
+    var translationDownloadSource: DictationLanguage? { translationStates.first { $0.state == .needsDownload }?.source }
+
+    var translationStatusText: String {
+        guard !translateTarget.isEmpty else {
+            return "Choose a language to use the translate shortcut. Translation runs on this Mac."
+        }
+        if translationSources.isEmpty {
+            // Match keyboard can put an Auto take in a language the list doesn't have.
+            return dictationLanguage == .auto && matchKeyboardLanguage
+                ? "Translation runs on this Mac." : "You dictate in this language, so nothing is translated."
+        }
+        let states = translationStates
+        func names(_ state: TranslationPairState) -> String? {
+            let found = states.filter { $0.state == state }.map(\.source.englishName)
+            guard let last = found.last else { return nil }
+            return found.count > 1 ? found.dropLast().joined(separator: ", ") + " and " + last : last
+        }
+        let cannot = names(.unsupported).map { "Apple can't translate from \($0) into this language." }
+        if let missing = translationDownloadSource {
+            let offer = "Not installed. Download it from Apple to translate from \(missing.englishName)."
+            return [offer, cannot].compactMap { $0 }.joined(separator: " ")
+        }
+        if let installed = names(.installed) {
+            return ["Installed. Translates from \(installed) on this Mac.", cannot].compactMap { $0 }.joined(separator: " ")
+        }
+        return cannot.map { "Unsupported. " + $0 } ?? "Translation runs on this Mac."
+    }
+
+    /// Reads the supported languages and whether each pair is installed.
+    func loadTranslation() async {
+        translationGeneration += 1
+        let generation = translationGeneration
+        let languages = await translationAvailability.languages()
+        translationLanguages = Self.translationChoices(languages)
+        let pair = translationPair
+        let target = translateTarget
+        guard !target.isEmpty else { return }
+        var states: [(source: DictationLanguage, state: TranslationPairState)] = []
+        for source in translationSources {
+            let state = await translationAvailability.state(
+                Locale.Language(identifier: source.code), Locale.Language(identifier: target))
+            states.append((source, state))
+        }
+        // The choice may have moved on, or a newer lookup started, while this one ran.
+        if generation == translationGeneration, pair == translationPair { translationLookup = (pair, states) }
+    }
+
+    /// Sorted by the name shown, one row per name.
+    static func translationChoices(_ languages: [Locale.Language], locale: Locale = .current) -> [DesignChoice<String>] {
+        var seen = Set<String>()
+        return languages.map(\.minimalIdentifier)
+            .map { (id: $0, name: locale.localizedString(forIdentifier: $0) ?? $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .filter { seen.insert($0.name).inserted }
+            .map { DesignChoice($0.name, $0.id) }
+    }
+
     func setLivePreview(_ enabled: Bool) {
         LivePreviewPreference.set(enabled, in: defaults)
         livePreview = enabled
@@ -357,6 +479,8 @@ import UniformTypeIdentifiers
         dockIconMode = DockIconMode.current(defaults)
         voiceEditShortcut = VoiceEditShortcut.current(defaults)
         toneShortcuts = Dictionary(uniqueKeysWithValues: ToneShortcut.tones.map { ($0, ToneShortcut.current($0, in: defaults)) })
+        translateTarget = TranslateShortcut.targetIdentifier(defaults) ?? ""
+        translateShortcut = TranslateShortcut.current(defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
         quietAudioMode = QuietAudioPreference.mode(defaults)
