@@ -63,6 +63,11 @@ struct SendAfterInsertSettings {
         nonmutating set { defaults.set(newValue, forKey: Key.spokenSendPhrases) }
     }
 
+    /// Phrases as typed into the Settings box, separated by commas or new lines. Blank entries are dropped.
+    static func phrases(typed text: String) -> [String] {
+        text.split(whereSeparator: { $0 == "," || $0.isNewline }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
     /// The matcher a take is checked with, or nil while the setting is off.
     var spokenSend: SpokenSend? {
         spokenSendEnabled ? SpokenSend(phrases: spokenSendPhrases) : nil

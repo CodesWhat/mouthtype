@@ -13,8 +13,11 @@ import MouthtypeCore
     let read: (UserDefaults) -> SettingsValue?
     /// A file's value in the form `read` gives, or nil when its type or range is wrong. Nothing is coerced.
     let validate: (SettingsValue) -> SettingsValue?
-    /// A validated value in words, for the import preview.
+    /// A validated value in words, for the import preview. Nothing is shortened.
     let describe: (SettingsValue) -> String
+    /// For a list or a set of rules, what going from the first value to the second adds, removes and changes, a line
+    /// each. Empty for a single value.
+    let differences: (SettingsValue, SettingsValue) -> [String]
     /// Applies a validated value through the setter the Settings window uses. Returns why it wasn't applied, or nil.
     let apply: (SettingsValue, SettingsModel) -> String?
 
@@ -22,6 +25,7 @@ import MouthtypeCore
     static func make<T: Codable>(
         _ name: String, _ label: String, keys: [String], read: @escaping (UserDefaults) -> T?,
         normalize: @escaping (T) -> T?, describe: @escaping (T) -> String,
+        differences: ((T, T) -> [String])? = nil,
         apply: @escaping (T, SettingsModel) -> String?
     ) -> PortableSetting {
         PortableSetting(
@@ -29,6 +33,10 @@ import MouthtypeCore
             read: { read($0).flatMap { SettingsValue.encoding($0) } },
             validate: { $0.decoded(as: T.self).flatMap(normalize).flatMap { SettingsValue.encoding($0) } },
             describe: { $0.decoded(as: T.self).map(describe) ?? "" },
+            differences: { old, new in
+                guard let differences, let old = old.decoded(as: T.self), let new = new.decoded(as: T.self) else { return [] }
+                return differences(old, new)
+            },
             apply: { value, model in
                 guard let typed = value.decoded(as: T.self) else { return "The value couldn't be read." }
                 return apply(typed, model)
@@ -60,8 +68,6 @@ import MouthtypeCore
             MicrophonePriority.defaultsKey: "This Mac's hardware.",
             DefaultsQuietMuteMarker.key: "State of a muted device on this Mac.",
             DefaultsQuietMuteMarker.volumeKey: "State of a lowered volume on this Mac.",
-            SendAfterInsertSettings.Key.spokenSendEnabled: "Send by voice is turned on by hand on each Mac.",
-            SendAfterInsertSettings.Key.spokenSendPhrases: "Send by voice is set up by hand on each Mac.",
             AccessibilityAccess.promptedKey: "Permission bookkeeping.",
             SetupLaunchPolicy.presentedKey: "Setup bookkeeping.",
             TypingBaselinePreference.key: "Your typing baseline, measured on this Mac.",
@@ -95,7 +101,9 @@ import MouthtypeCore
                 read: { .some(ShortcutSettings.load($0)) },
                 normalize: { (shortcut: DictationShortcut?) -> DictationShortcut?? in
                     guard let shortcut else { return .some(nil) }
-                    return shortcut.isValid && !shortcut.isDefault ? .some(shortcut) : nil
+                    let allowed =
+                        shortcut.isValid && !shortcut.isDefault && ShortcutKeyNames.allows(shortcut.keyName, for: shortcut.keyCode)
+                    return allowed ? .some(shortcut) : nil
                 },
                 describe: { $0?.displayName ?? "Fn" },
                 apply: { $1.applyImportedShortcut($0) }),
@@ -178,6 +186,7 @@ import MouthtypeCore
                     !codes.isEmpty && Set(codes).count == codes.count && codes.allSatisfy { DictationLanguage(rawValue: $0) != nil }
                 },
                 describe: { $0.compactMap { DictationLanguage(rawValue: $0)?.englishName }.joined(separator: ", ") },
+                differences: { listChanges($0, $1) { DictationLanguage(rawValue: $0)?.englishName ?? $0 } },
                 apply: { codes, model in
                     model.setAutoDetectLanguages(codes.compactMap { DictationLanguage(rawValue: $0) })
                     return nil
@@ -199,6 +208,13 @@ import MouthtypeCore
             guard let cap = Capitalisation(rawValue: capitalisation), let end = EndingPunctuation(rawValue: endingPunctuation) else { return nil }
             return StyleOptions(capitalisation: cap, endingPunctuation: end, excited: excited)
         }
+    }
+
+    nonisolated private static func toneName(_ tone: Tone) -> String {
+        if let preset = tone.options?.preset { return preset.title }
+        let starts = tone.capitalisation == Capitalisation.lowercase.rawValue ? "lowercase starts" : "sentence starts"
+        let stop = tone.endingPunctuation == EndingPunctuation.keep.rawValue ? "final full stop" : "no final full stop"
+        return "Custom (\(starts), \(stop)\(tone.excited ? ", excited" : ""))"
     }
 
     private static var cleanup: [PortableSetting] {
@@ -237,12 +253,7 @@ import MouthtypeCore
                         capitalisation: style.capitalisation.rawValue, endingPunctuation: style.endingPunctuation.rawValue, excited: style.excited)
                 },
                 normalize: allowed { $0.options != nil },
-                describe: { tone in
-                    if let preset = tone.options?.preset { return preset.title }
-                    let starts = tone.capitalisation == Capitalisation.lowercase.rawValue ? "lowercase starts" : "sentence starts"
-                    let stop = tone.endingPunctuation == EndingPunctuation.keep.rawValue ? "final full stop" : "no final full stop"
-                    return "Custom (\(starts), \(stop)\(tone.excited ? ", excited" : ""))"
-                },
+                describe: toneName,
                 apply: { tone, model in
                     guard let options = tone.options else { return "Unknown tone." }
                     // Excited has no switch of its own, so start from the preset that sets it, then set the two switches.
@@ -256,6 +267,7 @@ import MouthtypeCore
                 read: { CleanupSettings.load($0).instructions },
                 normalize: allowed { $0.isEmpty || CleanupInstructions.normalize($0) == $0 },
                 describe: { $0.isEmpty ? "None" : quoted($0) },
+                differences: { ["Now: " + ($0.isEmpty ? "None" : $0), "New: " + ($1.isEmpty ? "None" : $1)] },
                 apply: { text, model in
                     model.setInstructions(text)
                     return nil
@@ -265,6 +277,7 @@ import MouthtypeCore
                 read: { (try? AppCleanupStyles.load($0)).map(Rules.init) },
                 normalize: { $0.normalized },
                 describe: { "\(count($0.apps.count, "app")), \(count($0.websites.count, "website"))" },
+                differences: ruleChanges,
                 apply: { rules, model in
                     model.updateAppStyles { try rules.replace(in: &$0) }
                     return model.appStylesError
@@ -278,6 +291,7 @@ import MouthtypeCore
                 describe: { configs in
                     configs.isEmpty ? "Built-in lists" : "Changed: " + configs.keys.compactMap { StyleContextID(rawValue: $0)?.title }.sorted().joined(separator: ", ")
                 },
+                differences: contextChanges,
                 apply: { configs, model in
                     model.updateAppStyles { styles in
                         styles.contexts.replaceConfigs(
@@ -385,6 +399,112 @@ import MouthtypeCore
         }
     }
 
+    /// One app or website rule in words.
+    private struct RuleWords {
+        let key: String
+        let title: String
+        let tone: String
+        let level: String
+        let instructions: String
+
+        init(
+            key: String, title: String, capitalisation: String?, ending: String?, excited: Bool?, level: String?, instructions: String?
+        ) {
+            self.key = key
+            self.title = title
+            if let capitalisation, let ending {
+                tone = toneName(Tone(capitalisation: capitalisation, endingPunctuation: ending, excited: excited ?? false))
+            } else {
+                tone = "Default"
+            }
+            self.level = level.flatMap(CleanupLevel.init(rawValue:))?.title ?? "Default"
+            self.instructions = instructions.map { "\u{201C}\($0)\u{201D}" } ?? "None"
+        }
+
+        static func all(_ rules: Rules) -> [RuleWords] {
+            rules.apps.map {
+                RuleWords(
+                    key: "app:" + $0.bundleID, title: "app \($0.appName) (\($0.bundleID))", capitalisation: $0.capitalisation,
+                    ending: $0.endingPunctuation, excited: $0.excited, level: $0.level, instructions: $0.instructions)
+            }
+                + rules.websites.map {
+                    RuleWords(
+                        key: "site:" + $0.domain, title: "website \($0.domain)", capitalisation: $0.capitalisation,
+                        ending: $0.endingPunctuation, excited: $0.excited, level: $0.level, instructions: $0.instructions)
+                }
+        }
+
+        var summary: String { "tone \(tone), cleanup \(level), instructions \(instructions)" }
+    }
+
+    private static func ruleChanges(_ old: Rules, _ new: Rules) -> [String] {
+        let before = RuleWords.all(old)
+        let after = RuleWords.all(new)
+        let saved = Dictionary(uniqueKeysWithValues: before.map { ($0.key, $0) })
+        let incoming = Set(after.map(\.key))
+        var lines: [String] = []
+        for rule in after {
+            guard let was = saved[rule.key] else {
+                lines.append("Add \(rule.title): \(rule.summary)")
+                continue
+            }
+            guard was.title != rule.title || was.summary != rule.summary else { continue }
+            func field(_ name: String, _ old: String, _ new: String) -> String { old == new ? "\(name) \(new)" : "\(name) \(old) \u{2192} \(new)" }
+            let renamed = was.title == rule.title ? "" : " (was \(was.title))"
+            lines.append(
+                "Change \(rule.title)\(renamed): " + field("tone", was.tone, rule.tone) + ", " + field("cleanup", was.level, rule.level) + ", "
+                    + field("instructions", was.instructions, rule.instructions))
+        }
+        lines += before.filter { !incoming.contains($0.key) }.map { "Remove \($0.title): \($0.summary)" }
+        return lines
+    }
+
+    private static func contextChanges(_ old: [String: StyleContextConfig], _ new: [String: StyleContextConfig]) -> [String] {
+        var lines: [String] = []
+        for id in StyleContextID.allCases {
+            let was = old[id.rawValue] ?? StyleContextConfig()
+            let now = new[id.rawValue] ?? StyleContextConfig()
+            guard was != now else { continue }
+            func tone(_ config: StyleContextConfig) -> String {
+                (config.tone.flatMap(StylePreset.init(rawValue:)) ?? id.builtInTone)?.title ?? "Default"
+            }
+            func level(_ config: StyleContextConfig) -> String {
+                config.level.flatMap(CleanupLevel.init(rawValue:))?.title ?? "Same as everywhere"
+            }
+            func field(_ name: String, _ old: String, _ new: String) -> String { old == new ? "\(name) \(new)" : "\(name) \(old) \u{2192} \(new)" }
+            func line(_ text: String) { lines.append("\(id.title): \(text)") }
+            line(field("tone", tone(was), tone(now)) + ", " + field("cleanup", level(was), level(now)))
+            let count = lines.count
+            let oldNames = Dictionary(was.apps.map { ($0.bundleID, $0.appName) }) { first, _ in first }
+            let newNames = Dictionary(now.apps.map { ($0.bundleID, $0.appName) }) { first, _ in first }
+            for app in now.apps {
+                if let name = oldNames[app.bundleID] {
+                    if name != app.appName { line("rename app \(name) to \(app.appName) (\(app.bundleID))") }
+                } else {
+                    line("add app \(app.appName) (\(app.bundleID))")
+                }
+            }
+            for app in was.apps where newNames[app.bundleID] == nil { line("remove app \(app.appName) (\(app.bundleID))") }
+            for site in now.sites where !was.sites.contains(site) { line("add website \(site)") }
+            for site in was.sites where !now.sites.contains(site) { line("remove website \(site)") }
+            for mark in now.removed where !was.removed.contains(mark) { line("take out built-in \(builtInName(mark, in: id))") }
+            for mark in was.removed where !now.removed.contains(mark) { line("put back built-in \(builtInName(mark, in: id))") }
+            if lines.count == count, was.apps != now.apps || was.sites != now.sites || was.removed != now.removed {
+                line("same apps and websites in a different order")
+            }
+        }
+        return lines
+    }
+
+    /// A context's `removed` mark as the name on the Style page.
+    private static func builtInName(_ mark: String, in id: StyleContextID) -> String {
+        let builtIns = StyleContexts.builtIns(id)
+        if let member = builtIns.first(where: { $0.id == mark }) { return member.name }
+        guard mark.hasPrefix("key:") else { return mark }
+        let key = String(mark.dropFirst(4))
+        return builtIns.first { $0.keys.contains(key) }.map { "\($0.name) (\(key))" } ?? key
+    }
+
     private static func normalizedContexts(_ configs: [String: StyleContextConfig]) -> [String: StyleContextConfig]? {
         var apps = Set<String>()
         var sites = Set<String>()
@@ -394,7 +514,7 @@ import MouthtypeCore
             if let tone = config.tone, !id.hasList || StylePreset(rawValue: tone) == nil { return nil }
             if !id.hasList, !config.removed.isEmpty || !config.apps.isEmpty || !config.sites.isEmpty { return nil }
             for app in config.apps {
-                guard isBundleID(app.bundleID), !app.appName.isEmpty, apps.insert(app.bundleID).inserted else { return nil }
+                guard isAppID(app.bundleID), apps.insert(app.bundleID).inserted else { return nil }
             }
             for site in config.sites {
                 guard AppCleanupStyles.normalizedDomain(site) == site, sites.insert(site).inserted else { return nil }
@@ -420,16 +540,30 @@ import MouthtypeCore
             .make(
                 "send.apps", "Send after inserting", keys: [SendAfterInsertSettings.Key.bundleIDs],
                 read: { SendAfterInsertSettings(defaults: $0).bundleIDs.sorted() },
-                normalize: normalizedBundleIDs, describe: listed,
+                normalize: normalizedBundleIDs, describe: listed, differences: { listChanges($0, $1) { $0 } },
                 apply: { ids, model in
                     for id in model.sendAfterInsertBundleIDs where !ids.contains(id) { model.removeSendAfterInsert(bundleID: id) }
                     for id in ids where !model.sendAfterInsertBundleIDs.contains(id) { model.addSendAfterInsert(bundleID: id) }
                     return nil
                 }),
+            // The phrases go first, so turning send by voice on never listens for the old ones.
+            .make(
+                "send.byVoicePhrases", "Phrases", keys: [SendAfterInsertSettings.Key.spokenSendPhrases],
+                read: { SendAfterInsertSettings(defaults: $0).spokenSendPhrases },
+                normalize: allowed { SendAfterInsertSettings.phrases(typed: $0.joined(separator: ",")) == $0 },
+                describe: { $0.isEmpty ? "None" : $0.joined(separator: ", ") },
+                differences: { listChanges($0, $1) { "\u{201C}\($0)\u{201D}" } },
+                apply: { phrases, model in
+                    model.setSpokenSendPhrases(phrases.joined(separator: ","))
+                    return nil
+                }),
+            toggle(
+                "send.byVoice", "Say a phrase at the end to send", SendAfterInsertSettings.Key.spokenSendEnabled,
+                read: { SendAfterInsertSettings(defaults: $0).spokenSendEnabled }, set: { $0.setSpokenSendEnabled($1) }),
             .make(
                 "delivery.typedApps", "Type instead of paste", keys: [TypedDeliverySettings.Key.bundleIDs],
                 read: { TypedDeliverySettings(defaults: $0).bundleIDs.sorted() },
-                normalize: normalizedBundleIDs, describe: listed,
+                normalize: normalizedBundleIDs, describe: listed, differences: { listChanges($0, $1) { $0 } },
                 apply: { ids, model in
                     for id in model.typedDeliveryBundleIDs where !ids.contains(id) { model.removeTypedDelivery(bundleID: id) }
                     for id in ids where !model.typedDeliveryBundleIDs.contains(id) { model.addTypedDelivery(bundleID: id) }
@@ -446,6 +580,9 @@ import MouthtypeCore
                 describe: { ids in
                     let names = PasteSettings.supportedTerminals.filter { ids.contains($0.bundleID) }.map(\.name)
                     return names.isEmpty ? "None" : names.joined(separator: ", ")
+                },
+                differences: { old, new in
+                    listChanges(old, new) { id in PasteSettings.supportedTerminals.first { $0.bundleID == id }?.name ?? id }
                 },
                 apply: { ids, model in
                     for terminal in PasteSettings.supportedTerminals { model.setChunks(ids.contains(terminal.bundleID), bundleID: terminal.bundleID) }
@@ -592,6 +729,13 @@ import MouthtypeCore
                     let parts = FontGroup.allCases.compactMap { group in families[group.rawValue].map { "\(group.title): \($0)" } }
                     return parts.isEmpty ? "Base font" : parts.joined(separator: ", ")
                 },
+                differences: { old, new in
+                    FontGroup.allCases.compactMap { group in
+                        let was = old[group.rawValue] ?? "Base font"
+                        let now = new[group.rawValue] ?? "Base font"
+                        return was == now ? nil : "\(group.title): \(was) \u{2192} \(now)"
+                    }
+                },
                 apply: { families, model in
                     for group in FontGroup.allCases { model.setFontFamily(families[group.rawValue], for: group) }
                     return nil
@@ -650,22 +794,25 @@ import MouthtypeCore
 
     private static func count(_ value: Int, _ noun: String) -> String { "\(value) \(noun)\(value == 1 ? "" : "s")" }
 
-    private static func quoted(_ text: String) -> String {
-        "\u{201C}" + (text.count > 60 ? text.prefix(60) + "\u{2026}" : text[...]) + "\u{201D}"
+    private static func quoted(_ text: String) -> String { "\u{201C}\(text)\u{201D}" }
+
+    private static func listed(_ ids: [String]) -> String { ids.isEmpty ? "None" : ids.joined(separator: ", ") }
+
+    private static func listChanges(_ old: [String], _ new: [String], _ name: (String) -> String) -> [String] {
+        let had = Set(old)
+        let has = Set(new)
+        let lines = new.filter { !had.contains($0) }.map { "Add " + name($0) } + old.filter { !has.contains($0) }.map { "Remove " + name($0) }
+        if !lines.isEmpty { return lines }
+        return ["Now: " + old.map(name).joined(separator: ", "), "New: " + new.map(name).joined(separator: ", ")]
     }
 
-    private static func listed(_ ids: [String]) -> String {
-        if ids.isEmpty { return "None" }
-        return ids.count > 3 ? count(ids.count, "app") : ids.joined(separator: ", ")
-    }
-
-    private static func isBundleID(_ id: String) -> Bool {
-        var probe = AppCleanupStyles()
-        guard (try? probe.set(bundleID: id, appName: "App", style: nil, level: .off)) != nil else { return false }
-        return probe.entries.first?.bundleID == id
+    /// What Send after inserting, Type instead of paste and the Style contexts save: whatever an app calls itself. The
+    /// app rules are stricter and check their own.
+    private static func isAppID(_ id: String) -> Bool {
+        !id.isEmpty && !id.unicodeScalars.contains { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }
     }
 
     private static func normalizedBundleIDs(_ ids: [String]) -> [String]? {
-        Set(ids).count == ids.count && ids.allSatisfy(isBundleID) ? ids.sorted() : nil
+        Set(ids).count == ids.count && ids.allSatisfy(isAppID) ? ids.sorted() : nil
     }
 }

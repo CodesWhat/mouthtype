@@ -379,7 +379,8 @@ struct StyleMembersCard: View {
         let key = member.keys.first ?? member.name
         return StyleInstructionsEditor(
             saved: row.ruleInstructions, placeholder: context.instructionsExample, label: "Instructions for \(member.name)",
-            identifier: "style-instructions-" + row.id
+            identifier: "style-instructions-" + row.id,
+            unsaved: { model.noteInstructions("style-instructions-" + row.id, unsaved: $0) }
         ) { text in
             if member.kind == .app {
                 model.setAppInstructions(bundleIDs: row.targets, appName: member.name, instructions: text)
@@ -604,7 +605,8 @@ struct StyleOwnRules: View {
         let key = member.keys.first ?? member.name
         return StyleInstructionsEditor(
             saved: rule.instructions, placeholder: StyleContextID.other.instructionsExample, label: "Instructions for \(member.name)",
-            identifier: "style-instructions-" + rule.id
+            identifier: "style-instructions-" + rule.id,
+            unsaved: { model.noteInstructions("style-instructions-" + rule.id, unsaved: $0) }
         ) { text in
             if member.kind == .app {
                 model.setAppInstructions(bundleIDs: [key], appName: member.name, instructions: text)

@@ -57,6 +57,8 @@ struct SettingsFileSection: View {
 struct SettingsImportView: View {
     @Environment(\.designReading) private var reading
     let transfer: SettingsTransferModel
+    /// Told which row of the list is being built. A test counts them.
+    var onRowBuilt: (Int) -> Void = { _ in }
     static let width: CGFloat = 620
 
     var body: some View {
@@ -89,19 +91,7 @@ struct SettingsImportView: View {
             if plan.isEmpty, plan.problem == nil {
                 line("Nothing to change. Everything in this file that can be imported is already set.", color: DesignPalette.ink)
             }
-            list {
-                section("Settings that will change", plan.changes.map { ($0.label, "\($0.current) \u{2192} \($0.new)") })
-                section("New spellings", plan.spellings.map { ($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
-                section("New phrases", plan.phrases.map { ($0.trigger, $0.expansion) })
-                section("Kept as they are", plan.kept.map { ($0.label, $0.reason) })
-                section("Skipped", plan.skipped.map { ($0.label, $0.reason) })
-                if plan.alreadySaved > 0 {
-                    line("\(plan.alreadySaved) already saved.", color: reading.secondary)
-                }
-                if plan.unknown > 0 {
-                    line("\(plan.unknown) unknown setting\(plan.unknown == 1 ? "" : "s") skipped. A newer Mouthtype may have made this file.", color: reading.secondary)
-                }
-            }
+            list(rows(plan))
         }
     }
 
@@ -109,8 +99,90 @@ struct SettingsImportView: View {
         line(
             "\(count(result.settings, "setting")), \(count(result.spellings, "spelling")) and \(count(result.phrases, "phrase")) imported.",
             color: DesignPalette.ink)
-        if !result.notApplied.isEmpty {
-            list { section("Not applied", result.notApplied.map { ($0.label, $0.reason) }) }
+        list(section("Not applied", result.notApplied.map { .entry($0.label, $0.reason) }))
+    }
+
+    /// One row of the list. A long list is flat, so only the rows in view are built.
+    private enum Row {
+        case header(String)
+        case entry(String, String?)
+        case detail(String)
+        case note(String)
+
+        var length: Int {
+            switch self {
+            case .header(let text), .detail(let text), .note(let text): text.count
+            case .entry(let title, let detail): title.count + (detail?.count ?? 0)
+            }
+        }
+    }
+
+    private func section(_ title: String, _ rows: [Row], count: Int? = nil) -> [Row] {
+        rows.isEmpty ? [] : [.header("\(title) \u{00B7} \(count ?? rows.count)")] + rows
+    }
+
+    private func rows(_ plan: SettingsImportPlan) -> [Row] {
+        var changes: [Row] = []
+        for change in plan.changes {
+            if change.details.isEmpty {
+                changes.append(.entry(change.label, "\(change.current) \u{2192} \(change.new)"))
+            } else {
+                changes.append(.entry(change.label, nil))
+                changes += change.details.map { .detail($0) }
+            }
+        }
+        var rows = section("Settings that will change", changes, count: plan.changes.count)
+        rows += section("New spellings", plan.spellings.map { .entry($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
+        rows += section("New phrases", plan.phrases.map { .entry($0.trigger, $0.expansion) })
+        rows += section("Kept as they are", plan.kept.map { .entry($0.label, $0.reason) })
+        rows += section("Skipped", plan.skipped.map { .entry($0.label, $0.reason) })
+        if plan.alreadySaved > 0 { rows.append(.note("\(plan.alreadySaved) already saved.")) }
+        if plan.unknown > 0 {
+            rows.append(.note("\(count(plan.unknown, "unknown setting")) skipped. A newer Mouthtype may have made this file."))
+        }
+        return rows
+    }
+
+    /// A list this small is laid out at its own height. Anything bigger scrolls in a fixed one, which is what keeps the
+    /// rows lazy: asking a scroll view how tall it would like to be builds every row.
+    @ViewBuilder private func list(_ rows: [Row]) -> some View {
+        if rows.count <= 6, rows.reduce(0, { $0 + $1.length }) < 400 {
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 6) { ForEach(rows.indices, id: \.self) { built(rows, $0) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) { ForEach(rows.indices, id: \.self) { built(rows, $0) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: reading.enlarged ? 280 : 300)
+        }
+    }
+
+    private func built(_ rows: [Row], _ index: Int) -> some View {
+        onRowBuilt(index)
+        return view(rows[index], first: index == 0)
+    }
+
+    @ViewBuilder private func view(_ row: Row, first: Bool) -> some View {
+        switch row {
+        case .header(let title):
+            DesignEyebrow(title).padding(.top, first ? 0 : 6)
+        case .entry(let title, let detail):
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
+                if let detail { Text(detail).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        case .detail(let text):
+            Text(text).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
+        case .note(let text):
+            line(text, color: reading.secondary)
         }
     }
 
@@ -127,39 +199,6 @@ struct SettingsImportView: View {
             } else {
                 Button("Done") { transfer.cancelImport() }.buttonStyle(.designPrimary).keyboardShortcut(.defaultAction).fixedSize()
                     .accessibilityIdentifier("settings-import-done")
-            }
-        }
-    }
-
-    private func list(@ViewBuilder _ content: () -> some View) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) { content() }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxHeight: reading.enlarged ? 280 : 300).fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// Long sections are cut off so a full dictionary doesn't build thousands of rows.
-    private static let shownRows = 100
-
-    @ViewBuilder private func section(_ title: String, _ rows: [(String, String)]) -> some View {
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                DesignEyebrow("\(title) \u{00B7} \(rows.count)")
-                LazyVStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(rows.prefix(Self.shownRows).enumerated()), id: \.offset) { _, row in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(row.0).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
-                            Text(row.1).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary).lineLimit(3)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
-                    }
-                    if rows.count > Self.shownRows {
-                        line("\u{2026} and \(rows.count - Self.shownRows) more", color: reading.secondary)
-                    }
-                }
-                .padding(.horizontal, 4)
             }
         }
     }

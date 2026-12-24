@@ -27,6 +27,7 @@ import Observation
         if let reason = settings.importBlocker() { return reason }
         if settings.spellings?.isDirty == true { return "Save or discard the spelling you're editing first." }
         if settings.phrases?.isDirty == true { return "Save or discard the phrase you're editing first." }
+        if !settings.unsavedInstructions.isEmpty { return "Save or discard the cleanup instructions you're editing first." }
         return nil
     }
 

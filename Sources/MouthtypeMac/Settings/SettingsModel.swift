@@ -47,6 +47,11 @@ import UniformTypeIdentifiers
         defaults.set($0, forKey: FileTranscriptionQueue.identifySpeakersKey)
         return nil
     }
+    /// The cleanup instruction boxes on screen that hold text which isn't saved.
+    private(set) var unsavedInstructions: Set<String> = []
+    func noteInstructions(_ editor: String, unsaved: Bool) {
+        if unsaved { unsavedInstructions.insert(editor) } else { unsavedInstructions.remove(editor) }
+    }
     /// Export and import of the settings file.
     @ObservationIgnored private(set) lazy var transfer = SettingsTransferModel(settings: self)
     var page = SettingsPage.home
@@ -834,9 +839,7 @@ import UniformTypeIdentifiers
 
     /// Takes the phrases as typed, separated by commas or new lines. Blank entries are dropped.
     func setSpokenSendPhrases(_ text: String) {
-        let phrases = text.split(whereSeparator: { $0 == "," || $0.isNewline })
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let phrases = SendAfterInsertSettings.phrases(typed: text)
         SendAfterInsertSettings(defaults: defaults).spokenSendPhrases = phrases
         spokenSendPhrases = phrases
     }

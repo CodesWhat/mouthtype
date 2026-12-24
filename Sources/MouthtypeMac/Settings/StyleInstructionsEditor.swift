@@ -12,14 +12,20 @@ struct StyleInstructionsEditor: View {
     /// The accessibility label, e.g. "Instructions for Slack".
     let label: String
     let identifier: String
+    /// Told whether the box holds unsaved text, and false once it goes away.
+    let unsaved: (Bool) -> Void
     let save: (String?) -> Void
     @State private var draft: String
 
-    init(saved: String?, placeholder: String, label: String, identifier: String, save: @escaping (String?) -> Void) {
+    init(
+        saved: String?, placeholder: String, label: String, identifier: String, unsaved: @escaping (Bool) -> Void = { _ in },
+        save: @escaping (String?) -> Void
+    ) {
         self.saved = saved
         self.placeholder = placeholder
         self.label = label
         self.identifier = identifier
+        self.unsaved = unsaved
         self.save = save
         _draft = State(initialValue: saved ?? "")
     }
@@ -74,6 +80,9 @@ struct StyleInstructionsEditor: View {
             if limited != value { draft = limited }
         }
         .onChange(of: saved) { _, value in draft = value ?? "" }
+        .onChange(of: changed) { _, value in unsaved(value) }
+        .onAppear { unsaved(changed) }
+        .onDisappear { unsaved(false) }
     }
 }
 

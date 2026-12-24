@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import MouthtypeCore
@@ -41,7 +42,8 @@ import Testing
         #expect(plan.changes.map(\.name) == PortableSettings.all.map(\.name))
         for change in plan.changes {
             #expect(!change.new.isEmpty)
-            #expect(change.new != change.current, "\(change.name) reads the same before and after")
+            #expect(!change.details.isEmpty || change.new != change.current, "\(change.name) reads the same before and after")
+            #expect(!"\(change.current)\(change.new)\(change.details)".contains("(changed)"))
         }
         #expect(target.values() == clean)
 
@@ -60,7 +62,6 @@ import Testing
         #expect(target.model.phrases?.items.count == 1)
         #expect(target.model.recordingMode == .toggle)
         #expect(target.model.skin == source.model.skin)
-        #expect(target.model.shortcut == "F5")
 
         target.preview(data)
         let again = try #require(target.model.transfer.plan)
@@ -378,10 +379,11 @@ import Testing
     @Test func theAppSaysWhyItIsBusy() {
         func reason(
             _ phase: DictationController.Phase? = .idle, reserved: Bool = false, voiceEdit: Bool = false, recovering: Bool = false,
-            terminating: Bool = false
+            shortcutOpen: Bool = false, terminating: Bool = false
         ) -> String? {
             AppDelegate.importBlockReason(
-                dictationPhase: phase, startReserved: reserved, voiceEditActive: voiceEdit, recovering: recovering, terminating: terminating)
+                dictationPhase: phase, startReserved: reserved, voiceEditActive: voiceEdit, recovering: recovering,
+                recordingShortcut: shortcutOpen, terminating: terminating)
         }
         #expect(reason() == nil)
         #expect(reason(nil) == nil)
@@ -390,6 +392,7 @@ import Testing
         #expect(reason(reserved: true) == "Finish or cancel the current dictation first.")
         #expect(reason(voiceEdit: true) == "Finish the voice edit first.")
         #expect(reason(recovering: true) == "Wait for the recovery to finish.")
+        #expect(reason(shortcutOpen: true) == "Finish changing the shortcut first.")
         #expect(reason(terminating: true) == "Mouthtype is closing.")
     }
 
@@ -434,6 +437,361 @@ import Testing
         let plan = try clashPlan(both, ["shortcut.dictation": formalCombo, "shortcut.tone.formal": "controlOption"])
         #expect(plan.changes.map(\.name) == ["shortcut.dictation"])
         #expect(plan.skipped.map(\.label) == ["Formal shortcut"])
+    }
+
+    // MARK: The preview shows everything
+
+    @Test func appAndWebsiteRulesAreListedAsAddedRemovedAndChangedInFull() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let long = String(repeating: "Write in full sentences. ", count: 18) + "The end."
+        fixture.model.updateAppStyles {
+            try $0.set(bundleID: "test.same", appName: "Same", style: nil, level: .off)
+            try $0.set(bundleID: "test.editor", appName: "Editor", style: StylePreset.casual.options, level: .light, instructions: "Short.")
+            try $0.set(bundleID: "test.gone", appName: "Gone", style: nil, level: .off)
+        }
+        fixture.preview(
+            try Fixture.file(settings: [
+                "style.appRules": [
+                    "apps": [
+                        ["bundleID": "test.same", "appName": "Same", "level": "off"],
+                        [
+                            "bundleID": "test.editor", "appName": "Editor", "capitalisation": "sentence", "endingPunctuation": "keep",
+                            "level": "light", "instructions": "Short.",
+                        ],
+                    ],
+                    "websites": [["domain": "example.org", "level": "medium", "instructions": long]],
+                ]
+            ]))
+        let change = try #require(fixture.model.transfer.plan?.changes.first)
+        let formal = StylePreset.formal.title
+        let casual = StylePreset.casual.title
+        #expect(
+            change.details == [
+                "Change app Editor (test.editor): tone \(casual) \u{2192} \(formal), cleanup \(CleanupLevel.light.title), instructions \u{201C}Short.\u{201D}",
+                "Add website example.org: tone Default, cleanup \(CleanupLevel.medium.title), instructions \u{201C}\(long)\u{201D}",
+                "Remove app Gone (test.gone): tone Default, cleanup \(CleanupLevel.off.title), instructions None",
+            ])
+    }
+
+    @Test func styleContextsAreListedByWhatTheyGainAndLose() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.updateAppStyles {
+            $0.contexts.addApp(.work, bundleID: "test.old", appName: "Old")
+            $0.contexts.addSite(.work, domain: "old.example")
+        }
+        fixture.preview(
+            try Fixture.file(settings: [
+                "style.contexts": [
+                    "work": [
+                        "tone": "formal", "level": "light", "removed": ["app:com.tinyspeck.slackmacgap", "key:com.microsoft.teams"],
+                        "apps": [["bundleID": "test.new", "appName": "New"]], "sites": ["new.example"],
+                    ]
+                ]
+            ]))
+        let change = try #require(fixture.model.transfer.plan?.changes.first)
+        let work = StyleContextID.work.title
+        let expected = [
+            "tone \(StylePreset.casual.title) \u{2192} \(StylePreset.formal.title), cleanup Same as everywhere \u{2192} \(CleanupLevel.light.title)",
+            "add app New (test.new)", "remove app Old (test.old)", "add website new.example", "remove website old.example",
+            "take out built-in Slack", "take out built-in Microsoft Teams (com.microsoft.teams)",
+        ]
+        #expect(change.details == expected.map { "\(work): \($0)" })
+    }
+
+    @Test func listsAndTextAreShownInFull() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.addSendAfterInsert(bundleID: "test.old")
+        fixture.model.setInstructions("Old words.")
+        let ids = (1...9).map { "test.app\($0)" }
+        let long = String(repeating: "Keep every word of this. ", count: 18) + "Last."
+        fixture.preview(
+            try Fixture.file(settings: [
+                "send.apps": ids, "delivery.typedApps": ids, "delivery.splitPasteTerminals": ["com.mitchellh.ghostty"],
+                "cleanup.instructions": long, "send.byVoicePhrases": ["send it", "and go"], "text.roleFonts": ["body": "Menlo"],
+            ]))
+        let plan = try #require(fixture.model.transfer.plan)
+        let details = Dictionary(uniqueKeysWithValues: plan.changes.map { ($0.name, $0.details) })
+        #expect(details["send.apps"] == ids.map { "Add \($0)" } + ["Remove test.old"])
+        #expect(details["delivery.typedApps"] == ids.map { "Add \($0)" })
+        #expect(details["delivery.splitPasteTerminals"] == ["Add Ghostty"])
+        #expect(details["cleanup.instructions"] == ["Now: Old words.", "New: \(long)"])
+        #expect(details["send.byVoicePhrases"] == ["Add \u{201C}and go\u{201D}", "Remove \u{201C}send message\u{201D}"])
+        #expect(details["text.roleFonts"] == ["Body: Base font \u{2192} Menlo"])
+    }
+
+    // MARK: Imports reach the running app
+
+    /// How to tell, from what the app holds or was told, that a setting arrived. A new setting needs a row here.
+    private var reaches: [String: (SettingsModel, SettingsModel) -> Bool] {
+        var rows: [String: (SettingsModel, SettingsModel) -> Bool] = [
+            "shortcut.voiceEdit": { $0.voiceEditShortcut == $1.voiceEditShortcut },
+            "shortcut.translate": { $0.translateShortcut == $1.translateShortcut },
+            "input.recordingMode": { $0.recordingMode == $1.recordingMode },
+            "input.mouseButton": { $0.mouseTrigger == $1.mouseTrigger },
+            "language.dictation": { $0.dictationLanguage == $1.dictationLanguage },
+            "language.autoDetect": { $0.autoDetectLanguages == $1.autoDetectLanguages },
+            "language.matchKeyboard": { $0.matchKeyboardLanguage == $1.matchKeyboardLanguage },
+            "cleanup.level": { $0.cleanup.level == $1.cleanup.level },
+            "cleanup.removeFillers": { $0.cleanup.fillers == $1.cleanup.fillers },
+            "cleanup.spokenCommands": { $0.cleanup.spokenCommands == $1.cleanup.spokenCommands },
+            "cleanup.slashCommands": { $0.cleanup.slashCommands == $1.cleanup.slashCommands },
+            "cleanup.spokenEmoji": { $0.cleanup.spokenEmoji == $1.cleanup.spokenEmoji },
+            "cleanup.formatNumbers": { $0.cleanup.numbers == $1.cleanup.numbers },
+            "cleanup.defaultTone": { $0.cleanup.style == $1.cleanup.style },
+            "cleanup.instructions": { $0.cleanup.instructions == $1.cleanup.instructions },
+            "style.appRules": { $0.appStyles.entries == $1.appStyles.entries && $0.appStyles.websites == $1.appStyles.websites },
+            "style.contexts": { $0.appStyles.contexts == $1.appStyles.contexts },
+            "style.spokenTone": { $0.spokenToneEnabled == $1.spokenToneEnabled },
+            "translation.target": { $0.translateTarget == $1.translateTarget },
+            "send.shortcut": { $0.sendChord == $1.sendChord },
+            "send.apps": { $0.sendAfterInsertBundleIDs == $1.sendAfterInsertBundleIDs },
+            "send.byVoicePhrases": { $0.spokenSendPhrases == $1.spokenSendPhrases },
+            "send.byVoice": { $0.spokenSendEnabled == $1.spokenSendEnabled },
+            "delivery.typedApps": { $0.typedDeliveryBundleIDs == $1.typedDeliveryBundleIDs },
+            "delivery.splitPasteTerminals": { $0.chunkedTerminals == $1.chunkedTerminals },
+            "recording.sounds": { $0.sounds == $1.sounds },
+            "recording.liveWords": { $0.livePreview == $1.livePreview },
+            "recording.quietOtherAudio": { $0.quietAudioMode == $1.quietAudioMode },
+            "recording.keepBluetoothMicReady": { $0.microphone.ready == $1.microphone.ready },
+            "recognition.boostSavedWords": { $0.boostSavedWords == $1.boostSavedWords },
+            "recognition.learnFromCorrections": { $0.learnCorrections == $1.learnCorrections },
+            "recognition.namesOnScreen": { $0.contextNames == $1.contextNames },
+            "recognition.editorCodeNames": { $0.editorHints == $1.editorHints },
+            "pill.style": { $0.skin == $1.skin },
+            "pill.size": { $0.pillSize == $1.pillSize },
+            "pill.position": { $0.pillPosition == $1.pillPosition },
+            "pill.readoutColour": { $0.readoutColour == $1.readoutColour },
+            "text.font": { $0.font == $1.font },
+            "text.overrideFonts": { $0.fontOverrides.enabled == $1.fontOverrides.enabled },
+            "text.roleFonts": { $0.fontOverrides.families == $1.fontOverrides.families },
+            "app.showInDock": { $0.dockIconMode == $1.dockIconMode },
+            "app.easyReader": { $0.easyReader == $1.easyReader },
+            "app.advancedOptions": { $0.advancedOptions == $1.advancedOptions },
+            "trophies.achievements": { $0.stats.achievements.isEnabled == $1.stats.achievements.isEnabled },
+            "trophies.hideShelf": { $0.stats.achievements.isShelfHidden == $1.stats.achievements.isShelfHidden },
+        ]
+        for tone in ToneShortcut.tones {
+            rows["shortcut.tone.\(tone.rawValue)"] = { $0.toneShortcuts[tone] == $1.toneShortcuts[tone] }
+        }
+        return rows
+    }
+
+    @Test func everyImportedSettingReachesTheRunningApp() throws {
+        let source = try Fixture()
+        defer { source.tearDown() }
+        let target = try Fixture()
+        defer { target.tearDown() }
+        let clean = try Fixture()
+        defer { clean.tearDown() }
+        source.changeEverything()
+        var shortcuts: [DictationShortcut?] = []
+        var speakers: [Bool] = []
+        target.model.applyImportedShortcut = {
+            shortcuts.append($0)
+            return nil
+        }
+        target.model.applyImportedSpeakers = {
+            speakers.append($0)
+            return nil
+        }
+        var fontPosts = 0
+        let observer = NotificationCenter.default.addObserver(forName: Typography.didChange, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { fontPosts += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        target.preview(try SettingsTransferEngine.export(from: source.model))
+        target.model.transfer.confirmImport()
+        #expect(target.model.transfer.result?.notApplied == [])
+
+        // These two have no state on the model; the app is told directly.
+        let toldOnly: Set = ["shortcut.dictation", "files.identifySpeakers"]
+        let reaches = reaches
+        #expect(Set(reaches.keys).union(toldOnly) == Set(PortableSettings.all.map(\.name)))
+        for (name, same) in reaches {
+            #expect(!same(clean.model, source.model), "\(name) wasn't changed from its default")
+            #expect(same(target.model, source.model), "\(name) didn't reach the model")
+        }
+        #expect(shortcuts == [DictationShortcut(keyCode: 96, modifiers: 0, keyName: "F5")])
+        #expect(speakers == [true])
+
+        let calls = target.calls
+        #expect(calls.cleanup == 10)
+        #expect(calls.skins == Array(repeating: source.model.skin, count: 4), "style, size, position and colour each redraw the pill")
+        #expect(calls.recordingModes == [.toggle])
+        #expect(calls.mouseTriggers == [.middle])
+        #expect(calls.languages == [source.model.dictationLanguage, source.model.dictationLanguage])
+        #expect(calls.micReady == 1)
+        #expect(calls.quietAudio == [source.model.quietAudioMode])
+        #expect(calls.boost == [source.model.boostSavedWords])
+        #expect(calls.dock == [source.model.dockIconMode])
+        #expect(calls.voiceEdit == [.controlOptionE])
+        #expect(calls.toneShortcuts == 3)
+        #expect(calls.translate == 2, "the translate shortcut and its language")
+        #expect(fontPosts >= 5, "the font, the override switch and each of the three parts")
+    }
+
+    // MARK: Shortcut names
+
+    @Test func aShortcutNameThatIsntTheKeysIsRefused() throws {
+        let setting = try #require(PortableSettings.named("shortcut.dictation"))
+        func accepted(_ code: Int, _ name: String) -> Bool {
+            setting.validate(.object(["keyCode": .int(code), "modifiers": .int(0), "keyName": .string(name)])) != nil
+        }
+        #expect(accepted(96, "F5"))
+        #expect(accepted(36, "Return"))
+        #expect(!accepted(96, "F6"))
+        #expect(!accepted(36, "Space"))
+        #expect(!accepted(12, "Return"))
+        #expect(!accepted(12, "return"))
+        #expect(!accepted(12, "F5 "))
+        #expect(!accepted(12, "Right  Command"))
+        #expect(!accepted(12, "Key 13"))
+        #expect(!accepted(12, "\u{2318}Q"))
+        #expect(!accepted(12, "Fn+Q"))
+        #expect(!accepted(12, "Command Q"))
+        #expect(accepted(12, "Q"))
+        #expect(accepted(12, "Key 12"))
+    }
+
+    @Test func whatTheRecorderSavesStillRoundTrips() throws {
+        let setting = try #require(PortableSettings.named("shortcut.dictation"))
+        let typed: [String?] = [
+            nil, "", "a", "z", "1", "+", "<", "`", "\u{00E9}", "\u{00E4}", "\u{00DF}", "\u{00FC}", "\u{00F1}", "\u{00F8}", "\u{00A7}", "\u{0451}", "\u{0636}",
+            "\u{3042}", " ", "\t", "\u{F700}",
+        ]
+        var recorded = 0
+        for code in UInt16(0)..<128 where code != 63 {
+            for characters in typed {
+                let name = ShortcutKeyNames.name(for: code, characters: characters)
+                let shortcut = DictationShortcut(keyCode: code, modifiers: 0, keyName: name)
+                guard shortcut.isValid else { continue }
+                recorded += 1
+                let value = try #require(SettingsValue.encoding(shortcut))
+                #expect(setting.validate(value) == value, "\(code) named \(name)")
+            }
+        }
+        #expect(recorded > 2_000)
+
+        // Through the recorder itself, on a German layout: the key at US Y types Z.
+        let recorder = ShortcutRecorder(saved: nil)
+        recorder.begin()
+        recorder.receive(TapSample(kind: .keyDown, keyCode: 16, flags: 0, timestamp: 0, isAutorepeat: false), keyName: "z")
+        recorder.receive(TapSample(kind: .keyUp, keyCode: 16, flags: 0, timestamp: 0, isAutorepeat: false))
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        #expect(recorder.save { ShortcutSettings.apply($0, in: fixture.defaults) { _ in nil } })
+        #expect(ShortcutSettings.load(fixture.defaults)?.keyName == "Z")
+        let target = try Fixture()
+        defer { target.tearDown() }
+        target.preview(try SettingsTransferEngine.export(from: fixture.model))
+        target.model.transfer.confirmImport()
+        #expect(ShortcutSettings.load(target.defaults) == ShortcutSettings.load(fixture.defaults))
+    }
+
+    @Test func aRefusedDictationShortcutLeavesTheOtherShortcutsAlone() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.setToneShortcut(.controlOption, for: .formal)
+        fixture.model.applyImportedShortcut = { _ in "The input listener could not start." }
+        fixture.preview(
+            try Fixture.file(settings: [
+                "shortcut.dictation": formalCombo, "shortcut.tone.formal": "off", "shortcut.voiceEdit": "controlOptionE",
+                "shortcut.translate": "controlOption", "app.easyReader": true,
+            ]))
+        #expect(fixture.model.transfer.plan?.changes.count == 5)
+        fixture.model.transfer.confirmImport()
+        let result = try #require(fixture.model.transfer.result)
+        let left = "Left as it was, because the shortcut couldn't be changed."
+        #expect(
+            result.notApplied == [
+                .init(label: "Shortcut", reason: "The input listener could not start."),
+                .init(label: "Edit by voice shortcut", reason: left), .init(label: "Formal shortcut", reason: left),
+                .init(label: "Translate shortcut", reason: left),
+            ])
+        #expect(result.settings == 1)
+        #expect(fixture.model.easyReader)
+        #expect(ToneShortcut.current(.formal, in: fixture.defaults) == .controlOption)
+        #expect(VoiceEditShortcut.current(fixture.defaults) == .off)
+        #expect(TranslateShortcut.current(fixture.defaults) == .off)
+    }
+
+    // MARK: Bundle identifiers and send by voice
+
+    @Test func anExportWithAnUnderscoreInAnAppIdentifierImports() throws {
+        let source = try Fixture()
+        defer { source.tearDown() }
+        source.model.addSendAfterInsert(bundleID: "test.my_sender")
+        source.model.addTypedDelivery(bundleID: "test.my_typist")
+        source.model.addContextApp(.work, bundleID: "test.my_chat", appName: "Chat")
+        // The app rules refuse an underscore themselves, so no export can carry one.
+        source.model.setAppStyle(bundleID: "test.my_rule", appName: "Rule", tone: .formal)
+        #expect(source.model.appStylesError != nil)
+        #expect(source.model.appStyles.entries.isEmpty)
+
+        let target = try Fixture()
+        defer { target.tearDown() }
+        target.preview(try SettingsTransferEngine.export(from: source.model))
+        #expect(target.model.transfer.plan?.skipped == [])
+        target.model.transfer.confirmImport()
+        #expect(target.model.sendAfterInsertBundleIDs == ["test.my_sender"])
+        #expect(target.model.typedDeliveryBundleIDs == ["test.my_typist"])
+        #expect(target.model.appStyles.contexts.context(bundleID: "test.my_chat") == .work)
+
+        target.preview(
+            try Fixture.file(settings: [
+                "send.apps": ["has space"], "delivery.typedApps": [""],
+                "style.contexts": ["work": ["removed": [String](), "apps": [["bundleID": "a\nb", "appName": "A"]], "sites": [String]()]],
+                "style.appRules": ["apps": [["bundleID": "test.my_rule", "appName": "R", "level": "off"]], "websites": [Any]()],
+            ]))
+        #expect(target.model.transfer.plan?.changes == [])
+        #expect(target.model.transfer.plan?.skipped.count == 4)
+    }
+
+    @Test func sendByVoiceTakesWhatTheSettingsBoxCanHold() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        for bad in [["a,b"], [" padded"], [""], ["two\nlines"]] as [[String]] {
+            fixture.preview(try Fixture.file(settings: ["send.byVoicePhrases": bad]))
+            #expect(fixture.model.transfer.plan?.skipped.map(\.label) == ["Phrases"], "\(bad)")
+        }
+        fixture.preview(try Fixture.file(settings: ["send.byVoicePhrases": [String](), "send.byVoice": "yes"]))
+        #expect(fixture.model.transfer.plan?.skipped.map(\.label) == ["Say a phrase at the end to send"])
+        fixture.preview(try Fixture.file(settings: ["send.byVoicePhrases": ["ok, "], "send.byVoice": true]))
+        #expect(fixture.model.transfer.plan?.changes.map(\.name) == ["send.byVoice"])
+        fixture.preview(try Fixture.file(settings: ["send.byVoicePhrases": ["go!", "over and out"], "send.byVoice": true]))
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.spokenSendPhrases == ["go!", "over and out"])
+        #expect(fixture.model.spokenSendEnabled)
+    }
+
+    // MARK: Unsaved instructions
+
+    @Test func unsavedCleanupInstructionsBlockTheImport() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        FontRegistry.registerBundledFonts()
+        let (view, window) = SettingsRender.host(
+            StylePage(model: fixture.model, initialTab: .cleanup), dark: false, size: NSSize(width: 700, height: 900))
+        func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }
+        let box = try #require(descendants(of: view).compactMap { $0 as? NSTextView }.first)
+        #expect(fixture.model.unsavedInstructions.isEmpty)
+        fixture.preview(try Fixture.file(settings: ["app.easyReader": true]))
+
+        box.insertText("Be brief.", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(await awaitCondition { !fixture.model.unsavedInstructions.isEmpty })
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.blocked == "Save or discard the cleanup instructions you're editing first.")
+        #expect(!fixture.model.easyReader)
+
+        // The box going away takes its unsaved text with it.
+        window.contentView = nil
+        window.contentView = NSView()
+        #expect(await awaitCondition { fixture.model.unsavedInstructions.isEmpty })
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.easyReader)
     }
 
     // MARK: Key coverage

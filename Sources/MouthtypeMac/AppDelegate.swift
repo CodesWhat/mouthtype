@@ -240,7 +240,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return Self.importBlockReason(
                 dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
                 voiceEditActive: self.builtVoiceEditModel?.phase.isActive == true, recovering: self.recovery?.isRecovering == true,
-                terminating: self.isTerminating)
+                recordingShortcut: self.shortcutSheet != nil, terminating: self.isTerminating)
         }
         model.applyImportedShortcut = { [weak self] shortcut in
             guard let self else { return "Mouthtype is closing." }
@@ -1385,12 +1385,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Why a settings file can't be imported while this is going on, or nil.
     static func importBlockReason(
-        dictationPhase: DictationController.Phase?, startReserved: Bool, voiceEditActive: Bool, recovering: Bool, terminating: Bool
+        dictationPhase: DictationController.Phase?, startReserved: Bool, voiceEditActive: Bool, recovering: Bool,
+        recordingShortcut: Bool, terminating: Bool
     ) -> String? {
         if terminating { return "Mouthtype is closing." }
         if (dictationPhase ?? .idle) != .idle || startReserved { return "Finish or cancel the current dictation first." }
         if voiceEditActive { return "Finish the voice edit first." }
         if recovering { return "Wait for the recovery to finish." }
+        if recordingShortcut { return "Finish changing the shortcut first." }
         return nil
     }
 

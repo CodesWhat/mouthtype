@@ -54,15 +54,79 @@ import Testing
         try renderSheet(fixture, enlarged: enlarged, name: "settings-import-done\(suffix)")
     }
 
-    private func renderSheet(_ fixture: SettingsTransferFixture, enlarged: Bool, name: String) throws {
+    @Test(arguments: [false, true]) func longTextAndRulesRenderInFull(enlarged: Bool) throws {
+        let fixture = try SettingsTransferFixture()
+        defer { fixture.tearDown() }
+        FontRegistry.registerBundledFonts()
+        fixture.model.updateAppStyles { try $0.set(bundleID: "test.gone", appName: "Gone", style: nil, level: .off) }
+        let instructions = String(repeating: "Write in full sentences and keep every name as I say it. ", count: 8)
+        fixture.preview(
+            try SettingsTransferFixture.file(
+                settings: [
+                    "cleanup.instructions": instructions.trimmingCharacters(in: .whitespaces),
+                    "style.appRules": [
+                        "apps": [["bundleID": "test.editor", "appName": "Editor", "level": "medium", "instructions": "Short sentences."]],
+                        "websites": [["domain": "example.org", "level": "light"]],
+                    ],
+                ],
+                phrases: [["trigger": "sign off", "expansion": "Thanks,\nSam\n\nSent from my desk\n1 Main Street\nAnytown"]]))
+        #expect(fixture.model.transfer.canImport)
+        try renderSheet(fixture, enlarged: enlarged, name: "settings-import-long\(enlarged ? "-easy" : "")")
+        // The end of the list, where the phrase is.
+        try renderSheet(fixture, enlarged: enlarged, name: "settings-import-long-end\(enlarged ? "-easy" : "")", atEnd: true)
+    }
+
+    @Test func fiveThousandSpellingsAndPhrasesOpenAndScrollWithoutBuildingEveryRow() async throws {
+        let fixture = try SettingsTransferFixture()
+        defer { fixture.tearDown() }
+        FontRegistry.registerBundledFonts()
+        let count = SpellingCSV.maximumRows
+        fixture.preview(
+            try SettingsTransferFixture.file(
+                dictionary: (1...count).map { ["heard": "heard \($0)", "written": "Written\($0)"] },
+                phrases: (1...count).map { ["trigger": "phrase \($0)", "expansion": "Text \($0)"] }))
+        let plan = try #require(fixture.model.transfer.plan)
+        #expect(plan.spellings.count == count)
+        #expect(plan.phrases.count == count)
+        // Two headers and every spelling and phrase, none cut off.
+        let last = count * 2 + 1
+        var built = Set<Int>()
+        let host = NSHostingView(rootView: SettingsImportView(transfer: fixture.model.transfer, onRowBuilt: { built.insert($0) }))
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.setFrameSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        #expect(built.contains(0))
+        #expect(built.count < 200, "opening built \(built.count) rows")
+
+        let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+        let reachedEnd = await awaitCondition {
+            let document = scroll.documentView?.frame.height ?? 0
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document - scroll.contentView.bounds.height)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            host.layoutSubtreeIfNeeded()
+            return built.contains(last)
+        }
+        #expect(reachedEnd, "the last row was never built; the furthest was \(built.max() ?? -1)")
+        #expect(built.count < 1_000, "opening and scrolling built \(built.count) rows")
+        #expect(!window.isVisible)
+    }
+
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    private func renderSheet(_ fixture: SettingsTransferFixture, enlarged: Bool, name: String, atEnd: Bool = false) throws {
         for dark in [false, true] {
             let sheet = SettingsImportView(transfer: fixture.model.transfer)
                 .environment(\.designReading, DesignReading(enlarged: enlarged))
-            try render(sheet, width: SettingsImportView.width, name: name, dark: dark)
+            try render(sheet, width: SettingsImportView.width, name: name, dark: dark, atEnd: atEnd)
         }
     }
 
-    private func render(_ content: some View, width: CGFloat, name: String, dark: Bool) throws {
+    private func render(_ content: some View, width: CGFloat, name: String, dark: Bool, atEnd: Bool = false) throws {
         let host = NSHostingView(rootView: content.environment(\.colorScheme, dark ? .dark : .light))
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -73,6 +137,16 @@ import Testing
         #expect(size.height <= SettingsTheme.windowSize.height, "\(name) is \(size.height) tall")
         host.setFrameSize(size)
         host.layoutSubtreeIfNeeded()
+        if atEnd {
+            let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+            // A lazy list learns its height as it goes, so scroll until the end stops moving.
+            for _ in 0..<5 {
+                let end = max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                host.layoutSubtreeIfNeeded()
+            }
+        }
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         #expect(bitmap.pixelsWide >= Int(size.width) && bitmap.pixelsHigh >= Int(size.height))

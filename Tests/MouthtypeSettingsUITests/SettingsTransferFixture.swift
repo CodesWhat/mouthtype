@@ -12,6 +12,22 @@ private final class OffLoginService: LoginItemService {
     func openSystemSettings() {}
 }
 
+/// What the model told the running app, in the order it did.
+@MainActor final class AppCalls {
+    var cleanup = 0
+    var skins: [PillSkinKind] = []
+    var recordingModes: [RecordingMode] = []
+    var mouseTriggers: [MouseTrigger] = []
+    var languages: [DictationLanguageSetting] = []
+    var micReady = 0
+    var quietAudio: [QuietAudioMode] = []
+    var boost: [Bool] = []
+    var dock: [DockIconMode] = []
+    var voiceEdit: [VoiceEditShortcut] = []
+    var toneShortcuts = 0
+    var translate = 0
+}
+
 /// A settings model over its own defaults suite and a temp directory, so nothing reaches the real app's settings or files.
 @MainActor final class SettingsTransferFixture {
     let suite = "SettingsTransferTests-\(UUID().uuidString)"
@@ -22,6 +38,7 @@ private final class OffLoginService: LoginItemService {
     let vocabulary: FileVocabulary
     let phraseStore: FilePhrases
     let model: SettingsModel
+    let calls = AppCalls()
 
     init() throws {
         defaults = try #require(UserDefaults(suiteName: suite))
@@ -33,7 +50,25 @@ private final class OffLoginService: LoginItemService {
         phraseStore = FilePhrases(url: phrasesFolder.appendingPathComponent("phrases.json"))
         model = SettingsModel(
             defaults: defaults, loginItem: LoginItem(service: OffLoginService()),
-            microphone: MicrophoneSettingsModel(defaults: defaults, devices: { [] }, defaultInput: { 0 }),
+            onCleanupChanged: { [calls] in calls.cleanup += 1 },
+            onSkinChanged: { [calls] in calls.skins.append($0) },
+            onRecordingModeChanged: { [calls] in
+                calls.recordingModes.append($0)
+                return nil
+            },
+            onMouseTriggerChanged: { [calls] in
+                calls.mouseTriggers.append($0)
+                return nil
+            },
+            onDictationLanguageChanged: { [calls] in calls.languages.append($0) },
+            microphone: MicrophoneSettingsModel(
+                defaults: defaults, devices: { [] }, defaultInput: { 0 }, onReadyChanged: { [calls] in calls.micReady += 1 }),
+            onQuietOtherAudioChanged: { [calls] in calls.quietAudio.append($0) },
+            onBoostSavedWordsChanged: { [calls] in calls.boost.append($0) },
+            onDockIconModeChanged: { [calls] in calls.dock.append($0) },
+            onVoiceEditShortcutChanged: { [calls] in calls.voiceEdit.append($0) },
+            onToneShortcutChanged: { [calls] in calls.toneShortcuts += 1 },
+            onTranslateShortcutChanged: { [calls] in calls.translate += 1 },
             stats: StatsModel(observing: false, defaults: defaults), spellings: SpellingEditor(store: vocabulary),
             phrases: PhraseEditor(store: phraseStore))
     }
@@ -105,6 +140,8 @@ private final class OffLoginService: LoginItemService {
         model.setTranslateTarget("es")
         model.setSendChord(.commandReturn)
         model.addSendAfterInsert(bundleID: "test.send")
+        model.setSpokenSendPhrases("ship it, over and out")
+        model.setSpokenSendEnabled(true)
         model.addTypedDelivery(bundleID: "test.typed")
         model.setChunks(true, bundleID: "com.apple.Terminal")
         model.setSounds(!SoundPreference.isEnabled(defaults))

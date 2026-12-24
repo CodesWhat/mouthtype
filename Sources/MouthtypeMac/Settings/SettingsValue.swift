@@ -42,6 +42,13 @@ enum SettingsValue: Codable, Equatable, Sendable {
         }
     }
 
+    /// This value as it is written in a file, on one line.
+    var json: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
     /// `value` as the JSON it encodes to. Nil when it can't be encoded.
     static func encoding(_ value: some Encodable) -> SettingsValue? {
         guard let data = try? JSONEncoder().encode(value) else { return nil }

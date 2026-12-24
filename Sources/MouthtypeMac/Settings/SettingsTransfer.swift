@@ -79,6 +79,8 @@ struct SettingsImportPlan: Equatable {
         let label: String
         let current: String
         let new: String
+        /// What a list or set of rules gains, loses and changes. When there are any, they are shown instead of `current` and `new`.
+        let details: [String]
         let currentValue: SettingsValue
         let value: SettingsValue
         var id: String { name }
@@ -152,15 +154,19 @@ struct SettingsImportResult: Equatable {
         var result = SettingsImportResult(spellings: plan.spellings.count, phrases: plan.phrases.count)
         // The setters compare with what the model holds, so it has to match what is saved.
         model.refresh()
+        // The dictation shortcut is first. The other shortcuts were checked against its new value, so they need it.
+        var shortcutRefused = false
         for change in plan.changes {
             guard let setting = PortableSettings.named(change.name) else { continue }
-            if let reason = setting.apply(change.value, model) {
+            if shortcutRefused, change.name.hasPrefix("shortcut.") {
+                result.notApplied.append(.init(label: change.label, reason: "Left as it was, because the shortcut couldn't be changed."))
+            } else if let reason = setting.apply(change.value, model) {
                 result.notApplied.append(.init(label: change.label, reason: reason))
+                if change.name == PortableSettings.dictationShortcutName { shortcutRefused = true }
             } else {
                 result.settings += 1
             }
         }
-        model.refresh()
         if !plan.spellings.isEmpty {
             model.spellings?.reload()
             model.spellings?.onLibraryChanged()
@@ -202,11 +208,13 @@ struct SettingsImportResult: Equatable {
                 continue
             }
             guard value != current else { continue }
-            let was = setting.describe(current)
+            let details = setting.differences(current, value)
+            var was = setting.describe(current)
             var new = setting.describe(value)
-            if new == was { new += " (changed)" }
+            // Two values that read the same are shown as they are written in the file.
+            if details.isEmpty, new == was { (was, new) = (current.json, value.json) }
             plan.changes.append(
-                .init(name: setting.name, label: setting.label, current: was, new: new, currentValue: current, value: value))
+                .init(name: setting.name, label: setting.label, current: was, new: new, details: details, currentValue: current, value: value))
         }
         dropClashingShortcuts(defaults: defaults, plan: &plan)
     }
