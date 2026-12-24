@@ -881,6 +881,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             if !isTerminating { appUpdater.quitWasCancelled() }
             return .terminateCancel
         }
+        // Again, as a signal quit that failed under the question has cleared it.
+        appUpdater.quitBegan()
         isTerminating = true
         termination.begin(
             preserve: { [self] in
@@ -901,8 +903,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     alert.addButton(withTitle: "OK")
                     alert.runModal()
                 }
-                // After the alert, so a pending install doesn't ask for another quit under it.
-                if !ready { appUpdater.quitWasCancelled() }
+                // After the alert, so a pending install doesn't ask for another quit under it. A second quit agreed to
+                // meanwhile is still going ahead.
+                if !ready, !isTerminating { appUpdater.quitWasCancelled() }
             })
         return .terminateLater
     }
