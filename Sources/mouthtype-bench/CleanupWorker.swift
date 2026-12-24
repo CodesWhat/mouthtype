@@ -16,7 +16,7 @@ struct CleanupWorker: AsyncParsableCommand {
             modelBytes: nil, modelPath: nil, timingsRepresentative: true, usesSharedPrompt: true, license: nil,
             cases: [], unavailable: nil, error: nil)
         do {
-            let instance = try CleanerCatalog.make(id: cleaner)
+            let instance = try BenchCleaners.make(id: cleaner)
             output.displayName = instance.displayName
             output.timingsRepresentative = instance.timingsAreRepresentative
             output.usesSharedPrompt = instance.usesSharedPrompt
