@@ -114,6 +114,51 @@ import MouthtypeCore
         }
     }
 
+    /// The translate rows, with the Download button showing. The lookup is a fake, never the framework.
+    @Test(arguments: [false, true])
+    func theTranslateRowsOfferADownloadWhenTheLanguageIsMissing(dark: Bool) async throws {
+        let name = "StylePageRender-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        FontRegistry.registerBundledFonts()
+        DictationLanguageSetting.setAutoDetectLanguages([.english], in: defaults)
+        let model = SettingsModel(
+            defaults: defaults,
+            translationAvailability: TranslationAvailability(
+                languages: { [Locale.Language(identifier: "fr")] }, state: { _, _ in .needsDownload }))
+        model.refresh()
+        model.setTranslateTarget("fr")
+        model.setTranslateShortcut(.controlOption)
+        await model.loadTranslation()
+        #expect(model.translationState == .needsDownload)
+        let bitmap = try SettingsRender.render(page(model, .cleanup), dark: dark, size: size)
+        #expect(bitmap.pixelsWide >= Int(size.width))
+        try SettingsRender.save(bitmap, name: "style-translate-\(dark ? "dark" : "light")")
+    }
+
+    /// Auto with one detectable language missing: the row names it and offers Download. The lookup is a fake.
+    @Test(arguments: [false, true])
+    func theTranslateRowNamesTheLanguageAutoIsMissing(dark: Bool) async throws {
+        let name = "StylePageRender-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        FontRegistry.registerBundledFonts()
+        DictationLanguageSetting.setAutoDetectLanguages([.english, .german], in: defaults)
+        let model = SettingsModel(
+            defaults: defaults,
+            translationAvailability: TranslationAvailability(
+                languages: { [Locale.Language(identifier: "fr")] },
+                state: { source, _ in source.languageCode == "de" ? .needsDownload : .installed }))
+        model.refresh()
+        model.setTranslateTarget("fr")
+        model.setTranslateShortcut(.controlOption)
+        await model.loadTranslation()
+        #expect(model.translationStatusText.hasSuffix("from German."))
+        let bitmap = try SettingsRender.render(page(model, .cleanup), dark: dark, size: size)
+        #expect(bitmap.pixelsWide >= Int(size.width))
+        try SettingsRender.save(bitmap, name: "auto-translate-\(dark ? "dark" : "light")")
+    }
+
     @Test func nothingOnThePageIsTruncated() throws {
         let (model, _, cleanup) = try makeModel()
         defer { cleanup() }

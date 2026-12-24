@@ -83,6 +83,8 @@ final class DictationController {
     @ObservationIgnored var automationTail: Task<Void, Never>?
     /// The tone a tone shortcut asked for, held from its press until the session it starts picks it up.
     @ObservationIgnored var pendingShortcutTone: StylePreset?
+    /// The language the translate shortcut asked for, held the same way as the tone.
+    @ObservationIgnored var pendingTranslationTarget: Locale.Language?
     /// How long a queued URL command waits for the one before it. A start that never returns must not hold up a later stop.
     @ObservationIgnored var automationWaitLimit: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     /// Fired when an automation start has become a hands-free recording, so the hotkey side can adopt the lock.
@@ -92,6 +94,8 @@ final class DictationController {
     /// The spoken send phrases to look for at the end of a take, nil while "Say a phrase at the end to send" is off.
     @ObservationIgnored private let spokenSend: @MainActor () -> SpokenSend?
     @ObservationIgnored private let spokenTone: @MainActor () -> SpokenTone?
+    @ObservationIgnored private let translator: any TakeTranslating
+    @ObservationIgnored private let missingTranslationSources: MissingTranslationSources
     @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var termination: Task<Bool, Never>?
     @ObservationIgnored private var captureFinalizations = 0
@@ -178,8 +182,12 @@ final class DictationController {
         spokenSend: @escaping @MainActor () -> SpokenSend? = { SendAfterInsertSettings().spokenSend },
         spokenTone: @escaping @MainActor () -> SpokenTone? = { SpokenToneSettings().spokenTone },
         screenInterruptions: ScreenInterruptionObserver? = nil,
-        keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil }
+        keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
+        translator: any TakeTranslating = AppleTakeTranslator(),
+        missingTranslationSources: MissingTranslationSources = MissingTranslationSources()
     ) {
+        self.translator = translator
+        self.missingTranslationSources = missingTranslationSources
         self.keyboardLanguage = keyboardLanguage
         self.screenInterruptions = screenInterruptions
         self.spokenSend = spokenSend
@@ -391,6 +399,8 @@ final class DictationController {
         current.historyPaused = pipeline.historyPaused()
         current.shortcutTone = pendingShortcutTone
         pendingShortcutTone = nil
+        current.translationTarget = pendingTranslationTarget
+        pendingTranslationTarget = nil
         pendingCancel = false
         phase = .recording
         captureStarting = true
@@ -1000,6 +1010,34 @@ final class DictationController {
         }
 
         guard await continueProcessing() else { return }
+        // The take's own fields first, then wherever focus is now.
+        let meantSecure = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }
+        var translated = false
+        var translationFailure: TakeTranslationError?
+        // Text meant for a password field, or with one focused now, never reaches the translator.
+        var withheldFromTranslation: FocusSnapshot?
+        if let target = session.translationTarget {
+            withheldFromTranslation = meantSecure ?? inserter.secureDestination()
+            if withheldFromTranslation == nil {
+                do {
+                    let source = Locale.Language(identifier: (transcribed.language ?? .english).code)
+                    let translation = try await translator.translate(cleaned.text, from: source, to: target)
+                    if translation != cleaned.text {
+                        translated = true
+                        // The text that was translated, after any model cleanup.
+                        cleaned.deterministicText = cleaned.text
+                        cleaned.text = translation
+                    }
+                } catch {
+                    // Only the take's own cancellation cancels it. Anything else keeps the words for a Copy card.
+                    try Task.checkCancellation()
+                    translationFailure = error as? TakeTranslationError ?? .failed
+                    if translationFailure == .notInstalled { missingTranslationSources.note(transcribed.language ?? .english) }
+                }
+                guard await continueProcessing() else { return }
+                try Task.checkCancellation()
+            }
+        }
         await session.sendReadiness?.waitUntilReady()
         // Quit may have begun while the wait was suspended.
         guard await continueProcessing() else { return }
@@ -1009,21 +1047,34 @@ final class DictationController {
         // Read now, after every wait: a take queued behind others, or one that waited on the engine, is held too.
         let hold = holdDelivery || screenHeld(since: awayEpoch)
         var result: DeliveryResult
-        if hold {
+        if hold || translationFailure != nil || withheldFromTranslation != nil {
             // A take cut for a send before the screen went away sends nothing, so the words it said go back into the text.
+            // A translation takes no untranslated words: they go back into the original History keeps.
             if sendRequested, !transcribed.sendPhrase.isEmpty {
-                cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: cleaned.text)
+                if translated {
+                    cleaned.deterministicText = Self.restoringSendPhrase(transcribed.sendPhrase, to: cleaned.deterministicText ?? "")
+                } else {
+                    cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: cleaned.text)
+                }
             }
             // The screen locked or the Mac slept mid-take: nothing is pasted or typed, and the text waits on a Copy card. A
-            // take meant for a password field, or back at one, keeps nothing at all: the hold doesn't outrank the secure discard.
-            let meant = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }
-            if let secure = meant ?? inserter.secureDestination() {
+            // take meant for a password field, or held and back at one, keeps nothing at all: the hold doesn't outrank the
+            // secure discard. A translation that stopped here treats a password field focused after the release as delivery
+            // does: the take goes with it only when it can't be told from the field the take was released in.
+            let current = inserter.secureDestination()
+            let discarding =
+                meantSecure ?? (hold ? current : nil)
+                ?? (withheldFromTranslation ?? current).flatMap { releaseFocus?.hasChanged(to: $0) == true ? nil : $0 }
+            if let secure = discarding {
                 result = DeliveryResult(
                     method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
             } else {
                 inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
                 result = DeliveryResult(
-                    method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: true, target: nil, finalText: cleaned.text)
+                    method: .none,
+                    outcome: .failed(
+                        translationFailure?.reason ?? (hold ? DeliveryResult.screenAwayReason : DeliveryResult.focusChangedReason)),
+                    focusMoved: true, target: nil, finalText: cleaned.text)
             }
         } else {
             result = await inserter.deliver(
@@ -1036,7 +1087,9 @@ final class DictationController {
         // tail still to copy, and so does typing that the lock cut short. A secure discard stays one.
         let lockedDuringDelivery = result.outcome == .failed(DeliveryResult.screenAwayReason) && (result.method == .none || result.method == .paste)
         let lockedWhileTyping = result.method == .typed && result.outcome == .partialPaste && result.stoppedByScreenAway
-        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, lockedDuringDelivery || lockedWhileTyping {
+        if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, lockedDuringDelivery || lockedWhileTyping, translated {
+            cleaned.deterministicText = Self.restoringSendPhrase(transcribed.sendPhrase, to: cleaned.deterministicText ?? "")
+        } else if !hold, sendRequested, !transcribed.sendPhrase.isEmpty, lockedDuringDelivery || lockedWhileTyping {
             let before = cleaned.text
             cleaned.text = Self.restoringSendPhrase(transcribed.sendPhrase, to: before)
             inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
@@ -1050,12 +1103,14 @@ final class DictationController {
             }
         }
         // The inserter may have stopped it at one of its own checks.
-        let held = hold || result.outcome == .failed(DeliveryResult.screenAwayReason) || lockedWhileTyping
+        let held =
+            hold || translationFailure != nil || withheldFromTranslation != nil
+            || result.outcome == .failed(DeliveryResult.screenAwayReason) || lockedWhileTyping
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
         // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
-        if result.method == .paste, result.outcome == .unknown, !session.historyPaused {
+        if result.method == .paste, result.outcome == .unknown, !session.historyPaused, !translated {
             corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
         }
         // A deleted take raises no card, so nothing is left to hold the pill up.

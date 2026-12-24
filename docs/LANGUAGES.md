@@ -91,6 +91,10 @@ These rules are off because they match English words. "Ten" is a number in Engli
 
 Thorough's language support comes from a measured run (see the [Thorough cleanup by language evaluation](evals/language-cleanup-2026-10.md)). On its fixture set the model's output passed the safety guard and stayed in the spoken language for all eight, with no translation. The fixtures are small, 9 to 12 takes per language, and mostly already-clean text, so treat it as a first pass and not a guarantee. Thorough is given more time per word for Polish, Russian and Greek, because their words take the model more work than English ones.
 
+### Translation
+
+- The [translate shortcut](SETTINGS.md#style) translates one take from the language you dictated in into the one you chose, using Apple's translation on your Mac. It needs a language download from Apple, and the pairs on offer are Apple's. Translation quality wasn't measured.
+
 ## What the measurements say
 
 These are Mouthtype's own engine measurements from 22 October 2026, using synthetic speech from macOS voices, 5 sentences per language, so real speech will be worse. They explain the choices above.

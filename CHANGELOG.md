@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
 - **Quiet other audio** is now a menu with Off, Lower and Mute. Lower turns the current output down to 20% of its volume while you record, then puts it back. If you had the option on, it stays on Mute. Lower hasn't been checked on Bluetooth or USB outputs.
 - Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the 20-minute timer pauses too.
+- Translate a take as you dictate on Mac. Pick a language and a shortcut under Style > Cleanup. Translation runs on your Mac and needs a language download from Apple. If it fails, nothing is pasted and your words are on a Copy card. Translation quality wasn't measured.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.
 - Choose **Edit Last Take by Voice** or **Draft by Voice** from the Mac menu bar. Review the result and click **Accept** to write it into the original field.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.
