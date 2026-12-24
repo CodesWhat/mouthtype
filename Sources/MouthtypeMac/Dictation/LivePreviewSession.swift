@@ -22,6 +22,7 @@ final class LivePreviewSession {
 
     private struct Request {
         var generation: Int
+        var lasting: TimeInterval
         var source: Source
         var recognize: Recognize
         var update: @MainActor (String) -> Void
@@ -31,9 +32,13 @@ final class LivePreviewSession {
         self.pause = pause
     }
 
-    func start(source: @escaping Source, recognize: @escaping Recognize, update: @escaping @MainActor (String) -> Void) {
+    /// `lasting` is how much longer the take can record. Without one it is the longest any take can.
+    func start(
+        lasting: TimeInterval = DictationController.Limits.standard.stopAfter, source: @escaping Source,
+        recognize: @escaping Recognize, update: @escaping @MainActor (String) -> Void
+    ) {
         stop()
-        request = Request(generation: generation, source: source, recognize: recognize, update: update)
+        request = Request(generation: generation, lasting: lasting, source: source, recognize: recognize, update: update)
         launchIfNeeded()
     }
 
@@ -56,9 +61,10 @@ final class LivePreviewSession {
 
     private func run(_ current: Request) async {
         var lastSampleCount = 0
-        let expiresAt = ContinuousClock.now.advanced(by: .seconds(20 * 60))
-        // Bound both elapsed time and attempts, including when a test supplies its own cadence.
-        for _ in 0..<600 {
+        // Bound both elapsed time and attempts, including when a test supplies its own cadence. Both last as long as the
+        // take can, at one attempt every 2 s.
+        let expiresAt = ContinuousClock.now.advanced(by: .seconds(current.lasting))
+        for _ in 0..<max(0, Int(current.lasting / 2)) {
             do {
                 try await pause()
                 guard !Task.isCancelled, generation == current.generation, ContinuousClock.now < expiresAt else { return }

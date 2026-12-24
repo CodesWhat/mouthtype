@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A single dictation on Mac can now run for 60 minutes (was 20) when Parakeet transcribes it. Takes Whisper transcribes, such as Japanese, Hindi and Tamil, still stop at 20. The "One minute left" card appears a minute before either limit. The display no longer idle sleeps while you record, which would have ended a hands-free take.
+- The recording clock on the pill now counts past 9:59, up to 59:59.
 - Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.
 - The MCP server answers `ping` during a long file transcription, and `notifications/cancelled` cancels it. A client that asks for MCP progress notifications gets one every 10 seconds until the reply.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
@@ -20,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
 - **Quiet other audio** is now a menu with Off, Lower and Mute. Lower turns the current output down to 20% of its volume while you record, then puts it back. If you had the option on, it stays on Mute. Lower hasn't been checked on Bluetooth or USB outputs.
-- Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the 20-minute timer pauses too.
+- Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the recording time limit pauses too.
 - Turn on **Keep Bluetooth mic ready** under Settings > Microphone to leave a Bluetooth microphone running for 1 or 5 minutes after a take, so the next take starts sooner. It's off by default. macOS keeps showing the microphone indicator during that time and headphone sound quality can drop. It hasn't been checked on a real Bluetooth headset yet.
 - Translate a take as you dictate on Mac. Pick a language and a shortcut under Style > Cleanup. Translation runs on your Mac and needs a language download from Apple. If it fails, nothing is pasted and your words are on a Copy card. Translation quality wasn't measured.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.

@@ -7,6 +7,7 @@ import Synchronization
 public enum VocabularyBoostLogText {
     public static let timedOut = "vocabulary rescoring timed out"
     public static let stillRunning = "vocabulary rescoring is still running"
+    public static let partial = "keeping the blocks already rescored"
 }
 
 /// Where recognition-time vocabulary boosting stands, for a status line in Settings.
@@ -104,9 +105,9 @@ actor VocabularyBooster {
     static let defaultTimeout: Duration = .milliseconds(1500)
     /// Added per minute of audio. Measured cost is about 75 ms a minute at 5 min, so this leaves roughly 2x headroom.
     static let defaultTimeoutPerMinute: Duration = .milliseconds(150)
-    /// Upper bound for a take. Covers the longest one (20 min) with room to spare and still ends the wait in a few seconds.
+    /// Upper bound for a take. Covers the longest one (60 min, about 5 s measured) and still ends the wait in a few seconds.
     /// Longer audio is a file, which `defaultLongTimeoutPerMinute` covers instead.
-    static let defaultTimeoutCap: Duration = .seconds(6)
+    static let defaultTimeoutCap: Duration = .seconds(8)
     static let defaultRetryAfter: Duration = .seconds(300)
 
     private static let log = Logger(subsystem: "com.codeswhat.mouthtype", category: "vocabulary-boost")
@@ -256,7 +257,7 @@ actor VocabularyBooster {
         rescoring = true
         let limit = Self.timeout(
             forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap,
-            longPerMinute: longTimeoutPerMinute)
+            longPerMinute: longTimeoutPerMinute, isFile: Self.rescoringFile)
         guard seconds <= Self.longAudioSeconds else {
             return await boostInBlocks(session, text: text, tokenTimings: tokenTimings, samples: samples, limit: limit)
         }
@@ -281,8 +282,10 @@ actor VocabularyBooster {
         _ session: any VocabularyRescoring, text: String, tokenTimings: [TokenTiming], samples: [Float], limit: Duration
     ) async -> BoostedText? {
         let bias = bias
+        let progress = BlockProgress()
         let work = Task { [weak self] in
-            let result = await Self.rescoreInBlocks(session, bias: bias, text: text, tokenTimings: tokenTimings, samples: samples)
+            let result = await Self.rescoreInBlocks(
+                session, bias: bias, text: text, tokenTimings: tokenTimings, samples: samples, progress: progress)
             await self?.rescoringFinished()
             return result
         }
@@ -295,9 +298,17 @@ actor VocabularyBooster {
         }
         guard let outcome else {
             work.cancel()
+            guard !Task.isCancelled else { return nil }
             let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
-            Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: clock.now - started), privacy: .public)")
-            return nil
+            let elapsed = clock.now - started
+            let kept = progress.partial()
+            guard kept.done > 0 else {
+                Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: elapsed), privacy: .public)")
+                return nil
+            }
+            let message = Self.partialMessage(audioSeconds: seconds, limit: limit, elapsed: elapsed, done: kept.done, total: kept.total)
+            Self.log.warning("\(message, privacy: .public)")
+            return kept.boosted
         }
         return Task.isCancelled ? nil : outcome
     }
@@ -314,12 +325,13 @@ actor VocabularyBooster {
     }
 
     /// A take's budget is the floor plus `perMinute` for each minute, never above `cap` (a floor above the cap wins).
-    /// A file longer than `longAudioSeconds` gets the floor plus `longPerMinute` for each minute, with no cap.
+    /// A file longer than `longAudioSeconds` gets the floor plus `longPerMinute` for each minute, with no cap. A take that
+    /// long stays on the take budget, since its paste is waiting.
     static func timeout(
         forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration,
-        longPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute
+        longPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute, isFile: Bool = false
     ) -> Duration {
-        guard seconds <= longAudioSeconds else { return floor + longPerMinute * (seconds / 60) }
+        guard !isFile || seconds <= longAudioSeconds else { return floor + longPerMinute * (seconds / 60) }
         let extra = perMinute * (max(0, seconds) / 60)
         return min(floor + extra, max(cap, floor))
     }
@@ -329,6 +341,11 @@ actor VocabularyBooster {
     /// Durations only, never transcript text.
     static func timeoutMessage(audioSeconds: Double, limit: Duration, elapsed: Duration) -> String {
         "\(VocabularyBoostLogText.timedOut) on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); using the plain transcript"
+    }
+
+    /// Counts and durations only, never transcript text.
+    static func partialMessage(audioSeconds: Double, limit: Duration, elapsed: Duration, done: Int, total: Int) -> String {
+        "\(VocabularyBoostLogText.timedOut) on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); \(VocabularyBoostLogText.partial), \(done) of \(total)"
     }
 
     private func rescoringFinished() { rescoring = false }

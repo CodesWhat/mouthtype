@@ -26,9 +26,10 @@ final class CaptureBuffer: @unchecked Sendable {
         var inputFailures = 0
     }
 
-    /// Room reserved up front for a take: 20 minutes at 16 kHz. The reservation is address space; pages are touched
-    /// only as audio arrives. A longer take still works, with one growth past this point.
-    static let reservedSamples = 20 * 60 * 16_000
+    /// Room reserved up front for a take, at 16 kHz: the longest a recording runs, plus a minute because capture opens
+    /// before the limit timer starts. The reservation is address space; pages are touched only as audio arrives. A longer
+    /// take still works, with one growth past this point.
+    static let reservedSamples = (Int(DictationController.Limits.standard.stopAfter) + 60) * 16_000
 
     private let lock = NSLock()
     private var samples: [Float] = []
@@ -97,11 +98,11 @@ final class CaptureBuffer: @unchecked Sendable {
     }
 
     /// A copy of what has been captured from sample `offset` on, for the in-progress copy on disk.
-    func samples(from offset: Int) -> [Float] {
+    func samples(from offset: Int, maxCount: Int = .max) -> [Float] {
         lock.lock()
         defer { lock.unlock() }
         guard offset < samples.count else { return [] }
-        return Array(samples[max(0, offset)...])
+        return Array(samples[max(0, offset)...].prefix(maxCount))
     }
 
     /// Copies only the newest bounded window under the same lock as the render callback.

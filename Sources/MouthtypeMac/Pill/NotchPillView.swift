@@ -402,6 +402,11 @@ final class NotchPillView: NSView, PillSkinView {
         }
     }
 
+    var clockFit: (frame: CGRect, textWidth: CGFloat)? {
+        guard cluster.opacity > 0, let layer, let parent = timer.superlayer, let text = timer.string as? NSAttributedString else { return nil }
+        return (layer.convert(timer.frame, from: parent), text.size().width)
+    }
+
     /// `offset` runs from 0 to `-messageScrollDistance`, as for the marquee, and here moves the text up.
     func setMessageOffset(_ offset: Int) {
         let next = min(block.overflow, max(0, CGFloat(-offset)))

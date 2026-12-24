@@ -3,14 +3,31 @@ import MouthtypeCore
 
 // The seams the controller and pipeline run against, so the sequencing is tested with fakes.
 
+/// Keeps the display from idle sleep while audio is being recorded: a hands-free take has no key held and no input, and
+/// a sleeping display ends it.
+@MainActor
+protocol RecordingActivityHolding: AnyObject {
+    func begin() -> NSObjectProtocol
+    func end(_ activity: NSObjectProtocol)
+}
+
+@MainActor
+final class ProcessRecordingActivity: RecordingActivityHolding {
+    func begin() -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "Recording a dictation")
+    }
+
+    func end(_ activity: NSObjectProtocol) { ProcessInfo.processInfo.endActivity(activity) }
+}
+
 @MainActor
 protocol DictationCapturing: AnyObject {
     func start(keyDownAtNanos: UInt64) async throws
     func stop() async throws -> CapturedAudio
     /// Like `stop`, but a capture cut short by the input going away is returned instead of thrown.
     func stopSalvaging() async throws -> CapturedAudio
-    /// What the recording in progress has captured from sample `offset` on.
-    func partialSamples(from offset: Int) async -> [Float]
+    /// What the recording in progress has captured from sample `offset` on, at most `maxCount` samples of it.
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
     func setPaused(_ paused: Bool)
     func cancel() async
@@ -22,7 +39,8 @@ extension DictationCapturing {
     func setPaused(_ paused: Bool) {}
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio { PreviewAudio(samples: [], capturedSampleCount: 0) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
-    func partialSamples(from offset: Int) async -> [Float] { [] }
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
+    func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
     var onInterrupted: (@MainActor () -> Void)? {
         get { nil }
         set {}
@@ -49,6 +67,9 @@ protocol DictationEngine: AnyObject, Sendable {
     func ensurePrepared(for language: DictationLanguageRequest) async throws
     /// Whether the engine a take in `language` reads with is loaded, so it can be transcribed even while a newer selection loads.
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool
+    /// The engine that would read a take in `language` right now, which may be Whisper standing in for Parakeet. Nil when
+    /// that isn't known yet.
+    func readingEngineID(for language: DictationLanguageRequest) -> String?
     /// Whether the load in progress is the selection loading the engine a take in `language` reads with, so a take can
     /// wait for it instead of starting a second load.
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool
@@ -70,6 +91,7 @@ extension DictationEngine {
     func ensurePrepared(for language: DictationLanguageRequest) async throws {}
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { readiness == .ready }
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool { readiness == .loading }
+    func readingEngineID(for language: DictationLanguageRequest) -> String? { nil }
 }
 
 /// Every write is async so a real store keeps its blocking database calls off the main actor.
@@ -327,9 +349,9 @@ final class MicCapture: DictationCapturing {
     }
     func stop() async throws -> CapturedAudio { try await stop(salvaging: false) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop(salvaging: true) }
-    func partialSamples(from offset: Int) async -> [Float] {
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
         guard let held else { return [] }
-        return await capture.partialSamples(from: offset, lease: held)
+        return await capture.partialSamples(from: offset, maxCount: maxCount, lease: held)
     }
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio {
         guard let held else { return PreviewAudio(samples: [], capturedSampleCount: 0) }
@@ -417,6 +439,10 @@ final class HostEngine: DictationEngine {
 
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool {
         host.hasLoadedEngine(for: language)
+    }
+
+    func readingEngineID(for language: DictationLanguageRequest) -> String? {
+        host.readingEngineID(for: language)
     }
 
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool {

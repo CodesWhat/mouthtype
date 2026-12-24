@@ -22,6 +22,8 @@ struct DictationSession: Sendable {
     var cleanupInstructions: String?
     /// The language chosen when recording started. Nil supports older recovery and direct pipeline callers.
     var languageRequest: DictationLanguageRequest?
+    /// How long this take may record, settled when it starts.
+    var limit = DictationController.Limits.standard.take(readBy: DictationLanguageRequest.english.speechEngineID)
     /// True when the dictation goes into a terminal, code editor or agent app or site, so spoken slash commands are typed.
     var codingTarget = false
     /// False when the store is missing or `begin` failed; later writes are then skipped.
@@ -586,6 +588,20 @@ struct DictationPipeline: Sendable {
             return CleanedDictation(
                 text: fallback.expanded.text,
                 edits: transcribed.guardEdits + fallback.result.edits + fallback.expanded.edits, cleanup: record)
+        }
+        // The model skips a take this long, so there is nothing to wait for it to load for. The row says what it would
+        // have after that wait.
+        guard TextMetrics.wordCount(result.text) <= SmartCleanup.maxWords else {
+            if let model = await smart.installedCleaner(for: level) {
+                record.cleanerID = model.id
+                record.cleanerRev = model.revision
+                record.level = level.rawValue
+                record.outcome = SmartOutcome.skipped.rawValue
+            } else {
+                record.outcome = "model-not-ready"
+            }
+            if let fallback = fullDictionaryFallback() { return fallback }
+            return CleanedDictation(text: expanded.text, edits: edits + expanded.edits, cleanup: record)
         }
         guard
             let delivery = await smart.runReady(

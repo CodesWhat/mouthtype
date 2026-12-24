@@ -27,6 +27,28 @@ private struct CostedRescorer: VocabularyRescoring {
     }
 }
 
+/// Answers its first `quickCalls` calls at once, like `CostedRescorer`, and takes a second over each one after. The
+/// second scales on CI with the limits it has to outlast.
+private struct StallingRescorer: VocabularyRescoring {
+    var quickCalls: Int
+    let calls = CostedRescorer.Calls()
+
+    func rescore(text: String, tokenTimings: [TokenTiming], samples: [Float]) async -> VocabularyRescore? {
+        let number = calls.texts.withLock { texts -> Int in
+            texts.append(text)
+            return texts.count
+        }
+        if number > quickCalls {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + TextTestSupport.budget(1.0)) { continuation.resume() }
+            }
+        }
+        guard text.contains("Maia") else { return nil }
+        return VocabularyRescore(
+            text: text.replacingOccurrences(of: "Maia", with: "Maya"), wasModified: true, appliedTerms: ["Maya"])
+    }
+}
+
 /// Records what each call is handed and changes nothing.
 private struct RecordingRescorer: VocabularyRescoring {
     struct Call {
@@ -91,7 +113,9 @@ private let maya = VocabularyBias(terms: ["Maya"])
             VocabularyBooster(
                 timeout: .milliseconds(50), timeoutPerMinute: .zero, timeoutCap: .milliseconds(100),
                 prepare: { _, _ in rescorer }, report: { _ in }))
-        let boosted = await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        let boosted = await VocabularyBooster.$rescoringFile.withValue(true) {
+            await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        }
         #expect(boosted?.text == take.text.replacingOccurrences(of: "Maia", with: "Maya"))
         #expect(boosted?.text.hasSuffix("Maya") == true)
     }
@@ -100,12 +124,42 @@ private let maya = VocabularyBias(terms: ["Maya"])
         func limit(_ seconds: Double) -> Duration {
             VocabularyBooster.timeout(
                 forAudioSeconds: seconds, floor: VocabularyBooster.defaultTimeout,
-                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap)
+                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap, isFile: true)
         }
         // Rescoring 2 hours was measured at 7.3 s.
         #expect(limit(7_200) >= .seconds(22))
         #expect(limit(1_200) == .milliseconds(4_500))
         #expect(limit(1_201) > limit(1_200))
+    }
+
+    @Test func aLongTakeIsHeldToATighterLimitThanAFile() {
+        func limit(_ seconds: Double, isFile: Bool) -> Duration {
+            VocabularyBooster.timeout(
+                forAudioSeconds: seconds, floor: VocabularyBooster.defaultTimeout,
+                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap, isFile: isFile)
+        }
+        // Someone is waiting on the paste. Rescoring an hour added about 5 s on an M4 Pro.
+        #expect(limit(3_600, isFile: false) == .seconds(8))
+        #expect(limit(2_400, isFile: false) == .milliseconds(7_500))
+        #expect(limit(3_600, isFile: true) == .milliseconds(19_500))
+        #expect(limit(1_200, isFile: true) == limit(1_200, isFile: false))
+    }
+
+    @Test func aTakeGivesUpOnSlowRescoringWhereAFileKeepsGoing() async {
+        let take = LongTake(minutes: 31)
+        let rescorer = CostedRescorer(costPerSecond: 0.4 / 1_860)
+        let booster = await ready(
+            VocabularyBooster(
+                timeout: .milliseconds(50), timeoutPerMinute: .zero, timeoutCap: .milliseconds(100),
+                prepare: { _, _ in rescorer }, report: { _ in }))
+        // The take stops at its limit, so the name it ends on is never reached.
+        let take31 = await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        #expect(take31?.text.hasSuffix("Maia") != false)
+        try? await Task.sleep(for: TextTestSupport.budget(.milliseconds(600)))
+        let boosted = await VocabularyBooster.$rescoringFile.withValue(true) {
+            await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        }
+        #expect(boosted?.text.hasSuffix("Maya") == true)
     }
 
     @Test func cancellingALongRescoreReturnsSoonAndLeavesTheBoosterFree() async {
@@ -135,13 +189,52 @@ private let maya = VocabularyBias(terms: ["Maya"])
         let rescorer = CostedRescorer(costPerSecond: 8.0 / 1_860)
         let booster = await ready(
             VocabularyBooster(
-                timeout: .milliseconds(100), longTimeoutPerMinute: .zero, prepare: { _, _ in rescorer }, report: { _ in }))
+                timeout: .milliseconds(100), timeoutPerMinute: .zero, prepare: { _, _ in rescorer }, report: { _ in }))
         #expect(await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples) == nil)
         try? await Task.sleep(for: TextTestSupport.budget(.milliseconds(1_200)))
         #expect(rescorer.calls.count == 1)
         let next = await booster.boost(
             text: "hi Maia", tokenTimings: [take.timings[0]], samples: [Float](repeating: 0.1, count: 1_600))
         #expect(next?.text == "hi Maya")
+    }
+
+    @Test func aPassedLimitKeepsTheBlocksAlreadyRescored() async throws {
+        let take = LongTake(minutes: 31)
+        let rescorer = StallingRescorer(quickCalls: 2)
+        let booster = await ready(
+            VocabularyBooster(
+                timeout: TextTestSupport.budget(.milliseconds(500)), timeoutPerMinute: .zero, prepare: { _, _ in rescorer },
+                report: { _ in }))
+        let boosted = try #require(await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples))
+        let blocks = VocabularyBooster.blocks(take.timings, sampleCount: take.samples.count)
+        let done = blocks[1].tokens.upperBound
+        let words = take.text.split(separator: " ").map(String.init)
+        let expected = words.enumerated().map { $0.offset < done && $0.element == "Maia" ? "Maya" : $0.element }
+        #expect(boosted.text == expected.joined(separator: " "))
+        #expect(boosted.text.contains("Maya") && boosted.text.hasSuffix("Maia"))
+        #expect(boosted.appliedTerms == ["Maya"])
+        let units = take.timings.map { SubwordUnit(text: $0.token, start: $0.startTime, end: $0.endTime, confidence: $0.confidence) }
+        let times = VocabularyBooster.retimed(units, to: boosted)
+        #expect(times.map(\.word) == expected)
+        #expect(times.map(\.start) == take.timings.map(\.startTime))
+    }
+
+    @Test func cancellingAfterABlockStillReturnsNothing() async {
+        let take = LongTake(minutes: 31)
+        let rescorer = StallingRescorer(quickCalls: 2)
+        let booster = await ready(
+            VocabularyBooster(timeout: .seconds(30), timeoutCap: .seconds(30), prepare: { _, _ in rescorer }, report: { _ in }))
+        let run = Task { await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples) }
+        while rescorer.calls.count < 3 { try? await Task.sleep(for: .milliseconds(5)) }
+        run.cancel()
+        #expect(await run.value == nil)
+    }
+
+    @Test func aPartialRescoreSaysSoWithoutTheTranscript() {
+        let message = VocabularyBooster.partialMessage(
+            audioSeconds: 3_600, limit: .seconds(8), elapsed: .seconds(8), done: 12, total: 30)
+        #expect(message.contains(VocabularyBoostLogText.timedOut) && message.contains(VocabularyBoostLogText.partial))
+        #expect(message.contains("12 of 30"))
     }
 
     @Test func blocksCoverEveryWordOnTheWindowGridAndCutAtPauses() {

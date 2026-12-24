@@ -385,11 +385,12 @@ class SquirclePillView: NSView, PillSkinView {
         }
     }
 
-    private func clockFont() -> NSFont {
+    private func clockFont(long: Bool) -> NSFont {
         switch flavor {
         case .matrix:
             FontRegistry.ensureRegistered()
-            return NSFont(name: FontRegistry.monoName, size: 11 * k) ?? .monospacedSystemFont(ofSize: 11 * k, weight: .medium)
+            let size = (long ? MatrixPillLayout.matrixLongClockFontSize : 11) * k
+            return NSFont(name: FontRegistry.monoName, size: size) ?? .monospacedSystemFont(ofSize: size, weight: .medium)
         case .minimal:
             return .monospacedDigitSystemFont(ofSize: 12 * k, weight: .medium)
         }
@@ -574,17 +575,24 @@ class SquirclePillView: NSView, PillSkinView {
 
     private func layoutLabels() {
         let midY = rowHeight / 2
-        let rec = recFont(), clock = clockFont()
+        let long = shownClock.count > 4
+        let rec = recFont(), clock = clockFont(long: long)
         let recColor = isBars ? palette.ink.withAlphaComponent(0.9) : palette.ink
         PillMotion.withoutActions {
             recLabel.string = labelString(recText, font: rec, color: recColor)
             // A card's label ("SAFE") is a letter longer than REC, and the folded pill has the room.
             let recWidth = mode.readout == nil ? metrics.recSlot : metrics.recSlot + 10 * k
             recLabel.frame = textFrame(font: rec, x: metrics.labelX + rowShift, width: recWidth, midY: midY)
-            clockLabel.string = NSAttributedString(
-                string: shownClock, attributes: [.font: clock, .foregroundColor: palette.ink]
-            )
-            clockLabel.frame = textFrame(font: clock, x: metrics.labelX + rowShift, width: metrics.clockSlot, midY: midY)
+            var attributes: [NSAttributedString.Key: Any] = [.font: clock, .foregroundColor: palette.ink]
+            var width = metrics.clockSlot
+            // `MM:SS` gets a wider slot, then only as much tracking as it still needs.
+            if long {
+                width = flavor == .matrix ? metrics.matrixLongClockSlot : metrics.longClockSlot
+                let natural = NSAttributedString(string: shownClock, attributes: attributes).size().width
+                attributes[.kern] = min(0, (width - natural) / CGFloat(shownClock.count))
+            }
+            clockLabel.string = NSAttributedString(string: shownClock, attributes: attributes)
+            clockLabel.frame = textFrame(font: clock, x: metrics.labelX + rowShift, width: width, midY: midY)
         }
     }
 
@@ -891,6 +899,11 @@ class SquirclePillView: NSView, PillSkinView {
         typography = new
         guard flavor == .matrix, case .message = mode, let message else { return }
         showMessage(message, overRecording: messageOverRecording)
+    }
+
+    var clockFit: (frame: CGRect, textWidth: CGFloat)? {
+        guard showsClock, let layer, let parent = clockLabel.superlayer, let text = clockLabel.string as? NSAttributedString else { return nil }
+        return (layer.convert(clockLabel.frame, from: parent), text.size().width)
     }
 
     func setElapsed(_ seconds: TimeInterval?) {

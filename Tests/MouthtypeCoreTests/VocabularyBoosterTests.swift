@@ -227,18 +227,19 @@ private let maya = VocabularyBias(terms: ["Maya"])
     }
 
     @Test func timeoutScalesWithAudioLengthBetweenTheFloorAndTheCap() {
-        func limit(_ seconds: Double) -> Duration {
+        func limit(_ seconds: Double, isFile: Bool = false) -> Duration {
             VocabularyBooster.timeout(
                 forAudioSeconds: seconds, floor: VocabularyBooster.defaultTimeout,
-                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap)
+                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap, isFile: isFile)
         }
         #expect(limit(0) == .milliseconds(1500))
         #expect(limit(5) == .milliseconds(1500) + .milliseconds(12.5))
         #expect(limit(60) == .milliseconds(1650))
         #expect(limit(300) == .milliseconds(2250))
         #expect(limit(1200) == .milliseconds(4500))
-        #expect(limit(3600) == .milliseconds(19_500))
-        #expect(limit(7200) == .milliseconds(37_500))
+        #expect(limit(3600) == .seconds(8))
+        #expect(limit(3600, isFile: true) == .milliseconds(19_500))
+        #expect(limit(7200, isFile: true) == .milliseconds(37_500))
         #expect(limit(-3) == .milliseconds(1500))
     }
 

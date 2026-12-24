@@ -108,6 +108,9 @@ final class CleanupSelection: CleanupModelManaging, CleanupModelListing {
     func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
         await selected.readiness(waitingUpTo: limit)
     }
+    func installedCleaner(for level: CleanupLevel) async -> SmartCleanerInfo? {
+        await host(for: level).installedCleaner(for: level)
+    }
     func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult {
         await host(for: request.level).run(request)
     }

@@ -82,6 +82,39 @@ import Translation
         #expect(cancels.value == 1)
     }
 
+    @Test func theLimitGrowsWithTheTextFromItsBaseToTwoMinutes() {
+        func budget(_ characters: Int) -> Duration { AppleTakeTranslator.budget(base: .seconds(10), characters: characters) }
+        #expect(budget(0) == .seconds(10))
+        #expect(budget(500) == .seconds(11))
+        #expect(budget(50_000) == .seconds(110))
+        #expect(budget(55_000) == .seconds(120))
+        #expect(budget(1_000_000) == .seconds(120))
+    }
+
+    @Test func aLongTextIsGivenLongerThanTheBase() async throws {
+        let result = try await translator(limit: .milliseconds(100)) { _ in
+            try await Task.sleep(for: .milliseconds(600))
+            return "Long."
+        }.translate(String(repeating: "word ", count: 500), from: english, to: french)
+        #expect(result == "Long. ")
+    }
+
+    @Test func aStuckAvailabilityCheckOnALongTextGivesUpAtTheBase() async {
+        var subject = translator(limit: .milliseconds(100))
+        subject.status = { _, _ in
+            // Ignores cancellation, as a stuck framework call would.
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 20) { continuation.resume() }
+            }
+            return .installed
+        }
+        let started = ContinuousClock.now
+        await #expect(throws: TakeTranslationError.timedOut) {
+            try await subject.translate(String(repeating: "word ", count: 10_000), from: english, to: french)
+        }
+        #expect(ContinuousClock.now - started < .seconds(10))
+    }
+
     @Test func cancellingTheTaskStaysACancellationAndCancelsTheSession() async {
         let cancels = TestCell(0)
         let entered = TestCell(false)

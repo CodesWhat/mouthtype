@@ -35,12 +35,19 @@ private final class StubSmart: SmartCleaning, @unchecked Sendable {
     let service: SmartCleanup
     var info: SmartCleanerInfo? = SmartCleanerInfo(id: "superwhisper-s1-mini", revision: "rev1")
     private(set) var recordings = 0
+    private(set) var readinessWaits = 0
 
     init(_ service: SmartCleanup) { self.service = service }
 
-    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? { info }
+    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
+        readinessWaits += 1
+        return info
+    }
     func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult { await service.run(request) }
     func recordingStarted() { recordings += 1 }
+    /// The model on disk, loaded or not.
+    var installed: SmartCleanerInfo? = SmartCleanerInfo(id: "superwhisper-s1-mini", revision: "rev1")
+    func installedCleaner(for level: CleanupLevel) async -> SmartCleanerInfo? { installed }
 }
 
 private struct Rules: VocabularyProviding {
@@ -338,6 +345,31 @@ private struct CleanupDiagnosticFixtureError: Error, CustomStringConvertible {
         let (pipeline, _) = pipeline(cleaner, ready: false)
         let cleaned = await clean(pipeline)
         #expect(cleaner.calls == 0 && cleaned.text == det && cleaned.cleanup.level == "basic" && cleaned.cleanup.outcome == "model-not-ready")
+    }
+
+    /// Recorded as it was when the model was waited for and then skipped the take, whether or not it was loaded.
+    @Test(arguments: [true, false], [CleanupLevel.light, .medium])
+    func aTakeOverTheWordLimitDoesNotWaitForTheModel(ready: Bool, level: CleanupLevel) async {
+        let cleaner = ScriptedCleaner(returning: "must not run")
+        let rules = [DictionaryRule(heard: "mouth type", written: "Mouthtype")]
+        let (pipeline, smart) = pipeline(cleaner, level: level, rules: rules, ready: ready)
+        let long = "the mouth type build " + (0..<SmartCleanup.maxWords).map { "w\($0)" }.joined(separator: " ")
+        let cleaned = await clean(pipeline, text: long)
+        #expect(smart.readinessWaits == 0 && cleaner.calls == 0)
+        #expect(cleaned.cleanup.outcome == "skipped" && cleaned.cleanup.level == level.rawValue)
+        #expect(cleaned.cleanup.cleanerID == "superwhisper-s1-mini" && cleaned.cleanup.cleanerRev == "rev1")
+        #expect(cleaned.cleanup.promptSha == nil)
+        #expect(cleaned.text.contains("Mouthtype"))
+    }
+
+    @Test func aLongTakeWithNoModelOnDiskRecordsThatItWasNotReady() async {
+        let cleaner = ScriptedCleaner(returning: "must not run")
+        let (pipeline, smart) = pipeline(cleaner, ready: false)
+        smart.installed = nil
+        let long = (0...SmartCleanup.maxWords).map { "w\($0)" }.joined(separator: " ")
+        let cleaned = await clean(pipeline, text: long)
+        #expect(smart.readinessWaits == 0 && cleaned.cleanup.outcome == "model-not-ready")
+        #expect(cleaned.cleanup.level == "basic" && cleaned.cleanup.cleanerID == "deterministic")
     }
 
     @Test(arguments: [CleanupLevel.light, .medium], [false, true])

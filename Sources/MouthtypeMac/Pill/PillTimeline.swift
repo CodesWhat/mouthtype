@@ -2,9 +2,9 @@ import Foundation
 
 /// The small clocked pieces of the pill, pure so they can be tested without a view.
 enum PillTimeline {
-    /// `M:SS`, held at 9:59 because the readout has room for one minute digit.
+    /// `M:SS`, then `MM:SS` from ten minutes, held at 59:59: the longest take is an hour.
     static func timerText(seconds: Int) -> String {
-        let s = min(max(0, seconds), 9 * 60 + 59)
+        let s = min(max(0, seconds), 59 * 60 + 59)
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 

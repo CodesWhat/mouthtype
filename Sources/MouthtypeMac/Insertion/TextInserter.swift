@@ -1073,6 +1073,12 @@ final class TextInserter {
         return false
     }
 
+    /// How long a split paste may take in all. Every part waits at least its settle, so a long take needs more than the
+    /// floor; the ceiling still ends a paste into an app that has all but stopped reading.
+    static func splitPasteBudget(parts: Int) -> Duration {
+        min(max(.seconds(8), .milliseconds(500) * parts), .seconds(60))
+    }
+
     private enum PartsOutcome {
         case complete
         /// Some chunks were pasted and a later one stopped; the associated text starts at the first chunk not sent.
@@ -1093,7 +1099,7 @@ final class TextInserter {
         let input = inputGeneration()
         let generation = batchGeneration
         // The injected clock, so a stalled main thread in a test can't spend the budget.
-        let deadline = now() + .seconds(8)
+        let deadline = now() + Self.splitPasteBudget(parts: parts.count)
         /// What every wait loop checks, none of it over Accessibility: the take, the clock, the user's input, secure input and
         /// the frontmost app. Polling for a receipt every 20 ms must not cost a focus read each time.
         func mayWait() -> Bool {

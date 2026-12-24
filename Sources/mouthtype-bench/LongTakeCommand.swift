@@ -28,7 +28,7 @@ struct LongTakeCommand: AsyncParsableCommand {
     @Option(help: "Comma-separated take lengths in seconds.") var durations: String = "60,300,1200"
     @Option(help: "Timed runs per fixture.") var runs: Int = 5
     @Option(help: "Seed for pauses, room tone and noise.") var seed: UInt64 = 7
-    @Option(help: "Engine id (a Parakeet engine).") var engine: String = "parakeet-tdt-v3"
+    @Option(help: "Engine id. Boost and the ASR/VAD split run for Parakeet only.") var engine: String = "parakeet-tdt-v3"
     @Flag(inversion: .prefixedNo, help: "Also build the adversarial takes: no pause over 0.6 s, noise-only stretches, a loud event late in the take.")
     var adversarial = true
     @Option(help: "Length in seconds of each adversarial take.") var adversarialSeconds: Double = 300
@@ -56,20 +56,13 @@ struct LongTakeCommand: AsyncParsableCommand {
             }
             return value
         }
-        let version: AsrModelVersion
-        switch engine {
-        case "parakeet-tdt-v3": version = .v3
-        case "parakeet-tdt-v2": version = .v2
-        default: throw ValidationError("--engine must be parakeet-tdt-v3 or parakeet-tdt-v2")
-        }
-
         let pinned = try LongTakeManifest.load(from: URL(fileURLWithPath: manifest))
         try pinned.verifyPinned()
         let loaded = try Corpus.load(directory: URL(fileURLWithPath: corpus))
         guard allowPartialCorpus || loaded.count == LongTakeManifest.pinnedCorpusClipCount else {
             throw LongTakeManifest.Failure.corpusSize(loaded.count)
         }
-        let ordered = try pinned.ordered(loaded, name: \.name)
+        let ordered = try pinned.ordered(loaded, name: \.name, allowMissing: allowPartialCorpus)
         let sources = try ordered.map {
             LongTakeSource(name: $0.name, samples: try AudioLoading.loadSamples(from: $0.audioURL), reference: $0.reference)
         }
@@ -94,17 +87,18 @@ struct LongTakeCommand: AsyncParsableCommand {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let archive = AudioArchive(supportDirectory: work)
 
-        guard let parakeet = try EngineCatalog.make(id: engine) as? ParakeetEngine else { throw ValidationError("\(engine) is not a Parakeet engine.") }
-        try await parakeet.prepare()
-        await parakeet.setVocabularyBias(nil)
+        let transcriber = try EngineCatalog.make(id: engine)
+        let parakeet = transcriber as? ParakeetEngine
+        try await transcriber.prepare()
+        await parakeet?.setVocabularyBias(nil)
         if let first = fixtures.first {
-            _ = try await parakeet.transcribe(samples: Array(first.samples.prefix(16_000 * 20)), language: .english)
+            _ = try await transcriber.transcribe(samples: Array(first.samples.prefix(16_000 * 20)), language: .english)
         }
 
         // Phase 1: the release path, as the app orders it, over a fed capture buffer.
         for (index, fixture) in fixtures.enumerated() {
             for run in 1...runs {
-                let timed = try await releasePath(fixture, run: run, engine: parakeet, archive: archive)
+                let timed = try await releasePath(fixture, run: run, engine: transcriber, archive: archive)
                 results[index].runs.append(timed)
                 print(
                     String(
@@ -115,7 +109,7 @@ struct LongTakeCommand: AsyncParsableCommand {
         }
 
         // Phase 2: the same engine call with a vocabulary bias, on the plain takes.
-        if boost {
+        if boost, let parakeet {
             let bias = VocabularyBias(terms: Self.boostTerms)
             await parakeet.setVocabularyBias(bias)
             guard await parakeet.awaitVocabularyBoost() else { throw ValidationError("The boost model did not become ready.") }
@@ -136,21 +130,11 @@ struct LongTakeCommand: AsyncParsableCommand {
         }
         let enginePeakMB = Double(ProcessMemory.peakFootprintBytes()) / 1_048_576
 
+        print(String(format: "peak footprint before the split pass: %.0f MB", enginePeakMB))
+
         // Phase 3: ASR and VAD alone on the same trimmed audio, to split the engine call.
-        let models = try await AsrModels.load(from: parakeet.modelDirectory, version: version)
-        let asr = AsrManager(config: .default)
-        try await asr.loadModels(models)
-        let vad = try await VadManager(config: VadConfig(defaultThreshold: 0.5))
-        let hint = version == .v3 ? DictationLanguageRequest.english.parakeetHint : nil
-        for (index, fixture) in fixtures.enumerated() {
-            let trimmed = SilenceTrimmer.trim(fixture.samples).samples
-            _ = try await Self.timeASR(asr, trimmed.prefix(16_000 * 15), hint: hint)
-            for run in 1...runs {
-                let asrMs = try await Self.timeASR(asr, trimmed[...], hint: hint)
-                let vadMs = try await Self.timeVAD(vad, trimmed)
-                results[index].splits.append(LongTakeSplitRun(run: run, asrMs: asrMs, vadMs: vadMs))
-                print(String(format: "%@ split run %d: asr %.0f ms, vad %.0f ms", fixture.name, run, asrMs, vadMs))
-            }
+        if let parakeet {
+            try await split(fixtures, engine: parakeet, results: &results)
         }
 
         let loadAfter = ProcessCPU.loadAverage1m()
@@ -170,7 +154,7 @@ struct LongTakeCommand: AsyncParsableCommand {
 
     // MARK: Release path
 
-    private func releasePath(_ fixture: LongTakeFixture, run: Int, engine: ParakeetEngine, archive: AudioArchive) async throws -> LongTakeRun {
+    private func releasePath(_ fixture: LongTakeFixture, run: Int, engine: any Transcriber, archive: AudioArchive) async throws -> LongTakeRun {
         let clock = ContinuousClock()
         var capture: [Float] = []
         capture.reserveCapacity(fixture.samples.count)
@@ -234,6 +218,25 @@ struct LongTakeCommand: AsyncParsableCommand {
     }
 
     // MARK: Stage split
+
+    private func split(_ fixtures: [LongTakeFixture], engine parakeet: ParakeetEngine, results: inout [LongTakeFixtureResult]) async throws {
+        let version: AsrModelVersion = parakeet.id == "parakeet-tdt-v2" ? .v2 : .v3
+        let models = try await AsrModels.load(from: parakeet.modelDirectory, version: version)
+        let asr = AsrManager(config: .default)
+        try await asr.loadModels(models)
+        let vad = try await VadManager(config: VadConfig(defaultThreshold: 0.5))
+        let hint = version == .v3 ? DictationLanguageRequest.english.parakeetHint : nil
+        for (index, fixture) in fixtures.enumerated() {
+            let trimmed = SilenceTrimmer.trim(fixture.samples).samples
+            _ = try await Self.timeASR(asr, trimmed.prefix(16_000 * 15), hint: hint)
+            for run in 1...runs {
+                let asrMs = try await Self.timeASR(asr, trimmed[...], hint: hint)
+                let vadMs = try await Self.timeVAD(vad, trimmed)
+                results[index].splits.append(LongTakeSplitRun(run: run, asrMs: asrMs, vadMs: vadMs))
+                print(String(format: "%@ split run %d: asr %.0f ms, vad %.0f ms", fixture.name, run, asrMs, vadMs))
+            }
+        }
+    }
 
     private static func timeASR(_ manager: AsrManager, _ samples: ArraySlice<Float>, hint: Language?) async throws -> Double {
         let audio = Array(samples)
@@ -299,6 +302,7 @@ enum BoostLog {
 
     static func outcome(messages: [String], applied: Bool) -> String {
         if messages.contains(where: { $0.contains(VocabularyBoostLogText.stillRunning) }) { return "skipped-busy" }
+        if messages.contains(where: { $0.contains(VocabularyBoostLogText.partial) }) { return "timed-out-partial" }
         if messages.contains(where: { $0.contains(VocabularyBoostLogText.timedOut) }) { return "timed-out" }
         return applied ? "applied" : "no-change"
     }

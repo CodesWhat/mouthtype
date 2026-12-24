@@ -32,18 +32,21 @@ func makePCM(sampleRate: Double, channels: AVAudioChannelCount, frames: AVAudioF
         #expect(throws: Never.self) { try InputDevice.validate(sampleRate: 44_100, channels: 1) }
     }
 
-    @Test func aTwentyMinuteTakeNeverGrowsTheStorageInsideAppend() throws {
+    @Test func theLongestTakeNeverGrowsTheStorageInsideAppend() throws {
         let buffer = CaptureBuffer()
         buffer.reset(startedAt: 0)
         let reserved = buffer.sampleCapacity
         #expect(reserved >= CaptureBuffer.reservedSamples)
+        // Capture opens before the limit timer starts, so the room has to reach past the limit.
+        let longest = Int(DictationController.Limits.standard.stopAfter)
+        #expect(CaptureBuffer.reservedSamples > longest * 16_000)
         let second = (0..<16_000).map { Float($0 % 1000) / 1000 }
-        for _ in 0..<(20 * 60) {
+        for _ in 0..<longest {
             append(second, to: buffer)
             #expect(buffer.sampleCapacity == reserved)
         }
         let all = try buffer.finish()
-        #expect(all.count == 20 * 60 * 16_000)
+        #expect(all.count == longest * 16_000)
         #expect(all.prefix(16_000).elementsEqual(second))
         #expect(all.suffix(16_000).elementsEqual(second))
     }

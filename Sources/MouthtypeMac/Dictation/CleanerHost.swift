@@ -35,6 +35,8 @@ extension SmartModel {
 protocol SmartCleaning: Sendable {
     /// The model once it can generate, waiting up to `limit` for a load in progress. Nil when it can't be used.
     func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo?
+    /// The model that cleans at `level` when it is on disk, loaded or not. Never loads it or waits for it.
+    func installedCleaner(for level: CleanupLevel) async -> SmartCleanerInfo?
     func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult
     /// A recording began: load the model now so the first cleanup doesn't wait for it.
     func recordingStarted()
@@ -54,6 +56,7 @@ struct ReadyCleanup: Sendable {
 extension SmartCleaning {
     func recordingStarted(level: CleanupLevel, take: String) { recordingStarted() }
     func releasePrewarm(for take: String) {}
+    func installedCleaner(for level: CleanupLevel) async -> SmartCleanerInfo? { nil }
 
     func runReady(_ request: SmartCleanupRequest, waitingUpTo limit: Duration) async -> ReadyCleanup? {
         guard let model = await readiness(waitingUpTo: limit) else { return nil }
@@ -350,6 +353,13 @@ final class CleanerHost: CleanupModelManaging {
     }
 
     // MARK: SmartCleaning
+
+    func installedCleaner(for level: CleanupLevel) async -> SmartCleanerInfo? {
+        switch state {
+        case .unloaded, .loading, .ready: SmartCleanerInfo(id: model.id, revision: model.revision)
+        default: nil
+        }
+    }
 
     func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? {
         var deadline = ContinuousClock.now + limit

@@ -14,6 +14,11 @@ enum MatrixPillLayout {
     static let gap: CGFloat = 7
     static let recSlot: CGFloat = 22
     static let clockSlot: CGFloat = 26
+    /// Minimal's slot for `MM:SS`.
+    static let longClockSlot: CGFloat = 30
+    /// Matrix sets `MM:SS` a point smaller, in a slot that stops 3 pt short of its light window's right edge.
+    static let matrixLongClockFontSize: CGFloat = 10
+    static let matrixLongClockSlot: CGFloat = 27
 
     static let columns = 13
     static let rows = 7
@@ -55,6 +60,8 @@ enum MatrixPillLayout {
         var gap: CGFloat { MatrixPillLayout.gap * factor }
         var recSlot: CGFloat { MatrixPillLayout.recSlot * factor }
         var clockSlot: CGFloat { MatrixPillLayout.clockSlot * factor }
+        var longClockSlot: CGFloat { MatrixPillLayout.longClockSlot * factor }
+        var matrixLongClockSlot: CGFloat { MatrixPillLayout.matrixLongClockSlot * factor }
         var dotSize: CGFloat { MatrixPillLayout.dotSize * factor }
         var dotPitch: CGFloat { MatrixPillLayout.dotPitch * factor }
         var barWidth: CGFloat { MatrixPillLayout.barWidth * factor }

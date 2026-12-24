@@ -55,9 +55,9 @@ private final class FakeCapture: DictationCapturing {
         self.audio = audio
     }
 
-    func partialSamples(from offset: Int) async -> [Float] {
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
         guard offset < available else { return [] }
-        return [Float](repeating: 0.1, count: available - offset)
+        return [Float](repeating: 0.1, count: min(maxCount, available - offset))
     }
 
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio {
@@ -105,6 +105,9 @@ private final class FakeEngine: DictationEngine {
         processingSeconds: 0.2, engineID: "fake"
     )
     var previewCalls = 0
+    /// The answer to `readingEngineID`; nil is an engine that doesn't know yet.
+    var readingID: String?
+    func readingEngineID(for language: DictationLanguageRequest) -> String? { readingID }
     /// What each take told the engine to bias recognition toward, in order.
     var biases: [VocabularyBias?] = []
     func setVocabularyBias(_ bias: VocabularyBias?) async { biases.append(bias) }
@@ -712,6 +715,20 @@ private final class FakeAudioQuiet: RecordingAudioQuieting {
     func end() { log.add("audio.restore") }
 }
 
+@MainActor
+private final class FakeActivity: RecordingActivityHolding {
+    private(set) var held = 0
+    private(set) var peak = 0
+    private(set) var taken = 0
+    func begin() -> NSObjectProtocol {
+        held += 1
+        taken += 1
+        peak = max(peak, held)
+        return NSObject()
+    }
+    func end(_ activity: NSObjectProtocol) { held -= 1 }
+}
+
 private final class CaptureLanguageChoice: @unchecked Sendable {
     // Every read and write uses the lock, including the pipeline's Sendable callback.
     private let lock = NSLock()
@@ -739,6 +756,7 @@ private struct Rig {
     let pill: FakePill
     let sounds: FakeSounds
     let audioQuiet: FakeAudioQuiet
+    let activity = FakeActivity()
     let cards: FakeCards
     let controller: DictationController
     let clock: FakeClock
@@ -802,7 +820,7 @@ private struct Rig {
             workspaceCenter: workspaceCenter, distributedCenter: distributedCenter, state: screenState)
         controller = DictationController(
             capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
-            cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil,
+            cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil, activity: activity,
             preview: LivePreviewSession(pause: { try await clock.sleep(forSeconds: 2) }), previewEnabled: { previewEnabled },
             openSoundSettings: { opened.count += 1 },
             prepareSendTarget: { focus in
@@ -3598,7 +3616,7 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.clock.sleeperCount == 1 }
         rig.clock.advance(by: 3)
         rig.controller.togglePause()
-        rig.clock.advance(by: 20 * 60)
+        rig.clock.advance(by: 60 * 60)
         await rig.settle()
         #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
 
@@ -3609,7 +3627,7 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.clock.sleeperCount == 1 }
         rig.clock.advance(by: 1)
         rig.controller.togglePause()
-        rig.clock.advance(by: 20 * 60)
+        rig.clock.advance(by: 60 * 60)
         await rig.settle()
         #expect(rig.controller.phase == .recording && rig.controller.isPaused)
 
@@ -3626,19 +3644,19 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered == ["Hello world."])
     }
 
-    @Test func aLockedRecordingWarnsAtNineteenMinutesAndStopsAtTwenty() async {
+    @Test func aLockedRecordingWarnsAtFiftyNineMinutesAndStopsAtSixty() async {
         let rig = Rig()
         await rig.lockIn()
         await rig.until { rig.clock.sleeperCount == 1 }
         #expect(rig.clock.sleeperCount == 1)
 
-        rig.clock.advance(by: 19 * 60 - 1)
+        rig.clock.advance(by: 59 * 60 - 1)
         await rig.settle()
         #expect(rig.pill.notices.isEmpty && rig.controller.phase == .recording)
 
         rig.clock.advance(by: 1)
-        await rig.until { rig.cards.presented == [.limitWarning(stopsAfter: 20 * 60)] }
-        #expect(rig.cards.presented == [.limitWarning(stopsAfter: 20 * 60)])
+        await rig.until { rig.cards.presented == [.limitWarning(stopsAfter: 60 * 60)] }
+        #expect(rig.cards.presented == [.limitWarning(stopsAfter: 60 * 60)])
         #expect(rig.controller.phase == .recording && rig.controller.isHandsFree)
 
         rig.clock.advance(by: 59)
@@ -3651,6 +3669,53 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
         #expect(rig.lockEnded.count == 1)
+    }
+
+    /// The limit follows the engine that would read the take when it starts, and stays put through a pause, even if a
+    /// different engine would read it by then.
+    @Test(arguments: [
+        (DictationLanguageRequest.english, "parakeet-tdt-v3" as String?, 60),
+        (.explicit(.japanese), WhisperEngine.turboID, 20),
+        (.auto(candidates: [.english, .japanese]), WhisperEngine.turboID, 20),
+        (.auto(candidates: [.english, .german]), "parakeet-tdt-v3", 60),
+        // Whisper standing in for a Parakeet that isn't loaded.
+        (.english, WhisperEngine.turboID, 20),
+        // Nothing prepared: the engine the language asks for.
+        (.english, nil, 60),
+        (.explicit(.japanese), nil, 20),
+        (.auto(candidates: [.english, .japanese]), nil, 20),
+    ])
+    func theLimitFollowsTheEngineThatReadsTheTake(request: DictationLanguageRequest, reading: String?, minutes: Int) async {
+        let rig = Rig(languageRequest: { request }, hostFollowsSleepClock: true)
+        rig.engine.readingID = reading
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 4 * 60)
+        rig.controller.togglePause()
+        rig.engine.readingID = minutes == 20 ? EngineHost.defaultEngineID : WhisperEngine.turboID
+        rig.clock.advance(by: 2 * 60 * 60)
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: Double((minutes - 5) * 60 - 1))
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.phase == .recording)
+
+        rig.clock.advance(by: 1)
+        await rig.until { !rig.cards.presented.isEmpty }
+        #expect(rig.cards.presented == [.limitWarning(stopsAfter: Double(minutes * 60))])
+        #expect(rig.cards.presented.first?.header == "One minute left\nRecording stops at \(minutes) minutes")
+
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 59)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording)
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func stoppingEarlyCancelsTheCapTimer() async {
@@ -3799,10 +3864,10 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.log.all.suffix(from: rig.log.index(of: "card.present:limitWarning")!).contains("card.dismiss"))
     }
 
-    @Test func theStandardLimitIsNineteenAndTwentyMinutes() {
-        #expect(DictationController.Limits.standard.warningAfter == 19 * 60)
-        #expect(DictationController.Limits.standard.stopAfter == 20 * 60)
-        #expect(DeliveryCard.limitWarning(stopsAfter: 20 * 60).header == "One minute left\nRecording stops at 20 minutes")
+    @Test func theStandardLimitIsFiftyNineAndSixtyMinutes() {
+        #expect(DictationController.Limits.standard.warningAfter == 59 * 60)
+        #expect(DictationController.Limits.standard.stopAfter == 60 * 60)
+        #expect(DeliveryCard.limitWarning(stopsAfter: 60 * 60).header == "One minute left\nRecording stops at 60 minutes")
     }
 
     @Test func aReleaseBeforeTheWarningCancelsTheTimer() async {
@@ -3814,7 +3879,172 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented.isEmpty && rig.clock.sleeperCount == 0)
     }
 
+    // MARK: Keeping the display awake
+
+    @Test(arguments: ["release", "stop", "cancel", "limit", "micLost", "screenLocked", "screensDidSleep", "willSleep", "quit", "discard"])
+    func oneActivityIsHeldWhileRecordingAndNoneAfter(exit: String) async {
+        let rig = Rig(limits: shortLimits)
+        if exit == "release" || exit == "discard" {
+            await rig.controller.handle(.pressed(at: keyDown))
+        } else {
+            await rig.lockIn()
+        }
+        #expect(rig.activity.held == 1)
+        switch exit {
+        case "release": await rig.controller.handle(.released(at: keyUp))
+        case "stop": rig.controller.stopHandsFree()
+        case "cancel": await rig.controller.cancelHandsFree()
+        case "limit":
+            await rig.until { rig.clock.sleeperCount >= 1 }
+            rig.clock.advance(by: 3)
+            await rig.until { rig.clock.sleeperCount >= 1 }
+            rig.clock.advance(by: 2)
+        case "micLost": rig.capture.interrupt()
+        case "quit": _ = await rig.controller.prepareForTermination()
+        case "discard": await rig.controller.handle(.discarded(reason: .tooShort))
+        case "screenLocked": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "screensDidSleep": rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        default: rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        }
+        if exit == "limit" {
+            await rig.until { rig.controller.phase != .recording }
+            await rig.controller.waitForProcessing()
+            await Self.passTheReturnWindow(rig)
+        }
+        await rig.until { rig.activity.held == 0 && rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0)
+        #expect(rig.activity.peak == 1)
+    }
+
+    @Test func pausingLetsTheDisplaySleepAndResumingHoldsItAgain() async {
+        let rig = Rig()
+        await rig.lockIn()
+        rig.controller.togglePause()
+        #expect(rig.activity.held == 0)
+        rig.controller.togglePause()
+        #expect(rig.activity.held == 1)
+        rig.controller.togglePause()
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 2)
+    }
+
+    /// Nobody has touched the Mac for an hour, so the display would sleep over the transcription and hold the text.
+    @Test(arguments: ["delivered", "held", "failed", "cancelled", "quit"])
+    func aLimitStopStaysAwakeUntilItsTakeEnds(ending: String) async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        #expect(rig.activity.held == 1)
+        switch ending {
+        case "held": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "failed": rig.engine.error = Boom()
+        case "cancelled": rig.controller.cancelProcessing()
+        case "quit":
+            #expect(await rig.controller.prepareForTermination())
+            #expect(rig.activity.held == 0)
+        default: break
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        // A Return may still be on its way, so the display is kept a little longer. A quit has nothing to wait for.
+        #expect(rig.activity.held == (ending == "quit" ? 0 : 1))
+        await Self.passTheReturnWindow(rig)
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
+        // What a quit that was allowed does with the job dies with the process, so only the others are checked.
+        if ending != "quit" { #expect(rig.inserter.delivered.isEmpty == (ending != "delivered")) }
+    }
+
+    @Test func aTakeStartedWhileALimitStopIsTranscribingSharesItsActivity() async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        await rig.lockIn()
+        #expect(rig.activity.held == 1)
+        // The first take ends while the second is still recording.
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 1 && rig.controller.phase == .recording)
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        await Self.passTheReturnWindow(rig)
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
+    }
+
+    @Test func aTakeStoppedWhileALimitStopIsStillTranscribingLeavesItAwake() async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        await rig.lockIn()
+        rig.controller.stopHandsFree()
+        #expect(rig.activity.held == 1)
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        await Self.passTheReturnWindow(rig)
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1)
+    }
+
+    @Test(arguments: ["lock", "micLost", "quit"])
+    func nothingStaysHeldWhenATakeEndsWhileCaptureIsStillStarting(event: String) async {
+        let rig = Rig()
+        var quitting: Task<Bool, Never>?
+        rig.capture.duringStart = {
+            switch event {
+            case "lock": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            case "micLost": rig.capture.interrupt()
+            default: quitting = Task { await rig.controller.prepareForTermination() }
+            }
+            for _ in 0..<5 { await Task.yield() }
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        _ = await quitting?.value
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.taken == 1 && rig.activity.held == 0 && rig.activity.peak == 1)
+    }
+
+    private static func passTheReturnWindow(_ rig: Rig) async {
+        guard rig.activity.held > 0 else { return }
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.activity.held == 0 }
+    }
+
+    private static func reachTheLimit(_ rig: Rig) async {
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 3)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.controller.phase != .recording }
+    }
+
+    @Test func aFailedStartHoldsNothing() async {
+        let rig = Rig()
+        rig.capture.startError = Boom()
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.activity.held == 0 && rig.activity.taken == 0)
+    }
+
     // MARK: Saving a recording as it goes
+
+    @Test func aLongUnsavedTailIsCopiedThirtySecondsAtATime() async {
+        let rig = Rig(limits: shortLimits, partials: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.until { rig.clock.sleeperCount >= 2 }
+        rig.capture.available = 16_000 * 75
+        rig.clock.advance(by: 2)
+        await rig.until { rig.log.contains("archive.partial:240000") && rig.clock.sleeperCount >= 2 }
+        #expect(rig.log.all.filter { $0.hasPrefix("archive.partial") } == ["archive.partial:480000", "archive.partial:480000", "archive.partial:240000"])
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+    }
 
     @Test func aRecordingInProgressIsSavedInPiecesAndTheCopyGoesWhenItEnds() async {
         let rig = Rig(limits: shortLimits, partials: true)
@@ -5811,6 +6041,45 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.inserter.remembered == ["Bonjour le monde."])
         #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
         #expect(rig.store.insertion?.detText?.lowercased().contains("send it") == true)
+    }
+
+    @Test(arguments: ["escape", "pillClick"])
+    func escapeAndAPillClickStopATranslationInProgress(way: String) async {
+        let rig = Rig()
+        rig.translator.during = { try await Task.sleep(for: .seconds(30)) }
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+        await rig.until { !rig.translator.calls.isEmpty }
+        if way == "escape" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.controller.handle(control: .pill)
+        }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.last?.0 == .cancelled)
+    }
+
+    /// The translation of an hour's take can run for a while with nobody at the Mac.
+    @Test func aLimitStoppedTakeStaysAwakeUntilItsTranslationEnds() async {
+        let rig = Rig(limits: .init(warningAfter: 3, stopAfter: 5, partialFlushEvery: 2))
+        let gate = StartGate()
+        rig.translator.during = { await gate.wait() }
+        await start(rig)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 3)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { !rig.translator.calls.isEmpty }
+        #expect(rig.activity.held == 1)
+        gate.open()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Bonjour le monde."])
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.activity.held == 0 }
+        #expect(rig.activity.peak == 1)
     }
 
     @Test func cancellingDuringTranslationPastesNothing() async {

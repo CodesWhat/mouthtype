@@ -19,11 +19,24 @@ final class DictationController {
     /// How long one recording may run, with a warning a minute before the end, and how often a recording in progress
     /// is saved to disk.
     struct Limits: Sendable {
-        var warningAfter: TimeInterval = 19 * 60
-        var stopAfter: TimeInterval = 20 * 60
+        var warningAfter: TimeInterval = 59 * 60
+        var stopAfter: TimeInterval = 60 * 60
+        /// Whisper is many times slower than Parakeet, so a take it will read is shorter.
+        var whisper = TakeLimit(warningAfter: 19 * 60, stopAfter: 20 * 60)
         var partialFlushEvery: TimeInterval = 5
 
         static let standard = Limits()
+
+        /// The limit for a take that the engine `engineID` will read.
+        func take(readBy engineID: String) -> TakeLimit {
+            engineID == WhisperEngine.turboID ? whisper : TakeLimit(warningAfter: warningAfter, stopAfter: stopAfter)
+        }
+    }
+
+    /// One take's own warning and stop times, in seconds of recording.
+    struct TakeLimit: Sendable, Equatable {
+        var warningAfter: TimeInterval
+        var stopAfter: TimeInterval
     }
 
     /// How long termination waits for a capture start or finalization already in flight. Tests widen it so a loaded
@@ -49,6 +62,11 @@ final class DictationController {
     @ObservationIgnored private let pill: any DictationPill
     @ObservationIgnored private let sounds: any SoundPlayer
     @ObservationIgnored private let audioQuiet: (any RecordingAudioQuieting)?
+    @ObservationIgnored private let activity: (any RecordingActivityHolding)?
+    /// The one activity held while audio is being recorded, or a take the limit stopped is still being worked on.
+    @ObservationIgnored private var awake: NSObjectProtocol?
+    @ObservationIgnored private var recordingAwake = false
+    @ObservationIgnored private var limitStopped: Set<String> = []
     @ObservationIgnored private let clock: any DictationClock
     @ObservationIgnored private let cards: any DictationCards
     @ObservationIgnored private let openSoundSettings: @MainActor () -> Void
@@ -176,6 +194,7 @@ final class DictationController {
         capture: any DictationCapturing, engine: any DictationEngine, pipeline: DictationPipeline,
         inserter: any DictationInserting, pill: any DictationPill, sounds: any SoundPlayer, clock: any DictationClock,
         cards: any DictationCards, limits: Limits = .standard, audioQuiet: (any RecordingAudioQuieting)? = nil,
+        activity: (any RecordingActivityHolding)? = nil,
         preview: LivePreviewSession = LivePreviewSession(), previewEnabled: @escaping @MainActor () -> Bool = { false },
         openSoundSettings: @escaping @MainActor () -> Void = DictationController.openSystemSoundSettings,
         prepareSendTarget: @escaping @MainActor (FocusSnapshot) -> SendTargetReadiness? = SendTargetPreparation.prepareSystem,
@@ -204,6 +223,7 @@ final class DictationController {
         self.pill = pill
         self.sounds = sounds
         self.audioQuiet = audioQuiet
+        self.activity = activity
         self.clock = clock
         self.cards = cards
         cards.onUndo = { [weak self] in
@@ -306,6 +326,8 @@ final class DictationController {
             }
             undo?.timer.cancel()
             undo = nil
+            limitStopped = []
+            updateDisplayActivity()
             return true
         }
         termination = work
@@ -396,6 +418,8 @@ final class DictationController {
             cleanupStyle: cleanupStyle, cleanupLevel: cleanupLevel, cleanupInstructions: cleanupInstructions,
             languageRequest: languageRequest
         )
+        // Settled here for the whole take: an engine that loads while it records doesn't move its limit.
+        current.limit = limits.take(readBy: engine.readingEngineID(for: languageRequest) ?? languageRequest.speechEngineID)
         current.historyPaused = pipeline.historyPaused()
         current.shortcutTone = pendingShortcutTone
         pendingShortcutTone = nil
@@ -425,6 +449,7 @@ final class DictationController {
         if startError == nil {
             // The cue and the pill come the moment the capture is running, ahead of every read below: a focus read can stall
             // on the foreground app, and nothing the user sees should wait on one.
+            keepDisplayAwake()
             sounds.playStart()
             beginQuietAfterStartCue()
             pill.showRecording()
@@ -671,8 +696,14 @@ final class DictationController {
             var written = 0
             while !Task.isCancelled {
                 do { try await clock.sleep(forSeconds: interval) } catch { return }
-                let tail = await capture.partialSamples(from: written)
-                if !tail.isEmpty, await pipeline.appendPartial(tail, session: session) { written += tail.count }
+                // A failed write leaves a long tail behind, and a copy holds the lock the audio callback takes.
+                let most = 30 * SilenceTrimmer.sampleRate
+                var tail: [Float]
+                repeat {
+                    tail = await capture.partialSamples(from: written, maxCount: most)
+                    guard !tail.isEmpty, await pipeline.appendPartial(tail, session: session) else { break }
+                    written += tail.count
+                } while tail.count == most && !Task.isCancelled
             }
         }
     }
@@ -682,6 +713,7 @@ final class DictationController {
         isPaused.toggle()
         capture.setPaused(isPaused)
         if isPaused {
+            letDisplaySleep()
             pendingQuietStart?.cancel()
             pendingQuietStart = nil
             audioQuiet?.end()
@@ -696,6 +728,7 @@ final class DictationController {
                 limitCardUp = false
             }
         } else {
+            keepDisplayAwake()
             startActiveSegment(for: session)
             // Resuming plays no cue, but a quick pause and resume can land inside the start cue.
             if sounds.isStartCuePlaying { beginQuietAfterStartCue() } else { audioQuiet?.begin() }
@@ -710,15 +743,16 @@ final class DictationController {
             let engine = engine
             let language = session.languageRequest ?? pipeline.languageRequest()
             preview.start(
+                lasting: session.limit.stopAfter - activeSeconds,
                 source: { await capture.previewSnapshot(maxSamples: $0) }, recognize: { try await engine.preview(samples: $0, language: language) },
                 update: { [weak self] text in
                     guard let self, self.phase == .recording, !self.isPaused, self.session?.id == session.id else { return }
                     self.pill.showPreview(text)
                 })
         }
-        let warning = max(0, limits.warningAfter - activeSeconds)
-        let remaining = max(0, limits.stopAfter - activeSeconds - warning)
-        let stopsAfter = limits.stopAfter
+        let warning = max(0, session.limit.warningAfter - activeSeconds)
+        let remaining = max(0, session.limit.stopAfter - activeSeconds - warning)
+        let stopsAfter = session.limit.stopAfter
         let clock = clock
         capTimer = Task { [weak self] in
             do {
@@ -739,12 +773,46 @@ final class DictationController {
     }
 
     private func stopAtLimit() {
-        guard phase == .recording else { return }
+        guard phase == .recording, let current = session else { return }
+        // Nobody has touched the Mac for the whole take, so a sleeping display would hold its text on the Copy card.
+        limitStopped.insert(current.id)
         released(at: clock.nowNanos())
+    }
+
+    private func keepDisplayAwake() {
+        recordingAwake = true
+        updateDisplayActivity()
+    }
+
+    private func letDisplaySleep() {
+        recordingAwake = false
+        updateDisplayActivity()
+    }
+
+    /// A limit-stopped take's Press Return can still be waiting when its job ends, and a display that sleeps drops it.
+    private func letGoAfterReturn(limitStoppedTake id: String) {
+        guard limitStopped.contains(id) else { return }
+        let clock = clock
+        Task { [weak self] in
+            try? await clock.sleep(forSeconds: TextInserter.returnWindow)
+            self?.limitStopped.remove(id)
+            self?.updateDisplayActivity()
+        }
+    }
+
+    /// Holds the activity while anything wants it, never a second one.
+    private func updateDisplayActivity() {
+        if recordingAwake || !limitStopped.isEmpty {
+            if awake == nil { awake = activity?.begin() }
+        } else if let held = awake {
+            awake = nil
+            activity?.end(held)
+        }
     }
 
     /// Stops the timers and returns the save in progress, which finishes before anything else writes the audio.
     private func endTimers() -> Task<Void, Never>? {
+        letDisplaySleep()
         isPaused = false
         onPauseChanged?(nil)
         pendingQuietStart?.cancel()
@@ -793,6 +861,7 @@ final class DictationController {
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         let releaseFocus = inserter.snapshotIdentity()
         enqueue { [self] previous in
+            defer { letGoAfterReturn(limitStoppedTake: current.id) }
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
                 returnEpoch: epoch, holdDelivery: holdDelivery, awayEpoch: awayEpoch)

@@ -1541,6 +1541,26 @@ private struct Rig {
         #expect(result.untypedText == nil)
     }
 
+    /// An hour of speech is about 49 parts, and each one waits at least its 0.2 s settle.
+    @Test func aFiftyPartSplitPasteIsNotCutOffByTheClock() async {
+        let rig = Rig(chunks: true, advancesSleepClock: true)
+        rig.poster.onPost = { Task { @MainActor in rig.pasteboard.read() } }
+        let passage = String(repeating: "word ", count: 10_240)
+        #expect(PasteChunks.parts(passage)?.count == 50)
+        let started = rig.clock.instant
+        let result = await rig.inserter.deliver(passage, startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(rig.poster.posts == 50 && result.method == .paste && result.untypedText == nil)
+        #expect(started.duration(to: rig.clock.instant) > .seconds(8))
+    }
+
+    @Test func theSplitPasteBudgetGrowsWithThePartsBetweenItsFloorAndCeiling() {
+        #expect(TextInserter.splitPasteBudget(parts: 2) == .seconds(8))
+        #expect(TextInserter.splitPasteBudget(parts: 16) == .seconds(8))
+        #expect(TextInserter.splitPasteBudget(parts: 50) == .seconds(25))
+        #expect(TextInserter.splitPasteBudget(parts: 1_000) == .seconds(60))
+    }
+
     @Test func aSplitPasteWhereEveryChunkWentInOffersNoCopyText() async {
         let rig = Rig(chunks: true)
         let passage = String(repeating: "word ", count: 600)
