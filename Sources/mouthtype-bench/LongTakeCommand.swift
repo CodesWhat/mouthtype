@@ -294,8 +294,12 @@ struct LongTakeCommand: AsyncParsableCommand {
 enum BoostLog {
     static func outcome(since date: Date, applied: Bool) -> String {
         guard let messages = messages(since: date) else { return "unknown" }
+        return outcome(messages: messages, applied: applied)
+    }
+
+    static func outcome(messages: [String], applied: Bool) -> String {
         if messages.contains(where: { $0.contains("still running") }) { return "skipped-busy" }
-        if messages.contains(where: { $0.contains("vocabulary rescoring passed") }) { return "timed-out" }
+        if messages.contains(where: { $0.contains(VocabularyBoostLogText.timedOut) }) { return "timed-out" }
         return applied ? "applied" : "no-change"
     }
 
