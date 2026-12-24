@@ -3890,6 +3890,89 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 2)
     }
 
+    /// Nobody has touched the Mac for an hour, so the display would sleep over the transcription and hold the text.
+    @Test(arguments: ["delivered", "held", "failed", "cancelled", "quit"])
+    func aLimitStopStaysAwakeUntilItsTakeEnds(ending: String) async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        #expect(rig.activity.held == 1)
+        switch ending {
+        case "held": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "failed": rig.engine.error = Boom()
+        case "cancelled": rig.controller.cancelProcessing()
+        case "quit":
+            #expect(await rig.controller.prepareForTermination())
+            #expect(rig.activity.held == 0)
+        default: break
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
+        // What a quit that was allowed does with the job dies with the process, so only the others are checked.
+        if ending != "quit" { #expect(rig.inserter.delivered.isEmpty == (ending != "delivered")) }
+    }
+
+    @Test func aTakeStartedWhileALimitStopIsTranscribingSharesItsActivity() async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        await rig.lockIn()
+        #expect(rig.activity.held == 1)
+        // The first take ends while the second is still recording.
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 1 && rig.controller.phase == .recording)
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
+    }
+
+    @Test func aTakeStoppedWhileALimitStopIsStillTranscribingLeavesItAwake() async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        await rig.lockIn()
+        rig.controller.stopHandsFree()
+        #expect(rig.activity.held == 1)
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1)
+    }
+
+    @Test(arguments: ["lock", "micLost", "quit"])
+    func nothingStaysHeldWhenATakeEndsWhileCaptureIsStillStarting(event: String) async {
+        let rig = Rig()
+        var quitting: Task<Bool, Never>?
+        rig.capture.duringStart = {
+            switch event {
+            case "lock": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            case "micLost": rig.capture.interrupt()
+            default: quitting = Task { await rig.controller.prepareForTermination() }
+            }
+            for _ in 0..<5 { await Task.yield() }
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        _ = await quitting?.value
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0 && rig.activity.peak <= 1)
+    }
+
+    private static func reachTheLimit(_ rig: Rig) async {
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 3)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.controller.phase != .recording }
+    }
+
     @Test func aFailedStartHoldsNothing() async {
         let rig = Rig()
         rig.capture.startError = Boom()

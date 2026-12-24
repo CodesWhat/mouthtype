@@ -63,8 +63,10 @@ final class DictationController {
     @ObservationIgnored private let sounds: any SoundPlayer
     @ObservationIgnored private let audioQuiet: (any RecordingAudioQuieting)?
     @ObservationIgnored private let activity: (any RecordingActivityHolding)?
-    /// The one activity held while audio is being recorded.
+    /// The one activity held while audio is being recorded, or a take the limit stopped is still being worked on.
     @ObservationIgnored private var awake: NSObjectProtocol?
+    @ObservationIgnored private var recordingAwake = false
+    @ObservationIgnored private var limitStopped: Set<String> = []
     @ObservationIgnored private let clock: any DictationClock
     @ObservationIgnored private let cards: any DictationCards
     @ObservationIgnored private let openSoundSettings: @MainActor () -> Void
@@ -316,6 +318,8 @@ final class DictationController {
             }
             undo?.timer.cancel()
             undo = nil
+            limitStopped = []
+            updateDisplayActivity()
             return true
         }
         termination = work
@@ -753,19 +757,30 @@ final class DictationController {
     }
 
     private func stopAtLimit() {
-        guard phase == .recording else { return }
+        guard phase == .recording, let current = session else { return }
+        // Nobody has touched the Mac for the whole take, so a sleeping display would hold its text on the Copy card.
+        limitStopped.insert(current.id)
         released(at: clock.nowNanos())
     }
 
     private func keepDisplayAwake() {
-        guard awake == nil else { return }
-        awake = activity?.begin()
+        recordingAwake = true
+        updateDisplayActivity()
     }
 
     private func letDisplaySleep() {
-        guard let held = awake else { return }
-        awake = nil
-        activity?.end(held)
+        recordingAwake = false
+        updateDisplayActivity()
+    }
+
+    /// Holds the activity while anything wants it, never a second one.
+    private func updateDisplayActivity() {
+        if recordingAwake || !limitStopped.isEmpty {
+            if awake == nil { awake = activity?.begin() }
+        } else if let held = awake {
+            awake = nil
+            activity?.end(held)
+        }
     }
 
     /// Stops the timers and returns the save in progress, which finishes before anything else writes the audio.
@@ -819,6 +834,10 @@ final class DictationController {
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         let releaseFocus = inserter.snapshotIdentity()
         enqueue { [self] previous in
+            defer {
+                limitStopped.remove(current.id)
+                updateDisplayActivity()
+            }
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
                 returnEpoch: epoch, holdDelivery: holdDelivery, awayEpoch: awayEpoch)

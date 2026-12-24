@@ -586,9 +586,17 @@ struct DictationPipeline: Sendable {
                 text: fallback.expanded.text,
                 edits: transcribed.guardEdits + fallback.result.edits + fallback.expanded.edits, cleanup: record)
         }
-        // The model skips a take this long, so there is nothing to wait for it to load for.
+        // The model skips a take this long, so there is nothing to wait for it to load for. The row says what it would
+        // have after that wait.
         guard TextMetrics.wordCount(result.text) <= SmartCleanup.maxWords else {
-            record.outcome = SmartOutcome.skipped.rawValue
+            if let model = await smart.installedCleaner(for: level) {
+                record.cleanerID = model.id
+                record.cleanerRev = model.revision
+                record.level = level.rawValue
+                record.outcome = SmartOutcome.skipped.rawValue
+            } else {
+                record.outcome = "model-not-ready"
+            }
             if let fallback = fullDictionaryFallback() { return fallback }
             return CleanedDictation(text: expanded.text, edits: edits + expanded.edits, cleanup: record)
         }
