@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 import MouthtypeCore
 @testable import MouthtypeMac
 
@@ -37,11 +38,8 @@ import MouthtypeCore
         let (dir, store) = try library()
         defer { try? FileManager.default.removeItem(at: dir) }
         let preview = try store.previewImport(try fixture("FluidVoice_Dictionary_2026-12-01.json"), source: .fluidVoice)
-        #expect(preview.canImport && preview.skippedNote == nil)
-        #expect(
-            preview.additions == [
-                rule("Blorptastic"), rule("Quillowby"), rule("zib zab", "ZibZab"), rule("zip zap", "ZibZab"), rule("marrow fen", "Marrowfen"),
-            ])
+        #expect(preview.canImport && preview.skippedNote == "Left out: 1 case-sensitive.")
+        #expect(preview.additions == [rule("Blorptastic"), rule("Quillowby"), rule("marrow fen", "Marrowfen")])
     }
 
     @Test func typeWhisperLeavesOutAndCountsEntriesThatAreOffOrRegularExpressions() throws {
@@ -57,7 +55,7 @@ import MouthtypeCore
 
     @Test func typeWhisperFileWithOnlySkippedEntriesImportsNothing() throws {
         let result = try preview(#"[{"type":"term","original":"a+","isEnabled":true,"isRegex":true}]"#, .typeWhisper)
-        #expect(!result.canImport && result.rows.isEmpty && result.problem != nil)
+        #expect(!result.canImport && result.rows.isEmpty && result.problem == nil)
         #expect(result.skippedNote == "Left out: 1 regular expression.")
     }
 
@@ -70,8 +68,8 @@ import MouthtypeCore
             """
         let result = try preview(json, .typeWhisper)
         #expect(result.canImport && result.additions == [rule("Blorptastic")] && result.rows.count == 1)
-        #expect(result.skippedOff == 1 && result.skippedNoReplacement == 2)
-        #expect(result.skippedNote == "Left out: 1 turned off, 2 with no replacement.")
+        #expect(result.skippedOff == 1 && result.skippedNoText == 2)
+        #expect(result.skippedNote == "Left out: 1 turned off, 2 with no text to write.")
     }
 
     @Test func aquaTextReadsWordsPairsAndComments() throws {
@@ -192,7 +190,7 @@ import MouthtypeCore
     @Test func fileSizeAndRowCapsApplyToEverySource() throws {
         let words = (0...SpellingCSV.maximumRows).map { "w\($0)" }
         let quoted = words.map { "\"\($0)\"" }.joined(separator: ",")
-        let typeWhisper = words.map { "{\"type\":\"term\",\"original\":\"\($0)\",\"isEnabled\":false}" }.joined(separator: ",")
+        let typeWhisper = words.map { "{\"type\":\"term\",\"original\":\"\($0)\",\"isEnabled\":true}" }.joined(separator: ",")
         let tooMany: [(SpellingImportSource, String, String)] = [
             (.fluidVoice, "a.json", "{\"customWords\":[\(quoted)],\"replacements\":[]}"), (.typeWhisper, "a.json", "[\(typeWhisper)]"),
             (.aqua, "a.json", "[\(quoted)]"), (.aqua, "a.txt", words.joined(separator: "\n")), (.aqua, "a.csv", words.joined(separator: "\n")),
@@ -255,6 +253,116 @@ import MouthtypeCore
             #expect(throws: (any Error).self) { try store.importSpellings(preview) }
             #expect(try Data(contentsOf: store.url) == original)
         }
+    }
+
+    @Test(arguments: [
+        (SpellingImportSource.fluidVoice, #"{"customWords":["Blorptastic"],"replacements":[{"from":["new paragraph"],"to":"\n\n"}]}"#),
+        (
+            .voiceInk,
+            #"{"format":"voiceink.dictionary","vocabulary":[{"term":"Blorptastic"}],"replacements":[{"sources":["new paragraph"],"replacement":"\n\n"}]}"#
+        ),
+        (
+            .typeWhisper,
+            #"[{"type":"term","original":"Blorptastic","isEnabled":true},{"type":"correction","original":"new paragraph","replacement":"\n\n","isEnabled":true}]"#
+        ),
+    ])
+    func aReplacementThatOnlyWritesLineBreaksIsLeftOut(source: SpellingImportSource, json: String) throws {
+        let result = try preview(json, source)
+        #expect(result.canImport && result.additions == [rule("Blorptastic")])
+        #expect(result.skippedNote == "Left out: 1 with no text to write.")
+    }
+
+    @Test(arguments: ["words.csv", "words.tsv", "WORDS.CSV"])
+    @MainActor func wordListRefusesCSVAndTSVThatThePickerLetsThrough(name: String) throws {
+        let (dir, store) = try library()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent(name)
+        try Data("heard,written\nshawn,Sean\n".utf8).write(to: file)
+        let type = try #require(UTType(filenameExtension: file.pathExtension.lowercased()))
+        #expect(type.conforms(to: .plainText))
+        let editor = SpellingEditor(store: store)
+        editor.previewImport(fileURL: file, source: .wordList)
+        #expect(editor.showingImport && !editor.canImport && editor.importPreview?.rows.isEmpty == true)
+        #expect(editor.importPreview?.problem == "A word list is plain text, not CSV or TSV. Use Import CSV, with heard,written columns.")
+    }
+
+    @Test func caseSensitiveCorrectionsAreLeftOutAndTermsAreNot() throws {
+        let typeWhisper = """
+            [{"type":"correction","original":"US","replacement":"United States","caseSensitive":true,"isEnabled":true},
+             {"type":"correction","original":"IT","replacement":"information technology","caseSensitive":true,"isEnabled":true},
+             {"type":"term","original":"Blorptastic","caseSensitive":true,"isEnabled":true}]
+            """
+        let fluidVoice = """
+            {"customWords":["Blorptastic"],"replacements":[{"from":["US"],"to":"United States","caseSensitive":true},
+             {"from":["IT"],"to":"information technology","caseSensitive":true}]}
+            """
+        for (source, json) in [(SpellingImportSource.typeWhisper, typeWhisper), (.fluidVoice, fluidVoice)] {
+            let result = try preview(json, source)
+            #expect(result.canImport && result.additions == [rule("Blorptastic")])
+            #expect(result.skippedNote == "Left out: 2 case-sensitive.")
+        }
+    }
+
+    @Test func anEntryThatFitsSeveralReasonsCountsOnceInOrder() throws {
+        let json = """
+            [{"type":"correction","original":"a","replacement":"","caseSensitive":true,"isRegex":true,"isEnabled":false},
+             {"type":"correction","original":"b","replacement":"","caseSensitive":true,"isRegex":true,"isEnabled":true},
+             {"type":"correction","original":"c","replacement":"","caseSensitive":true,"isEnabled":true},
+             {"type":"correction","original":"d","replacement":"D","caseSensitive":true,"isEnabled":true}]
+            """
+        let result = try preview(json, .typeWhisper)
+        #expect(result.skippedNote == "Left out: 1 turned off, 1 regular expression, 1 with no text to write, 1 case-sensitive.")
+        #expect(result.problem == nil && result.rows.isEmpty && !result.canImport)
+        let fluidVoice = try preview(#"{"customWords":[],"replacements":[{"from":["a"],"to":" ","caseSensitive":true}]}"#, .fluidVoice)
+        #expect(fluidVoice.skippedNote == "Left out: 1 with no text to write." && fluidVoice.problem == nil)
+    }
+
+    @Test func leftOutEntriesDoNotCountTowardTheRowCap() throws {
+        func entries(_ count: Int, enabled: Bool) -> [String] {
+            (0..<count).map { "{\"type\":\"term\",\"original\":\"\(enabled)\($0)\",\"isEnabled\":\(enabled)}" }
+        }
+        let json = "[" + (entries(SpellingCSV.maximumRows, enabled: true) + entries(3, enabled: false)).joined(separator: ",") + "]"
+        let result = try preview(json, .typeWhisper)
+        #expect(result.canImport && result.additions.count == SpellingCSV.maximumRows && result.skippedOff == 3)
+    }
+
+    @Test(arguments: ["word,\nBlorptastic,\n", "heard,written\nBlorptastic,Blorptastic\n"])
+    func aquaCSVSkipsTheOtherHeaderRows(csv: String) throws {
+        let result = try preview(csv, .aqua, fileName: "a.csv")
+        #expect(result.canImport && result.additions == [rule("Blorptastic")] && result.rows.count == 1)
+    }
+
+    @Test func aquaTextWordWithATrailingTabIsAPlainWord() throws {
+        let result = try preview("Kubernetes\t\n", .aqua, fileName: "a.txt")
+        #expect(result.canImport && result.additions == [rule("Kubernetes")])
+    }
+
+    @Test(arguments: [DictionaryRule(heard: "GitHub", written: "GitHub"), DictionaryRule(heard: "git hub", written: "GitHub")])
+    func aNameThatDiffersOnlyInCaseFromASavedSpellingIsAlreadySaved(saved: DictionaryRule) throws {
+        for (source, name, text) in [
+            (SpellingImportSource.wordList, "a.txt", "Github\nKubernetes\n"), (.aqua, "a.txt", "Github\nKubernetes\n"),
+            (.wispr, "a.csv", "Github\nKubernetes\n"),
+            (.fluidVoice, "a.json", #"{"customWords":["Github","Kubernetes"],"replacements":[]}"#),
+        ] {
+            let result = try preview(text, source, fileName: name, saved: [saved])
+            #expect(result.canImport && result.additions == [rule("Kubernetes")], "\(source)")
+            #expect(result.rows.map(\.status) == [.existing, .add], "\(source)")
+        }
+    }
+
+    @Test func aLaterNameThatDiffersOnlyInCaseIsADuplicate() throws {
+        let result = try preview("GitHub\nGithub\nKubernetes\n", .wordList)
+        #expect(result.canImport && result.additions == [rule("GitHub"), rule("Kubernetes")])
+        #expect(result.rows.map(\.status) == [.add, .duplicate, .add])
+    }
+
+    @Test func pairsStillConflictAndImportCSVKeepsItsExactRules() throws {
+        let saved = [DictionaryRule(heard: "GitHub", written: "GitHub")]
+        #expect(!(try preview("github\tGitLab\n", .aqua, fileName: "a.txt", saved: saved)).canImport)
+        #expect(!(try preview("name\nGithub\n", .mouthtype, saved: saved)).canImport)
+        let added = try preview("name\nGithub\n", .mouthtype, saved: [DictionaryRule(heard: "git hub", written: "GitHub")])
+        #expect(added.additions == [rule("Github")])
+        #expect(!(try preview("name\nGitHub\nGithub\n", .mouthtype)).canImport)
     }
 
     @Test @MainActor func editorPicksTheAquaReaderFromTheChosenFile() throws {

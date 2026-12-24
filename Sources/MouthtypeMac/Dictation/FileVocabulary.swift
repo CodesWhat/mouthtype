@@ -316,9 +316,14 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         do { candidates = try source.candidates(from: data, fileName: fileName) } catch { return SpellingImportPreview(rows: [], problem: error.localizedDescription, originalContents: original) }
         let existing = Dictionary(uniqueKeysWithValues: entries.map { (Self.heardKey(Self.rule($0).heard), Self.rule($0).written) })
         var seen: [String: String] = [:]
+        // Other apps' name lists often differ from what is saved only in case. Import CSV keeps its exact rules.
+        let foldsNames = source != .mouthtype
+        let savedSpellings = Dictionary(grouping: existing.values, by: { $0.lowercased() })
+        var seenNames: [String: String] = [:]
         var skippedOff = 0
         var skippedRegularExpressions = 0
-        var skippedNoReplacement = 0
+        var skippedNoText = 0
+        var skippedCaseSensitive = 0
         let rows = candidates.compactMap { candidate -> SpellingImportPreview.Row? in
             let line: Int, heard: String, written: String
             switch candidate {
@@ -328,8 +333,11 @@ final class FileVocabulary: VocabularyProviding, Sendable {
             case .skipped(.regularExpression):
                 skippedRegularExpressions += 1
                 return nil
-            case .skipped(.noReplacement):
-                skippedNoReplacement += 1
+            case .skipped(.noText):
+                skippedNoText += 1
+                return nil
+            case .skipped(.caseSensitive):
+                skippedCaseSensitive += 1
                 return nil
             case let .bad(badLine, badHeard, message):
                 return .init(id: badLine, rule: DictionaryRule(heard: badHeard, written: ""), status: .invalid(message))
@@ -341,8 +349,13 @@ final class FileVocabulary: VocabularyProviding, Sendable {
             let rule = DictionaryRule(heard: heard, written: written)
             let key = Self.heardKey(heard)
             let status: SpellingImportPreview.Row.Status
+            let isName = foldsNames && heard == written
             if let message = Self.validationMessage(heard: heard, written: written) {
                 status = .invalid(message)
+            } else if isName, savedSpellings[written.lowercased()]?.contains(where: { $0 != written }) == true {
+                return .init(id: line, rule: rule, status: .existing)
+            } else if isName, let earlier = seenNames[written.lowercased()], earlier != written {
+                return .init(id: line, rule: rule, status: .duplicate)
             } else if let saved = existing[key] {
                 status = saved == written ? .existing : .invalid("Conflicts with the saved spelling “\(saved)”.")
             } else if let earlier = seen[key] {
@@ -351,11 +364,15 @@ final class FileVocabulary: VocabularyProviding, Sendable {
                 status = .add
             }
             seen[key] = written
+            if isName { seenNames[written.lowercased()] = written }
             return .init(id: line, rule: rule, status: status)
         }
-        return SpellingImportPreview(
-            rows: rows, problem: rows.isEmpty ? source.emptyProblem : nil, originalContents: original, skippedOff: skippedOff,
-            skippedRegularExpressions: skippedRegularExpressions, skippedNoReplacement: skippedNoReplacement)
+        var preview = SpellingImportPreview(
+            rows: rows, problem: nil, originalContents: original, skippedOff: skippedOff, skippedRegularExpressions: skippedRegularExpressions,
+            skippedNoText: skippedNoText, skippedCaseSensitive: skippedCaseSensitive)
+        // When everything was left out, the note says why, so only a really empty file is a problem.
+        if rows.isEmpty, preview.skippedNote == nil { preview.problem = source.emptyProblem }
+        return preview
     }
 
     func importSpellings(_ preview: SpellingImportPreview) throws {

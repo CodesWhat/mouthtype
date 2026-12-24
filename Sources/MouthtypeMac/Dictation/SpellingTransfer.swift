@@ -23,9 +23,11 @@ enum SpellingImportSource: Equatable, Sendable {
         case .mouthtype: "A heard,written pair per row, or a single name column. Include a header row. Existing spellings stay as they are."
         case .wispr: "A Wispr Flow dictionary CSV: one word per row, or misspelling,correction. No header row. Existing spellings stay as they are."
         case .voiceInk: "A VoiceInk dictionary export. Vocabulary becomes names and each replacement source becomes a heard form. Existing spellings stay as they are."
-        case .fluidVoice: "A FluidVoice dictionary export. Custom words become names and each replacement source becomes a heard form. Existing spellings stay as they are."
+        case .fluidVoice:
+            "A FluidVoice dictionary export. Custom words become names and each replacement source becomes a heard form. "
+                + "Case-sensitive replacements and ones with no text to write are left out. Existing spellings stay as they are."
         case .typeWhisper:
-            "A TypeWhisper dictionary export. Terms become names and corrections become heard forms. Entries that are off, use regular expressions or have no replacement are left out. "
+            "A TypeWhisper dictionary export. Terms become names and corrections become heard forms. Off and regular expression entries are left out, as are case-sensitive or empty corrections. "
                 + "Existing spellings stay as they are."
         case .aqua: "An Aqua Voice dictionary or replacements file, as TXT, CSV or JSON. Words become names and replacements become heard forms. Existing spellings stay as they are."
         case .wordList: "A text file with one word or phrase per line. Each becomes a name. Existing spellings stay as they are."
@@ -59,9 +61,9 @@ enum SpellingImportSource: Equatable, Sendable {
         case skipped(Skip)
     }
 
-    enum Skip { case off, regularExpression, noReplacement }
+    enum Skip { case off, regularExpression, noText, caseSensitive }
 
-    /// `fileName` only matters to Aqua Voice, whose three file types are told apart by extension.
+    /// `fileName` matters to Aqua Voice, whose three file types are told apart by extension, and to the word list, which refuses CSV and TSV.
     func candidates(from data: Data, fileName: String = "") throws -> [Candidate] {
         switch self {
         case .mouthtype: try Self.mouthtypeCandidates(data)
@@ -70,7 +72,7 @@ enum SpellingImportSource: Equatable, Sendable {
         case .fluidVoice: try Self.fluidVoiceCandidates(data)
         case .typeWhisper: try Self.typeWhisperCandidates(data)
         case .aqua: try Self.aquaCandidates(data, fileName: fileName)
-        case .wordList: try Self.wordListCandidates(data)
+        case .wordList: try Self.wordListCandidates(data, fileName: fileName)
         }
     }
 
@@ -127,6 +129,10 @@ enum SpellingImportSource: Equatable, Sendable {
             candidates.append(.pair(line: candidates.count + 1, heard: entry.term, written: entry.term))
         }
         for entry in archive.replacements ?? [] {
+            if entry.replacement.allSatisfy(\.isWhitespace) {
+                candidates.append(.skipped(.noText))
+                continue
+            }
             for source in entry.sources {
                 candidates.append(.pair(line: candidates.count + 1, heard: source, written: entry.replacement))
             }
@@ -147,10 +153,10 @@ enum SpellingImportSource: Equatable, Sendable {
                 }
             }
         }
-        /// `caseSensitive` is ignored: Mouthtype's dictionary always matches without case.
         struct Replacement: Decodable {
             let from: [String]
             let to: String
+            let caseSensitive: Bool?
         }
         let customWords: [Word]
         let replacements: [Replacement]
@@ -166,6 +172,15 @@ enum SpellingImportSource: Equatable, Sendable {
             candidates.append(.pair(line: candidates.count + 1, heard: word.text, written: word.text))
         }
         for entry in file.replacements {
+            if entry.to.allSatisfy(\.isWhitespace) {
+                candidates.append(.skipped(.noText))
+                continue
+            }
+            // Mouthtype matches without case, so a case-sensitive rule would rewrite more than it did there.
+            if entry.caseSensitive == true {
+                candidates.append(.skipped(.caseSensitive))
+                continue
+            }
             for source in entry.from {
                 candidates.append(.pair(line: candidates.count + 1, heard: source, written: entry.to))
             }
@@ -180,6 +195,7 @@ enum SpellingImportSource: Equatable, Sendable {
         let replacement: String?
         let isEnabled: Bool
         let isRegex: Bool?
+        let caseSensitive: Bool?
     }
 
     private static func typeWhisperCandidates(_ data: Data) throws -> [Candidate] {
@@ -192,7 +208,10 @@ enum SpellingImportSource: Equatable, Sendable {
                 if !entry.isEnabled { return .skipped(.off) }
                 if entry.isRegex == true { return .skipped(.regularExpression) }
                 let written = entry.type == .term ? entry.original : entry.replacement ?? ""
-                if entry.type == .correction, written.allSatisfy(\.isWhitespace) { return .skipped(.noReplacement) }
+                if entry.type == .correction {
+                    if written.allSatisfy(\.isWhitespace) { return .skipped(.noText) }
+                    if entry.caseSensitive == true { return .skipped(.caseSensitive) }
+                }
                 return .pair(line: index + 1, heard: entry.original, written: written)
             })
     }
@@ -226,12 +245,12 @@ enum SpellingImportSource: Equatable, Sendable {
             })
     }
 
-    /// One column is a word, two are `from,to`. The only headers skipped are `word` and `from,to`.
+    /// One column is a word, two are `from,to`. The only headers skipped are `word`, `word,`, `from,to` and `heard,written`.
     private static func aquaCSVCandidates(_ data: Data) throws -> [Candidate] {
         try refuseJSON(text(from: data), message: "This file holds JSON, not CSV.")
         var records = try SpellingCSV.records(from: data)
         let header = records.first?.fields.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        if header == ["word"] || header == ["from", "to"] { records.removeFirst() }
+        if let header, [["word"], ["word", ""], ["from", "to"], ["heard", "written"]].contains(header) { records.removeFirst() }
         return try capped(
             records.compactMap { record in
                 let fields = record.fields.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -254,6 +273,7 @@ enum SpellingImportSource: Equatable, Sendable {
                 let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
                 switch fields.count {
                 case 1: return .pair(line: number, heard: fields[0], written: fields[0])
+                case 2 where fields[1].isEmpty: return .pair(line: number, heard: fields[0], written: fields[0])
                 case 2: return .pair(line: number, heard: fields[0], written: fields[1])
                 default: return .bad(line: number, heard: fields[0], message: "Expected a word, or two parts split by one tab.")
                 }
@@ -261,7 +281,11 @@ enum SpellingImportSource: Equatable, Sendable {
     }
 
     /// Every line is one word or phrase, `#` included.
-    private static func wordListCandidates(_ data: Data) throws -> [Candidate] {
+    private static func wordListCandidates(_ data: Data, fileName: String) throws -> [Candidate] {
+        // Both conform to plain text, so the picker lets them through.
+        if ["csv", "tsv"].contains((fileName as NSString).pathExtension.lowercased()) {
+            throw SpellingCSV.Invalid(message: "A word list is plain text, not CSV or TSV. Use Import CSV, with heard,written columns.")
+        }
         let contents = try text(from: data)
         try refuseJSON(contents, message: "This file holds JSON, not a word list.")
         return try capped(
@@ -296,7 +320,8 @@ enum SpellingImportSource: Equatable, Sendable {
     }
 
     private static func capped(_ candidates: [Candidate]) throws -> [Candidate] {
-        guard candidates.count <= SpellingCSV.maximumRows else { throw SpellingCSV.Invalid(message: "Import up to 5,000 spellings at a time.") }
+        let importable = candidates.count { if case .skipped = $0 { false } else { true } }
+        guard importable <= SpellingCSV.maximumRows else { throw SpellingCSV.Invalid(message: "Import up to 5,000 spellings at a time.") }
         return candidates
     }
 }

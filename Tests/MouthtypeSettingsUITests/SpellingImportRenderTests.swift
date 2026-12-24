@@ -64,7 +64,9 @@ import Testing
             {"type":"term","original":"Sleeping","isEnabled":false},
             {"type":"term","original":"Dozing","isEnabled":false},
             {"type":"correction","original":"qu+x","replacement":"Qux","isEnabled":true,"isRegex":true},
-            {"type":"correction","original":"um","isEnabled":true}
+            {"type":"correction","original":"um","isEnabled":true},
+            {"type":"correction","original":"US","replacement":"United States","caseSensitive":true,"isEnabled":true},
+            {"type":"correction","original":"IT","replacement":"information technology","caseSensitive":true,"isEnabled":true}
             """
         let rows = """
             {"type":"term","original":"Blorptastic","isEnabled":true},
@@ -76,7 +78,7 @@ import Testing
         editor.cancelImport()
         editor.previewImport(data: Data("[\(leftOut)]".utf8), fileName: "dictionary-export.json", source: .typeWhisper)
         #expect(!editor.canImport && editor.importPreview?.rows.isEmpty == true)
-        #expect(editor.importPreview?.skippedNote != nil && editor.importPreview?.problem != nil)
+        #expect(editor.importPreview?.skippedNote != nil && editor.importPreview?.problem == nil)
         try renderBoth(editor, name: "spelling-import-typewhisper-all-left-out")
     }
 

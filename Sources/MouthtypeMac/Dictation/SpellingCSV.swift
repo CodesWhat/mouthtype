@@ -20,19 +20,21 @@ struct SpellingImportPreview {
         var everydayWarning: String? { status == .add ? OrdinaryWords.warning(for: rule) : nil }
     }
     let rows: [Row]
-    let problem: String?
+    var problem: String?
     let originalContents: Data?
-    /// Entries left out before the rows were built: off or a regular expression in the source app, or a correction with no replacement.
+    /// Entries left out before the rows were built: off, a regular expression or case-sensitive in the source app, or with nothing to write.
     var skippedOff = 0
     var skippedRegularExpressions = 0
-    var skippedNoReplacement = 0
+    var skippedNoText = 0
+    var skippedCaseSensitive = 0
     var skippedNote: String? {
         var parts: [String] = []
         if skippedOff > 0 { parts.append("\(skippedOff) turned off") }
         if skippedRegularExpressions > 0 {
             parts.append("\(skippedRegularExpressions) regular expression\(skippedRegularExpressions == 1 ? "" : "s")")
         }
-        if skippedNoReplacement > 0 { parts.append("\(skippedNoReplacement) with no replacement") }
+        if skippedNoText > 0 { parts.append("\(skippedNoText) with no text to write") }
+        if skippedCaseSensitive > 0 { parts.append("\(skippedCaseSensitive) case-sensitive") }
         return parts.isEmpty ? nil : "Left out: \(parts.joined(separator: ", "))."
     }
     var additions: [DictionaryRule] { rows.filter { $0.status == .add }.map(\.rule) }
