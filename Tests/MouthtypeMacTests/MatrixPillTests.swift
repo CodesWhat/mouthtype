@@ -178,7 +178,9 @@ import Testing
         let skin = try view(kind, scale: scale)
         let m = MatrixPillLayout.Metrics(scale)
         skin.showRecording(locked: false)
-        #expect(skin.capsuleRect.size == CGSize(width: 108 * scale.factor, height: 30 * scale.factor))
+        // As wide as "PAUSED" needs in each skin's face, so it isn't the Large size's exact double in Minimal.
+        let held: CGFloat = kind == .matrix ? 124 * scale.factor : scale == .large ? 257 : 131
+        #expect(skin.capsuleRect.size == CGSize(width: held, height: 30 * scale.factor))
         #expect(skin.controlFrames.isEmpty)
         skin.showRecording(locked: true)
         #expect(skin.capsuleRect.size == CGSize(width: 155 * scale.factor, height: 30 * scale.factor))
@@ -409,6 +411,8 @@ import Testing
     @Test(arguments: [PillSkinKind.matrix, .minimal])
     func anAppearanceChangeLeavesAWidthSpringRunning(kind: PillSkinKind) throws {
         let skin = try view(kind, dark: true, reduceMotion: false)
+        // A message opening from hidden starts at its own width, so the spring needs a pill already showing something.
+        skin.showRecording(locked: false)
         skin.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)
         let spring = try #require(skin.widthAnimation)
         skin.appearance = NSAppearance(named: .aqua)

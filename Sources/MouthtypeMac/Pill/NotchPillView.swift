@@ -59,7 +59,7 @@ final class NotchPillView: NSView, PillSkinView {
     private var pressed: PillControl?
     private(set) var isLocked = false
     private(set) var isPaused = false
-    private var clockText = "0:00"
+    private(set) var clockText = "0:00"
     var lampFill: CGColor? { lamp.fillColor }
     var lampOpacity: Float { lamp.opacity }
     var clockColour: NSColor? { (timer.string as? NSAttributedString)?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
@@ -374,8 +374,10 @@ final class NotchPillView: NSView, PillSkinView {
     }
 
     func showMessage(_ message: PillMessage, overRecording: Bool) {
-        isPaused = false
-        if !overRecording { isLocked = false }
+        if !overRecording {
+            isPaused = false
+            isLocked = false
+        }
         self.message = message
         messageOverRecording = overRecording
         messageScroll = 0

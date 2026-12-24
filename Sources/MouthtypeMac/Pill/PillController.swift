@@ -89,8 +89,8 @@ final class PillController {
         if paused == true, pausedAt == nil {
             pausedAt = now
             announcer.announce("Recording paused")
-        } else if paused != true, let start = pausedAt {
-            if paused == false, let recordingStart {
+        } else if paused == false, let start = pausedAt {
+            if let recordingStart {
                 self.recordingStart = recordingStart + now - start
                 announcer.announce("Recording resumed")
             }
@@ -100,9 +100,8 @@ final class PillController {
         layoutPauseButton()
     }
 
-    private func applyPausedLook() {
-        skin.setPaused(pausedAt != nil && (state == .recording || state == .handsFree))
-    }
+    /// `pausedAt` outlives the pause button: a take ending paused looks paused until the pill shows something else.
+    private func applyPausedLook() { skin.setPaused(pausedAt != nil) }
 
     private func layoutPauseButton() {
         let button = host.pauseButton
@@ -293,7 +292,10 @@ final class PillController {
     /// The same meter with the lock look and, once clicked, the cancel and stop controls.
     func showHandsFree() {
         enter(.handsFree)
-        if recordingStart == nil { recordingStart = CACurrentMediaTime() }
+        if recordingStart == nil {
+            recordingStart = CACurrentMediaTime()
+            pausedAt = nil
+        }
         skin.showRecording(locked: true)
         applyPausedLook()
         beginMeter()
@@ -319,6 +321,7 @@ final class PillController {
         enter(.processing)
         processingCancellable = cancellable
         recordingStart = nil
+        pausedAt = nil
         skin.beginProcessing()
         processingStart = CACurrentMediaTime()
         host.toolTip = cancellable ? Self.processingHelp : nil
@@ -330,6 +333,7 @@ final class PillController {
         if message.isError { announcer.announce(message.spokenText) }
         enter(.message(message))
         recordingStart = nil
+        pausedAt = nil
         presentMessage(message, overRecording: false, duration: duration) { [weak self] in self?.hide() }
     }
 
@@ -348,6 +352,7 @@ final class PillController {
         enter(.message(message))
         cardHeld = true
         recordingStart = nil
+        pausedAt = nil
         // A folded card's readout row already says the short thing, so the long line has nowhere to go.
         if let cardReadout, isGrown {
             skin.showCardReadout(cardReadout)
@@ -369,6 +374,7 @@ final class PillController {
 
     func hide() {
         host.pauseButton.isHidden = true
+        pausedAt = nil
         previewView.update("")
         if isGrown, let cardReadout {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
@@ -411,7 +417,7 @@ final class PillController {
     }
 
     /// Timer and REC lamp, from the recording's own clock.
-    private func updateChrome(now: CFTimeInterval) {
+    func updateChrome(now: CFTimeInterval) {
         guard let start = recordingStart else { return }
         skin.setElapsed(max(0, (pausedAt ?? now) - start))
     }

@@ -40,7 +40,7 @@ final class HiFiPillView: NSView, PillSkinView {
     /// The colour the current message was drawn in.
     private(set) var messageColor: CGColor?
     private var litCache: [[Bool]] = []
-    private var timerSeconds: Int?
+    private(set) var timerSeconds: Int?
     private var ledOn = false
     private var talkDown = false
     private var messageWidth = 0
@@ -374,8 +374,8 @@ final class HiFiPillView: NSView, PillSkinView {
     }
 
     func showMessage(_ message: PillMessage, overRecording: Bool) {
-        isPaused = false
         if !overRecording {
+            isPaused = false
             recording = false
             setLocked(false)
             setTalkDown(false)
