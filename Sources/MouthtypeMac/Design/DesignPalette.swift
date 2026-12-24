@@ -27,6 +27,8 @@ enum DesignPalette {
         static let focus = pair(light: 0x4A6A12, dark: 0xA6CD52)
         /// The secondary (--accent-2). Reserved for the lips, the streak flame and warnings.
         static let orange = pair(light: 0xE37512, dark: 0xF19A4B)
+        /// Warning text and small warning marks. `orange` is about 3:1 on white, too light for text.
+        static let warningText = pair(light: 0xA8540A, dark: 0xF19A4B, contrastLight: 0x7A3C06, contrastDark: 0xFFBE85)
         static let success = pair(light: 0x537F5D, dark: 0x6FA57C)
         static let danger = pair(light: 0xD70015, dark: 0xFF564C)
         // High scores. Gold, silver and bronze mark ranks; personal best is a warm chip.
@@ -68,6 +70,7 @@ enum DesignPalette {
     static let accentText = Color(nsColor: NS.accentText)
     static let focus = Color(nsColor: NS.focus)
     static let orange = Color(nsColor: NS.orange)
+    static let warningText = Color(nsColor: NS.warningText)
     static let success = Color(nsColor: NS.success)
     static let danger = Color(nsColor: NS.danger)
     static let sel = Color(nsColor: NS.sel)

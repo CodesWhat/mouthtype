@@ -13,6 +13,7 @@ final class NotchPillView: NSView, PillSkinView {
     static let errorInk = NSColor(hex: 0xFF6B5E)
     static let lampColor = NSColor(hex: 0xFF3B30)
     static let detailAlpha: CGFloat = 0.62
+    static let pausedLampColor = NSColor(hex: 0x8E8E93)
     /// How long the tab takes to grow out of the notch, and how long after it starts the wings fade in.
     static let growDuration: TimeInterval = 0.26
     static let wingDelay: TimeInterval = 0.09
@@ -57,6 +58,11 @@ final class NotchPillView: NSView, PillSkinView {
     private var hovered: PillControl?
     private var pressed: PillControl?
     private(set) var isLocked = false
+    private(set) var isPaused = false
+    private var clockText = "0:00"
+    var lampFill: CGColor? { lamp.fillColor }
+    var lampOpacity: Float { lamp.opacity }
+    var clockColour: NSColor? { (timer.string as? NSAttributedString)?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
     /// The tab's width as last placed, before any animation has run. For tests.
     var bodyWidth: CGFloat { bodyRect.width }
     var messageLines: [ClassicPillLayout.MessageLine] { block.lines }
@@ -94,7 +100,7 @@ final class NotchPillView: NSView, PillSkinView {
         timer.alignmentMode = .left
         timer.truncationMode = .none
         timer.isWrapped = false
-        timer.string = Self.timerString("0:00")
+        timer.string = Self.timerString("0:00", color: Self.ink)
         cluster.addSublayer(lamp)
         cluster.addSublayer(timer)
         container.addSublayer(cluster)
@@ -265,10 +271,10 @@ final class NotchPillView: NSView, PillSkinView {
 
     // MARK: Drawing helpers
 
-    private static func timerString(_ text: String) -> NSAttributedString {
+    private static func timerString(_ text: String, color: NSColor) -> NSAttributedString {
         NSAttributedString(
             string: text,
-            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: ink])
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: color])
     }
 
     private static func glyphPath(stop: Bool, in bounds: CGRect) -> CGPath {
@@ -342,14 +348,33 @@ final class NotchPillView: NSView, PillSkinView {
     func showRecording(locked: Bool) {
         isLocked = locked
         apply(locked ? .locked : .hold)
+        applyRecordingMarks()
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        applyRecordingMarks()
+    }
+
+    /// The dot's colour and the clock's: grey and dimmed while paused. A paused dot doesn't blink.
+    private func applyRecordingMarks() {
+        let color = isPaused && isLocked ? Self.ink.withAlphaComponent(Self.detailAlpha) : Self.ink
+        PillMotion.withoutActions {
+            lamp.fillColor = (isPaused ? Self.pausedLampColor : Self.lampColor).cgColor
+            if isPaused { lamp.opacity = 1 }
+            timer.string = Self.timerString(clockText, color: color)
+        }
     }
 
     func beginProcessing() {
+        isPaused = false
         isLocked = false
         apply(.processing)
     }
 
     func showMessage(_ message: PillMessage, overRecording: Bool) {
+        isPaused = false
         if !overRecording { isLocked = false }
         self.message = message
         messageOverRecording = overRecording
@@ -396,10 +421,11 @@ final class NotchPillView: NSView, PillSkinView {
     func setElapsed(_ seconds: TimeInterval?) {
         guard let seconds else { return }
         let text = PillTimeline.timerText(seconds: Int(seconds))
-        PillMotion.withoutActions {
-            if (timer.string as? NSAttributedString)?.string != text { timer.string = Self.timerString(text) }
-            lamp.opacity = PillTimeline.ledOn(elapsed: seconds, locked: isLocked) ? 1 : 0.2
+        if text != clockText {
+            clockText = text
+            applyRecordingMarks()
         }
+        PillMotion.withoutActions { lamp.opacity = isPaused || PillTimeline.ledOn(elapsed: seconds, locked: isLocked) ? 1 : 0.2 }
     }
 
     var clockFit: (frame: CGRect, textWidth: CGFloat)? {
@@ -444,6 +470,8 @@ final class NotchPillView: NSView, PillSkinView {
     func appear(reduceMotion reduce: Bool) {
         presented = true
         growing = !reduce
+        isPaused = false
+        applyRecordingMarks()
         PillMotion.withoutActions {
             container.opacity = reduce ? 0 : 1
             cluster.opacity = 0

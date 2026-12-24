@@ -143,6 +143,29 @@ import Testing
         #expect(ratio(0xD3E58B, 0x2A2A2C) >= 3)
     }
 
+    @Test func warningAndDestructiveTextClearFourAndAHalfToOne() throws {
+        func luminance(_ color: NSColor) -> CGFloat {
+            let channels = [color.redComponent, color.greenComponent, color.blueComponent].map {
+                $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        }
+        // Warning text sits on the sheets' page ground and cards; a destructive label sits on the secondary button's surface.
+        let pairs = [
+            (DesignPalette.NS.warningText, DesignPalette.NS.bg), (DesignPalette.NS.warningText, DesignPalette.NS.surface),
+            (DesignPalette.NS.danger, DesignPalette.NS.surface),
+        ]
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                for (text, ground) in pairs {
+                    let (a, b) = (luminance(text.usingColorSpace(.sRGB)!), luminance(ground.usingColorSpace(.sRGB)!))
+                    #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(text) on \(ground), \(name.rawValue)")
+                }
+            }
+        }
+    }
+
     @Test func setupErrorsHaveTextContrastAcrossTheSidebarGradient() throws {
         func luminance(_ color: NSColor) -> CGFloat {
             let channels = [color.redComponent, color.greenComponent, color.blueComponent].map {

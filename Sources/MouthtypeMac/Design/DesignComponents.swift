@@ -333,11 +333,16 @@ struct DesignButtonStyle: ButtonStyle {
     var kind: Kind = .secondary
     @Environment(\.isEnabled) private var isEnabled
 
+    private func labelColour(_ role: ButtonRole?) -> Color {
+        if kind == .primary { return DesignPalette.onAccent }
+        return role == .destructive ? DesignPalette.danger : DesignPalette.ink
+    }
+
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
         configuration.label
             .font(DesignFont.sans(reading.detail, .medium))
-            .foregroundStyle(kind == .primary ? DesignPalette.onAccent : DesignPalette.ink)
+            .foregroundStyle(labelColour(configuration.role))
             .padding(.horizontal, 10).frame(minHeight: reading.enlarged ? 32 : 28)
             .background(shape.fill(kind == .primary ? DesignPalette.accent : DesignPalette.surface))
             .overlay { shape.strokeBorder(kind == .secondary ? DesignPalette.hair : DesignPalette.accentMark, lineWidth: 1) }

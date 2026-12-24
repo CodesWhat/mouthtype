@@ -85,7 +85,6 @@ final class PillController {
     func setRecordingPaused(_ paused: Bool?) {
         pauseAvailable = paused != nil
         if let paused { host.pauseButton.configure(paused: paused) }
-        layoutPauseButton()
         let now = CACurrentMediaTime()
         if paused == true, pausedAt == nil {
             pausedAt = now
@@ -97,6 +96,12 @@ final class PillController {
             }
             pausedAt = nil
         }
+        applyPausedLook()
+        layoutPauseButton()
+    }
+
+    private func applyPausedLook() {
+        skin.setPaused(pausedAt != nil && (state == .recording || state == .handsFree))
     }
 
     private func layoutPauseButton() {
@@ -279,7 +284,9 @@ final class PillController {
     func showRecording() {
         enter(.recording)
         recordingStart = CACurrentMediaTime()
+        pausedAt = nil
         skin.showRecording(locked: false)
+        applyPausedLook()
         beginMeter()
     }
 
@@ -288,6 +295,7 @@ final class PillController {
         enter(.handsFree)
         if recordingStart == nil { recordingStart = CACurrentMediaTime() }
         skin.showRecording(locked: true)
+        applyPausedLook()
         beginMeter()
     }
 

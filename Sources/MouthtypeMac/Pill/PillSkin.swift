@@ -308,6 +308,9 @@ protocol PillSkinView: NSView {
     var messageSize: CGSize { get }
 
     func showRecording(locked: Bool)
+    /// Takes the recording marks down (lamp, REC, a running clock) while a take is paused. It only holds for the recording
+    /// on screen: processing, a message and the next take clear it.
+    func setPaused(_ paused: Bool)
     func beginProcessing()
     /// `overRecording` keeps the recording's lock look underneath, for a notice that gives way to it again.
     func showMessage(_ message: PillMessage, overRecording: Bool)
@@ -344,6 +347,8 @@ protocol PillSkinView: NSView {
 
 extension PillSkinView {
     var messageSize: CGSize { .zero }
+    /// Classic and Glass draw no recording mark, so a pause has nothing to change.
+    func setPaused(_ paused: Bool) {}
     var clockFit: (frame: CGRect, textWidth: CGFloat)? { nil }
 
     func renderOffscreen(in context: CGContext) { layer?.render(in: context) }

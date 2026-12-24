@@ -94,6 +94,22 @@ private struct PageEngine: Transcriber {
         controller.window?.delegate = nil
     }
 
+    @Test func theFileListShowsPartOfTheNextRowWheneverThereAreMore() {
+        let row = FileTranscriptionList.rowHeight
+        func rows(_ count: Int, _ available: CGFloat) -> CGFloat {
+            FileTranscriptionList.rowsHeight(count: count, available: available * row) / row
+        }
+        // Room for everything: no half row and no gap.
+        #expect(rows(2, 10) == 2 && rows(4, 10) == 4 && rows(4, 4) == 4)
+        // More than four and a half never shows.
+        #expect(rows(5, 10) == 4.5 && rows(20, .infinity) == 4.5)
+        // A short window ends on half a row, never on a row edge.
+        #expect(rows(8, 4) == 3.5 && rows(8, 3) == 2.5 && rows(5, 4.4) == 3.5 && rows(4, 3.9) == 3.5)
+        // At the least, a row and a half.
+        #expect(rows(2, 0) == 1.5 && rows(8, 1) == 1.5 && rows(2, 1.9) == 1.5)
+        #expect(rows(1, 0) == 1)
+    }
+
     @Test func theTranscribeWindowIsItsOwnTitledWindow() {
         let controller = FileTranscriptionWindow(queue: FileTranscriptionQueue(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in }))
         #expect(controller.window?.title == "Transcribe Audio File")

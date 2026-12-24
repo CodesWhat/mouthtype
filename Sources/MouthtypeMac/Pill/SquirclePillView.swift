@@ -36,6 +36,8 @@ class SquirclePillView: NSView, PillSkinView {
     private static let travel: CGFloat = 5
     private static let appearScale: CGFloat = 0.9
     static let detailAlpha: CGFloat = 0.62
+    /// The lamp of a paused take, the same grey in every palette.
+    static let pausedLampColour = NSColor(hex: 0x8E8E93)
 
     private struct Disc {
         let group = CALayer()
@@ -118,6 +120,7 @@ class SquirclePillView: NSView, PillSkinView {
     private var hovered: PillControl?
     private var pressed: PillControl?
     private(set) var isLocked = false
+    private(set) var isPaused = false
     private(set) var lampMotion = LampMotion.steady
     /// Replaces the system Reduce Motion setting; tests set it.
     var reduceMotionOverride: Bool?
@@ -148,6 +151,11 @@ class SquirclePillView: NSView, PillSkinView {
     var showsRecLabel: Bool { recLabel.opacity > 0.5 }
     var clockString: String { clockText }
     var lampOpacity: Float { lamp.opacity }
+    var lampFill: CGColor? { lamp.fillColor }
+    var recString: String { (recLabel.string as? NSAttributedString)?.string ?? "" }
+    var recFrame: CGRect { recLabel.frame }
+    var recTextWidth: CGFloat { (recLabel.string as? NSAttributedString)?.size().width ?? 0 }
+    var clockColour: NSColor? { (clockLabel.string as? NSAttributedString)?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
     var meterLayers: (ghost: CAShapeLayer, lit: CAShapeLayer, idle: CAShapeLayer) { (ghost, lit, idle) }
     /// The spring on the body, nil when it is not moving.
     var widthAnimation: CAAnimation? { bodyShape.mask.animation(forKey: "path") }
@@ -565,7 +573,15 @@ class SquirclePillView: NSView, PillSkinView {
     /// "REC", or the card's short label when the row belongs to a card.
     private var recText: String {
         if let readout = mode.readout, !readout.isClock { return readout.label }
-        return "REC"
+        return isPaused ? "PAUSED" : "REC"
+    }
+
+    /// The held pill widens for "PAUSED", which is longer than the slot "REC" fits.
+    private func capsuleWidth(_ mode: MatrixPillLayout.Mode) -> CGFloat {
+        let width = MatrixPillLayout.capsuleWidth(mode, metrics: metrics)
+        guard isPaused, mode == .hold else { return width }
+        let label = labelString("PAUSED", font: recFont(), color: palette.ink).size().width
+        return max(width, ClassicPillLayout.evenCeil(metrics.labelX + ceil(label) + metrics.padRight, scale: scale))
     }
 
     private var shownClock: String {
@@ -581,9 +597,12 @@ class SquirclePillView: NSView, PillSkinView {
         PillMotion.withoutActions {
             recLabel.string = labelString(recText, font: rec, color: recColor)
             // A card's label ("SAFE") is a letter longer than REC, and the folded pill has the room.
-            let recWidth = mode.readout == nil ? metrics.recSlot : metrics.recSlot + 10 * k
+            var recWidth = mode.readout == nil ? metrics.recSlot : metrics.recSlot + 10 * k
+            if isPaused, mode == .hold { recWidth = ceil(labelString(recText, font: rec, color: recColor).size().width) }
             recLabel.frame = textFrame(font: rec, x: metrics.labelX + rowShift, width: recWidth, midY: midY)
-            var attributes: [NSAttributedString.Key: Any] = [.font: clock, .foregroundColor: palette.ink]
+            // A stopped clock takes the dimmer colour of a message's second line.
+            let clockColor = isPaused && mode == .locked ? palette.text.withAlphaComponent(Self.detailAlpha) : palette.ink
+            var attributes: [NSAttributedString.Key: Any] = [.font: clock, .foregroundColor: clockColor]
             var width = metrics.clockSlot
             // `MM:SS` gets a wider slot, then only as much tracking as it still needs.
             if long {
@@ -758,12 +777,12 @@ class SquirclePillView: NSView, PillSkinView {
     // MARK: Indicator
 
     private enum Lamp {
-        case rec, ink, error, good, hidden
+        case rec, paused, ink, error, good, hidden
     }
 
     private var lampKind: Lamp {
         switch mode {
-        case .hold: .rec
+        case .hold: isPaused ? .paused : .rec
         case .locked: .hidden
         case .processing: .ink
         case .message: message?.isError == true ? .error : .ink
@@ -780,13 +799,14 @@ class SquirclePillView: NSView, PillSkinView {
         let colour: NSColor
         switch lampKind {
         case .rec: colour = palette.rec
+        case .paused: colour = Self.pausedLampColour
         case .error: colour = palette.error
         case .good: colour = goodColor
         case .ink, .hidden: colour = palette.ink
         }
         PillMotion.withoutActions {
             lamp.fillColor = colour.cgColor
-            lamp.shadowColor = (isBars ? nil : colour.cgColor)
+            lamp.shadowColor = (isBars || lampKind == .paused ? nil : colour.cgColor)
         }
     }
 
@@ -801,7 +821,7 @@ class SquirclePillView: NSView, PillSkinView {
         case .rec: wanted = .breathing
         case .ink: wanted = mode == .processing ? .pulsing : .steady
         case .error: wanted = .flashing
-        case .good, .hidden: wanted = .steady
+        case .paused, .good, .hidden: wanted = .steady
         }
         guard !reduceMotion, wanted != .steady else {
             lampMotion = .steady
@@ -842,7 +862,7 @@ class SquirclePillView: NSView, PillSkinView {
         let fadeIn: PillMotion.Timing = presented ? .ease(reduceMotion ? 0.15 : 0.12, delay: reduceMotion ? 0 : 0.07) : .none
         let fadeOut: PillMotion.Timing = presented ? .ease(reduceMotion ? 0.15 : 0.05) : .none
         place(
-            width: max(cardWidth ?? 0, MatrixPillLayout.capsuleWidth(new, metrics: metrics)),
+            width: max(cardWidth ?? 0, capsuleWidth(new)),
             height: cardHeight + rowHeight,
             timing: moving ? .spring : .none
         )
@@ -872,13 +892,21 @@ class SquirclePillView: NSView, PillSkinView {
         apply(locked ? .locked : .hold)
     }
 
+    func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        if mode == .hold || mode == .locked { apply(mode) }
+    }
+
     func beginProcessing() {
+        isPaused = false
         isLocked = false
         apply(.processing)
         updateProcessing(time: 0)
     }
 
     func showMessage(_ message: PillMessage, overRecording: Bool) {
+        isPaused = false
         if !overRecording { isLocked = false }
         self.message = message
         messageOverRecording = overRecording
@@ -1013,6 +1041,7 @@ class SquirclePillView: NSView, PillSkinView {
             }
         }
         clockText = "0:00"
+        isPaused = false
         rowHeight = metrics.height
         place(width: max(cardWidth ?? 0, metrics.heldWidth), height: cardHeight + rowHeight, timing: .none)
         layoutContent()
