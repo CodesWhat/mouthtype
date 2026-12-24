@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 import MouthtypeCore
 @testable import MouthtypeMac
 
@@ -26,6 +27,20 @@ private struct PageEngine: Transcriber {
 }
 
 @MainActor @Suite struct FileTranscriptionPageTests {
+    /// The open panel, drop and the decoder the command line and MCP use all take one list.
+    @Test(arguments: AudioFileTypes.extensions)
+    func thePickerDropAndDecoderAcceptTheSameType(ext: String) async throws {
+        let type = try #require(UTType(filenameExtension: ext))
+        #expect(FileTranscriptionPanels.contentTypes.contains(type))
+        let transcription = FileTranscriptionModel(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in })
+        transcription.drop([URL(fileURLWithPath: "/a/take.\(ext)")])
+        #expect(transcription.errorMessage != AudioFileError.unsupportedFormat.errorDescription)
+        // A missing file of a listed type is unreadable, not an unsupported one.
+        await #expect(throws: AudioFileError.invalidAudio) {
+            try await MacAudioFileDecoder().decode(URL(fileURLWithPath: "/missing/take.\(ext)"), limits: .standard)
+        }
+    }
+
     private func running() async -> (FileTranscriptionModel, PageGate) {
         let gate = PageGate()
         let transcription = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: PageDecoder(), engine: PageEngine(gate: gate)) }, copy: { _ in })

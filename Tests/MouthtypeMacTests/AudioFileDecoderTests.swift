@@ -121,7 +121,16 @@ import MouthtypeCore
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let source = root.appendingPathComponent("too-long.wav")
-        let byteCount = 16_000 * 601 * 2
+        try silentWAV(source, seconds: 7_201)
+        let metadata = try AVAudioFile(forReading: source)
+        #expect(Double(metadata.length) / metadata.processingFormat.sampleRate > 7_200)
+        await #expect(throws: AudioFileError.tooLong) { try await MacAudioFileDecoder().decode(source, limits: .standard) }
+        #expect((try source.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 44 + 16_000 * 2 * 7_201)
+    }
+
+    /// A sparse 16 kHz mono WAV of silence, so a long file costs neither disk nor memory to make.
+    private func silentWAV(_ url: URL, seconds: Int) throws {
+        let byteCount = 16_000 * seconds * 2
         func little<T: FixedWidthInteger>(_ number: T) -> Data {
             var value = number.littleEndian
             return withUnsafeBytes(of: &value) { Data($0) }
@@ -130,14 +139,124 @@ import MouthtypeCore
         header += little(UInt32(16)) + little(UInt16(1)) + little(UInt16(1))
         header += little(UInt32(16_000)) + little(UInt32(32_000)) + little(UInt16(2)) + little(UInt16(16))
         header += Data("data".utf8) + little(UInt32(byteCount))
-        try header.write(to: source)
-        let file = try FileHandle(forWritingTo: source)
+        try header.write(to: url)
+        let file = try FileHandle(forWritingTo: url)
         try file.truncate(atOffset: UInt64(44 + byteCount))
         try file.close()
-        let metadata = try AVAudioFile(forReading: source)
-        #expect(Double(metadata.length) / metadata.processingFormat.sampleRate > 600)
-        await #expect(throws: AudioFileError.tooLong) { try await MacAudioFileDecoder().decode(source, limits: .standard) }
-        #expect((try source.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 44 + byteCount)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFileJustUnderTwoHoursStartsDecodingAndCancelsPartWay() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("almost.wav")
+        try silentWAV(source, seconds: 7_199)
+        let task = Task { try await MacAudioFileDecoder().decode(source, limits: .standard) }
+        try await Task.sleep(for: .milliseconds(200))
+        let cancelled = ContinuousClock.now
+        task.cancel()
+        // A limit refusal or a finished decode would fail here: only a decode still running throws the cancellation.
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ContinuousClock.now - cancelled < .seconds(1))
+    }
+
+    @Test func theDurationLimitHoldsJustUnderAndJustOver() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("two-seconds.wav")
+        try silentWAV(source, seconds: 2)
+        let under = try await MacAudioFileDecoder().decode(source, limits: AudioFileLimits(maximumSeconds: 2.001))
+        #expect(under.samples.count == 32_000)
+        await #expect(throws: AudioFileError.tooLong) {
+            try await MacAudioFileDecoder().decode(source, limits: AudioFileLimits(maximumSeconds: 1.999))
+        }
+    }
+
+    @Test(arguments: ["ogg", "opus"])
+    func decodesOggOpusToTheExpectedSampleCount(ext: String) async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Fixtures/tone.ogg is half a second of 440 Hz mono made with ffmpeg 8: -f lavfi -i
+        // "sine=frequency=440:sample_rate=48000:duration=0.5" -c:a libopus -b:a 24k -map_metadata -1 -fflags +bitexact.
+        let source = root.appendingPathComponent("voice.\(ext)")
+        try FileManager.default.copyItem(
+            at: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/tone.ogg"), to: source)
+        let result = try await MacAudioFileDecoder().decode(source, limits: .standard)
+        #expect(abs(result.samples.count - 8_000) <= 512)
+        #expect(abs(result.durationSeconds - 0.5) < 0.05)
+        #expect((result.samples.map { abs($0) }.max() ?? 0) > 0.05)
+    }
+
+    /// Black H.264 frames with no sound, one second long.
+    private func silentVideo(_ url: URL, type: AVFileType) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: type)
+        let input = AVAssetWriterInput(
+            mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        writer.add(input)
+        try #require(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<10 {
+            var buffer: CVPixelBuffer?
+            CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &buffer)
+            let pixels = try #require(buffer)
+            CVPixelBufferLockBaseAddress(pixels, [])
+            memset(CVPixelBufferGetBaseAddress(pixels), 0, CVPixelBufferGetDataSize(pixels))
+            CVPixelBufferUnlockBaseAddress(pixels, [])
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
+        await writer.finishWriting()
+        try #require(writer.status == .completed)
+    }
+
+    @Test(arguments: ["mp4", "m4v", "mov"])
+    func decodesTheSoundOfAVideo(ext: String) async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let picture = root.appendingPathComponent("picture.mov")
+        try await silentVideo(picture, type: .mov)
+        let sound = root.appendingPathComponent("sound.m4a")
+        try tone(sound, compressed: true, seconds: 1)
+
+        let composition = AVMutableComposition()
+        for (url, kind) in [(picture, AVMediaType.video), (sound, AVMediaType.audio)] {
+            let asset = AVURLAsset(url: url)
+            let track = try #require(try await asset.loadTracks(withMediaType: kind).first)
+            let target = try #require(composition.addMutableTrack(withMediaType: kind, preferredTrackID: kCMPersistentTrackID_Invalid))
+            try target.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero)
+        }
+        let source = root.appendingPathComponent("clip.\(ext)")
+        let export = try #require(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))
+        try await export.export(to: source, as: ext == "mov" ? .mov : ext == "mp4" ? .mp4 : .m4v)
+
+        let before = try Data(contentsOf: source)
+        let result = try await MacAudioFileDecoder().decode(source, limits: .standard)
+        #expect(abs(result.durationSeconds - 1) < 0.1)
+        #expect(abs(result.samples.count - 16_000) < 1_600)
+        #expect((result.samples.map { abs($0) }.max() ?? 0) > 0.2)
+        #expect(try Data(contentsOf: source) == before)
+    }
+
+    @Test(arguments: ["mp4", "m4v", "mov"])
+    func aVideoWithoutAudioSaysSo(ext: String) async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("silent.\(ext)")
+        try await silentVideo(source, type: ext == "mov" ? .mov : ext == "mp4" ? .mp4 : .m4v)
+        await #expect(throws: AudioFileError.videoWithoutAudio) { try await MacAudioFileDecoder().decode(source, limits: .standard) }
+        #expect(AudioFileError.videoWithoutAudio.errorDescription == "This video has no audio.")
+    }
+
+    @Test func webMIsRefused() async throws {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("clip.webm")
+        try Data([0x1A, 0x45, 0xDF, 0xA3]).write(to: source)
+        await #expect(throws: AudioFileError.unsupportedFormat) { try await MacAudioFileDecoder().decode(source, limits: .standard) }
     }
 
     @Test func invalidAndCanceledInputsNeverProduceTextOrMutateFiles() async throws {
@@ -163,6 +282,12 @@ import MouthtypeCore
         try handle.truncate(atOffset: UInt64(AudioFileLimits.standard.maximumSourceBytes) + 1)
         try handle.close()
         await #expect(throws: AudioFileError.tooLarge) { try await MacAudioFileDecoder().decode(source, limits: .standard) }
+        // At the limit the size passes, and the file is then refused for what is in it.
+        let atLimit = try FileHandle(forWritingTo: source)
+        try atLimit.truncate(atOffset: UInt64(AudioFileLimits.standard.maximumSourceBytes))
+        try atLimit.close()
+        let resized = URL(fileURLWithPath: source.path)  // A URL remembers the size it read.
+        await #expect(throws: AudioFileError.invalidAudio) { try await MacAudioFileDecoder().decode(resized, limits: .standard) }
     }
 
 }

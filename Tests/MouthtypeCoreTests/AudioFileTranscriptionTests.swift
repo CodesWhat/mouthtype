@@ -148,7 +148,7 @@ private actor OrderedEngine: Transcriber {
     }
 
     @Test func decodedBoundsAreCheckedBeforeCallingEngine() async {
-        for duration in [0, Double.nan, Double.infinity, 600.01] {
+        for duration in [0, Double.nan, Double.infinity, 7_200.01] {
             let engine = FileEngine()
             var decoder = FileDecoder()
             decoder.decoded = DecodedAudioFile(samples: [0.1], durationSeconds: duration)
@@ -160,10 +160,17 @@ private actor OrderedEngine: Transcriber {
     @Test func excessDecodedSamplesAreRejectedEvenWhenDurationClaimsToFit() async {
         let engine = FileEngine()
         var decoder = FileDecoder()
-        decoder.decoded = DecodedAudioFile(samples: Array(repeating: 0.1, count: AudioFileLimits.standard.maximumSamples + 1), durationSeconds: 1)
-        let job = AudioFileTranscription(decoder: decoder, engine: engine)
+        decoder.decoded = DecodedAudioFile(samples: Array(repeating: 0.1, count: 101), durationSeconds: 1)
+        let job = AudioFileTranscription(decoder: decoder, engine: engine, limits: AudioFileLimits(maximumSamples: 100))
         await #expect(throws: AudioFileError.tooLong) { try await job.run(source) }
         #expect(await engine.calls == 0)
+    }
+
+    @Test func theStandardLimitsAreTwoHoursAndFourGigabytes() {
+        let limits = AudioFileLimits.standard
+        #expect(limits.maximumSeconds == 7_200)
+        #expect(limits.maximumSamples == 7_200 * 16_000 + 1_024)
+        #expect(limits.maximumSourceBytes == 4_294_967_296)
     }
 
     @Test func callerCancellationPropagatesWithoutDeliveringLateInference() async {

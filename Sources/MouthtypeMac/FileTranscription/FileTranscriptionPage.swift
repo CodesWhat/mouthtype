@@ -5,15 +5,17 @@ import UniformTypeIdentifiers
 
 /// The open and save panels for the Transcribe Audio File window. Both attach as sheets to it.
 @MainActor enum FileTranscriptionPanels {
+    static let contentTypes = AudioFileTypes.extensions.compactMap { UTType(filenameExtension: $0) }
+
     static func chooseFile(model: FileTranscriptionModel, over window: NSWindow?) {
         guard !model.isBusy, let window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Choose an audio file"
+        panel.title = "Choose an audio or video file"
         panel.prompt = "Transcribe"
-        panel.message = "WAV, AIFF, M4A, MP3, CAF or FLAC. Up to 10 minutes and 512 MB. Your original stays unchanged."
+        panel.message = "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary). Your original stays unchanged."
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = MacAudioFileDecoder.extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = contentTypes
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let source = panel.url else { return }
             model.start(source)
@@ -89,7 +91,7 @@ struct FileTranscriptionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             DesignPageHeader(
-                title: "Transcribe an audio file.", summary: "WAV, AIFF, M4A, MP3, CAF or FLAC, up to 10 minutes and 512 MB. Drop a file here or choose one. Your original stays unchanged.",
+                title: "Transcribe an audio file.", summary: "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary). Drop a file here or choose one. Your original stays unchanged.",
                 titleSize: 26)
             fileCard
             speakersRow
@@ -136,10 +138,10 @@ struct FileTranscriptionView: View {
                         .disabled(model.state == .cancelling).accessibilityLabel("Cancel transcription").accessibilityIdentifier("file-cancel")
                 } else if hasFile {
                     Button("Choose Another\u{2026}", action: choose).buttonStyle(.designSecondary)
-                        .accessibilityLabel("Choose another audio file").accessibilityIdentifier("file-choose")
+                        .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
                 } else {
                     Button("Choose Audio File\u{2026}", action: choose).buttonStyle(.designPrimary)
-                        .accessibilityLabel("Choose an audio file").accessibilityIdentifier("file-choose")
+                        .accessibilityLabel("Choose an audio or video file").accessibilityIdentifier("file-choose")
                 }
             }.padding(.horizontal, 16).padding(.vertical, 12)
             if model.state == .downloadingSpeakerModel, let progress = model.speakerModelProgress {
@@ -172,7 +174,7 @@ struct FileTranscriptionView: View {
     private var detail: String {
         let parts = [model.duration.map(Self.durationText), model.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
         let text = parts.compactMap { $0 }.joined(separator: " \u{00B7} ")
-        return text.isEmpty ? (model.filename.isEmpty ? "Pick or drop one audio file." : "Length shows when it finishes.") : text
+        return text.isEmpty ? (model.filename.isEmpty ? "Pick or drop one audio or video file." : "Length shows when it finishes.") : text
     }
 
     static func durationText(_ seconds: Double) -> String {
@@ -234,7 +236,7 @@ struct FileTranscriptionView: View {
                         Text(model.text).font(DesignFont.sans(DesignFont.body)).lineSpacing(3).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("file-result")
                     } else if notice?.text == nil {
-                        Text(model.isBusy ? "Your transcript appears here when it\u{2019}s done." : "Your transcript appears here. Nothing is pasted automatically.")
+                        Text(model.isBusy ? "Your transcript appears here when it\u{2019}s done. Dictation waits until then." : "Your transcript appears here. Nothing is pasted automatically.")
                             .font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink3)
                             .accessibilityIdentifier("file-result")
                     }

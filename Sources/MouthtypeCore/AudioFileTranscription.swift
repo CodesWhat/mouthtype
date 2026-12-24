@@ -1,15 +1,29 @@
 import Foundation
 
+/// The file types the Mac app reads. The open panel, drop, the decoder (and with it the command line and MCP) and the
+/// messages all take them from here.
+public enum AudioFileTypes {
+    public static let extensions = ["wav", "wave", "aif", "aiff", "m4a", "mp3", "caf", "flac", "ogg", "opus", "mp4", "m4v", "mov"]
+    public static let names = "WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV"
+}
+
 public struct AudioFileLimits: Sendable {
     public static let standard = AudioFileLimits()
-    public let maximumSeconds = 600.0
-    public let maximumSamples = 9_601_024
-    public let maximumSourceBytes = 512 * 1024 * 1024
-    public init() {}
+    /// The standard limits as the window words them.
+    public static let standardSummary = "up to 2 hours and 4 GB"
+    public let maximumSeconds: Double
+    public let maximumSamples: Int
+    /// Generous, because the size of a video says little about its audio.
+    public let maximumSourceBytes: Int
+    public init(maximumSeconds: Double = 7_200, maximumSamples: Int = 115_201_024, maximumSourceBytes: Int = 4 * 1024 * 1024 * 1024) {
+        self.maximumSeconds = maximumSeconds
+        self.maximumSamples = maximumSamples
+        self.maximumSourceBytes = maximumSourceBytes
+    }
 }
 
 public enum AudioFileError: Error, Equatable {
-    case busy, empty, unsupportedFormat, tooLong, tooLarge, invalidAudio, cannotReplaceSource, noWordTimings
+    case busy, empty, unsupportedFormat, videoWithoutAudio, tooLong, tooLarge, invalidAudio, cannotReplaceSource, noWordTimings
 }
 
 public struct DecodedAudioFile: Sendable {
@@ -54,13 +68,15 @@ public actor AudioFileTranscription {
     private let engine: any Transcriber
     private let beforeTranscribing: @Sendable () async throws -> Void
     private let language: @Sendable () -> DictationLanguageRequest
+    private let limits: AudioFileLimits
     private var current: Task<AudioFileTranscript, Error>?
     /// `beforeTranscribing` runs right before the engine hears the audio, so an import sets its own recognition bias
     /// (the saved words only) instead of inheriting whatever the last dictation left on the shared engine.
     public init(
         decoder: any AudioFileDecoding, engine: any Transcriber, beforeTranscribing: @escaping @Sendable () async throws -> Void = {},
-        language: @escaping @Sendable () -> DictationLanguageRequest = { .english }
+        language: @escaping @Sendable () -> DictationLanguageRequest = { .english }, limits: AudioFileLimits = .standard
     ) {
+        self.limits = limits
         self.decoder = decoder
         self.engine = engine
         self.beforeTranscribing = beforeTranscribing
@@ -78,8 +94,8 @@ public actor AudioFileTranscription {
         let language = language()
         let engine = engine
         let beforeTranscribing = beforeTranscribing
+        let limits = limits
         let task = Task {
-            let limits = AudioFileLimits.standard
             let audio = try await decoder.decode(url, limits: limits)
             try Task.checkCancellation()
             guard audio.durationSeconds.isFinite, audio.durationSeconds > 0 else { throw AudioFileError.invalidAudio }
@@ -148,12 +164,13 @@ extension AudioFileError: LocalizedError {
         switch self {
         case .busy: "Finish or cancel the current task first."
         case .empty: "The file contains no audio."
-        case .unsupportedFormat: "Choose a WAV, AIFF, M4A, MP3, CAF or FLAC audio file."
-        case .tooLong: "Choose an audio file no longer than 10 minutes."
-        case .tooLarge: "Choose an audio file no larger than 512 MB."
-        case .invalidAudio: "The audio file could not be read. Your original is unchanged."
+        case .unsupportedFormat: "Choose a \(AudioFileTypes.names) file."
+        case .videoWithoutAudio: "This video has no audio."
+        case .tooLong: "Choose a file no longer than 2 hours."
+        case .tooLarge: "Choose a file no larger than 4 GB."
+        case .invalidAudio: "The file could not be read. Your original is unchanged."
         case .noWordTimings: "This transcript has no word timings, so it can only be saved as text."
-        case .cannotReplaceSource: "Choose a different name. The original audio file is preserved."
+        case .cannotReplaceSource: "Choose a different name. The original file is preserved."
         }
     }
 }
