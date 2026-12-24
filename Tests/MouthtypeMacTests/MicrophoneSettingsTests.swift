@@ -172,15 +172,16 @@ import Testing
     }
 
     @Test func theAdmissionRuleRefusesATestTakeWhileDictationIsProcessingOnAFreeMicrophone() throws {
-        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false))
-        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .recording, microphoneHeldElsewhere: false))
-        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: true))
-        #expect(AppDelegate.testTakeAdmitted(dictationPhase: nil, microphoneHeldElsewhere: false))
-        #expect(AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .recording, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: true, transcribingFile: false))
+        #expect(AppDelegate.testTakeAdmitted(dictationPhase: nil, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false, transcribingFile: true))
 
         // Wired the way the app wires it: a processing dictation with a free microphone never starts the capture.
         let (model, take, capture, cleanup) = try testModel(
-            canStart: AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false))
+            canStart: AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false, transcribingFile: false))
         defer { cleanup() }
         model.testTake?.start(owner: .settings)
         #expect(take.state == .failed(SetupTestTake.busyMessage))

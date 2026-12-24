@@ -3,6 +3,12 @@ import Foundation
 import os
 import Synchronization
 
+/// Words from the booster's log lines that `mouthtype-bench` reads back, so the two can't drift apart.
+public enum VocabularyBoostLogText {
+    public static let timedOut = "vocabulary rescoring timed out"
+    public static let stillRunning = "vocabulary rescoring is still running"
+}
+
 /// Where recognition-time vocabulary boosting stands, for a status line in Settings.
 public enum VocabularyBoostStatus: Sendable, Equatable {
     case off
@@ -244,7 +250,7 @@ actor VocabularyBooster {
             return nil
         }
         guard !rescoring else {
-            Self.log.warning("an earlier vocabulary rescoring is still running; using the plain transcript")
+            Self.log.warning("\(Self.busyMessage, privacy: .public)")
             return nil
         }
         rescoring = true
@@ -318,9 +324,11 @@ actor VocabularyBooster {
         return min(floor + extra, max(cap, floor))
     }
 
+    static let busyMessage = "an earlier \(VocabularyBoostLogText.stillRunning); using the plain transcript"
+
     /// Durations only, never transcript text.
     static func timeoutMessage(audioSeconds: Double, limit: Duration, elapsed: Duration) -> String {
-        "vocabulary rescoring timed out on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); using the plain transcript"
+        "\(VocabularyBoostLogText.timedOut) on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); using the plain transcript"
     }
 
     private func rescoringFinished() { rescoring = false }

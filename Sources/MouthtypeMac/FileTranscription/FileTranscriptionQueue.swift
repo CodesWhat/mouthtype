@@ -1,0 +1,276 @@
+import Foundation
+import MouthtypeCore
+import Observation
+
+/// What has to be out of the way before a file may take the speech engine.
+struct FileRunConditions {
+    /// Nil until dictation is built, which also holds files back.
+    var dictationPhase: DictationController.Phase?
+    var startReserved = false
+    var recovering = false
+    var updating = false
+    var terminating = false
+    var voiceEditActive = false
+    var selectionPreview = false
+    var microphoneHeld = false
+
+    var admitsFileRun: Bool {
+        dictationPhase == .idle && !startReserved && !recovering && !updating && !terminating && !voiceEditActive && !selectionPreview
+            && !microphoneHeld
+    }
+}
+
+/// The files in the Transcribe Audio File window, transcribed one at a time in list order. The next file starts from the
+/// previous run's completion, so the queue stays busy across the hand-off and nothing else can take the engine there.
+@MainActor @Observable
+final class FileTranscriptionQueue {
+    struct Item: Identifiable {
+        let id = UUID()
+        /// The standardized, symlink-resolved path, so one file is only listed once.
+        fileprivate let key: String
+        fileprivate(set) var isSupported: Bool
+        let model: FileTranscriptionModel
+
+        @MainActor var canRetry: Bool { isSupported && (model.state == .failed || model.state == .cancelled) }
+    }
+
+    /// What a Save All wrote, what it left out and what it couldn't write, each by file name.
+    struct SaveAllResult: Equatable {
+        var saved: [String] = []
+        var skipped: [String] = []
+        var failed: [String] = []
+
+        /// What to tell the user. Nothing when every transcript was written.
+        var report: (title: String, detail: String)? {
+            guard !skipped.isEmpty || !failed.isEmpty else { return nil }
+            var parts = ["Saved \(saved.count)."]
+            if !failed.isEmpty { parts.append("Couldn\u{2019}t write: \(failed.joined(separator: ", ")).") }
+            if !skipped.isEmpty { parts.append("No word timings, so skipped: \(skipped.joined(separator: ", ")).") }
+            return (failed.isEmpty ? "Some transcripts were skipped" : "Couldn\u{2019}t save every transcript", parts.joined(separator: " "))
+        }
+    }
+
+    static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
+    static let busyReason = "Finish dictation, editing, recovery or updating before transcribing a file."
+    static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
+
+    private(set) var items: [Item] = []
+    /// Set while the queue holds back its waiting files.
+    private(set) var isPaused = false
+    /// Why the queue paused itself. Nil for a pause the user asked for.
+    private(set) var pauseReason: String?
+    /// The "Identify speakers" checkbox. It is remembered and read when each file starts.
+    private(set) var identifySpeakers: Bool
+    /// The file the engine is on. It stays set for a removed file until its cancelled run has returned.
+    private var running: Item?
+    /// The row the user picked. Until then the shown file follows the running one.
+    private var picked: Item.ID?
+    private var latest: Item.ID?
+    @ObservationIgnored private let makeJob: @MainActor () throws -> AudioFileTranscription
+    @ObservationIgnored private let canBegin: @MainActor () -> Bool
+    @ObservationIgnored private let activityChanged: @MainActor () -> Void
+    @ObservationIgnored private let copyText: @MainActor (String) -> Void
+    @ObservationIgnored private let makeSpeakerDiarizer: @MainActor () -> (any SpeakerDiarizing)?
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(
+        makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
+        canBegin: @escaping @MainActor () -> Bool = { true },
+        activityChanged: @escaping @MainActor () -> Void = {},
+        makeSpeakerDiarizer: @escaping @MainActor () -> (any SpeakerDiarizing)? = { nil },
+        defaults: UserDefaults = .standard,
+        copy: @escaping @MainActor (String) -> Void
+    ) {
+        self.makeJob = makeJob
+        self.canBegin = canBegin
+        self.activityChanged = activityChanged
+        self.makeSpeakerDiarizer = makeSpeakerDiarizer
+        self.defaults = defaults
+        identifySpeakers = defaults.bool(forKey: Self.identifySpeakersKey)
+        copyText = copy
+    }
+
+    /// True only while a file is really running or cancelling.
+    var isBusy: Bool { running?.model.isBusy ?? false }
+    var shown: Item? { item(picked) ?? item(running?.id) ?? item(latest) ?? items.first }
+    /// The running file, unless it has been removed from the list.
+    var runningID: Item.ID? { item(running?.id)?.id }
+    private var hasWaiting: Bool { items.contains { $0.model.state == .idle } }
+    var canPause: Bool { !isPaused && isBusy && hasWaiting }
+    var canResume: Bool { isPaused && hasWaiting }
+    var canClearFinished: Bool { items.contains(where: Self.isDone) }
+    /// The files holding a transcript that aren't waiting or running, including one whose second run didn't complete.
+    var readyItems: [Item] {
+        items.filter { $0.model.state == .finished || (($0.model.state == .failed || $0.model.state == .cancelled) && $0.model.hasResult) }
+    }
+
+    /// A done file is only worth running again when "Identify speakers" has changed since, or it is still wanted and the
+    /// speaker step failed.
+    func canRunAgain(_ item: Item) -> Bool {
+        Self.isDone(item) && (item.model.completedWithSpeakers != identifySpeakers || (identifySpeakers && item.model.speakerStepFailed))
+    }
+
+    func setIdentifySpeakers(_ value: Bool) {
+        guard !isBusy else { return }
+        identifySpeakers = value
+        defaults.set(value, forKey: Self.identifySpeakersKey)
+    }
+
+    /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, or
+    /// has changed on disk since it was done. A file the decoder doesn't read is listed as failed.
+    @discardableResult
+    func add(_ urls: [URL]) -> Bool {
+        guard !urls.isEmpty else { return false }
+        for url in urls {
+            let key = url.isFileURL ? url.standardizedFileURL.resolvingSymlinksInPath().path : url.absoluteString
+            let isFolder = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == false
+            let isSupported = url.isFileURL && !isFolder && AudioFileTypes.extensions.contains(url.pathExtension.lowercased())
+            if let index = items.firstIndex(where: { $0.key == key }) {
+                if isSupported {
+                    items[index].isSupported = true
+                    if Self.isDone(items[index]), items[index].model.changedOnDisk {
+                        items[index].model.requeue()
+                    } else {
+                        requeue(items[index])
+                    }
+                }
+                continue
+            }
+            let model = FileTranscriptionModel(source: url, makeJob: makeJob, makeSpeakerDiarizer: makeSpeakerDiarizer, copy: copyText)
+            if !isSupported { model.reject() }
+            items.append(Item(key: key, isSupported: isSupported, model: model))
+        }
+        startNext()
+        return true
+    }
+
+    /// Lets the running file finish, then stops.
+    func pause() {
+        guard hasWaiting else { return }
+        isPaused = true
+    }
+
+    func resume() {
+        isPaused = false
+        pauseReason = nil
+        startNext()
+    }
+
+    /// Stops the running file and holds the rest until Resume.
+    func cancel() {
+        guard let running else { return }
+        isPaused = hasWaiting
+        pauseReason = nil
+        running.model.cancel()
+    }
+
+    func retry(_ id: Item.ID) {
+        guard let item = item(id) else { return }
+        requeue(item)
+        startNext()
+    }
+
+    /// Takes a file off the list, cancelling it first if it is running. Nothing on disk is touched.
+    func remove(_ id: Item.ID) {
+        if running?.id == id { running?.model.cancel() }
+        items.removeAll { $0.id == id }
+        forgetRemoved()
+    }
+
+    /// Takes the files with a transcript, or with no speech, off the list.
+    func clearFinished() {
+        items.removeAll(where: Self.isDone)
+        forgetRemoved()
+    }
+
+    func select(_ id: Item.ID) {
+        guard item(id) != nil else { return }
+        picked = id
+    }
+
+    /// The arrow keys.
+    func moveSelection(by offset: Int) {
+        guard let index = items.firstIndex(where: { $0.id == shown?.id }) else { return }
+        picked = items[min(max(index + offset, 0), items.count - 1)].id
+    }
+
+    /// Writes every ready transcript into `folder` as `<source name>.<ext>`. An existing name gets " 2", " 3" and so on,
+    /// so nothing is overwritten.
+    func saveAll(to folder: URL, as format: TranscriptFormat) -> SaveAllResult {
+        var result = SaveAllResult()
+        for model in readyItems.map(\.model) {
+            if format != .text, !model.hasWords {
+                result.skipped.append(model.filename)
+                continue
+            }
+            do {
+                let data = Data(try model.export(as: format).utf8)
+                result.saved.append(try Self.write(data, named: (model.filename as NSString).deletingPathExtension, format: format, in: folder))
+            } catch {
+                result.failed.append(model.filename)
+            }
+        }
+        return result
+    }
+
+    private static func write(_ data: Data, named base: String, format: TranscriptFormat, in folder: URL) throws -> String {
+        var number = 1
+        while true {
+            let name = (number == 1 ? base : "\(base) \(number)") + "." + format.fileExtension
+            do {
+                try data.write(to: folder.appending(path: name, directoryHint: .notDirectory), options: .withoutOverwriting)
+                return name
+            } catch let error as CocoaError where error.code == .fileWriteFileExists && number < 1000 {
+                number += 1
+            }
+        }
+    }
+
+    private func requeue(_ item: Item) {
+        if item.canRetry || canRunAgain(item) { item.model.requeue() }
+    }
+
+    private static func isDone(_ item: Item) -> Bool { item.model.state == .finished || item.model.state == .empty }
+
+    private func item(_ id: Item.ID?) -> Item? { items.first { $0.id == id } }
+
+    /// A pause only means something while a file is waiting, and a picked row only while there is a list.
+    private func forgetRemoved() {
+        if !hasWaiting {
+            isPaused = false
+            pauseReason = nil
+        }
+        if items.count < 2 || item(picked) == nil { picked = nil }
+    }
+
+    private func startNext() {
+        if advance() { activityChanged() }
+    }
+
+    /// The completion of a run. The next file starts before anything hears that this one ended.
+    private func finished() {
+        running = nil
+        _ = advance()
+        activityChanged()
+    }
+
+    /// Starts the first waiting file, if the engine is free. Returns whether one started. When the app is busy or the
+    /// speech model isn't ready the queue pauses and the file stays waiting.
+    private func advance() -> Bool {
+        guard running == nil else { return false }
+        guard !isPaused, let next = items.first(where: { $0.model.state == .idle }) else { return false }
+        guard canBegin() else { return hold(Self.busyReason) }
+        guard next.model.start(identifySpeakers: identifySpeakers, finished: { [weak self] in self?.finished() }) else {
+            return hold(Self.notReadyReason)
+        }
+        running = next
+        latest = next.id
+        return true
+    }
+
+    private func hold(_ reason: String) -> Bool {
+        isPaused = true
+        pauseReason = reason
+        return false
+    }
+}

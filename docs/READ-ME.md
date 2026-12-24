@@ -388,14 +388,15 @@ Check the original field after Accept. See [writing tools](https://docs.mouthtyp
 
 ## Transcribe an audio file
 
-Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop one WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV file up to 2 hours and 4 GB. Mouthtype uses the speech model already loaded on your Mac. Your original file stays unchanged.
+Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
 
 - Preparing and Transcribing show actual work stages.
-- Cancel, or close the Transcribe Audio File window, to cancel the import. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
-- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused.
+- Cancel, or close the Transcribe Audio File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
+- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try Again** puts it back in line.
+- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes every finished transcript into one folder and never overwrites a file.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
-Finish any dictation or recovery before importing; new recording, recovery and update installation wait while the import or its cancellation settles.
+Finish any dictation, selected-text editing or recovery before importing; new recording, recovery and update installation wait while a file is running or cancelling.
 
 ## Updates
 

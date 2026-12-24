@@ -27,21 +27,32 @@ private struct ImportEngine: Transcriber {
 }
 
 @MainActor @Suite struct FileTranscriptionModelTests {
-    private func settled(_ model: FileTranscriptionModel) async {
-        for _ in 0..<500 where model.isBusy { await Task.yield() }
+    private func settled(_ queue: FileTranscriptionQueue) async {
+        for _ in 0..<500 where queue.isBusy { await Task.yield() }
+    }
+    private func queue(
+        makeJob: @escaping @MainActor () throws -> AudioFileTranscription, activityChanged: @escaping @MainActor () -> Void = {},
+        copy: @escaping @MainActor (String) -> Void = { _ in }
+    ) -> FileTranscriptionQueue {
+        FileTranscriptionQueue(
+            makeJob: makeJob, activityChanged: activityChanged, defaults: UserDefaults(suiteName: "file-model-\(UUID().uuidString)")!, copy: copy)
+    }
+    private func run(_ queue: FileTranscriptionQueue, _ source: URL) async throws -> FileTranscriptionModel {
+        queue.add([source])
+        await settled(queue)
+        return try #require(queue.items.last?.model)
     }
     @Test func successfulImportNeverCopiesUntilExplicitActionAndExportsExactUnicode() async throws {
         var copies: [String] = []
         let engine = ImportEngine(gate: nil)
-        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: engine) }, copy: { copies.append($0) })
+        let queue = queue(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: engine) }, copy: { copies.append($0) })
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let original = root.appendingPathComponent("original.wav")
         let originalData = Data("original contents".utf8)
         try originalData.write(to: original)
-        model.start(original)
-        await settled(model)
+        let model = try await run(queue, original)
         #expect(model.state == .finished)
         #expect(model.text == engine.text)
         #expect(copies.isEmpty)
@@ -56,52 +67,25 @@ private struct ImportEngine: Transcriber {
     @Test func cancellingHoldsActivityUntilUnderlyingInferenceSettles() async {
         let gate = ImportGate()
         let job = AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: gate))
-        let model = FileTranscriptionModel(makeJob: { job }, copy: { _ in Issue.record("Unexpected clipboard action") })
-        model.start(URL(fileURLWithPath: "/audio.wav"))
+        let queue = queue(makeJob: { job }, copy: { _ in Issue.record("Unexpected clipboard action") })
+        queue.add([URL(fileURLWithPath: "/audio.wav")])
+        let model = queue.items[0].model
         for _ in 0..<200 where await !gate.entered { await Task.yield() }
         #expect(model.isBusy)
-        model.cancel()
+        queue.cancel()
         #expect(model.state == .cancelling)
         #expect(model.isBusy)
         await gate.release()
-        await settled(model)
+        await settled(queue)
         #expect(model.state == .cancelled)
         #expect(model.text.isEmpty)
         #expect(!model.isBusy)
     }
-    @Test func cancellingANewRunKeepsTheLastCompletedResult() async {
-        let gate = ImportGate()
-        var runs = 0
-        let model = FileTranscriptionModel(
-            makeJob: {
-                runs += 1
-                return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: runs == 1 ? nil : gate))
-            }, copy: { _ in })
-        model.start(URL(fileURLWithPath: "/first.wav"))
-        await settled(model)
-        let kept = model.text
-        #expect(model.state == .finished && !kept.isEmpty)
-        model.start(URL(fileURLWithPath: "/second.wav"))
-        for _ in 0..<200 where await !gate.entered { await Task.yield() }
-        model.cancel()
-        await gate.release()
-        await settled(model)
-        #expect(model.state == .cancelled)
-        #expect(model.text == kept && model.filename == "first.wav" && model.hasResult)
-        #expect(model.failedFilename == nil)
-    }
-    @Test func busyAppDoesNotCreateJobAndEmptySpeechIsTruthful() async {
-        var jobs = 0
-        let blocked = FileTranscriptionModel(
-            makeJob: {
-                jobs += 1; throw AudioFileError.busy
-            }, canBegin: { false }, copy: { _ in })
-        blocked.start(URL(fileURLWithPath: "/audio.wav"))
-        #expect(jobs == 0)
-        #expect(blocked.state == .failed)
-        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil, text: "")) }, copy: { _ in Issue.record("Empty speech copied") })
-        model.start(URL(fileURLWithPath: "/audio.wav"))
-        await settled(model)
+    @Test func emptySpeechIsTruthful() async throws {
+        let queue = queue(
+            makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil, text: "")) },
+            copy: { _ in Issue.record("Empty speech copied") })
+        let model = try await run(queue, URL(fileURLWithPath: "/audio.wav"))
         #expect(model.state == .empty)
         #expect(!model.hasResult)
         model.copy()
@@ -115,11 +99,10 @@ private struct ImportEngine: Transcriber {
         let alias = root.appendingPathComponent("alias.txt")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: source)
         var activityChanges = 0
-        let model = FileTranscriptionModel(
+        let queue = queue(
             makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil)) },
-            activityChanged: { activityChanges += 1 }, copy: { _ in })
-        model.start(source)
-        await settled(model)
+            activityChanged: { activityChanges += 1 })
+        let model = try await run(queue, source)
         #expect(activityChanges == 2 && !model.isBusy)
         #expect(throws: AudioFileError.cannotReplaceSource) { try model.save(to: alias) }
         #expect(throws: (any Error).self) { try model.save(to: root.appendingPathComponent("missing/result.txt")) }
@@ -134,12 +117,11 @@ private struct ImportEngine: Transcriber {
             WordTiming(word: "After", start: 30.5, end: 31.0, confidence: 1), WordTiming(word: "it.", start: 31.0, end: 31.5, confidence: 1),
         ]
         let engine = ImportEngine(gate: nil, text: "Before the boundary. After it.", words: words)
-        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: engine) }, copy: { _ in })
+        let queue = queue(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: engine) })
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        model.start(root.appendingPathComponent("long.wav"))
-        await settled(model)
+        let model = try await run(queue, root.appendingPathComponent("long.wav"))
         #expect(model.hasWords)
         let srt = root.appendingPathComponent("long.srt")
         try model.save(to: srt, as: .srt)
@@ -152,92 +134,29 @@ private struct ImportEngine: Transcriber {
     }
 
     @Test func subtitleExportIsRefusedWithoutWordTimings() async throws {
-        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil)) }, copy: { _ in })
-        model.start(URL(fileURLWithPath: "/a/plain.wav"))
-        await settled(model)
+        let queue = queue(makeJob: { AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil)) })
+        let model = try await run(queue, URL(fileURLWithPath: "/a/plain.wav"))
         #expect(model.hasResult && !model.hasWords)
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).srt")
         #expect(throws: AudioFileError.noWordTimings) { try model.save(to: destination, as: .srt) }
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
-    @Test func droppedSupportedFileStartsTranscribingTheFirstOne() async {
-        var started: [String] = []
-        let model = FileTranscriptionModel(
-            makeJob: {
-                started.append("job"); return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil))
-            }, copy: { _ in })
-        #expect(model.drop([URL(fileURLWithPath: "/a/first.MP3"), URL(fileURLWithPath: "/a/second.txt")]))
-        await settled(model)
-        #expect(started == ["job"] && model.state == .finished && model.filename == "first.MP3")
-    }
-
-    @Test func droppedFolderWithAnAudioSuffixShowsTheUnsupportedFormatError() async throws {
-        var jobs = 0
-        let model = FileTranscriptionModel(
-            makeJob: {
-                jobs += 1; return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil))
-            }, copy: { _ in })
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/recording.wav")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
-        #expect(!model.drop([folder]))
-        #expect(jobs == 0 && model.state == .failed && model.errorMessage == AudioFileError.unsupportedFormat.errorDescription)
-    }
-
-    @Test func droppedUnsupportedFileShowsTheUnsupportedFormatErrorAndKeepsTheResult() async {
-        var jobs = 0
-        let model = FileTranscriptionModel(
-            makeJob: {
-                jobs += 1; return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: nil))
-            }, copy: { _ in })
-        #expect(!model.drop([]))
-        model.start(URL(fileURLWithPath: "/a/good.wav"))
-        await settled(model)
-        let kept = model.text
-        #expect(!model.drop([URL(fileURLWithPath: "/a/clip.webm")]))
-        #expect(jobs == 1 && model.state == .failed)
-        #expect(model.failedFilename == "clip.webm" && model.errorMessage == AudioFileError.unsupportedFormat.errorDescription)
-        #expect(model.text == kept && model.filename == "good.wav")
-    }
-
-    @Test func dropsAreIgnoredWhileATranscriptionRuns() async {
-        let gate = ImportGate()
-        var jobs = 0
-        let model = FileTranscriptionModel(
-            makeJob: {
-                jobs += 1; return AudioFileTranscription(decoder: ImportDecoder(), engine: ImportEngine(gate: gate))
-            }, copy: { _ in })
-        model.start(URL(fileURLWithPath: "/a/one.wav"))
-        for _ in 0..<200 where await !gate.entered { await Task.yield() }
-        #expect(!model.drop([URL(fileURLWithPath: "/a/two.wav")]))
-        #expect(!model.drop([URL(fileURLWithPath: "/a/three.txt")]))
-        #expect(jobs == 1 && model.state == .transcribing && model.filename == "one.wav" && model.errorMessage == nil)
-        await gate.release()
-        await settled(model)
-        #expect(model.state == .finished)
-    }
-
-    @Test func failedImportKeepsThePreviousResultAndNamesTheFileThatFailed() async throws {
+    @Test func aFailedNextFileLeavesTheEarlierResultWithItsSizeAndLength() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let good = root.appendingPathComponent("good.wav"), bad = root.appendingPathComponent("bad.wav")
         try Data(count: 2048).write(to: good)
         try Data(count: 10).write(to: bad)
-        let model = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: FlakyDecoder(), engine: ImportEngine(gate: nil)) }, copy: { _ in })
-        model.start(good)
-        await settled(model)
-        #expect(model.state == .finished && model.fileSize == 2048 && model.duration == 1)
-        let kept = model.text
-        model.start(bad)
-        await settled(model)
-        #expect(model.state == .failed && model.text == kept && model.filename == "good.wav")
-        #expect(model.failedFilename == "bad.wav" && model.fileSize == 2048 && model.errorMessage == AudioFileError.invalidAudio.errorDescription)
-        #expect(model.wordCount == TextMetrics.wordCount(kept))
-        model.start(good)
-        await settled(model)
-        #expect(model.state == .finished && model.failedFilename == nil)
+        let queue = queue(makeJob: { AudioFileTranscription(decoder: FlakyDecoder(), engine: ImportEngine(gate: nil)) })
+        let first = try await run(queue, good)
+        #expect(first.state == .finished && first.fileSize == 2048 && first.duration == 1)
+        let kept = first.text
+        let second = try await run(queue, bad)
+        #expect(second.state == .failed && second.filename == "bad.wav" && second.errorMessage == AudioFileError.invalidAudio.errorDescription)
+        #expect(second.fileSize == 10 && second.duration == nil && !second.hasResult)
+        #expect(first.state == .finished && first.text == kept && first.fileSize == 2048 && first.wordCount == TextMetrics.wordCount(kept))
     }
 }
 

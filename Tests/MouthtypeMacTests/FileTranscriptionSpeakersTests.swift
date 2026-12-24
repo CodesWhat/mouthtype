@@ -11,7 +11,8 @@ private actor SpeakerGate {
 }
 private struct SpeakerFileDecoder: AudioFileDecoding {
     func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {
-        DecodedAudioFile(samples: [0.1, 0.2], durationSeconds: 3)
+        if url.lastPathComponent == "broken.wav" { throw AudioFileError.invalidAudio }
+        return DecodedAudioFile(samples: [0.1, 0.2], durationSeconds: 3)
     }
 }
 private struct SpeakerFileEngine: Transcriber {
@@ -48,16 +49,21 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
         defaults.removePersistentDomain(forName: name)
         return defaults
     }
-    private func model(speakers: FakeSpeakers, defaults: UserDefaults, made: @escaping @MainActor () -> Void = {}) -> FileTranscriptionModel {
-        FileTranscriptionModel(
+    private func queue(speakers: FakeSpeakers, defaults: UserDefaults, made: @escaping @MainActor () -> Void = {}) -> FileTranscriptionQueue {
+        FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: SpeakerFileDecoder(), engine: SpeakerFileEngine()) },
             makeSpeakerDiarizer: {
                 made()
                 return speakers
             }, defaults: defaults, copy: { _ in })
     }
-    private func settled(_ model: FileTranscriptionModel) async {
-        for _ in 0..<500 where model.isBusy { await Task.yield() }
+    private func settled(_ queue: FileTranscriptionQueue) async {
+        for _ in 0..<500 where queue.isBusy { await Task.yield() }
+    }
+    private func run(_ queue: FileTranscriptionQueue, _ source: URL) async throws -> FileTranscriptionModel {
+        queue.add([source])
+        await settled(queue)
+        return try #require(queue.items.last?.model)
     }
     private func temporaryFolder() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -67,21 +73,20 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
 
     @Test func identifySpeakersIsOffByDefaultAndRemembered() {
         let suite = defaults()
-        #expect(model(speakers: FakeSpeakers(), defaults: suite).identifySpeakers == false)
-        model(speakers: FakeSpeakers(), defaults: suite).setIdentifySpeakers(true)
-        #expect(model(speakers: FakeSpeakers(), defaults: suite).identifySpeakers)
-        let again = model(speakers: FakeSpeakers(), defaults: suite)
+        #expect(queue(speakers: FakeSpeakers(), defaults: suite).identifySpeakers == false)
+        queue(speakers: FakeSpeakers(), defaults: suite).setIdentifySpeakers(true)
+        #expect(queue(speakers: FakeSpeakers(), defaults: suite).identifySpeakers)
+        let again = queue(speakers: FakeSpeakers(), defaults: suite)
         again.setIdentifySpeakers(false)
-        #expect(!model(speakers: FakeSpeakers(), defaults: suite).identifySpeakers)
+        #expect(!queue(speakers: FakeSpeakers(), defaults: suite).identifySpeakers)
     }
 
     @Test func withTheCheckboxOffEveryOutputIsExactlyWhatItWasBefore() async throws {
         var made = 0
-        let model = model(speakers: FakeSpeakers(), defaults: defaults(), made: { made += 1 })
+        let queue = queue(speakers: FakeSpeakers(), defaults: defaults(), made: { made += 1 })
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
-        model.start(root.appendingPathComponent("talk.wav"))
-        await settled(model)
+        let model = try await run(queue, root.appendingPathComponent("talk.wav"))
         #expect(model.state == .finished)
         #expect(made == 0)
         #expect(model.text == SpeakerFileEngine.text && model.plainText == SpeakerFileEngine.text)
@@ -98,12 +103,11 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
     }
 
     @Test func withTheCheckboxOnTheTextAndAllThreeExportsCarrySpeakerLabels() async throws {
-        let model = model(speakers: FakeSpeakers(), defaults: defaults())
-        model.setIdentifySpeakers(true)
+        let queue = queue(speakers: FakeSpeakers(), defaults: defaults())
+        queue.setIdentifySpeakers(true)
         let root = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: root) }
-        model.start(root.appendingPathComponent("talk.wav"))
-        await settled(model)
+        let model = try await run(queue, root.appendingPathComponent("talk.wav"))
         #expect(model.state == .finished && model.speakerNotice == nil)
         #expect(model.text == "Speaker 1: Hello there.\n\nSpeaker 2: Hi.")
         #expect(model.plainText == SpeakerFileEngine.text)
@@ -124,10 +128,9 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
     @Test func aFailedDownloadReportsItAndStillGivesThePlainTranscript() async throws {
         let speakers = FakeSpeakers()
         speakers.prepareError = SpeakerFailure()
-        let model = model(speakers: speakers, defaults: defaults())
-        model.setIdentifySpeakers(true)
-        model.start(URL(fileURLWithPath: "/a/talk.wav"))
-        await settled(model)
+        let queue = queue(speakers: speakers, defaults: defaults())
+        queue.setIdentifySpeakers(true)
+        let model = try await run(queue, URL(fileURLWithPath: "/a/talk.wav"))
         #expect(model.state == .finished)
         #expect(model.text == SpeakerFileEngine.text)
         #expect(model.speakerNotice?.contains("couldn't be downloaded") == true)
@@ -142,14 +145,15 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
         let gate = SpeakerGate()
         speakers.gate = gate
         speakers.reports = [.progress(ModelDownloadProgress(fraction: 0.25, knownTotalBytes: 22_000_000))]
-        let model = model(speakers: speakers, defaults: defaults())
-        model.setIdentifySpeakers(true)
-        model.start(URL(fileURLWithPath: "/a/talk.wav"))
+        let queue = queue(speakers: speakers, defaults: defaults())
+        queue.setIdentifySpeakers(true)
+        queue.add([URL(fileURLWithPath: "/a/talk.wav")])
+        let model = queue.items[0].model
         for _ in 0..<500 where await !gate.entered { await Task.yield() }
-        #expect(model.state == .downloadingSpeakerModel && model.isBusy)
+        #expect(model.state == .downloadingSpeakerModel && queue.isBusy)
         #expect(model.speakerModelProgress?.fraction == 0.25)
         await gate.release()
-        await settled(model)
+        await settled(queue)
         #expect(model.state == .finished)
     }
 
@@ -157,30 +161,23 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
         let speakers = FakeSpeakers()
         let gate = SpeakerGate()
         speakers.gate = gate
-        let model = model(speakers: speakers, defaults: defaults())
-        model.setIdentifySpeakers(true)
-        model.start(URL(fileURLWithPath: "/a/talk.wav"))
+        let queue = queue(speakers: speakers, defaults: defaults())
+        queue.setIdentifySpeakers(true)
+        queue.add([URL(fileURLWithPath: "/a/talk.wav")])
         for _ in 0..<500 where await !gate.entered { await Task.yield() }
-        model.setIdentifySpeakers(false)
-        #expect(model.identifySpeakers)
+        queue.setIdentifySpeakers(false)
+        #expect(queue.identifySpeakers)
         await gate.release()
-        await settled(model)
+        await settled(queue)
     }
 
-    @Test func aLabeledResultSurvivesAFailedNextFile() async {
-        var runs = 0
-        let model = FileTranscriptionModel(
-            makeJob: {
-                runs += 1
-                if runs == 2 { throw AudioFileError.invalidAudio }
-                return AudioFileTranscription(decoder: SpeakerFileDecoder(), engine: SpeakerFileEngine())
-            }, makeSpeakerDiarizer: { FakeSpeakers() }, defaults: defaults(), copy: { _ in })
-        model.setIdentifySpeakers(true)
-        model.start(URL(fileURLWithPath: "/a/first.wav"))
-        await settled(model)
+    @Test func aLabeledResultSurvivesAFailedNextFile() async throws {
+        let queue = queue(speakers: FakeSpeakers(), defaults: defaults())
+        queue.setIdentifySpeakers(true)
+        let model = try await run(queue, URL(fileURLWithPath: "/a/first.wav"))
         let kept = model.text
-        model.start(URL(fileURLWithPath: "/a/second.wav"))
-        await settled(model)
+        let second = try await run(queue, URL(fileURLWithPath: "/a/broken.wav"))
+        #expect(second.state == .failed)
         #expect(kept == "Speaker 1: Hello there.\n\nSpeaker 2: Hi.")
         #expect(model.text == kept && !model.speakerTurns.isEmpty)
     }

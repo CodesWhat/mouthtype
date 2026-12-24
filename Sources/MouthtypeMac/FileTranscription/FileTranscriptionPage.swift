@@ -6,36 +6,74 @@ import UniformTypeIdentifiers
 /// The open and save panels for the Transcribe Audio File window. Both attach as sheets to it.
 @MainActor enum FileTranscriptionPanels {
     static let contentTypes = AudioFileTypes.extensions.compactMap { UTType(filenameExtension: $0) }
+    static let message = "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary) each. Your originals stay unchanged."
 
-    static func chooseFile(model: FileTranscriptionModel, over window: NSWindow?) {
-        guard !model.isBusy, let window else { return }
+    static func chooseFiles(queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard let window else { return }
         let panel = NSOpenPanel()
-        panel.title = "Choose an audio or video file"
+        panel.title = "Choose audio or video files"
         panel.prompt = "Transcribe"
-        panel.message = "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary). Your original stays unchanged."
+        panel.message = message
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.allowedContentTypes = contentTypes
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let source = panel.url else { return }
-            model.start(source)
+            guard response == .OK else { return }
+            queue.add(panel.urls)
         }
     }
 
+    /// One folder and one format for every ready transcript.
+    static func saveAll(queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard queue.readyItems.count > 1, let window else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Save all transcripts"
+        panel.prompt = "Save All"
+        panel.message = "Choose a folder. Nothing in it is overwritten."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        let formats = TranscriptFormat.allCases
+        let popup = formatPopup(hasWords: queue.readyItems.contains { $0.model.hasWords })
+        panel.accessoryView = formatRow(popup)
+        panel.isAccessoryViewDisclosed = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let folder = panel.url else { return }
+            guard let report = queue.saveAll(to: folder, as: formats[max(0, popup.indexOfSelectedItem)]).report else { return }
+            let alert = NSAlert()
+            alert.messageText = report.title
+            alert.informativeText = report.detail
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    private static func formatPopup(hasWords: Bool) -> NSPopUpButton {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.autoenablesItems = false
+        for format in TranscriptFormat.allCases {
+            popup.addItem(withTitle: format.title)
+            popup.lastItem?.isEnabled = format == .text || hasWords
+        }
+        return popup
+    }
+
+    private static func formatRow(_ popup: NSPopUpButton) -> NSStackView {
+        let row = NSStackView(views: [NSTextField(labelWithString: "Format:"), popup])
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        return row
+    }
+
     static func saveText(model: FileTranscriptionModel, over window: NSWindow?) {
-        guard !model.isBusy, model.hasResult, let window else { return }
+        // Taken now, so the save still works if the queue reaches this file while the panel is open.
+        guard let snapshot = model.snapshot(), let window else { return }
         let panel = NSSavePanel()
         panel.title = "Save transcript"
         panel.allowsOtherFileTypes = false
-        let sourceName = (model.filename as NSString).deletingPathExtension
+        let sourceName = (snapshot.filename as NSString).deletingPathExtension
         var opened = false
         let formats = TranscriptFormat.allCases
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.autoenablesItems = false
-        for format in formats {
-            popup.addItem(withTitle: format.title)
-            popup.lastItem?.isEnabled = format == .text || model.hasWords
-        }
+        let popup = formatPopup(hasWords: snapshot.hasWords)
         func apply(_ format: TranscriptFormat) {
             let type = format == .text ? UTType.utf8PlainText : UTType(filenameExtension: format.fileExtension)
             panel.allowedContentTypes = type.map { [$0] } ?? []
@@ -47,16 +85,12 @@ import UniformTypeIdentifiers
         let picker = FormatPicker(popup: popup, formats: formats, apply: apply)
         popup.target = picker
         popup.action = #selector(FormatPicker.changed)
-        let label = NSTextField(labelWithString: "Format:")
-        let row = NSStackView(views: [label, popup])
-        row.spacing = 8
-        row.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
-        panel.accessoryView = row
+        panel.accessoryView = formatRow(popup)
         apply(.text)
         panel.beginSheetModal(for: window) { response in
             withExtendedLifetime(picker) {}
             guard response == .OK, let url = panel.url else { return }
-            do { try model.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
+            do { try snapshot.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
                 let alert = NSAlert()
                 alert.messageText = "Couldn't save the transcript"
                 alert.informativeText = error.localizedDescription
@@ -79,30 +113,55 @@ import UniformTypeIdentifiers
     @objc func changed() { apply(formats[max(0, popup.indexOfSelectedItem)]) }
 }
 
-/// The Transcribe Audio File window content: header, a file row with its status chip, the raw transcript card, then Copy and Save.
+/// The Transcribe Audio File window content: header, a row for the shown file with its status chip, the list once there
+/// are two or more files, the raw transcript card, then Copy and Save.
 struct FileTranscriptionView: View {
     static let size = NSSize(width: 720, height: 540)
     static let minimumSize = NSSize(width: 600, height: 460)
+    static let summary = "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary) each. Drop files here or choose them. Your originals stay unchanged."
 
-    let model: FileTranscriptionModel
+    let queue: FileTranscriptionQueue
     var choose: () -> Void
     var save: () -> Void
+    var saveAll: () -> Void
+
+    private var model: FileTranscriptionModel? { queue.shown?.model }
+    /// With one file the window has no list.
+    private var listed: Bool { queue.items.count > 1 }
+    private var busy: Bool { model?.isBusy == true }
+    private var hasResult: Bool { model?.hasResult == true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: listed ? 10 : 16) {
+            // The list needs the height the summary takes.
             DesignPageHeader(
-                title: "Transcribe an audio file.", summary: "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary). Drop a file here or choose one. Your original stays unchanged.",
+                title: "Transcribe an audio file.",
+                summary: listed ? nil : Self.summary,
                 titleSize: 26)
             fileCard
             speakersRow
+            // The list takes its rows before the transcript takes the rest.
+            if listed { FileTranscriptionList(queue: queue).layoutPriority(1) }
             transcriptCard
             HStack(spacing: 8) {
-                Button("Copy", action: model.copy).buttonStyle(.designSecondary)
-                    .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
+                Button("Copy") { model?.copy() }.buttonStyle(.designSecondary)
+                    .disabled(!hasResult || busy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
-                    .disabled(!model.hasResult || model.isBusy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
+                    .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
+                if queue.readyItems.count > 1 {
+                    Button("Save All\u{2026}", action: saveAll).buttonStyle(.designSecondary)
+                        .accessibilityLabel("Save all transcripts").accessibilityIdentifier("file-save-all")
+                }
+                if listed || queue.isBusy {
+                    Button("Add Files\u{2026}", action: choose).buttonStyle(.designSecondary)
+                        .accessibilityLabel("Add audio or video files").accessibilityIdentifier("file-add")
+                }
                 Spacer(minLength: 8)
-                Text("On your Mac \u{00B7} Nothing is pasted automatically").designEyebrow().fixedSize(horizontal: false, vertical: true)
+                // Short where the buttons leave no room for the whole line, so it never adds height.
+                ViewThatFits(in: .horizontal) {
+                    Text("On your Mac \u{00B7} Nothing is pasted automatically").designEyebrow().fixedSize()
+                    Text("On your Mac").designEyebrow().fixedSize()
+                }
             }
         }
         .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 22)
@@ -111,59 +170,86 @@ struct FileTranscriptionView: View {
         .font(DesignFont.sans(DesignFont.body))
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
-        .dropDestination(for: URL.self) { urls, _ in model.drop(urls) }
+        .dropDestination(for: URL.self) { urls, _ in queue.add(urls) }
     }
 
     // MARK: File row
 
-    private var hasFile: Bool { model.state != .idle && !(model.state == .failed && !model.hasResult && model.filename.isEmpty) }
-
     private var fileCard: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(systemName: "music.note").font(.system(size: 16, weight: .medium)).foregroundStyle(DesignPalette.accentText)
-                    .frame(width: 36, height: 36)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.c1)).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.filename.isEmpty ? "No file chosen" : model.filename)
-                        .font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(model.filename.isEmpty ? DesignPalette.ink2 : DesignPalette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(detail).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                chip
-                if model.isBusy {
-                    Button("Cancel", action: model.cancel).buttonStyle(.designSecondary)
-                        .disabled(model.state == .cancelling).accessibilityLabel("Cancel transcription").accessibilityIdentifier("file-cancel")
-                } else if hasFile {
-                    Button("Choose Another\u{2026}", action: choose).buttonStyle(.designSecondary)
-                        .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
-                } else {
-                    Button("Choose Audio File\u{2026}", action: choose).buttonStyle(.designPrimary)
-                        .accessibilityLabel("Choose an audio or video file").accessibilityIdentifier("file-choose")
-                }
-            }.padding(.horizontal, 16).padding(.vertical, 12)
-            if model.state == .downloadingSpeakerModel, let progress = model.speakerModelProgress {
+            // A long name doesn't fit on one line, so two buttons stack to leave it more width.
+            ViewThatFits(in: .horizontal) {
+                fileRow(stacked: false)
+                fileRow(stacked: true)
+            }
+            if model?.state == .downloadingSpeakerModel, let progress = model?.speakerModelProgress {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: progress.fraction).progressViewStyle(.linear).tint(DesignPalette.accentMark)
                         .accessibilityLabel("Downloading the speaker model").accessibilityIdentifier("file-speaker-download")
                     Text("Downloading the speaker model \u{00B7} \(ModelDownloadFormat.caption(progress))")
                         .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                }.padding(.horizontal, 16).padding(.bottom, 12)
-            } else if model.isBusy {
+                }.padding(.horizontal, 16).padding(.bottom, listed ? 8 : 12)
+            } else if busy {
                 ProgressView().progressViewStyle(.linear).tint(DesignPalette.accentMark)
-                    .padding(.horizontal, 16).padding(.bottom, 12).accessibilityLabel("Transcribing")
+                    .padding(.horizontal, 16).padding(.bottom, listed ? 8 : 12).accessibilityLabel("Transcribing")
             }
         }
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
     }
 
+    private func fileRow(stacked: Bool) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "music.note").font(.system(size: 16, weight: .medium)).foregroundStyle(DesignPalette.accentText)
+                .frame(width: 36, height: 36)
+                .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.c1)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model?.filename ?? "No file chosen")
+                    .font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(model == nil ? DesignPalette.ink2 : DesignPalette.ink)
+                    // A long name stops at one line beside a list, and three without, so the card doesn't push the transcript out.
+                    .lineLimit(listed ? 1 : 3).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true).help(model?.filename ?? "")
+                Text(detail).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            chip
+            // Only a window with one file ever has two.
+            if stacked, !listed { VStack(alignment: .trailing, spacing: 6) { cardButtons } } else { cardButtons }
+        }.padding(.horizontal, 16).padding(.vertical, listed ? 8 : 12)
+    }
+
+    @ViewBuilder private var cardButtons: some View {
+        if let item = queue.shown {
+            if item.model.isBusy {
+                Button("Cancel", action: queue.cancel).buttonStyle(.designSecondary)
+                    .disabled(item.model.state == .cancelling).accessibilityLabel("Cancel transcription").accessibilityIdentifier("file-cancel")
+            } else {
+                if item.canRetry {
+                    Button("Try Again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-retry")
+                }
+                if queue.canRunAgain(item) {
+                    Button("Run Again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-run-again")
+                }
+                if !listed, queue.canResume {
+                    Button("Resume", action: queue.resume).buttonStyle(.designPrimary)
+                        .accessibilityLabel("Resume transcribing").accessibilityIdentifier("file-resume")
+                }
+                if !listed, !queue.isBusy {
+                    Button("Choose Another\u{2026}", action: choose).buttonStyle(.designSecondary)
+                        .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
+                }
+            }
+        } else {
+            Button("Choose Audio File\u{2026}", action: choose).buttonStyle(.designPrimary)
+                .accessibilityLabel("Choose an audio or video file").accessibilityIdentifier("file-choose")
+        }
+    }
+
     private var speakersRow: some View {
         HStack(spacing: 10) {
-            Toggle("Identify speakers", isOn: Binding(get: { model.identifySpeakers }, set: { model.setIdentifySpeakers($0) }))
-                .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.body)).fixedSize().disabled(model.isBusy)
+            Toggle("Identify speakers", isOn: Binding(get: { queue.identifySpeakers }, set: { queue.setIdentifySpeakers($0) }))
+                .toggleStyle(.checkbox).font(DesignFont.sans(DesignFont.body)).fixedSize().disabled(queue.isBusy)
                 .accessibilityIdentifier("file-speakers")
             Text("Labels who is talking. The first time, it downloads a \(ModelDownloadFormat.size(FluidSpeakerDiarizer.downloadBytes)) model.")
                 .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
@@ -172,9 +258,11 @@ struct FileTranscriptionView: View {
     }
 
     private var detail: String {
+        guard let model else { return "Pick or drop one or more audio or video files." }
         let parts = [model.duration.map(Self.durationText), model.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }]
         let text = parts.compactMap { $0 }.joined(separator: " \u{00B7} ")
-        return text.isEmpty ? (model.filename.isEmpty ? "Pick or drop one audio or video file." : "Length shows when it finishes.") : text
+        if !text.isEmpty { return text }
+        return model.state == .failed ? "Not transcribed." : "Length shows when it finishes."
     }
 
     static func durationText(_ seconds: Double) -> String {
@@ -183,32 +271,18 @@ struct FileTranscriptionView: View {
     }
 
     private var chip: some View {
-        let tone = chipTone
+        let tone = Self.tone(model?.state ?? .idle)
         return HStack(spacing: 6) {
             Circle().fill(tone.dot).frame(width: 6, height: 6)
-            Text(chipText)
+            Text(model?.statusText ?? "No file")
         }
         .font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8).textCase(.uppercase).foregroundStyle(tone.text)
         .fixedSize().accessibilityElement(children: .combine).accessibilityIdentifier("file-status")
     }
 
-    private var chipText: String {
-        switch model.state {
-        case .idle: "No file"
-        case .preparing: "Preparing\u{2026}"
-        case .downloadingSpeakerModel: "Downloading speaker model\u{2026}"
-        case .transcribing: "Transcribing\u{2026}"
-        case .identifyingSpeakers: "Identifying speakers\u{2026}"
-        case .cancelling: "Cancelling\u{2026}"
-        case .finished: "Transcript ready"
-        case .empty: "No speech found"
-        case .cancelled: "Cancelled"
-        case .failed: "Failed"
-        }
-    }
-
-    private var chipTone: (dot: Color, text: Color) {
-        switch model.state {
+    /// The status colours, shared with the list.
+    static func tone(_ state: FileTranscriptionModel.State) -> (dot: Color, text: Color) {
+        switch state {
         case .finished, .preparing, .downloadingSpeakerModel, .transcribing, .identifyingSpeakers: (DesignPalette.accentMark, DesignPalette.accentText)
         case .failed: (DesignPalette.danger, DesignPalette.danger)
         case .idle, .cancelling, .empty, .cancelled: (DesignPalette.ink3, DesignPalette.ink3)
@@ -220,43 +294,64 @@ struct FileTranscriptionView: View {
     private var transcriptCard: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text(model.hasResult ? "Transcript \u{00B7} \(model.wordCount) \(model.wordCount == 1 ? "word" : "words")" : "Transcript")
-                    .designEyebrow().accessibilityIdentifier("file-count")
+                Text(wordsTitle).designEyebrow().accessibilityIdentifier("file-count")
                 Spacer(minLength: 8)
                 Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8)
             }.padding(.horizontal, 16).padding(.vertical, 10)
             DesignHairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let notice {
-                        Text(notice.text).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(notice.failed ? DesignPalette.danger : DesignPalette.ink2)
-                            .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("file-notice")
+                    if let reason = queue.pauseReason {
+                        noticeText(reason, failed: false).accessibilityIdentifier("file-paused-reason")
                     }
-                    if model.hasResult {
+                    if let notice {
+                        noticeText(notice.text, failed: notice.failed).accessibilityIdentifier("file-notice")
+                    }
+                    if let model, model.hasResult {
                         Text(model.text).font(DesignFont.sans(DesignFont.body)).lineSpacing(3).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("file-result")
-                    } else if notice?.text == nil {
-                        Text(model.isBusy ? "Your transcript appears here when it\u{2019}s done. Dictation waits until then." : "Your transcript appears here. Nothing is pasted automatically.")
+                    } else if notice == nil {
+                        Text(placeholder)
                             .font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink3)
                             .accessibilityIdentifier("file-result")
                     }
                 }.frame(maxWidth: .infinity, alignment: .topLeading).padding(.horizontal, 16).padding(.vertical, 14)
             }
+            // Each file opens at the top of its own transcript.
+            .id(queue.shown?.id)
         }
-        .frame(maxHeight: .infinity)
+        .frame(minHeight: 100, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
     }
 
+    private var wordsTitle: String {
+        guard let model, model.hasResult else { return "Transcript" }
+        return "Transcript \u{00B7} \(model.wordCount) \(model.wordCount == 1 ? "word" : "words")"
+    }
+
+    private func noticeText(_ text: String, failed: Bool) -> some View {
+        Text(text).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(failed ? DesignPalette.danger : DesignPalette.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var placeholder: String {
+        guard let model else { return "Your transcript appears here. Nothing is pasted automatically." }
+        if model.isBusy { return "Your transcript appears here when it\u{2019}s done. Dictation waits until then." }
+        return queue.isPaused ? "This file is waiting. Resume to transcribe it." : "This file is waiting for its turn."
+    }
+
     private var notice: (text: String, failed: Bool)? {
+        guard let model else { return nil }
+        // Says why there is still text under a run that didn't complete.
+        let earlier = model.hasResult ? " The earlier transcript is below." : ""
         switch model.state {
         case .cancelling: return ("Cancelling. Waiting for current work to finish\u{2026}", false)
         case .empty: return ("No speech found in \(model.filename).", false)
-        case .cancelled: return ("Cancelled. Your original file is unchanged.", false)
+        case .cancelled: return ("Cancelled. Your original file is unchanged." + earlier, false)
         case .failed:
             let reason = model.errorMessage ?? "The file could not be transcribed. Your original is unchanged."
-            let name = model.failedFilename.map { "Couldn\u{2019}t transcribe \($0). " } ?? ""
-            return (name + reason + (model.hasResult ? " The previous transcript is still here." : ""), true)
+            return ("Couldn\u{2019}t transcribe \(model.filename). " + reason + earlier, true)
         case .finished: return model.speakerNotice.map { ($0, false) }
         case .idle, .preparing, .downloadingSpeakerModel, .transcribing, .identifyingSpeakers: return nil
         }

@@ -14,9 +14,11 @@ private struct SpeakerEngine: Transcriber {
         WordTiming(word: "Hello", start: 0, end: 0.5, confidence: 1), WordTiming(word: "there.", start: 0.5, end: 1.0, confidence: 1),
         WordTiming(word: "Hi.", start: 2.0, end: 2.5, confidence: 1),
     ]
+    /// The transcript when it differs from what the word timings spell.
+    var text: String?
     func prepare() async throws {}
     func transcribe(samples: [Float]) async throws -> Transcription {
-        Transcription(text: words.map(\.word).joined(separator: " "), words: words, processingSeconds: 0, engineID: id)
+        Transcription(text: text ?? words.map(\.word).joined(separator: " "), words: words, processingSeconds: 0, engineID: id)
     }
 }
 
@@ -100,6 +102,23 @@ private actor Stages {
         #expect(result.speakerTurns.isEmpty)
         #expect(result.speakerNotice?.contains("couldn't be downloaded") == true)
         #expect(await diarizer.recorder.events == ["prepare"])
+    }
+
+    /// Another run can't label a transcript without covering word timings, so the download isn't what to blame.
+    @Test(arguments: [
+        ([WordTiming](), "This engine gave no word timings, so speakers can't be labeled."),
+        (
+            [WordTiming(word: "Goodbye.", start: 0, end: 0.5, confidence: 1)],
+            "This engine's word timings don't match the transcript, so speakers can't be labeled."
+        ),
+    ])
+    func aFailedDownloadWithUnusableWordTimingsNamesTheTimings(words: [WordTiming], reason: String) async throws {
+        let diarizer = FakeDiarizer()
+        diarizer.prepareError = FakeFailure()
+        let engine = SpeakerEngine(words: words, text: "Hello there. Hi.")
+        let result = try await AudioFileTranscription(decoder: SpeakerDecoder(), engine: engine).run(source, speakers: diarizer)
+        #expect(result.speakerNotice == reason)
+        #expect(!result.speakerStepFailed)
     }
 
     @Test func aFailedDiarizationStillGivesThePlainTranscriptAndSaysWhy() async throws {

@@ -2,12 +2,12 @@ import AppKit
 import SwiftUI
 
 /// The Transcribe Audio File window. It is its own window because the menu bar opens it when no Mouthtype window is up.
-/// Closing it cancels a running transcription, as closing the old window did; the choose and save panels attach to it.
+/// Closing it cancels the running file and pauses the queue; the choose and save panels attach to it.
 @MainActor final class FileTranscriptionWindow: NSWindowController, NSWindowDelegate {
-    let model: FileTranscriptionModel
+    let queue: FileTranscriptionQueue
 
-    init(model: FileTranscriptionModel) {
-        self.model = model
+    init(queue: FileTranscriptionQueue) {
+        self.queue = queue
         let window = TranscribeNSWindow(
             contentRect: NSRect(origin: .zero, size: FileTranscriptionView.size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -20,9 +20,13 @@ import SwiftUI
         super.init(window: window)
         let hosting = NSHostingView(
             rootView: FileTranscriptionView(
-                model: model,
-                choose: { [weak self] in FileTranscriptionPanels.chooseFile(model: model, over: self?.window) },
-                save: { [weak self] in FileTranscriptionPanels.saveText(model: model, over: self?.window) }))
+                queue: queue,
+                choose: { [weak self] in FileTranscriptionPanels.chooseFiles(queue: queue, over: self?.window) },
+                save: { [weak self] in
+                    guard let model = queue.shown?.model else { return }
+                    FileTranscriptionPanels.saveText(model: model, over: self?.window)
+                },
+                saveAll: { [weak self] in FileTranscriptionPanels.saveAll(queue: queue, over: self?.window) }))
         hosting.sizingOptions = []
         window.contentView = hosting
         window.setContentSize(FileTranscriptionView.size)
@@ -39,7 +43,7 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { model.cancel() }
+    func windowWillClose(_ notification: Notification) { queue.cancel() }
 }
 
 /// The app runs without a main menu, so nothing supplies Cmd-W; handle it here.
