@@ -37,6 +37,20 @@
 | The Notch style's wing widths come from the notch measurements macOS reports, and the tab's top-flush placement under AppKit and its fallback in a scaled display mode (such as Scale to Fit Below Built-in Camera) were only checked with stubbed screen metrics. None of it has had a physical check on a notched Mac or after a display change. | Use another style if the tab doesn't line up with your notch. |
 | The Hi-Fi card falls back to the Classic card for text its pixel font can't draw. Characters outside the font's range would turn into question marks. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
 
+## Paste with formatting
+
+- It hasn't been tried in live apps yet. It was checked with tests on private clipboards and a text view inside the test.
+- Only bold, italic, inline code, http, https and mailto links, headings, bulleted and numbered lists with one nested level, and line breaks are read. Tables, quotes, images, strikethrough, code blocks, HTML and backslash escapes paste as typed. So does a list nested two levels deep, a list with a blank line between items or numbers that don't count up by one, and `__one_word__`.
+- Bold and italic don't carry across a line break.
+- A symbol that could be part of what you said stays as typed, so some formatting is missed: a single `*` or `_` against Chinese or Japanese characters, code with no letter or digit in it, and emphasis whose brackets don't match. A link to a host name with no punycode form stays as typed too.
+- Text written exactly like Markdown is still read as Markdown, so "dial *100*" loses its stars.
+- Text over 20,000 bytes, about 3,500 English words, pastes plain.
+- A field that only takes plain text gets a link's words without its address.
+- Each app decides what to keep. Apps that take rich text (RTF) rather than HTML show inline code as ordinary text and headings as bold.
+- Some Mac apps switch to Helvetica 12 after a paste with formatting and keep it for what you type next, and some dark text fields may show the pasted text in black. Taking the app off the list stops both.
+- A paste with a numbered list isn't watched by Learn from my corrections, because an app that draws the list itself doesn't keep the numbers as text.
+- An editor that turns a formatted paste back into Markdown, or rewrites it in some other way, can't be confirmed, so Send after inserting and the spoken send phrase don't send there.
+
 ## Secure Input
 
 - Secure Input safeguards depend on the destination's accessibility metadata. A missing subrole can still be accepted when the app reports an allowed text role without secure or protected markers and no lookup failed. Requiring a writable value or a caret range has not been validated as a stronger discriminator.

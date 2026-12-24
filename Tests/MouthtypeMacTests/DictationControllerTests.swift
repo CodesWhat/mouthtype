@@ -1768,6 +1768,35 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(corrections.pastes.first?.id.isEmpty == false)
     }
 
+    /// After a formatted paste the field holds the words without their symbols, so that is what is watched for edits.
+    @Test func aFormattedPasteIsWatchedAsTheFieldHoldsIt() async {
+        let rig = Rig()
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: "**Hello** world.",
+            fieldText: "Hello world.")
+        await rig.dictate()
+        #expect(corrections.pastes.map(\.text) == ["Hello world."])
+    }
+
+    /// A field that drew a numbered list holds no numbers, so it isn't watched. A bulleted one is.
+    @Test func aPasteWithANumberedListIsNotWatched() async {
+        let rig = Rig()
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: "1. jon\n2. sam",
+            fieldText: "1. jon\n2. sam", fieldMayDropNumbers: true)
+        await rig.dictate()
+        #expect(corrections.pastes.isEmpty && corrections.starts == 1)
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: "- jon\n- sam",
+            fieldText: "• jon\n• sam")
+        await rig.dictate()
+        #expect(corrections.pastes.map(\.text) == ["• jon\n• sam"])
+    }
+
     @Test func nothingIsWatchedWhenTheTextDidNotLandInAField() async {
         let rig = Rig()
         let corrections = FakeCorrections()

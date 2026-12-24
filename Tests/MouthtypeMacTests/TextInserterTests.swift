@@ -92,6 +92,11 @@ private final class FakePasteboard: PasteboardAccess {
         self.onRead = onRead
     }
 
+    /// No test here lists an app for formatting, so a formatted write is a bug.
+    func writePromise(_ formatted: FormattedPaste, markers: [String], onRead: @escaping @Sendable () -> Void) {
+        Issue.record("an unlisted app got a formatted paste")
+    }
+
     /// Something reads the promised text.
     func read() { onRead?() }
 

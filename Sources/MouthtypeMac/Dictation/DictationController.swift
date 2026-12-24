@@ -1179,8 +1179,9 @@ final class DictationController {
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
         // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
-        if result.method == .paste, result.outcome == .unknown, !session.historyPaused, !translated {
-            corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
+        // A numbered list isn't either: a field that drew it has no numbers, and fixing a word would read as fixing "2 word".
+        if result.method == .paste, result.outcome == .unknown, !session.historyPaused, !translated, !result.fieldMayDropNumbers {
+            corrections?.pasted(result.fieldText ?? result.finalText, dictationID: session.id, target: result.target)
         }
         // A deleted take raises no card, so nothing is left to hold the pill up.
         // Held, partial and delivered results all pick their card in one place, the same one Paste Last uses.

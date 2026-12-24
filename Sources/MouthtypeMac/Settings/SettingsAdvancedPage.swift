@@ -8,6 +8,7 @@ enum AdvancedSection: String, CaseIterable {
     case send = "Send after inserting"
     case voice = "Send by voice"
     case typed = "Type instead of paste"
+    case formatted = "Paste with formatting"
     case storage = "Storage"
     case history = "History"
     case files = "Files & keys"
@@ -70,6 +71,7 @@ extension SettingsView {
         }.id(AdvancedSection.delivery)
         SendAfterInsertSection(model: model)
         TypedDeliverySection(model: model).id(AdvancedSection.typed)
+        FormattedPasteSection(model: model).id(AdvancedSection.formatted)
         AudioRetentionSection(model: model).id(AdvancedSection.storage)
         HistoryDataSection(model: model).id(AdvancedSection.history)
         DesignSection(eyebrow: "FILES & KEYS") {

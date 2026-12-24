@@ -32,6 +32,8 @@ final class TextInserter {
     private let sendChord: @MainActor () -> SendChord
     /// Whether the user opted this app (by bundle ID) into "Type instead of paste".
     private let typesInsteadOfPaste: @MainActor (String) -> Bool
+    /// Whether the user opted this app (by bundle ID) into "Paste with formatting".
+    private let formatsPaste: @MainActor (String) -> Bool
     /// True while the screen is locked or asleep. Typing stops before the next chunk.
     var screenAway: @MainActor () -> Bool = { false }
     /// Bumped on every lock or sleep, so a Return armed before one can tell it happened.
@@ -150,6 +152,7 @@ final class TextInserter {
         self.sendsReturn = { SendAfterInsertSettings().isEnabled(bundleID: $0) }
         self.sendChord = { SendAfterInsertSettings().chord }
         self.typesInsteadOfPaste = { TypedDeliverySettings().isEnabled(bundleID: $0) }
+        self.formatsPaste = { FormattedPasteSettings().isEnabled(bundleID: $0) }
         self.chunkedPaste = { PasteSettings.chunksEnabled($0) }
         self.now = { ContinuousClock.now }
         self.inputGeneration = inputGeneration
@@ -171,6 +174,7 @@ final class TextInserter {
         sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false },
         sendChord: @escaping @MainActor () -> SendChord = { .returnKey },
         typesInsteadOfPaste: @escaping @MainActor (String) -> Bool = { _ in false },
+        formatsPaste: @escaping @MainActor (String) -> Bool = { _ in false },
         observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { Log.app.info("paste boundary: \($0.metadata, privacy: .public)") },
         snapshotLimits: PasteboardSnapshotLimits = .standard
     ) {
@@ -178,6 +182,7 @@ final class TextInserter {
         self.sendsReturn = sendsReturn
         self.sendChord = sendChord
         self.typesInsteadOfPaste = typesInsteadOfPaste
+        self.formatsPaste = formatsPaste
         self.chunkedPaste = chunkedPaste
         self.now = now
         self.inputGeneration = inputGeneration
@@ -580,13 +585,21 @@ final class TextInserter {
                 PasteBoundaryDiagnostic(
                     before: before, continuation: continuation, original: text, spaced: spaced, target: now
                 ))
+            // Terminals stay plain: they would show the text either way, and a Return after one rests on the clipboard read.
+            let formatted: FormattedPaste? = now.bundleID.flatMap { bundleID in
+                formatsPaste(bundleID) && !PasteTargetPolicy.unconfirmedSendBundleIDs.contains(bundleID)
+                    ? FormattedPaste.make(original: text, before: before) : nil
+            }
             let keyCode = keys.pasteKeyCode()
             // Accessibility reads can wait on another app. Recheck before borrowing the clipboard or posting keys.
             // The baseline only feeds the read-back, so it is read only when someone is listening for the verdict.
             let fieldBefore =
                 onVerified != nil && PasteTargetPolicy.supportsReadBack(bundleID: now.bundleID)
                 ? now.element.map { element in
-                    focus.prePaste { focus.readField(of: element, plan: FieldReadPlan(pasteUnits: spaced.utf16.count, baseline: nil)) }
+                    focus.prePaste {
+                        focus.readField(
+                            of: element, plan: FieldReadPlan(pasteUnits: (formatted?.plain ?? spaced).utf16.count, baseline: nil))
+                    }
                 } : nil
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
@@ -616,6 +629,9 @@ final class TextInserter {
             // Every await above has returned: the last look before the chord.
             if screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
+            // A split paste stays plain. `pasted` is what the field should end up holding.
+            let rich = split ? nil : formatted
+            let pasted = rich?.plain ?? spaced
             if split {
                 guard let parts = PasteChunks.parts(spaced), inputGeneration() != nil else {
                     clipboard.copy(spaced)
@@ -651,7 +667,8 @@ final class TextInserter {
                     return partial
                 }
             } else if !clipboard.paste(
-                spaced, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField, secure: meantSecure,
+                pasted, keyCode: keyCode, targetPID: now.pid, holdForField: holdForField, transcript: rich == nil ? nil : spaced,
+                secure: meantSecure, formatted: rich,
                 proceed: { [unowned self] in !screenHeldLive() })
             {
                 if let reason = clipboard.takeRefusal() {
@@ -673,14 +690,14 @@ final class TextInserter {
             let afterInput = inputGeneration()
             let lease = clipboard.pasteGeneration
             pasteStamp = (generation, lease, afterInput, self.now())
-            if let pid = now.pid, let last = spaced.last {
+            if let pid = now.pid, let last = pasted.last {
                 lastPaste = LastPaste(
                     pid: pid, bundleID: now.bundleID, element: now.element, finalCharacter: last, date: self.now(),
                     inputGeneration: afterInput
                 )
             }
             startVerification(
-                generation: generation, pasted: spaced, target: now, lease: lease,
+                generation: generation, pasted: pasted, unmarked: rich?.unmarked, target: now, lease: lease,
                 baseline: fieldBefore.map {
                     PasteVerifier.Baseline(
                         reading: $0, input: afterInput,
@@ -689,7 +706,8 @@ final class TextInserter {
             )
             return DeliveryResult(
                 method: .paste, outcome: .unknown, focusMoved: moved, target: now, finalText: spaced,
-                verificationID: generation, transcriptStaysOnClipboard: clipboard.transcriptStays
+                verificationID: generation, transcriptStaysOnClipboard: clipboard.transcriptStays, fieldText: rich?.plain,
+                fieldMayDropNumbers: rich?.numbered == true
             )
         }
     }
@@ -1180,8 +1198,11 @@ final class TextInserter {
     }
 
     /// Re-reads the field after the chord and reports. A task of its own so `deliver` doesn't wait for it.
+    ///
+    /// `unmarked` is a formatted paste without its list markers: a field that draws real lists doesn't hold them in its
+    /// text, so the field showing either one is the paste.
     private func startVerification(
-        generation: Int, pasted: String, target: FocusSnapshot, lease: Int, baseline: PasteVerifier.Baseline?
+        generation: Int, pasted: String, unmarked: String?, target: FocusSnapshot, lease: Int, baseline: PasteVerifier.Baseline?
     ) {
         let offsets = Self.verifyOffsets
         let startedAt = now()
@@ -1208,7 +1229,9 @@ final class TextInserter {
                 guard let baseline else { continue }
                 let observation = self.observe(target, baseline: baseline, pasted: pasted)
                 observations.append(observation)
-                if PasteVerifier.confirms(observation, baseline: baseline, pasted: pasted) {
+                if PasteVerifier.confirms(observation, baseline: baseline, pasted: pasted)
+                    || unmarked.map({ PasteVerifier.confirms(observation, baseline: baseline, pasted: $0) }) == true
+                {
                     confirmed = true
                     self.clipboard.fieldShowedPaste(generation: lease)
                     break
@@ -1578,6 +1601,8 @@ protocol PasteboardAccess: AnyObject {
     /// Like `write`, but the text is a promise: `onRead` runs when something reads it, on whatever thread the
     /// pasteboard calls back on. Must be `@Sendable` and must not touch main-actor state directly.
     func writePromise(_ text: String, markers: [String], onRead: @escaping @Sendable () -> Void)
+    /// The same promise with HTML, RTF and plain text on the one item. Reading any of them runs `onRead`, once.
+    func writePromise(_ formatted: FormattedPaste, markers: [String], onRead: @escaping @Sendable () -> Void)
 }
 
 extension PasteboardAccess {
@@ -1844,9 +1869,11 @@ final class PasteboardSession {
     ///
     /// With `secure`, the take was meant for a password field: a hold that comes after the write, over a clipboard that had
     /// nothing to put back, leaves the clipboard empty instead of restoring the transcript onto it.
+    ///
+    /// With `formatted`, the promise carries HTML and RTF beside `text`, which is then its plain version.
     func paste(
         _ text: String, keyCode: CGKeyCode, targetPID: pid_t?, holdForField: Bool = false, transcript: String? = nil,
-        secure: Bool = false, proceed: (@MainActor () -> Bool)? = nil
+        secure: Bool = false, formatted: FormattedPaste? = nil, proceed: (@MainActor () -> Bool)? = nil
     ) -> Bool {
         // Snapshot what someone else put there, or what was left to stay. Never our own promise mid-lease: the parts
         // of a long paste share the one snapshot taken before the first.
@@ -1885,7 +1912,12 @@ final class PasteboardSession {
         let current = generation
         let receipts = PasteReceipts()
         self.receipts = receipts
-        pasteboard.writePromise(text, markers: Self.transientMarkers, onRead: Self.readHandler(receipts, session: self, generation: current))
+        let onRead = Self.readHandler(receipts, session: self, generation: current)
+        if let formatted {
+            pasteboard.writePromise(formatted, markers: Self.transientMarkers, onRead: onRead)
+        } else {
+            pasteboard.writePromise(text, markers: Self.transientMarkers, onRead: onRead)
+        }
         ourChangeCount = pasteboard.changeCount
         if let proceed, !proceed() {
             // Nothing was posted, so no receipt or field read will ever release this lease: put the clipboard back now,
@@ -2017,12 +2049,15 @@ final class PasteboardSession {
 /// The promise itself: an object the pasteboard asks for the text when something reads it.
 private final class PromiseProvider: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
     private let text: String
+    private let formatted: FormattedPaste?
     private let onRead: @Sendable () -> Void
     private let lock = NSLock()
     private var ignoring = false
+    private var read = false
 
-    init(text: String, onRead: @escaping @Sendable () -> Void) {
+    init(text: String, formatted: FormattedPaste? = nil, onRead: @escaping @Sendable () -> Void) {
         self.text = text
+        self.formatted = formatted
         self.onRead = onRead
     }
 
@@ -2034,10 +2069,21 @@ private final class PromiseProvider: NSObject, NSPasteboardItemDataProvider, @un
     }
 
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        item.setString(text, forType: type)
-        let own = lock.withLock { ignoring }
+        if let formatted {
+            // All of them on the first ask, as one paste is one read however many types the target takes.
+            item.setData(Data(formatted.html.utf8), forType: .html)
+            item.setData(Data(formatted.rtf.utf8), forType: .rtf)
+            item.setString(text, forType: .string)
+        } else {
+            item.setString(text, forType: type)
+        }
+        let counts = lock.withLock {
+            guard !ignoring, formatted == nil || !read else { return false }
+            read = true
+            return true
+        }
         PasteCallbackProbe.shared.record(onMain: Thread.isMainThread)
-        if !own { onRead() }
+        if counts { onRead() }
     }
 }
 
@@ -2185,6 +2231,19 @@ final class SystemPasteboard: PasteboardAccess {
             item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
         }
         item.setDataProvider(provider, forTypes: [.string])
+        pasteboard.writeObjects([item])
+    }
+
+    func writePromise(_ formatted: FormattedPaste, markers: [String], onRead: @escaping @Sendable () -> Void) {
+        pasteboard.clearContents()
+        let provider = PromiseProvider(text: formatted.plain, formatted: formatted, onRead: onRead)
+        self.provider = provider
+        let item = NSPasteboardItem()
+        for marker in markers {
+            item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
+        }
+        // Richest first, the order a reader that takes the first type it knows expects.
+        item.setDataProvider(provider, forTypes: [.html, .rtf, .string])
         pasteboard.writeObjects([item])
     }
 }
