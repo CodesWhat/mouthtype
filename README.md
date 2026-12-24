@@ -153,6 +153,7 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 | 🎤 | **Microphone Selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
 | 🛟 | **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |
 | 🏠 | **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Takes from secure fields are never counted. |
+| 🗂️ | **History and sending** (unreleased) | Delete several takes at once on Home. In Advanced, set separate one-day or seven-day limits for text and audio, and choose Return, Command–Return or Control–Return to send. |
 | 🎙️ | **Run again** (unreleased) | Right-click a saved recording on Home to try a different tone, cleanup level, language or model. Compare and copy the original and the latest result. |
 | 💊 | **Pill Styles** | A small recording pill in Classic, Hi-Fi, Glass, Matrix, Minimal or Notch, with Light and Dark previews and Standard or Large size. |
 | 🖥️ | **Editor Hints** | Optional. With Boost my saved words on, Mouthtype can add up to 40 code names from VS Code, Cursor, Xcode and Terminal to the boost for one take. Nothing is kept after the take. |
@@ -232,9 +233,9 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.11.x** ✅ | Voice editing and typing calibration | Edit selected text by voice with a review preview, and measure your typing speed in Stats |
 | **0.12.x** ✅ | Achievements and support | A shelf of 27 trophies, optional achievement toasts and support links; Linux packaging remains experimental source |
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
-| **0.14** planned | Dictation and automation | Transcribe files from the command line, pause a take, and run a take again with different settings |
-| **0.15** planned | Languages and sync | Translation, longer files and optional iCloud sync for spellings, phrases and settings |
-| **0.16** planned | Meetings and history | Local meeting notes, questions about past takes and drawing on screen while dictating |
+| **0.14** planned | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice and transcribe files from the command line |
+| **0.15** planned | Languages and sync | Translate dictation, queue longer files and optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
+| **0.16** planned | Meetings and history | Capture meeting notes locally from the mic and system audio without a bot, ask about saved takes and mark up a screenshot while dictating |
 | **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 
 **Still open:** fresh-install, VoiceOver, and Bluetooth and USB microphone verification, and wider app-compatibility testing. See [known limits](https://docs.mouthtype.app/reference/known-limits/).
@@ -276,8 +277,8 @@ Mouthtype is free and open source. If it saves you time, you can support it on [
 [![Core ML](https://img.shields.io/badge/Core_ML-0A84FF?logo=apple&logoColor=fff)](https://developer.apple.com/machine-learning/core-ml/)
 [![MLX](https://img.shields.io/badge/MLX_3.33-6D28D9)](https://github.com/ml-explore/mlx-swift-lm)
 [![FluidAudio](https://img.shields.io/badge/FluidAudio_0.18-0F766E)](https://github.com/FluidInference/FluidAudio)
-[![WhisperKit](https://img.shields.io/badge/WhisperKit_1.1-2563EB)](https://github.com/argmaxinc/WhisperKit)
-[![Sparkle](https://img.shields.io/badge/Sparkle_2.10-D9480F)](https://github.com/sparkle-project/Sparkle)
+[![WhisperKit](https://img.shields.io/badge/WhisperKit_1.2-2563EB)](https://github.com/argmaxinc/WhisperKit)
+[![Sparkle](https://img.shields.io/badge/Sparkle_2.11-D9480F)](https://github.com/sparkle-project/Sparkle)
 [![GRDB](https://img.shields.io/badge/GRDB_7.12-003B57?logo=sqlite&logoColor=fff)](https://github.com/groue/GRDB.swift)
 
 [![Parakeet TDT v3](https://img.shields.io/badge/Parakeet_TDT_v3-76B900?logo=nvidia&logoColor=fff)](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)

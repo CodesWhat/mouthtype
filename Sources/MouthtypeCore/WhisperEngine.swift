@@ -28,6 +28,22 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             .appendingPathComponent("huggingface/models/\(Self.modelRepo)/openai_whisper-\(variant)", isDirectory: true)
     }
 
+    private static var chip: String {
+        var size = 0
+        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0 else { return "" }
+        return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    static func computeOptions(variant: String, macOSMajor: Int, chip: String) -> ModelComputeOptions {
+        // On macOS 27 the large turbo encoder can fail to load on the M1 through M3 Neural Engine.
+        let needsGPU =
+            variant == turboVariant && macOSMajor >= 27
+            && ["Apple M1", "Apple M2", "Apple M3"].contains { chip == $0 || chip.hasPrefix($0 + " ") }
+        return ModelComputeOptions(melCompute: .cpuAndGPU, audioEncoderCompute: needsGPU ? .cpuAndGPU : nil)
+    }
+
     public func prepare() async throws {
         _ = try await prepareMeasured()
     }
@@ -45,19 +61,18 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             folder = try await WhisperModelFetch.download(variant: variant)
             tokenizerFolder = try await Self.verifiedTokenizerFolder(variant: variant)
         }
-        var loaded: WhisperKit?
-        let loadTime = try await clock.measure {
-            let config = WhisperKitConfig(
-                modelFolder: folder.path,
-                tokenizerFolder: tokenizerFolder,
-                verbose: false,
-                logLevel: .none,
-                load: true,
-                download: false
-            )
-            loaded = try await WhisperKit(config)
-        }
-        kit = loaded
+        let loadStart = clock.now
+        let config = WhisperKitConfig(
+            modelFolder: folder.path,
+            tokenizerFolder: tokenizerFolder,
+            computeOptions: Self.computeOptions(variant: variant, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, chip: Self.chip),
+            verbose: false,
+            logLevel: .none,
+            load: true,
+            download: false
+        )
+        kit = try await WhisperKit(config)
+        let loadTime = clock.now - loadStart
         return PrepareTimings(
             downloadSeconds: alreadyPresent ? 0 : downloadTime.seconds,
             loadSeconds: loadTime.seconds,
@@ -101,7 +116,7 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
     static func decodingOptions(promptTokens: [Int]?, language: String? = "en") -> DecodingOptions {
         DecodingOptions(
             verbose: false, task: .transcribe, language: language, detectLanguage: language == nil,
-            wordTimestamps: true, promptTokens: promptTokens
+            wordTimestamps: true, maxInitialTimestamp: nil, promptTokens: promptTokens, firstTokenLogProbThreshold: -1.5
         )
     }
 

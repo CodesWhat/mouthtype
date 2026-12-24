@@ -27,8 +27,9 @@ final class TextInserter {
     private let inputGeneration: @MainActor () -> UInt64?
     private let observeBoundary: @MainActor (PasteBoundaryDiagnostic) -> Void
     private let restrictedToPID: pid_t?
-    /// Whether the user opted this app (by bundle ID) into "Press Return after inserting".
+    /// Whether the user opted this app (by bundle ID) into "Send after inserting".
     private let sendsReturn: @MainActor (String) -> Bool
+    private let sendChord: @MainActor () -> SendChord
     /// Whether the user opted this app (by bundle ID) into "Type instead of paste".
     private let typesInsteadOfPaste: @MainActor (String) -> Bool
     /// True while the screen is locked or asleep. Typing stops before the next chunk.
@@ -75,6 +76,7 @@ final class TextInserter {
         var awayEpoch = 0
         var pid: pid_t
         var bundleID: String
+        var chord: SendChord
         var element: FocusedElement
         /// The real key and click count right after the paste, and when the paste went out.
         var input: UInt64
@@ -146,6 +148,7 @@ final class TextInserter {
     init(syntheticStamp: Int64, inputGeneration: @escaping @MainActor () -> UInt64?, restrictedToPID: pid_t? = nil, focus: FocusReading? = nil) {
         self.observeBoundary = { Log.app.info("paste boundary: \($0.metadata, privacy: .public)") }
         self.sendsReturn = { SendAfterInsertSettings().isEnabled(bundleID: $0) }
+        self.sendChord = { SendAfterInsertSettings().chord }
         self.typesInsteadOfPaste = { TypedDeliverySettings().isEnabled(bundleID: $0) }
         self.chunkedPaste = { PasteSettings.chunksEnabled($0) }
         self.now = { ContinuousClock.now }
@@ -166,12 +169,14 @@ final class TextInserter {
         now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }, inputGeneration: @escaping @MainActor () -> UInt64? = { 0 },
         restrictedToPID: pid_t? = nil, chunkedPaste: @escaping @MainActor (String?) -> Bool = { _ in false },
         sendsReturn: @escaping @MainActor (String) -> Bool = { _ in false },
+        sendChord: @escaping @MainActor () -> SendChord = { .returnKey },
         typesInsteadOfPaste: @escaping @MainActor (String) -> Bool = { _ in false },
         observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { Log.app.info("paste boundary: \($0.metadata, privacy: .public)") },
         snapshotLimits: PasteboardSnapshotLimits = .standard
     ) {
         self.observeBoundary = observeBoundary
         self.sendsReturn = sendsReturn
+        self.sendChord = sendChord
         self.typesInsteadOfPaste = typesInsteadOfPaste
         self.chunkedPaste = chunkedPaste
         self.now = now
@@ -1284,7 +1289,8 @@ final class TextInserter {
         }
         guard !screenAway() else { return skipReturn("the screen is locked or asleep") }
         var armed = ArmedReturn(
-            generation: generation, pid: pid, bundleID: bundleID, element: element, input: input, pastedAt: stamp.at, lease: stamp.lease)
+            generation: generation, pid: pid, bundleID: bundleID, chord: sendChord(), element: element, input: input,
+            pastedAt: stamp.at, lease: stamp.lease)
         armed.awayEpoch = screenEpoch()
         guard PasteTargetPolicy.confirmsPaste(bundleID: bundleID) else { return armUnconfirmedSend(armed) }
         armedReturn = armed
@@ -1345,8 +1351,10 @@ final class TextInserter {
             }
             self.unconfirmedSend = nil
             if let reason = self.returnBlocker(armed) { return self.skipReturn(reason) }
-            guard self.clipboard.pressReturn(targetPID: armed.pid) else { return self.skipReturn("the Return event could not be posted") }
-            Log.app.info("send after insert: pressed Return after the terminal read the paste")
+            guard self.clipboard.pressReturn(chord: armed.chord, targetPID: armed.pid) else {
+                return self.skipReturn("the send shortcut could not be posted")
+            }
+            Log.app.info("send after insert: posted shortcut after the terminal read the paste")
         }
     }
 
@@ -1367,8 +1375,8 @@ final class TextInserter {
             return skipReturn("the read-back said \(verification.verdict.storeOutcome)")
         }
         if let reason = returnBlocker(armed) { return skipReturn(reason) }
-        guard clipboard.pressReturn(targetPID: armed.pid) else { return skipReturn("the Return event could not be posted") }
-        Log.app.info("send after insert: pressed Return")
+        guard clipboard.pressReturn(chord: armed.chord, targetPID: armed.pid) else { return skipReturn("the send shortcut could not be posted") }
+        Log.app.info("send after insert: posted shortcut")
     }
 
     /// Why a Return must not go out now, or nil when every guard holds. Shared by the confirmed and unconfirmed paths
@@ -1409,8 +1417,8 @@ final class TextInserter {
 protocol PasteEventPosting: AnyObject {
     /// Posts Cmd plus `keyCode`. False when the events could not be created.
     func postPaste(keyCode: CGKeyCode, targetPID: pid_t?) -> Bool
-    /// Posts one plain Return, with no modifiers. False when the events could not be created.
-    func postReturn(targetPID: pid_t?) -> Bool
+    /// Posts the send shortcut. False when the events could not be created.
+    func postReturn(chord: SendChord, targetPID: pid_t?) -> Bool
     /// Posts one key-down and key-up pair carrying `text` as its Unicode string, with no modifiers. False when the events
     /// could not be created.
     func postText(_ text: String, targetPID: pid_t?) -> Bool
@@ -1421,7 +1429,7 @@ protocol PasteEventPosting: AnyObject {
 
 extension PasteEventPosting {
     func postShiftReturn(targetPID: pid_t?) -> Bool { false }
-    func postReturn(targetPID: pid_t?) -> Bool { false }
+    func postReturn(chord: SendChord, targetPID: pid_t?) -> Bool { false }
     func postText(_ text: String, targetPID: pid_t?) -> Bool { false }
 }
 
@@ -1457,26 +1465,17 @@ final class SystemPasteEventPoster: PasteEventPosting {
         return true
     }
 
-    /// Same private source, stamp and destination as the paste, with the flags cleared so a held Shift or Command
-    /// can't turn the Return into a newline or a different shortcut.
-    func postReturn(targetPID requestedPID: pid_t?) -> Bool {
-        guard let destination = targetPID ?? requestedPID, destination > 0 else { return false }
-        let source = CGEventSource(stateID: .privateState)
-        guard
-            let down = CGEvent(keyboardEventSource: source, virtualKey: Self.returnKeyCode, keyDown: true),
-            let up = CGEvent(keyboardEventSource: source, virtualKey: Self.returnKeyCode, keyDown: false)
-        else { return false }
-        for event in [down, up] {
-            event.flags = []
-            event.setIntegerValueField(.eventSourceUserData, value: stamp)
-            post(event, destination)
-        }
-        return true
+    /// Uses only the chosen shortcut's modifiers, regardless of any keys the user is holding.
+    func postReturn(chord: SendChord = .returnKey, targetPID requestedPID: pid_t?) -> Bool {
+        postReturn(flags: chord.eventFlags, targetPID: requestedPID)
     }
 
-    /// Return with Shift set and nothing else, so a held hotkey modifier can't leak in and a chat composer gets a line
-    /// break, not a send. Same private source, stamp and destination as the paste.
+    /// Return with Shift set to insert a line break in chat composers.
     func postShiftReturn(targetPID requestedPID: pid_t?) -> Bool {
+        postReturn(flags: .maskShift, targetPID: requestedPID)
+    }
+
+    private func postReturn(flags: CGEventFlags, targetPID requestedPID: pid_t?) -> Bool {
         guard let destination = targetPID ?? requestedPID, destination > 0 else { return false }
         let source = CGEventSource(stateID: .privateState)
         guard
@@ -1484,7 +1483,7 @@ final class SystemPasteEventPoster: PasteEventPosting {
             let up = CGEvent(keyboardEventSource: source, virtualKey: Self.returnKeyCode, keyDown: false)
         else { return false }
         for event in [down, up] {
-            event.flags = .maskShift
+            event.flags = flags
             event.setIntegerValueField(.eventSourceUserData, value: stamp)
             post(event, destination)
         }
@@ -1777,7 +1776,7 @@ final class PasteboardSession {
     /// The field showed the current paste, whatever the target did or didn't read.
     var fieldConfirmed: Bool { fieldShowed }
 
-    func pressReturn(targetPID: pid_t?) -> Bool { poster.postReturn(targetPID: targetPID) }
+    func pressReturn(chord: SendChord, targetPID: pid_t?) -> Bool { poster.postReturn(chord: chord, targetPID: targetPID) }
     func postText(_ text: String, targetPID: pid_t?) -> Bool { poster.postText(text, targetPID: targetPID) }
     func postShiftReturn(targetPID: pid_t?) -> Bool { poster.postShiftReturn(targetPID: targetPID) }
 

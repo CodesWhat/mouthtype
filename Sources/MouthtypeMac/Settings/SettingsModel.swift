@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
     private let onMouseTriggerChanged: @MainActor (MouseTrigger) -> String?
     private let onDictationLanguageChanged: @MainActor (DictationLanguageSetting) -> Void
     private let isRecording: @MainActor () -> Bool
-    private let onQuietOtherAudioChanged: @MainActor (Bool) -> Void
+    private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
     private let onBoostSavedWordsChanged: @MainActor (Bool) -> Void
     private let onDockIconModeChanged: @MainActor (DockIconMode) -> Void
     private let onVoiceEditShortcutChanged: @MainActor (VoiceEditShortcut) -> Void
@@ -55,7 +55,7 @@ import UniformTypeIdentifiers
     private(set) var easyReader = false
     private(set) var advancedOptions = false
     private(set) var sounds: Bool
-    private(set) var quietOtherAudio = true
+    private(set) var quietAudioMode = QuietAudioMode.mute
     private(set) var matchKeyboardLanguage = false
     private(set) var skin: PillSkinKind
     private(set) var pillSize: PillSize
@@ -80,7 +80,8 @@ import UniformTypeIdentifiers
     private(set) var historyPaused = false
     private(set) var boostStatus = VocabularyBoostStatusCenter.current
     private(set) var chunkedTerminals: Set<String> = []
-    /// Apps that get a Return after a confirmed paste, sorted. Empty means off everywhere.
+    private(set) var sendChord: SendChord = .returnKey
+    /// Apps that use the send shortcut after a paste, sorted. Empty means off everywhere.
     private(set) var sendAfterInsertBundleIDs: [String] = []
     private(set) var sendAfterInsertError: String?
     private(set) var typedDeliveryBundleIDs: [String] = []
@@ -104,7 +105,7 @@ import UniformTypeIdentifiers
         playAchievementCue: @escaping @MainActor () -> Void = {},
         microphone: MicrophoneSettingsModel? = nil, onMicrophoneChanged: @escaping @MainActor () -> Void = {},
         onMicrophoneReadyChanged: @escaping @MainActor () -> Void = {},
-        onQuietOtherAudioChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+        onQuietOtherAudioChanged: @escaping @MainActor (QuietAudioMode) -> Void = { _ in },
         onBoostSavedWordsChanged: @escaping @MainActor (Bool) -> Void = { _ in },
         onDockIconModeChanged: @escaping @MainActor (DockIconMode) -> Void = { _ in },
         onVoiceEditShortcutChanged: @escaping @MainActor (VoiceEditShortcut) -> Void = { _ in },
@@ -158,7 +159,7 @@ import UniformTypeIdentifiers
         autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
-        quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
+        quietAudioMode = QuietAudioPreference.mode(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
         pillPosition = PillPositionPreference.current(defaults)
@@ -358,7 +359,7 @@ import UniformTypeIdentifiers
         toneShortcuts = Dictionary(uniqueKeysWithValues: ToneShortcut.tones.map { ($0, ToneShortcut.current($0, in: defaults)) })
         cleanup = CleanupSettings.load(defaults)
         sounds = SoundPreference.isEnabled(defaults)
-        quietOtherAudio = QuietAudioPreference.isEnabled(defaults)
+        quietAudioMode = QuietAudioPreference.mode(defaults)
         skin = PillSkinPreference.current(defaults)
         pillSize = PillSizePreference.current(defaults)
         pillPosition = PillPositionPreference.current(defaults)
@@ -386,10 +387,12 @@ import UniformTypeIdentifiers
         contextNames = ContextNamesSetting.isEnabled(defaults)
         historyPaused = HistoryPauseSetting.isPaused(defaults)
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
-        sendAfterInsertBundleIDs = SendAfterInsertSettings(defaults: defaults).bundleIDs.sorted()
+        let sendSettings = SendAfterInsertSettings(defaults: defaults)
+        sendChord = sendSettings.chord
+        sendAfterInsertBundleIDs = sendSettings.bundleIDs.sorted()
         typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
-        spokenSendEnabled = SendAfterInsertSettings(defaults: defaults).spokenSendEnabled
-        spokenSendPhrases = SendAfterInsertSettings(defaults: defaults).spokenSendPhrases
+        spokenSendEnabled = sendSettings.spokenSendEnabled
+        spokenSendPhrases = sendSettings.spokenSendPhrases
         spokenToneEnabled = SpokenToneSettings(defaults: defaults).enabled
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
@@ -629,6 +632,11 @@ import UniformTypeIdentifiers
         chunkedTerminals = Set(PasteSettings.supportedTerminals.filter { PasteSettings.chunksEnabled($0.bundleID, defaults: defaults) }.map(\.bundleID))
     }
 
+    func setSendChord(_ chord: SendChord) {
+        SendAfterInsertSettings(defaults: defaults).chord = chord
+        sendChord = chord
+    }
+
     func addSendAfterInsert(bundleID: String) {
         let settings = SendAfterInsertSettings(defaults: defaults)
         settings.add(bundleID)
@@ -727,9 +735,9 @@ import UniformTypeIdentifiers
     func setNumbers(_ value: Bool) { update { $0.numbers = value } }
     func setSlashCommands(_ value: Bool) { update { $0.slashCommands = value } }
     func setSpokenEmoji(_ value: Bool) { update { $0.spokenEmoji = value } }
-    func setQuietOtherAudio(_ value: Bool) {
+    func setQuietAudioMode(_ value: QuietAudioMode) {
         QuietAudioPreference.set(value, in: defaults)
-        quietOtherAudio = value
+        quietAudioMode = value
         onQuietOtherAudioChanged(value)
     }
     func setSounds(_ value: Bool) { SoundPreference.set(value, in: defaults); sounds = value }

@@ -12,13 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
+- On Mac, keep text and finished recordings for 1 or 7 days independently. On Home, use **Select takes** to delete several transcripts and their recordings together.
+- Choose Return, Command–Return or Control–Return for automatic and voice sends in Advanced. Return stays the default.
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
+- **Quiet other audio** is now a menu with Off, Lower and Mute. Lower turns the current output down to 20% of its volume while you record, then puts it back. If you had the option on, it stays on Mute. Lower hasn't been checked on Bluetooth or USB outputs.
 - Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the 20-minute timer pauses too.
 - Turn on **Keep Bluetooth mic ready** under Settings > Microphone to leave a Bluetooth microphone running for 1 or 5 minutes after a take, so the next take starts sooner. It's off by default. macOS keeps showing the microphone indicator during that time and headphone sound quality can drop. It hasn't been checked on a real Bluetooth headset yet.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.
 - Choose **Edit Last Take by Voice** or **Draft by Voice** from the Mac menu bar. Review the result and click **Accept** to write it into the original field.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.
+- Updated FluidAudio to 0.18.8, WhisperKit to 1.2.0 and Sparkle to 2.11.0. On macOS 27, Whisper Turbo uses the CPU and GPU for its encoder on M1 through M3 Macs to avoid a Neural Engine loading failure.
 
 ## [0.13.8] - 2026-12-20
 

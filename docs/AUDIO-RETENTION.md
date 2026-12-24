@@ -4,7 +4,7 @@ Mouthtype keeps completed recordings for a limited time and size, and you choose
 
 | Setting | Choices | Default |
 | --- | --- | --- |
-| Age limit | 14 days, 30 days, 90 days, No age limit | 90 days |
+| Age limit | 1 day, 7 days, 14 days, 30 days, 90 days, No age limit | 90 days |
 | Completed audio size limit | 2 GB, 10 GB | 2 GB |
 
 No age limit still has a size limit. A change doesn't delete recordings immediately or interrupt a recording in progress.
@@ -32,7 +32,7 @@ Recovery audio remains available through **Saved Recordings** during the grace p
 
 ## Keep text for
 
-The same pass also applies **Keep text for** (Forever by default, 1 year, 90 days or 30 days). A take older than the limit loses its text, original text, search entry, word timings, page title and website, and the words in its edit and correction records. The row stays with its date, app and word counts, so Stats, streaks and trophies keep their totals. It doesn't touch audio, and the audio limits don't touch text.
+The same pass also applies **Keep text for** (Forever by default, 1 year, 90 days, 30 days, 7 days or 1 day). A take older than the limit loses its text, original text, search entry, word timings, page title and website, and the words in its edit and correction records. The row stays with its date, app and word counts, so Stats, streaks and trophies keep their totals. It doesn't touch audio, and the audio limits don't touch text.
 
 ## What stays
 

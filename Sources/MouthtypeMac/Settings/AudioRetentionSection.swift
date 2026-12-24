@@ -17,6 +17,7 @@ struct AudioRetentionSection: View {
                     choices: [
                         DesignChoice("Forever", TextRetentionAge.forever), DesignChoice("1 year", .days365),
                         DesignChoice("90 days", .days90), DesignChoice("30 days", .days30),
+                        DesignChoice("7 days", .days7), DesignChoice("1 day", .day1),
                     ]
                 )
                 .accessibilityIdentifier("settings-text-age")
@@ -25,7 +26,8 @@ struct AudioRetentionSection: View {
                 DesignPopup(
                     title: "Keep completed recordings", selection: Binding(get: { model.audioRetention.age }, set: { model.setAudioRetentionAge($0) }),
                     choices: [
-                        DesignChoice("14 days", AudioRetentionAge.days14), DesignChoice("30 days", .days30),
+                        DesignChoice("1 day", AudioRetentionAge.day1), DesignChoice("7 days", .days7),
+                        DesignChoice("14 days", .days14), DesignChoice("30 days", .days30),
                         DesignChoice("90 days", .days90), DesignChoice("No age limit", .noAgeLimit),
                     ]
                 )

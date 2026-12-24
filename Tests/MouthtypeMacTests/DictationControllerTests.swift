@@ -3554,6 +3554,36 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered == ["Bring apples and oranges."])
     }
 
+    @Test func aPauseRestoresOtherAudioAndAResumeQuietsItAgain() async {
+        let rig = Rig(quietAudio: true)
+        func audio() -> [String] { rig.log.all.filter { $0.hasPrefix("audio.") } }
+        await rig.lockIn()
+        #expect(audio() == ["audio.quiet"])
+        rig.controller.togglePause()
+        #expect(audio() == ["audio.quiet", "audio.restore"])
+        rig.controller.togglePause()
+        #expect(audio() == ["audio.quiet", "audio.restore", "audio.quiet"])
+        rig.controller.togglePause()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(audio().last == "audio.restore")
+        #expect(audio().filter { $0 == "audio.quiet" }.count == 2)
+    }
+
+    @Test func aPauseDuringTheStartCueKeepsOtherAudioUntilTheTakeResumes() async {
+        let rig = Rig(quietAudio: true)
+        rig.sounds.startCueDuration = 0.2
+        rig.sounds.isStartCuePlaying = true
+        await rig.lockIn()
+        rig.controller.togglePause()
+        rig.sounds.isStartCuePlaying = false
+        rig.clock.advance(by: 1)
+        await rig.settle()
+        #expect(!rig.log.contains("audio.quiet"))
+        rig.controller.togglePause()
+        #expect(rig.log.all.filter { $0 == "audio.quiet" }.count == 1)
+    }
+
     @Test func repeatedPausesPreserveTheActiveRecordingBudget() async {
         let rig = Rig(
             limits: DictationController.Limits(warningAfter: 8, stopAfter: 12, partialFlushEvery: 2),

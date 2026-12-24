@@ -18,13 +18,13 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Recording behavior | Hold to talk | Settings > General |
 | Match keyboard | Off | Settings > General |
 | Live words | Off | Settings > General |
-| Quiet other audio | On (from 0.4.0; stays off if you turned it off before) | Settings > General |
+| Quiet other audio | Mute (on from 0.4.0; stays Off if you turned it off before) | Settings > General |
 | Show in Dock | While a window is open | Settings > Mac |
 | Automatic update checks | On, with no prompt | Settings > Mac |
 | Boost saved words | Off | Settings > Advanced |
 | Code names from your editor | Off | Settings > Advanced |
 | Names on screen | On (from 0.6.0; stays off if you turned it off before). Still does nothing until Boost saved words is on. Setup's Names model download turns both on | Settings > Advanced |
-| Press Return after inserting | Off | Settings > Advanced |
+| Send after inserting | Off | Settings > Advanced |
 | Type instead of paste | Off (no apps listed) | Settings > Advanced |
 | Say a phrase at the end to send | Off | Settings > Advanced |
 | Switch tone by voice | Off | Style > Cleanup |
@@ -85,7 +85,7 @@ When something needs repair, a line at the top says what, with a **Fix** button 
 - To copy what the speech model heard, right-click the take and choose **Copy before cleanup**. This option appears only when the original text is available.
 - Right-click a take with saved audio and choose **Run again…** to try another tone, cleanup level, language or model. New models download on first use. Your defaults stay the same and nothing gets pasted. You can copy the original and the latest rerun separately, even after the audio expires. Running again replaces only the latest rerun.
 - If the audio is still saved, click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
-- To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds.
+- To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds. To delete several, click **Select takes**, check the takes, then click **Delete selected** and confirm.
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
 - **Export all history…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
 
@@ -173,22 +173,24 @@ Preview input is bounded to eight seconds of audio; that is not an eight-second 
 
 ### Quiet other audio
 
-**Settings > General > Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before). Capture starts immediately.
+**Settings > General > Quiet other audio** offers Off, Lower and Mute. Mute is the default from 0.4.0 (it stays Off if you turned it off before). Capture starts immediately.
 
-- With recording sounds enabled, Mouthtype lets the start cue finish before muting the current default output. It waits for the decoded cue duration and checks playback for at most one additional second; a cue that remains active skips quieting for that take.
+- **Lower** turns the current output down to 20% of the volume it had when quieting started, then puts the earlier volume back. Where there is no main volume control, it lowers and restores each channel. Where there is no volume control at all, it mutes instead. An output that is muted or at zero is left alone.
+- **Mute** mutes the current output and unmutes it afterwards. It doesn't change the volume. Outputs without a settable main mute are left unchanged and dictation continues.
+- With recording sounds enabled, Mouthtype lets the start cue finish before quieting the current default output. It waits for the decoded cue duration and checks playback for at most one additional second; a cue that remains active skips quieting for that take.
 - With sounds disabled there is no cue delay.
-- Ending the recording cancels any pending mute.
-- On supported outputs it restores the same device after capture ends, including Stop, Escape, a discarded tap, microphone interruption and capture failure.
-- Transcription and delivery do not keep other audio muted.
-- Turning the option off or normally quitting Mouthtype also ends its mute.
+- Ending the recording cancels any pending quieting.
+- On supported outputs it restores the same device after capture ends, including Stop, Escape, pause, a discarded tap, microphone interruption and capture failure.
+- Transcription and delivery do not keep other audio quiet.
+- Turning the option Off or normally quitting Mouthtype also restores the output.
 
-A device that was already muted is left alone. Mouthtype never changes volume. An observed later mute or volume change gives control back to the user, so Mouthtype does not unmute that device. It checks the device UID again before restoring, rather than writing to an unrelated device that reused its numeric ID. Switching output during a recording can make the new output audible; Mouthtype only owns the original output. Outputs without a settable master mute are left unchanged and dictation continues.
+A device that was already muted is left alone. If you or something else changes the volume during a take, or unmutes an output Mouthtype muted, Mouthtype leaves the output as it is. If you mute while the volume is lowered, the mute stays on and the earlier volume comes back under it. It checks the device UID again before restoring, rather than writing to an unrelated device that reused its numeric ID. Switching output during a recording can make the new output play at its normal level; Mouthtype only restores the original output. If a lowered output is disconnected before it can be restored, Mouthtype restores it at the start of your next take or the next launch, as long as its volume is still the one Mouthtype set.
 
 > [!WARNING]
-> A crash or force-quit cannot run normal restoration. Mouthtype records the muted output, and the next launch unmutes it if it is still the default output and still muted, then notes that in the log. If you changed outputs in the meantime, check macOS output mute yourself.
+> A crash or force-quit cannot run normal restoration. Mouthtype records what it changed before changing it, and the next launch restores that output if it is still muted, or still at the lowered volume. A muted output that is gone at launch isn't retried, so check its mute yourself.
 
 > [!NOTE]
-> Core Audio exposes property notifications, not the identity of the person or app making a change, or an atomic compare-and-set. Mouthtype registers its change listener after its own mute write and restores only if no later change was observed and the original device is still muted. Same-value writes and changes inside the registration/restore windows cannot be attributed exactly. This option does not pause media players or prevent call apps from hearing the microphone. Physical device behavior still needs coordinated testing.
+> Core Audio exposes property notifications, not the identity of the person or app making a change, or an atomic compare-and-set. Mouthtype registers its change listener after its own write and restores only if no later change was observed. Same-value writes and changes inside the registration and restore windows cannot be attributed exactly. This option does not pause media players or prevent call apps from hearing the microphone. Lower has not been checked on Bluetooth or USB outputs.
 
 ### Show in Dock
 
@@ -280,15 +282,16 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 
 ## Advanced
 
-**Jump to…** stays at the top of Advanced as you scroll. Pick a section to go straight there. **Press Return after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
+**Jump to…** stays at the top of Advanced as you scroll. Pick a section to go straight there. **Send after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
 
 - Boost saved words, Learn from my corrections, Code names from your editor and Names on screen. When Boost is off, saved switches that depend on it show **Inactive**. You can still change them.
 - Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final full stop.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
-- Press Return after inserting, a list of apps that get one Return after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype presses Return only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never presses Return in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
+- **Send shortcut** applies to both automatic and voice sends. Choose Return (the default), Command–Return or Control–Return. Changing the shortcut alone never turns on sending.
+- Send after inserting, a list of apps that get the send shortcut after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype uses the send shortcut only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never uses the send shortcut in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype uses the send shortcut after the terminal reads the clipboard. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
 - **Type instead of paste**, a list of apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types your dictation into them as key presses and never touches the clipboard. The list starts empty. See [usage](USAGE.md#type-instead-of-paste).
-- **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and presses Return, in any app. It follows the same checks as Press Return after inserting. In an app on the Type instead of paste list, Mouthtype still cuts the phrase but doesn't press Return, because it can't confirm typed text landed. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
-- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days or 30 days; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
+- **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut, in any app. It follows the same checks as Send after inserting. In an app on the Type instead of paste list, Mouthtype still cuts the phrase but doesn't use the send shortcut, because it can't confirm typed text landed. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
+- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
 - **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
 - While history is paused, **Resume history** on Home turns saving back on.
 - **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. See [privacy and data](guides/privacy-and-data.md#clearing-history).
