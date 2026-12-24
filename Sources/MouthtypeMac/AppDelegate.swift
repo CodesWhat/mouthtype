@@ -13,6 +13,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let phrases = FilePhrases()
     private let customTransformStore = CustomTransformStore()
     private let diagnostics = SettingsDiagnostics()
+    /// One for the app: the controller sends it take events and Settings chooses its script.
+    private lazy var dictationHook = DictationHook()
     private lazy var setupModel = SetupModel(
         diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake,
         onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() })
@@ -172,6 +174,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         || self?.selectionCleanupModel.hasPreview == true
                 },
                 playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
+                dictationHook: dictationHook,
                 onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
                 onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
                 onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
@@ -770,6 +773,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             pill?.setRecordingPaused(paused)
         }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
+        dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
         dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
         dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
         menuBar.onStopDictation = { [weak dictation] in dictation?.stopHandsFree() }
@@ -976,6 +980,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        dictationHook.quit()
         // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
         micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
         audioPurgeLoop?.cancel()

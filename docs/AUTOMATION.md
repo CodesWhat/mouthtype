@@ -2,6 +2,8 @@
 
 Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription and an opt-in MCP server over stdio. Neither starts a network listener.
 
+Mouthtype can also [run your own script](#run-a-script-unreleased) when you dictate.
+
 The scheme comes from `CFBundleURLTypes` in the built app.
 
 ## Turn it on
@@ -114,6 +116,64 @@ open -g "mouthtype://toggle"
 ```
 
 Or use Raycast's "Open URL" quicklink with `mouthtype://paste-last`.
+
+## Run a script (unreleased)
+
+Choose a script under **Settings > Advanced > Automation** and Mouthtype runs it when a recording starts, stops and finishes. Choosing the file is what turns this on, so it doesn't need the automation switch. No link, command or settings file can choose it.
+
+Mouthtype runs the file itself, with no shell, as `<script> <event>`. It has to be executable (`chmod +x`) and, if it's a script, start with a `#!` line. One JSON object arrives on standard input, followed by end of file.
+
+| Event | When |
+| --- | --- |
+| `started` | Recording is live. A recording that fails to start sends nothing. |
+| `stopped` | The microphone stopped, for any reason. |
+| `finished` | The take is over. |
+
+Every `started` gets one `stopped` and then one `finished`. **Undo** after a cancel, and **Insert** on the microphone disconnected card, run the take again, so they send a second `finished` for it. Pausing a take sends nothing. Voice edits, running a take again from Home, file transcription and the setup test take send nothing.
+
+```json
+{"app":"com.apple.Notes","event":"finished","outcome":"inserted","take":"1B4E28BA-2FA1-11D2-883F-0016D3CCA427","time":"2026-01-01T12:00:00Z","version":1}
+```
+
+| Field | Value |
+| --- | --- |
+| `version` | `1` |
+| `event` | `started`, `stopped` or `finished` |
+| `take` | An ID shared by every event of one take |
+| `time` | When the event happened, ISO 8601 in UTC |
+| `app` | Bundle ID of the app the take started in, or `null` |
+| `outcome` | On `finished`: `inserted`, `kept` (the text waits on a card, or only part of it went in), `empty`, `cancelled` or `failed` |
+| `text` | On `finished`, for `inserted` and `kept`, and only with **Include the text** on |
+
+For a take that started in, was released in or was discarded for a password field, `app` is `null`, `text` is never sent and `outcome` is `empty`. When Mouthtype can't tell whether a password field was involved, it also sends no app and no text. `started` only knows the field you started in, so it can name the app of a take that's later released in a password field.
+
+[Pause history](SETTINGS.md#advanced) doesn't change any of this. With **Include the text** on, the script gets your words while history is paused too.
+
+### How it runs
+
+- One script at a time, in the order the events happened. Recording and delivery never wait for it.
+- A run gets 10 seconds. Then Mouthtype asks it to stop, and 2 seconds later kills it along with anything it started.
+- Up to 32 events can wait. Past that the oldest waiting one is dropped.
+- Quitting Mouthtype doesn't stop the running script or wait for it, and drops the events still waiting.
+- The environment holds only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR`. The working directory is your home folder.
+- Output is thrown away. The log has each run's event, exit status and time, never the text, the JSON or the output.
+- If the file is missing or can't be run, Mouthtype skips it and says so under the row in Settings.
+
+The script runs as part of Mouthtype, so macOS treats what it does as Mouthtype's doing, including anything your Accessibility grant allows. Only choose a script you trust.
+
+### Example: pause music while recording
+
+Mouthtype doesn't ask for permission to control other apps, so `osascript -e 'tell application "Music" to pause'` won't work from the script. Use Shortcuts instead. In the Shortcuts app, make a shortcut named `Pause Music` with a **Play/Pause** action set to Pause, and one named `Resume Music` set to Play. Save this as `pause-music.sh`, run `chmod +x pause-music.sh` and choose it in Settings.
+
+```sh
+#!/bin/sh
+case "$1" in
+  started) shortcuts run "Pause Music" ;;
+  stopped) shortcuts run "Resume Music" ;;
+esac
+```
+
+It resumes after every recording, whether or not music was playing before.
 
 ## Privacy
 

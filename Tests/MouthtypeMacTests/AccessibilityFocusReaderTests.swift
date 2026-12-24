@@ -505,6 +505,14 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(!identity.isSecure && identity.secureUnknown)
     }
 
+    @Test(arguments: [(AXError.cannotComplete, true), (AXError.noValue, false)])
+    func identitySaysWhetherAMissingElementWasAnAnswer(error: AXError, failed: Bool) {
+        let (fake, reader) = make()
+        fake.errors[.init(pid: 1, attribute: focused)] = error
+        let identity = reader.identitySnapshot()
+        #expect(identity.element == nil && identity.lookupFailed == failed)
+    }
+
     @Test func probeAsksForNoRoleOwnerOrWindowTitle() {
         let (fake, reader) = make()
         focus(fake)

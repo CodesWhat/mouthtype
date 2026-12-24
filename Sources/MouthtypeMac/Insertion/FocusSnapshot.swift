@@ -293,7 +293,11 @@ final class AccessibilityFocusReader: FocusReading {
     /// so an ordinary take isn't discarded for it.
     func identitySnapshot() -> FocusSnapshot {
         var snapshot = snapshotApplication()
-        guard let element = elementValue(bounded(backend.systemWide()), kAXFocusedUIElementAttribute) else { return snapshot }
+        let lookup = focusedElementLookup(bounded(backend.systemWide()))
+        guard let element = lookup.element else {
+            snapshot.lookupFailed = lookup.failed
+            return snapshot
+        }
         snapshot.element = FocusedElement(element)
         snapshot.secureUnread = true
         let previous = Self.deadline

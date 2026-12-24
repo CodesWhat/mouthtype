@@ -1,0 +1,89 @@
+import Foundation
+
+/// One thing the controller reports about a take. It knows nothing about who listens.
+struct TakeEvent: Sendable, Equatable {
+    enum Name: String, Sendable { case started, stopped, finished }
+    /// How a take ended: `kept` when its text waits on a card or only part of it went in.
+    enum Outcome: String, Sendable { case inserted, kept, empty, cancelled, failed }
+
+    var name: Name
+    var take: String
+    var time: Date
+    /// The bundle identifier of the app the take started in. Nil for a password field, or when that can't be ruled out.
+    var app: String?
+    /// Set on `finished` only.
+    var outcome: Outcome?
+    /// Set on `finished` only, never for a password field or when that can't be ruled out.
+    var text: String?
+}
+
+extension TakeEvent.Outcome {
+    init(_ result: DeliveryResult) {
+        switch result.outcome {
+        case .unknown:
+            switch result.method {
+            case .paste: self = .inserted
+            // No text left means the take was forgotten partway through typing, so only part of it went in.
+            case .typed: self = result.finalText.isEmpty ? .kept : .inserted
+            case .clipboardOnly: self = .kept
+            // Nothing was delivered and nothing waits: History was cleared, or the take deleted, mid-delivery.
+            case .none: self = .empty
+            }
+        case .partialPaste, .failed: self = .kept
+        // Secure Input alone blocked the paste, and the text waits on a card. A password field keeps nothing.
+        case .secureDiscard: self = result.secureInputBlocked ? .kept : .empty
+        }
+    }
+}
+
+/// What one take may say about itself and what it has said. Every copy of its session shares it. Only a take that sent
+/// `started` has one.
+@MainActor final class TakeReport {
+    /// Whether the take was meant for a password field. It only ever moves towards `password`.
+    private enum Field: Comparable { case ordinary, unknown, password }
+
+    private let take: String
+    private let bundleID: String?
+    private var field = Field.ordinary
+    private var finished = false
+
+    /// `focusRead` is whether the detailed read of the start field came back for the app the take started in.
+    init(take: String, startFocus: FocusSnapshot?, focusRead: Bool) {
+        self.take = take
+        bundleID = startFocus?.bundleID
+        if !focusRead { field = .unknown }
+        note(startFocus)
+    }
+
+    /// A later read of where the take was released or delivered.
+    func note(_ focus: FocusSnapshot?) {
+        guard let focus else { return }
+        if focus.isSecure {
+            field = .password
+        } else if focus.secureUnread || focus.elementLookup == .unknown {
+            field = max(field, .unknown)
+        }
+    }
+
+    func note(_ result: DeliveryResult) {
+        if result.outcome == .secureDiscard { field = max(field, result.secureInputBlocked ? .unknown : .password) }
+        note(result.target)
+    }
+
+    func event(_ name: TakeEvent.Name, at time: Date) -> TakeEvent {
+        TakeEvent(name: name, take: take, time: time, app: field == .ordinary ? bundleID : nil)
+    }
+
+    /// The `finished` event, or nil when the take has already sent it and wasn't run again.
+    func finish(_ outcome: TakeEvent.Outcome, text: String?, at time: Date) -> TakeEvent? {
+        guard !finished else { return nil }
+        finished = true
+        var event = event(.finished, at: time)
+        event.outcome = field == .password ? .empty : outcome
+        if field == .ordinary, outcome == .inserted || outcome == .kept, text?.isEmpty == false { event.text = text }
+        return event
+    }
+
+    /// Undo, or the microphone card's Insert, runs the take again: it may finish once more.
+    func reopen() { finished = false }
+}

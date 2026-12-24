@@ -45,6 +45,8 @@ struct DictationSession: Sendable {
     var editorHints: Task<[VocabularyBias.Term], Never>?
     /// Set when the take starts in a listed app; the paste waits on it so a just-enabled Electron app can be read back.
     var sendReadiness: SendTargetReadiness?
+    /// Set once the take reported `started`; a take without it reports nothing.
+    var report: TakeReport?
 }
 
 struct TranscribedDictation: Sendable {

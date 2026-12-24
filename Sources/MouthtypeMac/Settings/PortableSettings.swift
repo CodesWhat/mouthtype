@@ -56,6 +56,8 @@ import MouthtypeCore
     static var excluded: [String: String] {
         var keys: [String: String] = [
             AutomationRouter.enabledKey: "A file must not open the app to other programs.",
+            DictationHook.pathKey: "A file must not choose a program for the app to run.",
+            DictationHook.includeTextKey: "A file must not send your words to a script.",
             AudioRetentionPreference.ageKey: "Importing it could delete saved audio.",
             AudioRetentionPreference.sizeKey: "Importing it could delete saved audio.",
             TextRetentionPreference.key: "Importing it could delete saved history.",
