@@ -41,6 +41,10 @@ final class FileTranscriptionModel {
     /// Word timings behind `text`, in seconds from the start of the file. Empty when the engine gave none.
     private(set) var words: [WordTiming] = []
     private(set) var errorMessage: String?
+    /// True from a run that completed with text until that text has been copied or saved.
+    private(set) var isUnsaved = false
+    /// Counts the completed runs, so saving an older snapshot doesn't settle a newer transcript.
+    private(set) var revision = 0
     /// The "Identify speakers" setting of the last run that completed. Nil until one has.
     private(set) var completedWithSpeakers: Bool?
     /// The last completed run asked for speakers and lost them to a failure that another run can fix.
@@ -135,6 +139,8 @@ final class FileTranscriptionModel {
                 self.speakerNotice = speechless ? nil : result.speakerNotice
                 self.completedWithSpeakers = identifySpeakers
                 self.speakerStepFailed = !speechless && result.speakerStepFailed
+                self.revision += 1
+                self.isUnsaved = !speechless
                 self.state = speechless ? .empty : .finished
             } catch is CancellationError {
                 self.state = .cancelled
@@ -190,11 +196,23 @@ final class FileTranscriptionModel {
     func copy() {
         guard !isBusy, hasResult else { return }
         copyText(text)
+        markSaved(revision)
+    }
+
+    /// The transcript of run `revision` has left the list. A newer one is still unsaved.
+    func markSaved(_ revision: Int) {
+        if revision == self.revision { isUnsaved = false }
     }
 
     func save(to destination: URL, as format: TranscriptFormat = .text) throws {
         guard !isBusy else { throw AudioFileError.busy }
-        try contents.save(to: destination, as: format)
+        try save(contents, to: destination, as: format)
+    }
+
+    /// Writes a snapshot. A save that fails leaves the transcript unsaved.
+    func save(_ snapshot: TranscriptSnapshot, to destination: URL, as format: TranscriptFormat) throws {
+        try snapshot.save(to: destination, as: format)
+        markSaved(snapshot.revision)
     }
 
     /// What a saved file of `format` holds.
@@ -205,7 +223,7 @@ final class FileTranscriptionModel {
     func snapshot() -> TranscriptSnapshot? { !isBusy && hasResult ? contents : nil }
 
     private var contents: TranscriptSnapshot {
-        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns)
+        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns, revision: revision)
     }
 }
 
@@ -215,6 +233,8 @@ struct TranscriptSnapshot {
     let text: String
     let words: [WordTiming]
     let speakerTurns: [SpeakerTurn]
+    /// The run that made this text.
+    let revision: Int
     var filename: String { source.lastPathComponent }
     var hasWords: Bool { !text.isEmpty && !words.isEmpty }
 

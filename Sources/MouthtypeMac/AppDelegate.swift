@@ -51,7 +51,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             .resolve(
                 phase: self?.dictation?.phase, recovering: self?.recovery?.isRecovering == true,
                 transcribingFile: self?.fileTranscriptionQueue.isBusy == true, editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
-        })
+        }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
+    var updateInstallHold: UpdateInstallHold {
+        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+    }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
     private lazy var selectionCleanupModel: SelectionCleanupModel = remember(\.builtSelectionCleanupModel, makeSelectionCleanupModel())
@@ -106,7 +109,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self[keyPath: slot] = value
         return value
     }
-    private lazy var fileTranscriptionQueue: FileTranscriptionQueue = FileTranscriptionQueue(
+    lazy var fileTranscriptionQueue: FileTranscriptionQueue = FileTranscriptionQueue(
         makeJob: { [weak self] in
             guard let self, case .ready = self.engineHost.state, let engine = self.engineHost.engine else {
                 throw CocoaError(.featureUnsupported)
@@ -313,7 +316,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let systemSection = SystemAccessMenuSection()
     private let accessibility = AccessibilityAccess()
     private let fnRemap = FnRemap()
-    private var signalShutdown = false
+    var signalShutdown = false
+    /// Asks about the unsaved transcripts and waiting files a quit would lose. Shows the list first, as the draft question
+    /// shows its page. Tests replace it.
+    lazy var confirmQuitWithFiles: @MainActor (Int, Int) -> Bool = { [weak self] unsaved, waiting in
+        self?.fileTranscriptionWindow.present()
+        return FileTranscriptionPanels.quitAlert(unsaved: unsaved, waiting: waiting).runModal() == .alertSecondButtonReturn
+    }
+    /// Set while a quit question is up, so a second quit doesn't put another one on top of it.
+    private var askingToQuit = false
     private var wakeObserver: NSObjectProtocol?
     private lazy var remapCoordinator = FnRemapCoordinator(
         remap: fnRemap, guardian: FnGuardLauncher(),
@@ -846,7 +857,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             holdQuitForStore(sender: sender)
             return .terminateLater
         }
-        guard Self.mayQuit(allowsTermination: appUpdater.allowsTermination, resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) }) else {
+        guard !askingToQuit || signalShutdown else {
+            appUpdater.installWasDeferred()
+            return .terminateCancel
+        }
+        askingToQuit = true
+        let mayQuit = Self.mayQuit(
+            allowsTermination: appUpdater.allowsTermination,
+            resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) },
+            resolveFiles: { signalShutdown || resolveFilesForQuit() })
+        askingToQuit = false
+        guard mayQuit else {
             appUpdater.installWasDeferred()
             return .terminateCancel
         }
@@ -883,8 +904,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool) -> Bool {
-        allowsTermination && resolveDraft()
+    /// The file list is only in memory, so a quit that would lose part of it asks. A signal can't, and nothing is written for it.
+    private func resolveFilesForQuit() -> Bool {
+        let unsaved = fileTranscriptionQueue.unsavedCount, waiting = fileTranscriptionQueue.waitingCount
+        return (unsaved == 0 && waiting == 0) || confirmQuitWithFiles(unsaved, waiting)
+    }
+
+    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
+        allowsTermination && resolveDraft() && resolveFiles()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

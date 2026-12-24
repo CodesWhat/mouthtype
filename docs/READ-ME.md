@@ -394,6 +394,7 @@ Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio F
 - Cancel, or close the Transcribe Audio File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
 - **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try Again** puts it back in line.
 - The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes every finished transcript into one folder and never overwrites a file.
+- **Clear Finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
 Finish any dictation, selected-text editing or recovery before importing; new recording, recovery and update installation wait while a file is running or cancelling.
@@ -405,7 +406,7 @@ Finish any dictation, selected-text editing or recovery before importing; new re
 
 Use **Check for Updates…** in Mouthtype’s menu to check manually. Automatic update checks are on by default without a prompt; you can turn them off in Settings > Mac. Update checks and update downloads use HTTPS. They do not include your transcripts or recordings, and anonymous system profiling is disabled.
 
-Available updates show a notification and release notes. Choose installation in the app. Updates use signed archives, a signed feed and Developer ID signatures. Installation waits while dictation, recovery or file transcription is active. Automatic silent installation is disabled. Do not remove your data folder when upgrading.
+Available updates show a notification and release notes. Choose installation in the app. Updates use signed archives, a signed feed and Developer ID signatures. Installation waits while dictation, recovery or file transcription is active, and while Transcribe Audio File has waiting files or a transcript you haven't copied or saved. Automatic silent installation is disabled. Do not remove your data folder when upgrading.
 
 ## Known limitations
 

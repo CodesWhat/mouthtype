@@ -3,7 +3,7 @@ import MouthtypeCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The open and save panels for the Transcribe Audio File window. Both attach as sheets to it.
+/// The open and save panels and the questions of the Transcribe Audio File window.
 @MainActor enum FileTranscriptionPanels {
     static let contentTypes = AudioFileTypes.extensions.compactMap { UTType(filenameExtension: $0) }
     static let message = "\(AudioFileTypes.names), \(AudioFileLimits.standardSummary) each. Your originals stay unchanged."
@@ -21,6 +21,72 @@ import UniformTypeIdentifiers
             guard response == .OK else { return }
             queue.add(panel.urls)
         }
+    }
+
+    /// Clear Finished, asking first when it would drop a transcript that hasn't been copied or saved.
+    static func clearFinished(queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard let window else { return }
+        clearFinished(queue: queue) { unsaved, answer in
+            clearAlert(unsaved: unsaved).beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+        }
+    }
+
+    static func clearFinished(queue: FileTranscriptionQueue, ask: (Int, @escaping @MainActor (Bool) -> Void) -> Void) {
+        let finished = queue.finishedFiles
+        guard finished.unsavedCount > 0 else { return queue.clear(finished) }
+        ask(finished.unsavedCount) { clear in
+            if clear { queue.clear(finished) }
+        }
+    }
+
+    static func clearAlert(unsaved: Int) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = unsaved == 1 ? "Clear 1 unsaved transcript?" : "Clear \(unsaved) unsaved transcripts?"
+        alert.informativeText =
+            (unsaved == 1 ? "It hasn\u{2019}t" : "They haven\u{2019}t") + " been copied or saved. Clearing can\u{2019}t be undone."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Clear").hasDestructiveAction = true
+        makeCancelDefault(alert)
+        return alert
+    }
+
+    /// Asked when quitting would lose transcripts or drop waiting files. At least one count is above zero.
+    static func quitAlert(unsaved: Int, waiting: Int) -> NSAlert {
+        let transcripts = "\(unsaved) unsaved \(unsaved == 1 ? "transcript" : "transcripts")"
+        let files = "\(waiting) \(waiting == 1 ? "file" : "files") waiting"
+        let save = unsaved == 1 ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost."
+        let alert = NSAlert()
+        if unsaved == 0 {
+            alert.messageText = "Quit with \(files)?"
+            alert.informativeText =
+                waiting == 1
+                ? "It won\u{2019}t be transcribed. Your original file stays unchanged."
+                : "They won\u{2019}t be transcribed. Your original files stay unchanged."
+        } else if waiting == 0 {
+            alert.messageText = "Quit with \(transcripts)?"
+            alert.informativeText = save
+        } else {
+            alert.messageText = "Quit with \(transcripts) and \(files)?"
+            alert.informativeText = save + " Waiting files won\u{2019}t be transcribed."
+        }
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit")
+        makeCancelDefault(alert)
+        return alert
+    }
+
+    /// AppKit gives a button titled Cancel the Escape key and leaves the alert with no default. This makes it the default
+    /// and keeps Escape, through a button that is never drawn.
+    private static func makeCancelDefault(_ alert: NSAlert) {
+        let cancel = alert.buttons[0]
+        cancel.keyEquivalent = "\r"
+        alert.layout()
+        let escape = NSButton(title: "", target: cancel, action: #selector(NSButton.performClick(_:)))
+        escape.keyEquivalent = "\u{1b}"
+        escape.frame = .zero
+        escape.isTransparent = true
+        escape.setAccessibilityElement(false)
+        alert.window.contentView?.addSubview(escape)
     }
 
     /// One folder and one format for every ready transcript.
@@ -90,7 +156,7 @@ import UniformTypeIdentifiers
         panel.beginSheetModal(for: window) { response in
             withExtendedLifetime(picker) {}
             guard response == .OK, let url = panel.url else { return }
-            do { try snapshot.save(to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
+            do { try model.save(snapshot, to: url, as: formats[max(0, popup.indexOfSelectedItem)]) } catch {
                 let alert = NSAlert()
                 alert.messageText = "Couldn't save the transcript"
                 alert.informativeText = error.localizedDescription
@@ -124,6 +190,7 @@ struct FileTranscriptionView: View {
     var choose: () -> Void
     var save: () -> Void
     var saveAll: () -> Void
+    var clearFinished: () -> Void
 
     private var model: FileTranscriptionModel? { queue.shown?.model }
     /// With one file the window has no list.
@@ -141,7 +208,7 @@ struct FileTranscriptionView: View {
             fileCard
             speakersRow
             // The list takes its rows before the transcript takes the rest.
-            if listed { FileTranscriptionList(queue: queue).layoutPriority(1) }
+            if listed { FileTranscriptionList(queue: queue, clearFinished: clearFinished).layoutPriority(1) }
             transcriptCard
             HStack(spacing: 8) {
                 Button("Copy") { model?.copy() }.buttonStyle(.designSecondary)

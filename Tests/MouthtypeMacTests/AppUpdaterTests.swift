@@ -237,6 +237,57 @@ import Testing
         #expect(installed == 1 && updater.blocksNewWork)
     }
 
+    @Observable final class Files { var hold = UpdateInstallHold() }
+
+    @Test(arguments: [
+        UpdateInstallHold(waitingFiles: true), UpdateInstallHold(unsavedTranscripts: true),
+        UpdateInstallHold(waitingFiles: true, unsavedTranscripts: true),
+    ])
+    func checksGoAheadWhileFilesHoldAnInstall(hold: UpdateInstallHold) throws {
+        let files = Files(), driver = Driver()
+        files.hold = hold
+        let updater = AppUpdater(driver: driver, activity: { .idle }, installHold: { files.hold })
+        updater.start()
+        #expect(driver.starts == 1 && updater.canCheckForUpdates)
+        try updater.mayCheckForUpdates()
+        updater.checkForUpdates()
+        updater.updateAvailable()
+        #expect(driver.checks == 1 && updater.hasUpdate && updater.allowsTermination)
+        #expect(updater.statusText == "An update is available. Review it when you are ready.")
+    }
+
+    @Test(arguments: [
+        (UpdateInstallHold(waitingFiles: true), "Finish or clear the waiting files before the update installs."),
+        (UpdateInstallHold(unsavedTranscripts: true), "Copy or save the transcripts, or clear them, before the update installs."),
+        (
+            UpdateInstallHold(waitingFiles: true, unsavedTranscripts: true),
+            "Finish or clear the waiting files, and copy, save or clear the transcripts, before the update installs."
+        ),
+    ])
+    func anInstallWaitsForFilesThenGoesByItself(hold: UpdateInstallHold, status: String) async {
+        let files = Files(), activity = Activity(), driver = Driver()
+        files.hold = hold
+        let updater = AppUpdater(driver: driver, activity: { activity.value }, installHold: { files.hold })
+        updater.start()
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        updater.refreshActivity()
+        #expect(installed == 0 && !updater.blocksNewWork && updater.allowsTermination)
+        #expect(updater.statusText == status)
+        // Running work keeps the wording it had.
+        for work in [UpdateActivity.recording, .recovering, .fileTranscription] {
+            activity.value = work
+            updater.refreshActivity()
+            #expect(updater.statusText == "Waiting for dictation, recovery and file transcription to finish before installing.")
+        }
+        activity.value = .idle
+        updater.refreshActivity()
+        #expect(installed == 0)
+        files.hold = UpdateInstallHold()
+        await pollUntil { installed == 1 }
+        #expect(installed == 1 && updater.blocksNewWork)
+    }
+
     @Test func activityIncludesRecoveryAndMissingControllerIsNotIdle() {
         #expect(UpdateActivity.resolve(phase: nil, recovering: false) == .starting)
         #expect(UpdateActivity.resolve(phase: .idle, recovering: false, transcribingFile: true) == .fileTranscription)

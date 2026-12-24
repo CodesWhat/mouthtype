@@ -48,7 +48,7 @@ Speech and cleanup models are not bundled. They download on first use and then r
 
 ## Updates
 
-Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://mouthtype.app/updates/appcast.xml`, and `UpdateLaunchPolicy` refuses to start the updater unless the feed URL matches and `SUPublicEDKey` decodes to a 32-byte key. Installation waits until the app isn't recording, processing or transcribing (`UpdateActivity`). Release and signing steps are in [RELEASING.md](RELEASING.md).
+Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://mouthtype.app/updates/appcast.xml`, and `UpdateLaunchPolicy` refuses to start the updater unless the feed URL matches and `SUPublicEDKey` decodes to a 32-byte key. Checks and installation wait until the app isn't recording, processing or transcribing (`UpdateActivity`). Installation also waits while the file list has waiting files or unsaved transcripts (`UpdateInstallHold`), since the list is only in memory. Release and signing steps are in [RELEASING.md](RELEASING.md).
 
 ## Automation: URL scheme and CLI
 

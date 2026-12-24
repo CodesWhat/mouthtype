@@ -50,6 +50,12 @@ final class FileTranscriptionQueue {
         }
     }
 
+    /// The finished files at one moment, so a question about clearing them only drops what it counted.
+    struct FinishedFiles {
+        fileprivate let revisions: [Item.ID: Int]
+        let unsavedCount: Int
+    }
+
     static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
     static let busyReason = "Finish dictation, editing, recovery or updating before transcribing a file."
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
@@ -99,6 +105,15 @@ final class FileTranscriptionQueue {
     var canPause: Bool { !isPaused && isBusy && hasWaiting }
     var canResume: Bool { isPaused && hasWaiting }
     var canClearFinished: Bool { items.contains(where: Self.isDone) }
+    /// The files whose transcript hasn't been copied or saved.
+    var unsavedCount: Int { items.count { $0.model.isUnsaved } }
+    var waitingCount: Int { items.count { $0.model.state == .idle } }
+    var finishedFiles: FinishedFiles {
+        let done = items.filter(Self.isDone)
+        return FinishedFiles(
+            revisions: Dictionary(uniqueKeysWithValues: done.map { ($0.id, $0.model.revision) }),
+            unsavedCount: done.count { $0.model.isUnsaved })
+    }
     /// The files holding a transcript that aren't waiting or running, including one whose second run didn't complete.
     var readyItems: [Item] {
         items.filter { $0.model.state == .finished || (($0.model.state == .failed || $0.model.state == .cancelled) && $0.model.hasResult) }
@@ -178,8 +193,11 @@ final class FileTranscriptionQueue {
     }
 
     /// Takes the files with a transcript, or with no speech, off the list.
-    func clearFinished() {
-        items.removeAll(where: Self.isDone)
+    func clearFinished() { clear(finishedFiles) }
+
+    /// Takes off the files that were finished then and haven't completed another run since.
+    func clear(_ finished: FinishedFiles) {
+        items.removeAll { Self.isDone($0) && finished.revisions[$0.id] == $0.model.revision }
         forgetRemoved()
     }
 
@@ -206,6 +224,7 @@ final class FileTranscriptionQueue {
             do {
                 let data = Data(try model.export(as: format).utf8)
                 result.saved.append(try Self.write(data, named: (model.filename as NSString).deletingPathExtension, format: format, in: folder))
+                model.markSaved(model.revision)
             } catch {
                 result.failed.append(model.filename)
             }
