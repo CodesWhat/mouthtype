@@ -3,7 +3,7 @@ import MouthtypeCore
 import Observation
 
 @MainActor @Observable final class PhraseEditor {
-    private let store: FilePhrases
+    let store: FilePhrases
     private(set) var items: [Snippet] = []
     private(set) var original: Snippet?
     var trigger = ""

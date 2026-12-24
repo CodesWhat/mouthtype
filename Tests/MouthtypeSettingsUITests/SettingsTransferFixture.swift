@@ -1,0 +1,132 @@
+import Foundation
+import MouthtypeCore
+import ServiceManagement
+import Testing
+
+@testable import MouthtypeMac
+
+private final class OffLoginService: LoginItemService {
+    var status: SMAppService.Status { .notRegistered }
+    func register() throws {}
+    func unregister() throws {}
+    func openSystemSettings() {}
+}
+
+/// A settings model over its own defaults suite and a temp directory, so nothing reaches the real app's settings or files.
+@MainActor final class SettingsTransferFixture {
+    let suite = "SettingsTransferTests-\(UUID().uuidString)"
+    let defaults: UserDefaults
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("settings-transfer-\(UUID().uuidString)", isDirectory: true)
+    let dictionaryFolder: URL
+    let phrasesFolder: URL
+    let vocabulary: FileVocabulary
+    let phraseStore: FilePhrases
+    let model: SettingsModel
+
+    init() throws {
+        defaults = try #require(UserDefaults(suiteName: suite))
+        dictionaryFolder = directory.appendingPathComponent("dictionary", isDirectory: true)
+        phrasesFolder = directory.appendingPathComponent("phrases", isDirectory: true)
+        try FileManager.default.createDirectory(at: dictionaryFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: phrasesFolder, withIntermediateDirectories: true)
+        vocabulary = FileVocabulary(url: dictionaryFolder.appendingPathComponent("dictionary.json"))
+        phraseStore = FilePhrases(url: phrasesFolder.appendingPathComponent("phrases.json"))
+        model = SettingsModel(
+            defaults: defaults, loginItem: LoginItem(service: OffLoginService()),
+            microphone: MicrophoneSettingsModel(defaults: defaults, devices: { [] }, defaultInput: { 0 }),
+            stats: StatsModel(observing: false, defaults: defaults), spellings: SpellingEditor(store: vocabulary),
+            phrases: PhraseEditor(store: phraseStore))
+    }
+
+    func tearDown() {
+        for folder in [dictionaryFolder, phrasesFolder] { setWritable(true, folder) }
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// A read-only folder still reads, and refuses the atomic write.
+    func setWritable(_ writable: Bool, _ folder: URL) {
+        try? FileManager.default.setAttributes([.posixPermissions: writable ? 0o700 : 0o500], ofItemAtPath: folder.path)
+    }
+
+    var saved: [String: Any] { defaults.persistentDomain(forName: suite) ?? [:] }
+
+    func values() -> [String: SettingsValue] {
+        var values: [String: SettingsValue] = [:]
+        for setting in PortableSettings.all { values[setting.name] = setting.read(defaults) }
+        return values
+    }
+
+    func preview(_ data: Data) {
+        model.transfer.previewImport(data: data, fileName: "settings.json")
+    }
+
+    static func file(settings: [String: Any] = [:], dictionary: [Any] = [], phrases: [Any] = []) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "format": "mouthtype.settings", "version": 1, "app": "0.0.0", "settings": settings, "dictionary": dictionary, "phrases": phrases,
+        ])
+    }
+
+    /// Sets every portable setting away from its default through the setters the Settings window uses.
+    func changeEverything() {
+        ShortcutSettings.save(DictationShortcut(keyCode: 96, modifiers: 0, keyName: "F5"), in: defaults)
+        model.setVoiceEditShortcut(.controlOptionE)
+        model.setToneShortcut(.controlOption, for: .formal)
+        model.setToneShortcut(.controlOptionCommand, for: .casual)
+        model.setToneShortcut(.controlOption, for: .veryCasual)
+        model.setTranslateShortcut(.controlOption)
+        model.setRecordingMode(.toggle)
+        model.setMouseTrigger(.middle)
+        model.setDictationLanguage(DictationLanguageSetting(pickerValue: "fr") ?? .auto)
+        model.setAutoDetectLanguages([.init(rawValue: "fr"), .init(rawValue: "de")].compactMap { $0 })
+        model.setMatchKeyboardLanguage(!MatchKeyboardLanguageSetting.isEnabled(defaults))
+        model.setLevel(CleanupSettings.load(defaults).level == .off ? .medium : .off)
+        model.setFillers(!CleanupSettings.load(defaults).fillers)
+        model.setSpokenCommands(!CleanupSettings.load(defaults).spokenCommands)
+        model.setSlashCommands(!CleanupSettings.load(defaults).slashCommands)
+        model.setSpokenEmoji(!CleanupSettings.load(defaults).spokenEmoji)
+        model.setNumbers(!CleanupSettings.load(defaults).numbers)
+        model.setTone(.excited)
+        model.setLowercaseStarts(true)
+        model.setDropFinalStop(true)
+        model.setInstructions("Use British spelling.")
+        model.updateAppStyles {
+            try $0.set(bundleID: "test.editor", appName: "Editor", style: StylePreset.veryCasual.options, level: .light, instructions: "Short.")
+            try $0.set(bundleID: "test.mail", appName: "Mailer", style: nil, level: .off)
+            try $0.setWebsite(domain: "example.org", style: StylePreset.excited.options)
+        }
+        model.updateAppStyles {
+            $0.contexts.setTone(.email, .casual)
+            $0.contexts.setLevel(.other, .light)
+            $0.contexts.addApp(.work, bundleID: "test.chat", appName: "Chat")
+            $0.contexts.addSite(.personal, domain: "example.com")
+        }
+        model.setSpokenToneEnabled(!SpokenToneSettings(defaults: defaults).enabled)
+        model.setTranslateTarget("es")
+        model.setSendChord(.commandReturn)
+        model.addSendAfterInsert(bundleID: "test.send")
+        model.addTypedDelivery(bundleID: "test.typed")
+        model.setChunks(true, bundleID: "com.apple.Terminal")
+        model.setSounds(!SoundPreference.isEnabled(defaults))
+        model.setLivePreview(!LivePreviewPreference.isEnabled(defaults))
+        model.setQuietAudioMode(QuietAudioPreference.mode(defaults) == .mute ? .lower : .mute)
+        model.microphone.setReady(.oneMinute)
+        model.setBoostSavedWords(!VocabularyBoostSetting.isEnabled(defaults))
+        model.setLearnCorrections(!CorrectionSettings.isEnabled(defaults))
+        model.setContextNames(!ContextNamesSetting.isEnabled(defaults))
+        model.setEditorHints(!EditorHintsSetting.isEnabled(defaults))
+        _ = model.applyImportedSpeakers(true)
+        model.setSkin(PillSkinPreference.current(defaults) == .hifi ? .classic : .hifi)
+        model.setPillSize(.large)
+        model.setPillPosition(.top)
+        model.setReadoutColour(.red)
+        model.setFont(.custom("Helvetica"))
+        model.setFontOverridesEnabled(true)
+        model.setFontFamily("Menlo", for: .heading)
+        model.setDockIconMode(DockIconMode.current(defaults) == .always ? .never : .always)
+        model.setEasyReader(true)
+        model.setAdvancedOptions(true)
+        model.stats.setAchievementsEnabled(!AchievementStore(defaults: defaults).isEnabled)
+        model.stats.achievements.setShelfHidden(true)
+    }
+}

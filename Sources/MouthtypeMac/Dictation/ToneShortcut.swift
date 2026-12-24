@@ -137,7 +137,7 @@ enum ToneShortcut {
     }
 
     /// The dictation shortcut as a Carbon combination, so the two can be compared.
-    private static func carbon(_ shortcut: DictationShortcut) -> GlobalShortcuts.Shortcut? {
+    static func carbon(_ shortcut: DictationShortcut) -> GlobalShortcuts.Shortcut? {
         guard shortcut.modifiers & CGEventFlags.maskSecondaryFn.rawValue == 0 else { return nil }
         return GlobalShortcuts.Shortcut(keyCode: Int(shortcut.keyCode), modifiers: carbonModifiers(shortcut.modifiers))
     }

@@ -357,6 +357,42 @@ Nothing is stored: the names live in memory for that one dictation, aren't logge
 - Slack, VS Code, Discord and other Electron apps hide their text from Accessibility until asked. With this switch on, Mouthtype sets the standard `AXManualAccessibility` flag on that app once, the first time you dictate in it. An app that doesn't support the flag ignores it. The first take in an app you've just opened may see no text yet, since the app builds it after the flag is set.
 - Only Accessibility text is read: no screenshots, no other windows. Nothing is stored or logged, and the names are left out of the spellings saved with each take in history.
 
+### Settings file
+
+**Settings file** is the last section of Advanced, with **Export…** and **Import…**. Export writes one JSON file named `Mouthtype Settings YYYY-MM-DD.json`, so you can set up another Mac or keep a copy.
+
+The file holds:
+
+- Your shortcuts and mouse button, recording behavior, dictation language and Auto-detect list, and Match keyboard.
+- Cleanup settings and default tone, app and website rules, contexts, Switch tone by voice and the translate target.
+- The send shortcut and Send after inserting apps, Type instead of paste apps and split-paste terminals.
+- Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers.
+- Pill style, size, position and readout colour, text fonts, Show in Dock, Easy Reader, Advanced options and the two achievement switches.
+- Your dictionary, with stars, and your phrases.
+
+It doesn't hold these, and importing a file that names them changes nothing:
+
+| Stays on this Mac | Why |
+| --- | --- |
+| The automation switch | A file mustn't open the app to other programs. |
+| Audio and history retention, Pause history | Importing them could delete history or stop saving it. |
+| Remap Fn to hide the emoji picker | It changes the keyboard for the whole system. |
+| Say a phrase at the end to send, and its phrases | It presses Send for you, so turn it on by hand on each Mac. |
+| Microphone choice and priority | It's this Mac's hardware. |
+| Permissions, setup, achievement progress and your typing speed | They belong to this Mac. |
+
+History, audio, transcripts, stats, device names and file paths are never in the file. Launch at login and update checks are macOS and updater settings, so they aren't in it either. The file does hold your instructions, app and website rules, dictionary and phrases as plain text, so treat it like any other document with that in it.
+
+**Import…** shows what will happen before anything changes: the settings that will change (now and new), new spellings and phrases, ones you already have, and anything skipped. Nothing is applied until you click **Import**.
+
+- Spellings and phrases are only added. If you already have the same heard form or phrase, yours is kept.
+- A shortcut that clashes with another one is skipped and listed. So is a value that's the wrong type or out of range.
+- Names Mouthtype doesn't know are skipped and counted, so a file from a later version still imports.
+- If the dictionary or phrases can't be saved, nothing is imported.
+- If something changes while the preview is open, Import shows the new list first.
+- You can't import during a dictation, voice edit or recovery, or with an unsaved spelling or phrase.
+- Mouthtype refuses a file that isn't a settings file, comes from a newer version, is over 5 MiB or has more than 5,000 spellings or phrases.
+
 ## Appearance
 
 **Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.

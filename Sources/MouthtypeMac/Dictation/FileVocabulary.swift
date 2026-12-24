@@ -350,9 +350,21 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         guard contents == preview.originalContents else { throw WriteError.changed }
         var entries = try managedEntries(contents: contents)
         for rule in preview.additions {
-            entries.append(["heard": rule.heard, "written": rule.written, "starred": false])
+            entries.append(["heard": rule.heard, "written": rule.written, "starred": rule.starred])
         }
         try write(Self.render(entries))
+    }
+
+    /// The file as it is now, nil when there isn't one.
+    func contents() throws -> Data? { try libraryContents() }
+
+    /// Puts the file back as `contents()` found it, removing the file when there was none.
+    func restore(contents: Data?) throws {
+        do {
+            if let contents { try contents.write(to: url, options: .atomic) } else { try FileManager.default.removeItem(at: url) }
+        } catch { throw WriteError.failed(error.localizedDescription) }
+        snapshot.withLock { $0.stamp = nil }
+        reloadIfChanged()
     }
 
     private func libraryContents() throws -> Data? {

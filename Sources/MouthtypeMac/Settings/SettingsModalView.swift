@@ -33,6 +33,10 @@ struct SettingsModalView: View {
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
         .environment(\.designReading, reading)
+        // Here rather than on the row, so an import that turns Advanced off doesn't take its own result away.
+        .sheet(isPresented: Binding(get: { model.transfer.showingImport }, set: { if !$0 { model.transfer.cancelImport() } })) {
+            SettingsImportView(transfer: model.transfer).environment(\.designReading, reading)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in keyboardNavigation = fullKeyboardAccess() }
     }
 

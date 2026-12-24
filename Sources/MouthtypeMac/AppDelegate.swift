@@ -235,6 +235,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.inserter?.forgetLast(from: self?.settingsStore)
             self?.correctionLedger?.forgetOffers()
         }
+        model.importBlocker = { [weak self] in
+            guard let self else { return "Mouthtype is closing." }
+            return Self.importBlockReason(
+                dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
+                voiceEditActive: self.builtVoiceEditModel?.phase.isActive == true, recovering: self.recovery?.isRecovering == true,
+                terminating: self.isTerminating)
+        }
+        model.applyImportedShortcut = { [weak self] shortcut in
+            guard let self else { return "Mouthtype is closing." }
+            return self.applyImportedShortcut(shortcut)
+        }
+        model.applyImportedSpeakers = { [weak self] value in
+            guard let self else { return "Mouthtype is closing." }
+            self.fileTranscriptionQueue.setIdentifySpeakers(value)
+            return self.fileTranscriptionQueue.identifySpeakers == value ? nil : "Finish the file transcription first."
+        }
         model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
@@ -1367,6 +1383,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Why a settings file can't be imported while this is going on, or nil.
+    static func importBlockReason(
+        dictationPhase: DictationController.Phase?, startReserved: Bool, voiceEditActive: Bool, recovering: Bool, terminating: Bool
+    ) -> String? {
+        if terminating { return "Mouthtype is closing." }
+        if (dictationPhase ?? .idle) != .idle || startReserved { return "Finish or cancel the current dictation first." }
+        if voiceEditActive { return "Finish the voice edit first." }
+        if recovering { return "Wait for the recovery to finish." }
+        return nil
+    }
+
+    /// The shortcut editor's save and close, for a shortcut that came from a settings file.
+    private func applyImportedShortcut(_ shortcut: DictationShortcut?) -> String? {
+        guard shortcutSheet == nil else { return "Finish changing the shortcut first." }
+        let error = ShortcutSettings.apply(shortcut, activate: activateShortcut)
+        resumeShortcutInput()
+        return error
+    }
+
+    /// Puts the input listener and the global shortcuts back on the saved dictation shortcut.
+    private func resumeShortcutInput() {
+        if let error = activateShortcut(ShortcutSettings.load()) {
+            pill?.showMessage(error)
+            hotkeyLogTask?.cancel()
+            hotkeyLogTask = nil
+            hotkeyService = nil
+            inputStarted = false
+        }
+        if accessibility.isGranted { startInput() }
+        registerGlobalShortcuts()
+        refreshGlobeCheck()
+    }
+
     private func showShortcutEditor() {
         if shortcutSheet != nil { settingsWindow.present(); return }
         guard dictation?.phase == .idle else {
@@ -1389,16 +1438,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.shortcutSheet = nil
                 guard !self.isTerminating else { return }
-                if let error = self.activateShortcut(ShortcutSettings.load()) {
-                    self.pill?.showMessage(error)
-                    self.hotkeyLogTask?.cancel()
-                    self.hotkeyLogTask = nil
-                    self.hotkeyService = nil
-                    self.inputStarted = false
-                }
-                if self.accessibility.isGranted { self.startInput() }
-                self.registerGlobalShortcuts()
-                self.refreshGlobeCheck()
+                self.resumeShortcutInput()
             })
         shortcutSheet = sheet
         settingsWindow.present()

@@ -139,6 +139,11 @@ struct StyleContexts: Equatable, Sendable {
         configs[id] = config.isDefault ? nil : config
     }
 
+    /// Swaps in a whole set of changes, dropping the contexts that change nothing.
+    mutating func replaceConfigs(_ new: [StyleContextID: StyleContextConfig]) {
+        configs = new.filter { !$0.value.isDefault }
+    }
+
     // MARK: Members
 
     /// Built-ins the user hasn't removed, then the apps and sites they added.

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Export your settings, dictionary and phrases to a file and import them on another Mac, under Settings > Advanced > Settings file. Import shows what will change first, only adds spellings and phrases, and leaves history, audio, retention, automation and microphone choices alone.
 - A single dictation on Mac can now run for 60 minutes (was 20) when Parakeet transcribes it. Takes Whisper transcribes, such as Japanese, Hindi and Tamil, still stop at 20. The "One minute left" card appears a minute before either limit. The display no longer idle sleeps while you record, which would have ended a hands-free take.
 - The recording clock on the pill now counts past 9:59, up to 59:59.
 - Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.

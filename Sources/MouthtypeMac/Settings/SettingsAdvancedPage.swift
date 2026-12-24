@@ -11,6 +11,7 @@ enum AdvancedSection: String, CaseIterable {
     case storage = "Storage"
     case history = "History"
     case files = "Files & keys"
+    case settingsFile = "Settings file"
 }
 
 extension SettingsView {
@@ -85,6 +86,7 @@ extension SettingsView {
                 .disabled(!state.canRemapFn)
             }
         }.id(AdvancedSection.files)
+        SettingsFileSection(transfer: model.transfer).id(AdvancedSection.settingsFile)
     }
 
     /// Fillers, spoken commands, numbers and tone still apply to a take a rule turns cleanup on for, so they stay
