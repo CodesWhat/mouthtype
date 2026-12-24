@@ -18,7 +18,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Recording behavior | Hold to talk | Settings > General |
 | Match keyboard | Off | Settings > General |
 | Live words | Off | Settings > General |
-| Quiet other audio | On (from 0.4.0; stays off if you turned it off before) | Settings > General |
+| Quiet other audio | Mute (on from 0.4.0; stays Off if you turned it off before) | Settings > General |
 | Show in Dock | While a window is open | Settings > Mac |
 | Automatic update checks | On, with no prompt | Settings > Mac |
 | Boost saved words | Off | Settings > Advanced |
@@ -169,22 +169,24 @@ Preview input is bounded to eight seconds of audio; that is not an eight-second 
 
 ### Quiet other audio
 
-**Settings > General > Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before). Capture starts immediately.
+**Settings > General > Quiet other audio** offers Off, Lower and Mute. Mute is the default from 0.4.0 (it stays Off if you turned it off before). Capture starts immediately.
 
-- With recording sounds enabled, Mouthtype lets the start cue finish before muting the current default output. It waits for the decoded cue duration and checks playback for at most one additional second; a cue that remains active skips quieting for that take.
+- **Lower** turns the current output down to 20% of the volume it had when quieting started, then puts the earlier volume back. Where there is no main volume control, it lowers and restores each channel. Where there is no volume control at all, it mutes instead. An output that is muted or at zero is left alone.
+- **Mute** mutes the current output and unmutes it afterwards. It doesn't change the volume. Outputs without a settable main mute are left unchanged and dictation continues.
+- With recording sounds enabled, Mouthtype lets the start cue finish before quieting the current default output. It waits for the decoded cue duration and checks playback for at most one additional second; a cue that remains active skips quieting for that take.
 - With sounds disabled there is no cue delay.
-- Ending the recording cancels any pending mute.
-- On supported outputs it restores the same device after capture ends, including Stop, Escape, a discarded tap, microphone interruption and capture failure.
-- Transcription and delivery do not keep other audio muted.
-- Turning the option off or normally quitting Mouthtype also ends its mute.
+- Ending the recording cancels any pending quieting.
+- On supported outputs it restores the same device after capture ends, including Stop, Escape, pause, a discarded tap, microphone interruption and capture failure.
+- Transcription and delivery do not keep other audio quiet.
+- Turning the option Off or normally quitting Mouthtype also restores the output.
 
-A device that was already muted is left alone. Mouthtype never changes volume. An observed later mute or volume change gives control back to the user, so Mouthtype does not unmute that device. It checks the device UID again before restoring, rather than writing to an unrelated device that reused its numeric ID. Switching output during a recording can make the new output audible; Mouthtype only owns the original output. Outputs without a settable master mute are left unchanged and dictation continues.
+A device that was already muted is left alone. If you or something else changes the volume during a take, or unmutes an output Mouthtype muted, Mouthtype leaves the output as it is. If you mute while the volume is lowered, the mute stays on and the earlier volume comes back under it. It checks the device UID again before restoring, rather than writing to an unrelated device that reused its numeric ID. Switching output during a recording can make the new output play at its normal level; Mouthtype only restores the original output. If a lowered output is disconnected before it can be restored, Mouthtype restores it at the start of your next take or the next launch, as long as its volume is still the one Mouthtype set.
 
 > [!WARNING]
-> A crash or force-quit cannot run normal restoration. Mouthtype records the muted output, and the next launch unmutes it if it is still the default output and still muted, then notes that in the log. If you changed outputs in the meantime, check macOS output mute yourself.
+> A crash or force-quit cannot run normal restoration. Mouthtype records what it changed before changing it, and the next launch restores that output if it is still muted, or still at the lowered volume. A muted output that is gone at launch isn't retried, so check its mute yourself.
 
 > [!NOTE]
-> Core Audio exposes property notifications, not the identity of the person or app making a change, or an atomic compare-and-set. Mouthtype registers its change listener after its own mute write and restores only if no later change was observed and the original device is still muted. Same-value writes and changes inside the registration/restore windows cannot be attributed exactly. This option does not pause media players or prevent call apps from hearing the microphone. Physical device behavior still needs coordinated testing.
+> Core Audio exposes property notifications, not the identity of the person or app making a change, or an atomic compare-and-set. Mouthtype registers its change listener after its own write and restores only if no later change was observed. Same-value writes and changes inside the registration and restore windows cannot be attributed exactly. This option does not pause media players or prevent call apps from hearing the microphone. Lower has not been checked on Bluetooth or USB outputs.
 
 ### Show in Dock
 

@@ -563,7 +563,8 @@ final class DictationController {
     private func beginQuietAfterStartCue() {
         pendingQuietStart?.cancel()
         pendingQuietStart = nil
-        guard let audioQuiet else { return }
+        // A pause can land while the capture is still starting; resuming quiets instead.
+        guard let audioQuiet, !isPaused else { return }
         let duration = sounds.startCueDuration
         guard duration > 0 else { audioQuiet.begin(); return }
         let clock = clock
@@ -671,6 +672,9 @@ final class DictationController {
         isPaused.toggle()
         capture.setPaused(isPaused)
         if isPaused {
+            pendingQuietStart?.cancel()
+            pendingQuietStart = nil
+            audioQuiet?.end()
             let now = clock.nowNanos()
             activeSeconds += Double(max(now, activeSince) - activeSince) / 1_000_000_000
             capTimer?.cancel()
@@ -683,6 +687,8 @@ final class DictationController {
             }
         } else {
             startActiveSegment(for: session)
+            // Resuming plays no cue, but a quick pause and resume can land inside the start cue.
+            if sounds.isStartCuePlaying { beginQuietAfterStartCue() } else { audioQuiet?.begin() }
         }
         onPauseChanged?(isPaused)
     }

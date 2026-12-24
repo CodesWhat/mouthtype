@@ -71,14 +71,17 @@ Click is the default sound set: a key-down thunk to start, a duller key-up thunk
 
 ## Quiet other audio
 
-**Quiet other audio** is on by default as of 0.4.0, and stays off if you'd turned it off before. While you record, Mouthtype mutes your Mac's current output and restores it when the take ends, whether you stop, cancel, or the microphone drops.
+**Quiet other audio** under **Settings → General** has three choices: Off, Lower and Mute. Mute is the default as of 0.4.0, and it stays Off if you'd turned it off before. Mouthtype quiets your Mac's current output while you record and restores it when the take ends, whether you stop, cancel, pause, or the microphone drops.
 
-- It never touches volume.
-- It leaves an already-muted output alone.
-- It skips outputs that have no settable mute.
+- **Lower** turns the output down to 20% of its current volume, then puts it back. If the output has no volume control, it mutes instead.
+- **Mute** mutes the output and doesn't touch the volume.
+- An already-muted output is left alone, and so is a silent one with Lower.
+- If you change the volume or mute during a take, Mouthtype keeps your change.
 - It doesn't pause media players.
 
-If Mouthtype crashes mid-take it can't restore right then. It remembers which output it muted and unmutes that one on the next launch, even if your default output has changed since.
+If Mouthtype crashes mid-take it can't restore right then. It remembers what it changed and restores that output on the next launch, even if your default output has changed since.
+
+Lower hasn't been checked on Bluetooth or USB outputs.
 
 ## Spoken commands
 

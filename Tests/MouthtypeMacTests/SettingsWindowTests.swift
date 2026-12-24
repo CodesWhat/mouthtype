@@ -26,29 +26,31 @@ import MouthtypeCore
         let name = "SettingsQuietTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
-        var changes: [Bool] = []
+        var changes: [QuietAudioMode] = []
         let model = SettingsModel(defaults: defaults, onQuietOtherAudioChanged: { changes.append($0) })
         let sounds = model.sounds
-        #expect(model.quietOtherAudio)
-        model.setQuietOtherAudio(false)
-        #expect(!model.quietOtherAudio)
-        #expect(!QuietAudioPreference.isEnabled(defaults))
-        model.setQuietOtherAudio(true)
-        #expect(QuietAudioPreference.isEnabled(defaults))
-        QuietAudioPreference.set(false, in: defaults)
+        #expect(model.quietAudioMode == .mute)
+        model.setQuietAudioMode(.off)
+        #expect(model.quietAudioMode == .off)
+        #expect(QuietAudioPreference.mode(defaults) == .off)
+        model.setQuietAudioMode(.lower)
+        #expect(QuietAudioPreference.mode(defaults) == .lower)
+        QuietAudioPreference.set(.off, in: defaults)
         model.refresh()
-        #expect(!model.quietOtherAudio)
+        #expect(model.quietAudioMode == .off)
         #expect(model.sounds == sounds)
-        #expect(changes == [false, true])
+        #expect(changes == [.off, .lower])
     }
 
-    @Test func explicitOffIsKeptAndUnsetIsOn() {
+    @Test func upgradedOffStaysOffAndOnOrUnsetStayMute() {
         let name = "SettingsQuietUnsetTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
-        #expect(SettingsModel(defaults: defaults).quietOtherAudio)
+        #expect(SettingsModel(defaults: defaults).quietAudioMode == .mute)
+        defaults.set(true, forKey: QuietAudioPreference.key)
+        #expect(SettingsModel(defaults: defaults).quietAudioMode == .mute)
         defaults.set(false, forKey: QuietAudioPreference.key)
-        #expect(!SettingsModel(defaults: defaults).quietOtherAudio)
+        #expect(SettingsModel(defaults: defaults).quietAudioMode == .off)
     }
 
     @Test func cleanupEditsPersistWithoutChangingOtherPreferences() {
