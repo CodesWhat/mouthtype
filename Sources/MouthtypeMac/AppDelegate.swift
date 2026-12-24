@@ -301,7 +301,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private let micCapture = MicCapture()
+    /// A test puts its own capture here before anything uses it.
+    var micCapture = MicCapture()
     private var micReadyInterruptions: MicReadyInterruptions?
     private let audioQuiet = RecordingAudioQuiet(
         output: CoreAudioQuietOutput(), mode: { QuietAudioPreference.mode() }, marker: DefaultsQuietMuteMarker())
@@ -541,7 +542,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         inserter.screenAway = { screenObserver.isAway }
         inserter.screenEpoch = { screenObserver.awayEpoch }
         inserter.liveScreenAway = { screenObserver.liveIsAway() }
-        micReadyInterruptions = MicReadyInterruptions { [weak self] in self?.micCapture.capture.releaseReadyInput() }
+        watchForMicInterruptions()
         if let store {
             // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
             // Last restored before it finishes is checked against the same cutoff when it does.
@@ -1376,6 +1377,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// take and voice edit all ask this before they start.
     private func microphoneHeld(byOtherThan owner: CaptureOwner) -> Bool {
         micCapture.holder.map { $0 != owner } ?? false
+    }
+
+    /// Releases a microphone kept running when nobody is at the Mac.
+    func watchForMicInterruptions(
+        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        distributedCenter: NotificationCenter = DistributedNotificationCenter.default()
+    ) {
+        micReadyInterruptions = MicReadyInterruptions(workspaceCenter: workspaceCenter, distributedCenter: distributedCenter) {
+            [weak self] in self?.micCapture.capture.releaseReadyInput()
+        }
     }
 
     private func microphoneSelectionChanged() {

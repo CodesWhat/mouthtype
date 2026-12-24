@@ -25,6 +25,8 @@ private final class FakeHardware: Sendable {
         var chosenReads = 0
         /// What a render returns. Nil asks the fake unit, which fails.
         var renderStatus: OSStatus?
+        var restart: [String] = []
+        var failing: String?
         var away = false
         /// Added to the clock, so a test can let time pass.
         var elapsed: UInt64 = 0
@@ -52,6 +54,7 @@ private final class FakeHardware: Sendable {
 
     func set(_ change: (inout State) -> Void) { state.withLock { change(&$0) } }
     func advance(seconds: UInt64) { set { $0.elapsed += seconds * 1_000_000_000 } }
+    func advance(milliseconds: UInt64) { set { $0.elapsed += milliseconds * 1_000_000 } }
 
     /// Runs timer `index`, stale or not, as the scheduler would.
     func fire(_ index: Int) { state.withLock { $0.timers[index].fire }() }
@@ -63,7 +66,36 @@ private final class FakeHardware: Sendable {
     }
 
     /// Records a render of the take in progress as having succeeded, without delivering a buffer.
-    func renderSucceeded() throws { try context.gate.rendered(true) }
+    func renderSucceeded() throws {
+        try context.gate.rendered(lasting: 1, at: HostClock.now() + state.withLock { $0.elapsed })
+    }
+
+    /// `HALInput.restart`'s Core Audio calls, logged instead of made. `failing` names one that fails.
+    func restartCalls() -> HALInput.RestartCalls {
+        let log: @Sendable (String) -> OSStatus = { [self] step in
+            state.withLock {
+                $0.restart.append(step)
+                return $0.failing == step ? -1 : noErr
+            }
+        }
+        var calls = HALInput.RestartCalls()
+        calls.stop = { [self] _ in
+            _ = log("stop")
+            state.withLock { $0.running = false }
+        }
+        calls.uninitialize = { _ in _ = log("uninitialize") }
+        calls.configure = { _, device in
+            guard log("configure") == noErr else { throw CaptureError.noInputDevice }
+            return try #require(HALInput.clientFormat(sampleRate: device.sampleRate, channels: device.channels))
+        }
+        calls.initialize = { _ in log("initialize") }
+        calls.start = { [self] _ in
+            let status = log("start")
+            if status == noErr { state.withLock { $0.running = true } }
+            return status
+        }
+        return calls
+    }
 
     /// What the realtime callback does for a buffer stamped `hostTime` (mach ticks). `noErr` when the unit isn't asked.
     func render(at hostTime: UInt64 = mach_absolute_time(), frames: UInt32 = 512) throws -> OSStatus {
@@ -74,7 +106,9 @@ private final class FakeHardware: Sendable {
         return try context.render(&flags, &stamp, 1, frames)
     }
 
-    func input() -> HALInput {
+    func input(
+        reformat: (@Sendable (AudioUnit, InputDevice, RenderContext) throws -> AVAudioFormat)? = nil
+    ) -> HALInput {
         var driver = HALDriver()
         driver.build = { [self] _ in
             var description = AudioComponentDescription(
@@ -91,7 +125,8 @@ private final class FakeHardware: Sendable {
                 unit: unit, pcm: try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)),
                 pull: { [self] unit, flags, timestamp, bus, frames, list in
                     state.withLock { $0.renderStatus } ?? AudioUnitRender(unit, flags, timestamp, bus, frames, list)
-                })
+                },
+                clock: { [self] in HostClock.now() + state.withLock { $0.elapsed } })
             built.withLock { $0 = context }
             state.withLock {
                 $0.builds += 1
@@ -99,12 +134,10 @@ private final class FakeHardware: Sendable {
             }
             return HALBuiltUnit(unit: unit, context: context, format: format)
         }
-        driver.reformat = { [self] _, device, context in
-            let format = try #require(HALInput.clientFormat(sampleRate: device.sampleRate, channels: device.channels))
-            context.replace(try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)))
-            state.withLock { $0.running = true }
-            return format
+        driver.reformat = { [self] unit, device, context in
+            try HALInput.restart(unit, device: device, context: context, calls: restartCalls())
         }
+        if let reformat { driver.reformat = reformat }
         driver.start = { [self] _ in
             state.withLock {
                 guard $0.startStatus == noErr else { return $0.startStatus }
@@ -524,7 +557,7 @@ private final class SinkProbe: Sendable {
         let gate = try hardware.context.gate
         let realtime: @Sendable () -> Void = {
             _ = gate.deliver(firstFrame: HostClock.now()) { sink in
-                gate.rendered(true)
+                gate.rendered(lasting: 1, at: HostClock.now())
                 if let pcm = try? makePCM(sampleRate: 48_000, channels: 1, frames: 16) { sink.deliver(pcm, 0, 0) }
                 return noErr
             }
@@ -602,6 +635,100 @@ private final class SinkProbe: Sendable {
 
         try input.take(hardware)
         #expect(hardware.starts == 2 && hardware.builds == 1, "the next take starts the unit again")
+    }
+
+    @Test func aTakeWhoseCallbacksStoppedWithoutAnErrorIsNotKept() throws {
+        let hardware = FakeHardware()
+        hardware.set { $0.renderStatus = noErr }
+        let input = hardware.input()
+        _ = try input.start(device: headset, followsDefault: false, sink: hardware.sink)
+        #expect(try hardware.render() == noErr)
+        hardware.advance(seconds: 3)
+        input.stop()
+        #expect(hardware.stops == 1 && !input.isKeptReady && hardware.timers.isEmpty)
+    }
+
+    @Test(arguments: [(0.032, 500), (0.0107, 500), (0.2, 2000)])
+    func theInputCountsAsStoppedAfterTenBuffersAndNeverUnderHalfASecond(buffer: Double, milliseconds: UInt64) {
+        let gate = SinkGate()
+        #expect(!gate.isDelivering(at: 0))
+        gate.rendered(lasting: buffer, at: 1_000_000_000)
+        let limit = 1_000_000_000 + milliseconds * 1_000_000
+        #expect(gate.isDelivering(at: limit - 1_000_000))
+        #expect(!gate.isDelivering(at: limit + 1_000_000))
+        gate.renderFailed()
+        #expect(!gate.isDelivering(at: 1_000_000_000))
+    }
+
+    /// Callbacks deliver zeros here, as for someone who says nothing, and keep coming through a pause.
+    @Test(arguments: [(true, true), (false, true), (true, false), (false, false)])
+    func aQuietOrPausedTakeIsKeptOnlyWhileCallbacksArrive(paused: Bool, callbacksContinue: Bool) async throws {
+        let hardware = FakeHardware()
+        hardware.set { $0.renderStatus = noErr }
+        let input = hardware.input()
+        let capture = AudioCapture(input: input, resolveInput: { CaptureInputSelection(device: headset, followsDefault: false) })
+        let lease = CaptureLease(owner: .dictation)
+
+        try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        #expect(try hardware.render() == noErr)
+        if paused { capture.setPaused(true, lease: lease) }
+        hardware.advance(seconds: 30)
+        if callbacksContinue { #expect(try hardware.render() == noErr) }
+        _ = try await capture.stop(lease)
+
+        #expect(input.isKeptReady == callbacksContinue)
+        #expect(hardware.stops == (callbacksContinue ? 0 : 1))
+    }
+
+    @Test func aFormatChangeRestartsTheUnitInOrder() throws {
+        let hardware = FakeHardware()
+        let input = hardware.input()
+        try input.take(hardware)
+        var changed = headset
+        changed.sampleRate = 16_000
+        hardware.set { $0.snapshot.device = changed }
+        input.deviceChanged()
+        #expect(hardware.state.withLock { $0.restart } == ["stop", "uninitialize", "configure", "initialize", "start"])
+        // The next callback renders into the new buffer: its length in seconds follows the new rate.
+        hardware.set { $0.renderStatus = noErr }
+        #expect(try hardware.render(frames: 1600) == noErr)
+        hardware.advance(milliseconds: 800)
+        input.stop()
+        #expect(input.isKeptReady, "1600 frames at 16 kHz allow a full second")
+    }
+
+    @Test(arguments: ["configure", "initialize", "start"])
+    func aRestartThatFailsDiscardsTheTake(step: String) throws {
+        let hardware = FakeHardware()
+        hardware.set { $0.failing = step }
+        let input = hardware.input()
+        let routeChanges = Mutex(0)
+        let sink = InputSink(
+            deliver: { _, _, _ in }, routeChanged: { routeChanges.withLock { $0 += 1 } }, inputFailed: {})
+        _ = try input.start(device: headset, followsDefault: false, sink: sink)
+        try hardware.renderSucceeded()
+        hardware.set { $0.snapshot.device.sampleRate = 16_000 }
+        input.deviceChanged()
+        #expect(routeChanges.withLock { $0 } == 1)
+        input.stop()
+        #expect(!input.isKeptReady)
+        try input.take(hardware)
+        #expect(hardware.builds == 2, "the unit is built again")
+    }
+
+    /// The driver's own restart, on the fake's converter unit, which refuses the input settings.
+    @Test func theRealRestartReportsAUnitItCannotConfigure() throws {
+        let hardware = FakeHardware()
+        let input = hardware.input(reformat: HALDriver().reformat)
+        let routeChanges = Mutex(0)
+        let sink = InputSink(
+            deliver: { _, _, _ in }, routeChanged: { routeChanges.withLock { $0 += 1 } }, inputFailed: {})
+        _ = try input.start(device: headset, followsDefault: false, sink: sink)
+        hardware.set { $0.snapshot.device.sampleRate = 16_000 }
+        input.deviceChanged()
+        #expect(routeChanges.withLock { $0 } == 1)
+        input.stop()
+        #expect(!input.isKeptReady)
     }
 
     @Test func aTakeWhoseLatestRenderWorkedIsKept() throws {
