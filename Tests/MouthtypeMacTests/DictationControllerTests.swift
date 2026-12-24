@@ -3906,6 +3906,11 @@ private final class SlowCapture: DictationCapturing {
         case "screensDidSleep": rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         default: rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
         }
+        if exit == "limit" {
+            await rig.until { rig.controller.phase != .recording }
+            await rig.controller.waitForProcessing()
+            await Self.passTheReturnWindow(rig)
+        }
         await rig.until { rig.activity.held == 0 && rig.controller.phase != .recording }
         await rig.controller.waitForProcessing()
         #expect(rig.activity.held == 0)
@@ -3945,6 +3950,9 @@ private final class SlowCapture: DictationCapturing {
         }
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
+        // A Return may still be on its way, so the display is kept a little longer. A quit has nothing to wait for.
+        #expect(rig.activity.held == (ending == "quit" ? 0 : 1))
+        await Self.passTheReturnWindow(rig)
         #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
         // What a quit that was allowed does with the job dies with the process, so only the others are checked.
         if ending != "quit" { #expect(rig.inserter.delivered.isEmpty == (ending != "delivered")) }
@@ -3964,6 +3972,7 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.activity.held == 1 && rig.controller.phase == .recording)
         rig.controller.stopHandsFree()
         await rig.controller.waitForProcessing()
+        await Self.passTheReturnWindow(rig)
         #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
     }
 
@@ -3978,6 +3987,7 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.activity.held == 1)
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
+        await Self.passTheReturnWindow(rig)
         #expect(rig.activity.held == 0 && rig.activity.peak == 1)
     }
 
@@ -3997,7 +4007,14 @@ private final class SlowCapture: DictationCapturing {
         _ = await quitting?.value
         await rig.until { rig.controller.phase != .recording }
         await rig.controller.waitForProcessing()
-        #expect(rig.activity.held == 0 && rig.activity.peak <= 1)
+        #expect(rig.activity.taken == 1 && rig.activity.held == 0 && rig.activity.peak == 1)
+    }
+
+    private static func passTheReturnWindow(_ rig: Rig) async {
+        guard rig.activity.held > 0 else { return }
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.activity.held == 0 }
     }
 
     private static func reachTheLimit(_ rig: Rig) async {
@@ -6024,6 +6041,45 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.inserter.remembered == ["Bonjour le monde."])
         #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
         #expect(rig.store.insertion?.detText?.lowercased().contains("send it") == true)
+    }
+
+    @Test(arguments: ["escape", "pillClick"])
+    func escapeAndAPillClickStopATranslationInProgress(way: String) async {
+        let rig = Rig()
+        rig.translator.during = { try await Task.sleep(for: .seconds(30)) }
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+        await rig.until { !rig.translator.calls.isEmpty }
+        if way == "escape" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.controller.handle(control: .pill)
+        }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.last?.0 == .cancelled)
+    }
+
+    /// The translation of an hour's take can run for a while with nobody at the Mac.
+    @Test func aLimitStoppedTakeStaysAwakeUntilItsTranslationEnds() async {
+        let rig = Rig(limits: .init(warningAfter: 3, stopAfter: 5, partialFlushEvery: 2))
+        let gate = StartGate()
+        rig.translator.during = { await gate.wait() }
+        await start(rig)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 3)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { !rig.translator.calls.isEmpty }
+        #expect(rig.activity.held == 1)
+        gate.open()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Bonjour le monde."])
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.activity.held == 0 }
+        #expect(rig.activity.peak == 1)
     }
 
     @Test func cancellingDuringTranslationPastesNothing() async {

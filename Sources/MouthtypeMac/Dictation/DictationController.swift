@@ -789,6 +789,17 @@ final class DictationController {
         updateDisplayActivity()
     }
 
+    /// A limit-stopped take's Press Return can still be waiting when its job ends, and a display that sleeps drops it.
+    private func letGoAfterReturn(limitStoppedTake id: String) {
+        guard limitStopped.contains(id) else { return }
+        let clock = clock
+        Task { [weak self] in
+            try? await clock.sleep(forSeconds: TextInserter.returnWindow)
+            self?.limitStopped.remove(id)
+            self?.updateDisplayActivity()
+        }
+    }
+
     /// Holds the activity while anything wants it, never a second one.
     private func updateDisplayActivity() {
         if recordingAwake || !limitStopped.isEmpty {
@@ -850,10 +861,7 @@ final class DictationController {
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         let releaseFocus = inserter.snapshotIdentity()
         enqueue { [self] previous in
-            defer {
-                limitStopped.remove(current.id)
-                updateDisplayActivity()
-            }
+            defer { letGoAfterReturn(limitStoppedTake: current.id) }
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
                 returnEpoch: epoch, holdDelivery: holdDelivery, awayEpoch: awayEpoch)

@@ -46,8 +46,14 @@ struct AppleTakeTranslator: TakeTranslating {
         let box = SessionBox(TranslationSession(installedSource: source, target: target))
         return Session(translate: { try await box.session.translate($0).targetText }, cancel: { box.session.cancel() })
     }
-    /// For the whole translation, the availability check included.
+    /// For the availability check, and the least any translation gets. A long text gets more, see `budget`.
     var limit: Duration = .seconds(10)
+
+    /// For the whole translation, the availability check included. The rate per character is an estimate, not a
+    /// measurement: Apple's translator couldn't be timed from a command-line program.
+    static func budget(base: Duration, characters: Int) -> Duration {
+        min(base + .milliseconds(2) * characters, max(base, .seconds(120)))
+    }
 
     /// `cancel()` is meant to be called while `translate` is still running, which is the only sharing done here.
     private final class SessionBox: @unchecked Sendable {
@@ -64,10 +70,11 @@ struct AppleTakeTranslator: TakeTranslating {
         guard !Self.isSameLanguage(source, target) else { return text }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, let range = text.range(of: body) else { return text }
-        let deadline = ContinuousClock.now.advanced(by: limit)
+        let started = ContinuousClock.now
+        let deadline = started.advanced(by: Self.budget(base: limit, characters: body.count))
         do {
             let check = status
-            switch try await Self.bounded(until: deadline, { await check(source, target) }) {
+            switch try await Self.bounded(until: started.advanced(by: limit), { await check(source, target) }) {
             case .installed: break
             case .supported: throw TakeTranslationError.notInstalled
             case .unsupported: throw TakeTranslationError.unsupported
