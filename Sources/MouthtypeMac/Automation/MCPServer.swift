@@ -287,8 +287,8 @@ public final class MCPServer {
             arguments.values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return error(-32602, "Unknown tool or invalid arguments") }
         guard tool == .file else { return .reply(result(id, tool, Result { try call(tool, arguments: arguments) })) }
-        var progressID = (params["_meta"] as? Object)?["progressToken"]
-        if !(progressID is String || progressID is NSNumber) { progressID = nil }
+        // The same rule as a request ID: a string or a number, not a boolean.
+        let progressID = Self.requestID((params["_meta"] as? Object)?["progressToken"])
         return .transcription(id: requestID, progressID: progressID) { [id] in
             // It may have waited behind another transcription.
             guard self.enabled() else { return self.disabled(id) }
