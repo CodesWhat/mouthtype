@@ -11,14 +11,14 @@ let package = Package(
         .executable(name: "mouthtype-fn-guard", targets: ["mouthtype-fn-guard"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio", from: "0.17.7"),
-        .package(url: "https://github.com/argmaxinc/WhisperKit", from: "1.1.1"),
+        .package(url: "https://github.com/FluidInference/FluidAudio", from: "0.18.8"),
+        .package(url: "https://github.com/argmaxinc/WhisperKit", from: "1.2.0"),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", from: "3.32.3", traits: []),
         .package(url: "https://github.com/huggingface/swift-huggingface", from: "1.0.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.3.5"),
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
     ],
     targets: [
         .target(

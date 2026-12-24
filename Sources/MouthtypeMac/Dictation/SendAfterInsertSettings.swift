@@ -1,10 +1,34 @@
+import CoreGraphics
 import Foundation
 import MouthtypeCore
 
-/// The apps where a finished dictation is followed by a Return, kept in UserDefaults by bundle ID. Empty by default,
+enum SendChord: String, CaseIterable, Sendable {
+    case returnKey
+    case commandReturn
+    case controlReturn
+
+    var label: String {
+        switch self {
+        case .returnKey: "Return"
+        case .commandReturn: "Command–Return"
+        case .controlReturn: "Control–Return"
+        }
+    }
+
+    var eventFlags: CGEventFlags {
+        switch self {
+        case .returnKey: []
+        case .commandReturn: .maskCommand
+        case .controlReturn: .maskControl
+        }
+    }
+}
+
+/// The apps where a finished dictation is followed by the send shortcut, kept in UserDefaults by bundle ID. Empty by default,
 /// so nothing is ever sent until the user opts an app in.
 struct SendAfterInsertSettings {
     enum Key {
+        static let chord = "sendAfterInsertChord"
         static let bundleIDs = "sendAfterInsertBundleIDs"
         static let spokenSendEnabled = "spokenSendEnabled"
         static let spokenSendPhrases = "spokenSendPhrases"
@@ -17,6 +41,11 @@ struct SendAfterInsertSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    var chord: SendChord {
+        get { defaults.string(forKey: Key.chord).flatMap(SendChord.init(rawValue:)) ?? .returnKey }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Key.chord) }
     }
 
     var bundleIDs: Set<String> {

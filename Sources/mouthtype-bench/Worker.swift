@@ -15,6 +15,8 @@ struct EngineWorker: AsyncParsableCommand {
     @Option(help: "Comma-separated names to bias recognition toward. Parakeet and Whisper use them.") var boostTerms: String?
     @Flag(help: "Use the English hint enabled by the Mac app.") var englishHint = false
 
+    @Flag(help: "Use each multilingual fixture’s language prefix as the transcription hint.") var fixtureLanguages = false
+
     /// Parakeet takes the English hint only with the flag; without it the call sends no hint, as before the hint became a
     /// per-call argument. Whisper always decoded English here.
     var languageRequest: DictationLanguageRequest {
@@ -40,7 +42,7 @@ struct EngineWorker: AsyncParsableCommand {
             }
             if mode == "full" {
                 let outcome = try await Self.benchmark(
-                    transcriber, corpus: URL(fileURLWithPath: corpus), runs: runs, warmups: warmups, language: languageRequest)
+                    transcriber, corpus: URL(fileURLWithPath: corpus), runs: runs, warmups: warmups, language: languageRequest, fixtureLanguages: fixtureLanguages)
                 output.clips = outcome.clips
                 output.firstTranscribeMs = outcome.firstTranscribeMs
             }
@@ -52,13 +54,23 @@ struct EngineWorker: AsyncParsableCommand {
         try JSONEncoder().encode(output).write(to: URL(fileURLWithPath: result))
     }
 
+    static func fixtureRequest(_ name: String) throws -> DictationLanguageRequest {
+        let parts = name.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[1].isEmpty, let language = DictationLanguage(rawValue: String(parts[0])) else {
+            throw ValidationError("Expected a language-prefixed fixture, got \(name)")
+        }
+        return .explicit(language)
+    }
+
     static func benchmark(
-        _ transcriber: any Transcriber, corpus: URL, runs: Int, warmups: Int, language: DictationLanguageRequest = .english
+        _ transcriber: any Transcriber, corpus: URL, runs: Int, warmups: Int, language: DictationLanguageRequest = .english,
+        fixtureLanguages: Bool = false
     ) async throws -> (clips: [ClipResult], firstTranscribeMs: Double?) {
         let clock = ContinuousClock()
         var results: [ClipResult] = []
         var firstTranscribeMs: Double?
         for clip in try Corpus.load(directory: corpus) {
+            let language = try fixtureLanguages ? fixtureRequest(clip.name) : language
             let samples = try AudioLoading.loadSamples(from: clip.audioURL)
             let audioSeconds = Double(samples.count) / AudioLoading.targetSampleRate
             for _ in 0..<warmups {

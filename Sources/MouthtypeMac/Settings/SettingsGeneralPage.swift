@@ -89,9 +89,14 @@ extension SettingsView {
                 title: "Recording sounds", detail: "A small cue when you start and finish.",
                 isOn: Binding(get: { model.sounds }, set: { model.setSounds($0) }), identifier: "settings-sounds")
             LivePreviewSettingsRow(model: model)
-            ModalToggleRow(
-                title: "Quiet other audio", detail: "Mute the current output while recording, on supported devices.",
-                isOn: Binding(get: { model.quietOtherAudio }, set: { model.setQuietOtherAudio($0) }), identifier: "settings-quiet-audio")
+            DesignRow(title: "Quiet other audio", detail: "Lower or mute the current output while recording, on supported devices.") {
+                DesignPopup(
+                    title: "Quiet other audio",
+                    selection: Binding(get: { model.quietAudioMode.rawValue }, set: { if let mode = QuietAudioMode(rawValue: $0) { model.setQuietAudioMode(mode) } }),
+                    choices: QuietAudioMode.allCases.map { DesignChoice($0.label, $0.rawValue) }
+                )
+                .accessibilityIdentifier("settings-quiet-audio")
+            }
         }
     }
 

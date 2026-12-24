@@ -36,6 +36,8 @@ final class CoreAudioQuietOutput: QuietOutputAccess {
     func isMuted(_ output: QuietOutput) throws -> Bool {
         try validate(output)
         var address = muteAddress
+        // An output with a volume but no mute switch can still be lowered.
+        guard AudioObjectHasProperty(output.id, &address) else { return false }
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
         try check(AudioObjectGetPropertyData(output.id, &address, 0, nil, &size, &value))
@@ -52,9 +54,53 @@ final class CoreAudioQuietOutput: QuietOutputAccess {
         try check(AudioObjectSetPropertyData(output.id, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value))
     }
 
-    func observeChanges(_ output: QuietOutput) throws -> any QuietOutputObservation {
+    func volumeElements(_ output: QuietOutput) throws -> [UInt32] {
         try validate(output)
-        return try CoreAudioQuietObservation(device: output.id)
+        if isSettableVolume(kAudioObjectPropertyElementMain, device: output.id) { return [kAudioObjectPropertyElementMain] }
+        let channels = try outputChannelCount(output.id)
+        guard channels > 0 else { return [] }
+        return (1...channels).filter { isSettableVolume($0, device: output.id) }
+    }
+
+    func volume(_ element: UInt32, output: QuietOutput) throws -> Float {
+        try validate(output)
+        var address = quietVolumeAddress(element)
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        try check(AudioObjectGetPropertyData(output.id, &address, 0, nil, &size, &value))
+        return value
+    }
+
+    func setVolume(_ volume: Float, element: UInt32, output: QuietOutput) throws {
+        try validate(output)
+        var address = quietVolumeAddress(element)
+        var value: Float32 = volume
+        try check(AudioObjectSetPropertyData(output.id, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value))
+    }
+
+    func observeChanges(_ output: QuietOutput, lowered: [QuietVolumeChannel]?) throws -> any QuietOutputObservation {
+        try validate(output)
+        return try CoreAudioQuietObservation(device: output.id, lowered: lowered)
+    }
+
+    private func isSettableVolume(_ element: UInt32, device: AudioDeviceID) -> Bool {
+        var address = quietVolumeAddress(element)
+        var settable: DarwinBoolean = false
+        return AudioObjectHasProperty(device, &address)
+            && AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
+    }
+
+    private func outputChannelCount(_ device: AudioDeviceID) throws -> UInt32 {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        try check(AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size))
+        let data = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { data.deallocate() }
+        try check(AudioObjectGetPropertyData(device, &address, 0, nil, &size, data))
+        let buffers = UnsafeMutableAudioBufferListPointer(data.assumingMemoryBound(to: AudioBufferList.self))
+        return buffers.reduce(0) { $0 + $1.mNumberChannels }
     }
 
     private var muteAddress: AudioObjectPropertyAddress {
@@ -72,6 +118,11 @@ final class CoreAudioQuietOutput: QuietOutputAccess {
     }
 }
 
+private func quietVolumeAddress(_ element: UInt32) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+}
+
 private final class QuietOutputChange: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
@@ -85,8 +136,8 @@ private final class CoreAudioQuietObservation: QuietOutputObservation {
     private var registration: QuietOutputListener?
     var changed: Bool { change.changed }
 
-    init(device: AudioDeviceID) throws {
-        registration = try QuietOutputListener(device: device, change: change)
+    init(device: AudioDeviceID, lowered: [QuietVolumeChannel]?) throws {
+        registration = try QuietOutputListener(device: device, lowered: lowered, change: change)
     }
 
     func cancel() { registration = nil }
@@ -99,12 +150,14 @@ private final class QuietOutputListener {
         mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementWildcard)
     private let block: AudioObjectPropertyListenerBlock
 
-    init(device: AudioDeviceID, change: QuietOutputChange) throws {
+    init(device: AudioDeviceID, lowered: [QuietVolumeChannel]?, change: QuietOutputChange) throws {
         self.device = device
         block = { count, addresses in
             for address in UnsafeBufferPointer(start: addresses, count: Int(count)) {
                 switch address.mSelector {
                 case kAudioDevicePropertyMute:
+                    // A mute over a lowered volume isn't a volume change: the volume is still ours to put back.
+                    guard lowered == nil else { continue }
                     var property = AudioObjectPropertyAddress(
                         mSelector: kAudioDevicePropertyMute,
                         mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
@@ -114,7 +167,19 @@ private final class QuietOutputListener {
                     // Our mute can notify after registration. A matching value is still ours.
                     if read != noErr || muted == 0 { change.markChanged() }
                 case kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyVolumeDecibels:
-                    change.markChanged()
+                    guard let lowered else {
+                        change.markChanged()
+                        continue
+                    }
+                    // Our volume write notifies too. Only a different value on a control we wrote is someone else's.
+                    // A failed read isn't a change: the restore reads again before it writes.
+                    guard let channel = lowered.first(where: { $0.element == address.mElement }) else { continue }
+                    var property = quietVolumeAddress(channel.element)
+                    var volume: Float32 = 0
+                    var size = UInt32(MemoryLayout<Float32>.size)
+                    if AudioObjectGetPropertyData(device, &property, 0, nil, &size, &volume) == noErr, !channel.isOurs(volume) {
+                        change.markChanged()
+                    }
                 default: break
                 }
             }

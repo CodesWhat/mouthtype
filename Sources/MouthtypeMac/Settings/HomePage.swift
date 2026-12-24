@@ -66,6 +66,9 @@ struct HomePage: View {
     var resumeHistory: (() -> Void)?
     private struct RerunSelection: Identifiable { let id: String }
     @State private var selection: RerunSelection?
+    @State private var isSelectingTakes = false
+    @State private var selectedTakeIDs: Set<String> = []
+    @State private var confirmingSelectionDelete = false
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -87,11 +90,16 @@ struct HomePage: View {
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Search saved takes")
                         .accessibilityIdentifier("home-search")
-                    Button("Export all history\u{2026}") { Self.chooseExport(model) }
-                        .buttonStyle(.designSecondary).fixedSize()
-                        .disabled(model.isExporting)
-                        .accessibilityLabel("Export all history as Markdown")
-                        .accessibilityIdentifier("home-export")
+                    if isSelectingTakes || !model.takes.isEmpty {
+                        takeSelectionControls.fixedSize()
+                    }
+                    if !isSelectingTakes {
+                        Button("Export all history\u{2026}") { Self.chooseExport(model) }
+                            .buttonStyle(.designSecondary).fixedSize()
+                            .disabled(model.isExporting)
+                            .accessibilityLabel("Export all history as Markdown")
+                            .accessibilityIdentifier("home-export")
+                    }
                 }
                 if let error = model.exportError {
                     Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
@@ -112,7 +120,56 @@ struct HomePage: View {
             TakeRerunSheet(id: item.id, home: model)
         }
         .onAppear { model.activate() }
-        .onDisappear { model.deactivate() }
+        .onDisappear {
+            finishSelectingTakes()
+            model.deactivate()
+        }
+        .onChange(of: model.searchText) { _, _ in
+            selectedTakeIDs.removeAll()
+            confirmingSelectionDelete = false
+        }
+        .onChange(of: model.takes.map(\.id)) { _, ids in
+            selectedTakeIDs.formIntersection(ids)
+            if selectedTakeIDs.isEmpty { confirmingSelectionDelete = false }
+        }
+    }
+
+    private var takeSelectionControls: some View {
+        HStack(spacing: 12) {
+            if isSelectingTakes {
+                Button("Done", action: finishSelectingTakes)
+                    .buttonStyle(.designSecondary)
+                Button("Delete selected (\(selectedTakeIDs.count))", role: .destructive) {
+                    confirmingSelectionDelete = true
+                }
+                .buttonStyle(.designSecondary)
+                .disabled(selectedTakeIDs.isEmpty)
+                .accessibilityIdentifier("home-delete-selected")
+                .confirmationDialog("Delete selected takes?", isPresented: $confirmingSelectionDelete, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        let ids = selectedTakeIDs
+                        Task { @MainActor in
+                            let removed = await model.deleteSelected(ids)
+                            selectedTakeIDs.subtract(removed)
+                            if selectedTakeIDs.isEmpty { finishSelectingTakes() }
+                        }
+                    }
+                } message: {
+                    Text("This permanently deletes the selected transcripts and any saved audio.")
+                }
+            } else {
+                Button("Select takes") { isSelectingTakes = true }
+                    .buttonStyle(.designSecondary)
+                    .accessibilityIdentifier("home-select-takes")
+            }
+        }
+        .disabled(model.isDeletingSelection || model.isClearing)
+    }
+
+    private func finishSelectingTakes() {
+        selectedTakeIDs.removeAll()
+        confirmingSelectionDelete = false
+        isSelectingTakes = false
     }
 
     /// Asks where to save, then writes every non-secure take as Markdown. A sheet on the Settings window when it is open.
@@ -147,9 +204,7 @@ struct HomePage: View {
                 case .header(let title):
                     DesignEyebrow(title).padding(.top, 20).padding(.bottom, 6)
                 case .take(let take, let isFirst, let isLast):
-                    HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast) {
-                        selection = RerunSelection(id: take.id)
-                    }
+                    takeRow(take, isFirst: isFirst, isLast: isLast)
                 }
             }
             if model.hasMore {
@@ -158,6 +213,33 @@ struct HomePage: View {
                     .accessibilityIdentifier("home-show-older")
                     .padding(.top, 20)
             }
+        }
+    }
+
+    @ViewBuilder private func takeRow(_ take: HomeTake, isFirst: Bool, isLast: Bool) -> some View {
+        let row = HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast) {
+            selection = RerunSelection(id: take.id)
+        }
+        if isSelectingTakes {
+            HStack(alignment: .top, spacing: 8) {
+                Toggle(
+                    "Select take at \(take.startedAt.formatted(date: .abbreviated, time: .shortened))",
+                    isOn: Binding(
+                        get: { selectedTakeIDs.contains(take.id) },
+                        set: { selected in
+                            if selected { selectedTakeIDs.insert(take.id) } else { selectedTakeIDs.remove(take.id) }
+                        }
+                    )
+                )
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .padding(.top, 12)
+                .accessibilityIdentifier("home-select-" + take.id)
+                .disabled(model.isDeletingSelection)
+                row.disabled(true)
+            }
+        } else {
+            row
         }
     }
 }

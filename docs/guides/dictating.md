@@ -12,6 +12,7 @@ How to start, stop and recover a take, and the settings that change how recordin
 | Cancel a take | <kbd>Esc</kbd> (five-second Undo window), or click the pill while it's processing |
 | Paste Last Take | <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd> |
 | Copy Last Take | <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd> |
+| Dictate and translate (off until you set it up) | <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>T</kbd> or <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>Command</kbd>+<kbd>T</kbd> |
 
 ## Hold to talk or hands-free
 
@@ -61,6 +62,8 @@ Both are in the menu too, and **Recent Takes** lists earlier ones. If your dicta
 
 There's also an opt-in **Priority list**. Order your microphones and Mouthtype picks the first connected one at the start of each take. System Default fallback is a separate switch. Built-in microphones are the tested path. Bluetooth and USB microphones haven't been verified on a device yet.
 
+With a Bluetooth headset connected there's also **Keep Bluetooth mic ready**, off by default. Set it to 1 or 5 minutes and the microphone keeps running that long after a take, so the next one starts sooner. macOS keeps showing the mic indicator and your headphone sound quality can drop until it ends. Mouthtype doesn't read audio between takes. It hasn't been checked on a real Bluetooth headset yet.
+
 ## Live words
 
 **Settings → General → Live words** is off by default. Turn it on and provisional words appear above the pill while you speak. They can change or drop earlier words. The finished take still goes through full transcription and is inserted once, and the preview text never goes into your history.
@@ -71,14 +74,21 @@ Click is the default sound set: a key-down thunk to start, a duller key-up thunk
 
 ## Quiet other audio
 
-**Quiet other audio** is on by default as of 0.4.0, and stays off if you'd turned it off before. While you record, Mouthtype mutes your Mac's current output and restores it when the take ends, whether you stop, cancel, or the microphone drops.
+**Quiet other audio** under **Settings → General** has three choices: Off, Lower and Mute. Mute is the default as of 0.4.0, and it stays Off if you'd turned it off before. Mouthtype quiets your Mac's current output while you record and restores it when the take ends, whether you stop, cancel, pause, or the microphone drops.
 
-- It never touches volume.
-- It leaves an already-muted output alone.
-- It skips outputs that have no settable mute.
+- **Lower** turns the output down to 20% of its current volume, then puts it back. If the output has no volume control, it mutes instead.
+- **Mute** mutes the output and doesn't touch the volume.
+- An already-muted output is left alone, and so is a silent one with Lower.
+- If you change the volume or mute during a take, Mouthtype keeps your change.
 - It doesn't pause media players.
 
-If Mouthtype crashes mid-take it can't restore right then. It remembers which output it muted and unmutes that one on the next launch, even if your default output has changed since.
+If Mouthtype crashes mid-take it can't restore right then. It remembers what it changed and restores that output on the next launch, even if your default output has changed since.
+
+Lower hasn't been checked on Bluetooth or USB outputs.
+
+## Translate a take
+
+Under **Style → Cleanup**, choose a language in **Translate to** and a **Translate shortcut**. Press the shortcut, speak, and press it again. Mouthtype pastes the translation. It needs a language download from Apple and runs on your Mac. If it can't translate, nothing is pasted and your words wait on a Copy card. Translation quality wasn't measured.
 
 ## Spoken commands
 
@@ -90,7 +100,7 @@ Some apps ignore a paste, like some Chromium and Electron apps. Add the app unde
 
 ## Say a phrase to send
 
-Turn on **Settings → Advanced → Say a phrase at the end to send** and end a take with "send it" or "send message". Mouthtype cuts the phrase off, pastes the rest and presses Return. It's off by default and follows the same checks as Press Return after inserting. A typed take and a take held by a screen lock don't send. See [usage](../USAGE.md#say-a-phrase-at-the-end-to-send).
+Turn on **Settings → Advanced → Say a phrase at the end to send** and end a take with "send it" or "send message". Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut. It's off by default and follows the same checks as Send after inserting. A typed take and a take held by a screen lock don't send. See [usage](../USAGE.md#say-a-phrase-at-the-end-to-send).
 
 ## When a paste doesn't land
 
