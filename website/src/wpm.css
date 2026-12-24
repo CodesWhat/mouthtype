@@ -68,7 +68,7 @@
   font-weight: 400;
 }
 .wpm-a-live[data-empty] strong {
-  color: var(--line);
+  color: var(--muted);
 }
 .wpm-a-input {
   margin: 0;
@@ -327,7 +327,7 @@
   color: var(--ink);
 }
 .wpm-sentence i[data-bad] {
-  color: var(--orange);
+  color: var(--orange-ink);
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
@@ -413,7 +413,7 @@
   color: var(--ink);
 }
 .wpm-a-note {
-  color: var(--orange);
+  color: var(--orange-ink);
 }
 @media (prefers-reduced-motion: reduce) {
   .wpm-sentence i[data-next]::before {
@@ -493,6 +493,9 @@
   background: var(--lime);
   color: var(--ink);
   box-shadow: none;
+}
+.wpm-lab .compare-switch button[aria-pressed="true"]::before {
+  color: inherit;
 }
 .wpm-lab .example-text {
   padding: 26px;

@@ -30,6 +30,8 @@
   --muted: #5b6472;
   --line: #d9dee5;
   --orange: #ef8b43;
+  /* --orange is decoration only (2.5:1 on white). Orange text uses this: 4.9:1 or better on paper and panel. */
+  --orange-ink: #a8500f;
   --lime: #d3e58b;
   --lime-hover: #c4d874;
   --lime-active: #b6ca62;

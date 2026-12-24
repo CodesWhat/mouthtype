@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures.js";
+import { test, expect, textContrast } from "./fixtures.js";
 
 for (const [choice, title, tagline] of [
   [0, "Words, straight", "SOFTWARE FOR SAYING THINGS"],
@@ -509,5 +509,27 @@ for (const [path, width] of [
     }
     expect(rings.length).toBeGreaterThan(5);
     expect(rings.filter(({ ratio }) => ratio < 3)).toEqual([]);
+  });
+}
+
+for (const [path, width] of [
+  ["/", 1280],
+  ["/", 390],
+  ["/start/", 1280],
+  ["/download/", 1280],
+  ["/linux/", 1280],
+  ["/why-mouthtype/", 1280],
+  ["/compare/", 1280],
+  ["/compare/apple-dictation/", 1280],
+  ["/compare/wispr-flow/", 1280],
+]) {
+  test(`text meets contrast on ${path} at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto(path);
+    await page.evaluate(() => document.fonts.ready);
+    const results = await page.locator("body").evaluate(textContrast);
+    expect(results.length).toBeGreaterThan(10);
+    expect(results.filter(({ ratio, needed }) => ratio < needed)).toEqual([]);
   });
 }
