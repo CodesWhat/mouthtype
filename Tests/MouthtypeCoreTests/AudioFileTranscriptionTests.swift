@@ -58,7 +58,25 @@ private actor OrderedEngine: Transcriber {
     }
 }
 
+private actor BudgetEngine: Transcriber {
+    nonisolated let id = "budget"
+    nonisolated let displayName = "Budget"
+    private(set) var rescoringFile: Bool?
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        rescoringFile = VocabularyBooster.rescoringFile
+        return Transcription(text: "hi", processingSeconds: 0.01, engineID: id)
+    }
+}
+
 @Suite struct AudioFileTranscriptionTests {
+    @Test func anImportedFileGetsTheFileRescoringBudget() async throws {
+        let engine = BudgetEngine()
+        _ = try await AudioFileTranscription(decoder: FileDecoder(), engine: engine).run(source)
+        #expect(await engine.rescoringFile == true)
+        #expect(!VocabularyBooster.rescoringFile)
+    }
+
     @Test func preparationFailureStopsBeforeInference() async throws {
         let engine = FileEngine()
         let job = AudioFileTranscription(

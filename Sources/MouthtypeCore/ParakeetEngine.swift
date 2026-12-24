@@ -219,7 +219,7 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
         }
     }
 
-    /// Longer than any dictation, so only an imported file is checked in blocks.
+    /// Audio past this is checked in blocks: an imported file, or a dictation over 20 minutes.
     static let wholeSpeechCheckSamples = 20 * 60 * 16_000
     static let speechCheckBlockSamples = 60 * 16_000
 

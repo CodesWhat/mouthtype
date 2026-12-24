@@ -365,6 +365,33 @@ private final class LockedCounter: @unchecked Sendable {
         #expect(host.hasLoadedEngine(for: .explicit(.japanese)))
     }
 
+    @Test func theEngineReadingATakeCountsTheWhisperStandIn() async throws {
+        let english = RoutedStubEngine(id: EngineHost.defaultEngineID)
+        let whisper = RoutedStubEngine(id: WhisperEngine.turboID)
+        let sleeper = IdleSleeper()
+        let host = EngineHost(
+            engineID: WhisperEngine.turboID, makeEngine: { $0 == english.id ? english : whisper }, idleSleep: sleeper.sleep)
+        let adapter = HostEngine(host: host)
+        // Nothing prepared yet.
+        #expect(adapter.readingEngineID(for: .english) == nil)
+
+        await host.load()
+        #expect(adapter.readingEngineID(for: .english) == WhisperEngine.turboID)
+        #expect(adapter.readingEngineID(for: .explicit(.japanese)) == WhisperEngine.turboID)
+
+        host.select(language: .english)
+        await settle(host)
+        #expect(adapter.readingEngineID(for: .english) == EngineHost.defaultEngineID)
+        #expect(adapter.readingEngineID(for: .auto(candidates: [.english, .japanese])) == WhisperEngine.turboID)
+
+        // A released engine is loaded again for its own takes, so nothing stands in for it.
+        host.select(language: .explicit(.japanese))
+        await settle(host)
+        sleeper.fire()
+        await pollUntil { host.preparedEngines.count == 1 }
+        #expect(adapter.readingEngineID(for: .english) == nil)
+    }
+
     @Test func aTakeNeedingTheEngineTheSelectionIsLoadingJoinsThatLoad() async throws {
         let gate = DownloadGate()
         let made = LockedCounter()

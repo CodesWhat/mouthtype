@@ -404,7 +404,9 @@ enum RecoverySelfTest {
         let capture3 = SyntheticCapture()
         capture3.script = [third]
         let limited = makeController(
-            capture3, limits: .init(warningAfter: 1.2, stopAfter: 3, partialFlushEvery: 0.4)
+            capture3,
+            // The same short limit whichever engine the app has selected.
+            limits: .init(warningAfter: 1.2, stopAfter: 3, whisper: .init(warningAfter: 1.2, stopAfter: 3), partialFlushEvery: 0.4)
         )
         let pressedAt = Date()
         await limited.handle(.pressed(at: clock.nowNanos()))

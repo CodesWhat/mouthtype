@@ -104,9 +104,9 @@ actor VocabularyBooster {
     static let defaultTimeout: Duration = .milliseconds(1500)
     /// Added per minute of audio. Measured cost is about 75 ms a minute at 5 min, so this leaves roughly 2x headroom.
     static let defaultTimeoutPerMinute: Duration = .milliseconds(150)
-    /// Upper bound for a take. Covers the longest one (20 min) with room to spare and still ends the wait in a few seconds.
+    /// Upper bound for a take. Covers the longest one (60 min, about 5 s measured) and still ends the wait in a few seconds.
     /// Longer audio is a file, which `defaultLongTimeoutPerMinute` covers instead.
-    static let defaultTimeoutCap: Duration = .seconds(6)
+    static let defaultTimeoutCap: Duration = .seconds(8)
     static let defaultRetryAfter: Duration = .seconds(300)
 
     private static let log = Logger(subsystem: "com.codeswhat.mouthtype", category: "vocabulary-boost")
@@ -256,7 +256,7 @@ actor VocabularyBooster {
         rescoring = true
         let limit = Self.timeout(
             forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap,
-            longPerMinute: longTimeoutPerMinute)
+            longPerMinute: longTimeoutPerMinute, isFile: Self.rescoringFile)
         guard seconds <= Self.longAudioSeconds else {
             return await boostInBlocks(session, text: text, tokenTimings: tokenTimings, samples: samples, limit: limit)
         }
@@ -314,12 +314,13 @@ actor VocabularyBooster {
     }
 
     /// A take's budget is the floor plus `perMinute` for each minute, never above `cap` (a floor above the cap wins).
-    /// A file longer than `longAudioSeconds` gets the floor plus `longPerMinute` for each minute, with no cap.
+    /// A file longer than `longAudioSeconds` gets the floor plus `longPerMinute` for each minute, with no cap. A take that
+    /// long stays on the take budget, since its paste is waiting.
     static func timeout(
         forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration,
-        longPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute
+        longPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute, isFile: Bool = false
     ) -> Duration {
-        guard seconds <= longAudioSeconds else { return floor + longPerMinute * (seconds / 60) }
+        guard !isFile || seconds <= longAudioSeconds else { return floor + longPerMinute * (seconds / 60) }
         let extra = perMinute * (max(0, seconds) / 60)
         return min(floor + extra, max(cap, floor))
     }

@@ -131,7 +131,9 @@ public actor AudioFileTranscription {
             try Task.checkCancellation()
             try await beforeTranscribing()
             try Task.checkCancellation()
-            let transcription = try await engine.transcribe(samples: audio.samples, language: language)
+            let transcription = try await VocabularyBooster.$rescoringFile.withValue(true) {
+                try await engine.transcribe(samples: audio.samples, language: language)
+            }
             try Task.checkCancellation()
             // Without word timings that cover the text there is nothing to label, however often it runs.
             let labelable = SpeakerLabeling.words(transcription.words, cover: transcription.text)

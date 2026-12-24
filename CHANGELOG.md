@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A single dictation on Mac can now run for 60 minutes (was 20) when Parakeet transcribes it. Takes Whisper transcribes, such as Japanese, Hindi and Tamil, still stop at 20. The "One minute left" card appears a minute before either limit.
 - Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Transcribe longer files on Mac, up to 2 hours and 4 GB (was 10 minutes and 512 MB). You can now pick Ogg Opus audio and MP4, M4V or MOV video as well, and a video with no sound says so.
@@ -16,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - On Mac, right-click a take with saved audio and choose **Run again…** to try different settings. You can copy either version without changing your defaults.
 - Setup offers a short test recording before optional model downloads. You can skip it. The test stays on your Mac and nothing is pasted or saved.
-- Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the 20-minute timer pauses too.
+- Pause and resume a Mac take with Control+Command+P or the round button beside the recording pill. Speech during the pause stays out of the transcript, and the recording time limit pauses too.
 - The Classic and Hi-Fi controls on the desktop website have larger labels and click targets.
 - Choose **Edit Last Take by Voice** or **Draft by Voice** from the Mac menu bar. Review the result and click **Accept** to write it into the original field.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.

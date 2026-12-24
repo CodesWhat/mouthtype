@@ -26,9 +26,10 @@ final class CaptureBuffer: @unchecked Sendable {
         var inputFailures = 0
     }
 
-    /// Room reserved up front for a take: 20 minutes at 16 kHz. The reservation is address space; pages are touched
-    /// only as audio arrives. A longer take still works, with one growth past this point.
-    static let reservedSamples = 20 * 60 * 16_000
+    /// Room reserved up front for a take, at 16 kHz: the longest a recording runs, plus a minute because capture opens
+    /// before the limit timer starts. The reservation is address space; pages are touched only as audio arrives. A longer
+    /// take still works, with one growth past this point.
+    static let reservedSamples = (Int(DictationController.Limits.standard.stopAfter) + 60) * 16_000
 
     private let lock = NSLock()
     private var samples: [Float] = []

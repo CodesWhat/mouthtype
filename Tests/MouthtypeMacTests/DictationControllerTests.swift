@@ -105,6 +105,9 @@ private final class FakeEngine: DictationEngine {
         processingSeconds: 0.2, engineID: "fake"
     )
     var previewCalls = 0
+    /// The answer to `readingEngineID`; nil is an engine that doesn't know yet.
+    var readingID: String?
+    func readingEngineID(for language: DictationLanguageRequest) -> String? { readingID }
     /// What each take told the engine to bias recognition toward, in order.
     var biases: [VocabularyBias?] = []
     func setVocabularyBias(_ bias: VocabularyBias?) async { biases.append(bias) }
@@ -3563,7 +3566,7 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.clock.sleeperCount == 1 }
         rig.clock.advance(by: 3)
         rig.controller.togglePause()
-        rig.clock.advance(by: 20 * 60)
+        rig.clock.advance(by: 60 * 60)
         await rig.settle()
         #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
 
@@ -3574,7 +3577,7 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.clock.sleeperCount == 1 }
         rig.clock.advance(by: 1)
         rig.controller.togglePause()
-        rig.clock.advance(by: 20 * 60)
+        rig.clock.advance(by: 60 * 60)
         await rig.settle()
         #expect(rig.controller.phase == .recording && rig.controller.isPaused)
 
@@ -3591,19 +3594,19 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered == ["Hello world."])
     }
 
-    @Test func aLockedRecordingWarnsAtNineteenMinutesAndStopsAtTwenty() async {
+    @Test func aLockedRecordingWarnsAtFiftyNineMinutesAndStopsAtSixty() async {
         let rig = Rig()
         await rig.lockIn()
         await rig.until { rig.clock.sleeperCount == 1 }
         #expect(rig.clock.sleeperCount == 1)
 
-        rig.clock.advance(by: 19 * 60 - 1)
+        rig.clock.advance(by: 59 * 60 - 1)
         await rig.settle()
         #expect(rig.pill.notices.isEmpty && rig.controller.phase == .recording)
 
         rig.clock.advance(by: 1)
-        await rig.until { rig.cards.presented == [.limitWarning(stopsAfter: 20 * 60)] }
-        #expect(rig.cards.presented == [.limitWarning(stopsAfter: 20 * 60)])
+        await rig.until { rig.cards.presented == [.limitWarning(stopsAfter: 60 * 60)] }
+        #expect(rig.cards.presented == [.limitWarning(stopsAfter: 60 * 60)])
         #expect(rig.controller.phase == .recording && rig.controller.isHandsFree)
 
         rig.clock.advance(by: 59)
@@ -3616,6 +3619,53 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
         #expect(rig.lockEnded.count == 1)
+    }
+
+    /// The limit follows the engine that would read the take when it starts, and stays put through a pause, even if a
+    /// different engine would read it by then.
+    @Test(arguments: [
+        (DictationLanguageRequest.english, "parakeet-tdt-v3" as String?, 60),
+        (.explicit(.japanese), WhisperEngine.turboID, 20),
+        (.auto(candidates: [.english, .japanese]), WhisperEngine.turboID, 20),
+        (.auto(candidates: [.english, .german]), "parakeet-tdt-v3", 60),
+        // Whisper standing in for a Parakeet that isn't loaded.
+        (.english, WhisperEngine.turboID, 20),
+        // Nothing prepared: the engine the language asks for.
+        (.english, nil, 60),
+        (.explicit(.japanese), nil, 20),
+        (.auto(candidates: [.english, .japanese]), nil, 20),
+    ])
+    func theLimitFollowsTheEngineThatReadsTheTake(request: DictationLanguageRequest, reading: String?, minutes: Int) async {
+        let rig = Rig(languageRequest: { request }, hostFollowsSleepClock: true)
+        rig.engine.readingID = reading
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 4 * 60)
+        rig.controller.togglePause()
+        rig.engine.readingID = minutes == 20 ? EngineHost.defaultEngineID : WhisperEngine.turboID
+        rig.clock.advance(by: 2 * 60 * 60)
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: Double((minutes - 5) * 60 - 1))
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.phase == .recording)
+
+        rig.clock.advance(by: 1)
+        await rig.until { !rig.cards.presented.isEmpty }
+        #expect(rig.cards.presented == [.limitWarning(stopsAfter: Double(minutes * 60))])
+        #expect(rig.cards.presented.first?.header == "One minute left\nRecording stops at \(minutes) minutes")
+
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 59)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording)
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func stoppingEarlyCancelsTheCapTimer() async {
@@ -3765,9 +3815,9 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func theStandardLimitIsNineteenAndTwentyMinutes() {
-        #expect(DictationController.Limits.standard.warningAfter == 19 * 60)
-        #expect(DictationController.Limits.standard.stopAfter == 20 * 60)
-        #expect(DeliveryCard.limitWarning(stopsAfter: 20 * 60).header == "One minute left\nRecording stops at 20 minutes")
+        #expect(DictationController.Limits.standard.warningAfter == 59 * 60)
+        #expect(DictationController.Limits.standard.stopAfter == 60 * 60)
+        #expect(DeliveryCard.limitWarning(stopsAfter: 60 * 60).header == "One minute left\nRecording stops at 60 minutes")
     }
 
     @Test func aReleaseBeforeTheWarningCancelsTheTimer() async {

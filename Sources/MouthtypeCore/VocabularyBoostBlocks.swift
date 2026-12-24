@@ -7,8 +7,10 @@ import os
 /// 20 minutes, 3 s at 2 hours). Its scoring after the CTC pass also can't be cancelled. Each block starts on the same
 /// window grid as the whole audio and restarts the drift.
 extension VocabularyBooster {
-    /// Longer than any dictation, so only an imported file is rescored in blocks.
+    /// Audio past this is rescored in blocks: an imported file, or a dictation over 20 minutes.
     static let longAudioSeconds = 20.0 * 60
+    /// Set while an imported file is transcribed. Nobody is waiting on a paste, so a long one gets the file budget.
+    @TaskLocal static var rescoringFile = false
     /// A file's budget for each minute of audio. Rescoring 2 hours in blocks measured about 65 ms a minute on an M4 Pro,
     /// so this leaves over 4x headroom.
     static let defaultLongTimeoutPerMinute: Duration = .milliseconds(300)

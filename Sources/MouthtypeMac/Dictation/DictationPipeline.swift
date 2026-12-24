@@ -20,6 +20,8 @@ struct DictationSession: Sendable {
     var cleanupInstructions: String?
     /// The language chosen when recording started. Nil supports older recovery and direct pipeline callers.
     var languageRequest: DictationLanguageRequest?
+    /// How long this take may record, settled when it starts.
+    var limit = DictationController.Limits.standard.take(readBy: DictationLanguageRequest.english.speechEngineID)
     /// True when the dictation goes into a terminal, code editor or agent app or site, so spoken slash commands are typed.
     var codingTarget = false
     /// False when the store is missing or `begin` failed; later writes are then skipped.

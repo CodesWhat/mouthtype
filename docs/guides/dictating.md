@@ -28,7 +28,7 @@ During a take, click the round Pause button beside the pill or press <kbd>Contro
 
 The microphone stays open while paused, so macOS can still show its microphone indicator. Mouthtype skips the audio during the pause. When you stop, you get one transcript. Locking your screen or putting your Mac to sleep ends the take without pasting.
 
-> A single recording stops after 20 minutes of active recording. A "One minute left" card appears at 19. Paused time doesn’t count.
+> A single recording stops after 60 minutes of active recording, or 20 when Whisper will transcribe it (a language setting that includes Japanese, Hindi or Tamil, and any recording started while Whisper is filling in for a model that isn't loaded). A "One minute left" card appears a minute before. Paused time doesn’t count.
 
 ## Switch to press to toggle
 

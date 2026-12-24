@@ -91,7 +91,9 @@ private let maya = VocabularyBias(terms: ["Maya"])
             VocabularyBooster(
                 timeout: .milliseconds(50), timeoutPerMinute: .zero, timeoutCap: .milliseconds(100),
                 prepare: { _, _ in rescorer }, report: { _ in }))
-        let boosted = await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        let boosted = await VocabularyBooster.$rescoringFile.withValue(true) {
+            await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        }
         #expect(boosted?.text == take.text.replacingOccurrences(of: "Maia", with: "Maya"))
         #expect(boosted?.text.hasSuffix("Maya") == true)
     }
@@ -100,12 +102,40 @@ private let maya = VocabularyBias(terms: ["Maya"])
         func limit(_ seconds: Double) -> Duration {
             VocabularyBooster.timeout(
                 forAudioSeconds: seconds, floor: VocabularyBooster.defaultTimeout,
-                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap)
+                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap, isFile: true)
         }
         // Rescoring 2 hours was measured at 7.3 s.
         #expect(limit(7_200) >= .seconds(22))
         #expect(limit(1_200) == .milliseconds(4_500))
         #expect(limit(1_201) > limit(1_200))
+    }
+
+    @Test func aLongTakeIsHeldToATighterLimitThanAFile() {
+        func limit(_ seconds: Double, isFile: Bool) -> Duration {
+            VocabularyBooster.timeout(
+                forAudioSeconds: seconds, floor: VocabularyBooster.defaultTimeout,
+                perMinute: VocabularyBooster.defaultTimeoutPerMinute, cap: VocabularyBooster.defaultTimeoutCap, isFile: isFile)
+        }
+        // Someone is waiting on the paste. Rescoring an hour added about 5 s on an M4 Pro.
+        #expect(limit(3_600, isFile: false) == .seconds(8))
+        #expect(limit(2_400, isFile: false) == .milliseconds(7_500))
+        #expect(limit(3_600, isFile: true) == .milliseconds(19_500))
+        #expect(limit(1_200, isFile: true) == limit(1_200, isFile: false))
+    }
+
+    @Test func aTakeGivesUpOnSlowRescoringWhereAFileKeepsGoing() async {
+        let take = LongTake(minutes: 31)
+        let rescorer = CostedRescorer(costPerSecond: 0.4 / 1_860)
+        let booster = await ready(
+            VocabularyBooster(
+                timeout: .milliseconds(50), timeoutPerMinute: .zero, timeoutCap: .milliseconds(100),
+                prepare: { _, _ in rescorer }, report: { _ in }))
+        #expect(await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples) == nil)
+        try? await Task.sleep(for: TextTestSupport.budget(.milliseconds(600)))
+        let boosted = await VocabularyBooster.$rescoringFile.withValue(true) {
+            await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples)
+        }
+        #expect(boosted != nil)
     }
 
     @Test func cancellingALongRescoreReturnsSoonAndLeavesTheBoosterFree() async {
@@ -135,7 +165,7 @@ private let maya = VocabularyBias(terms: ["Maya"])
         let rescorer = CostedRescorer(costPerSecond: 8.0 / 1_860)
         let booster = await ready(
             VocabularyBooster(
-                timeout: .milliseconds(100), longTimeoutPerMinute: .zero, prepare: { _, _ in rescorer }, report: { _ in }))
+                timeout: .milliseconds(100), timeoutPerMinute: .zero, prepare: { _, _ in rescorer }, report: { _ in }))
         #expect(await booster.boost(text: take.text, tokenTimings: take.timings, samples: take.samples) == nil)
         try? await Task.sleep(for: TextTestSupport.budget(.milliseconds(1_200)))
         #expect(rescorer.calls.count == 1)

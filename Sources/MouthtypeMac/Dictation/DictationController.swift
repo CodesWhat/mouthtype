@@ -19,11 +19,24 @@ final class DictationController {
     /// How long one recording may run, with a warning a minute before the end, and how often a recording in progress
     /// is saved to disk.
     struct Limits: Sendable {
-        var warningAfter: TimeInterval = 19 * 60
-        var stopAfter: TimeInterval = 20 * 60
+        var warningAfter: TimeInterval = 59 * 60
+        var stopAfter: TimeInterval = 60 * 60
+        /// Whisper is many times slower than Parakeet, so a take it will read is shorter.
+        var whisper = TakeLimit(warningAfter: 19 * 60, stopAfter: 20 * 60)
         var partialFlushEvery: TimeInterval = 5
 
         static let standard = Limits()
+
+        /// The limit for a take that the engine `engineID` will read.
+        func take(readBy engineID: String) -> TakeLimit {
+            engineID == WhisperEngine.turboID ? whisper : TakeLimit(warningAfter: warningAfter, stopAfter: stopAfter)
+        }
+    }
+
+    /// One take's own warning and stop times, in seconds of recording.
+    struct TakeLimit: Sendable, Equatable {
+        var warningAfter: TimeInterval
+        var stopAfter: TimeInterval
     }
 
     /// How long termination waits for a capture start or finalization already in flight. Tests widen it so a loaded
@@ -388,6 +401,8 @@ final class DictationController {
             cleanupStyle: cleanupStyle, cleanupLevel: cleanupLevel, cleanupInstructions: cleanupInstructions,
             languageRequest: languageRequest
         )
+        // Settled here for the whole take: an engine that loads while it records doesn't move its limit.
+        current.limit = limits.take(readBy: engine.readingEngineID(for: languageRequest) ?? languageRequest.speechEngineID)
         current.historyPaused = pipeline.historyPaused()
         current.shortcutTone = pendingShortcutTone
         pendingShortcutTone = nil
@@ -694,15 +709,16 @@ final class DictationController {
             let engine = engine
             let language = session.languageRequest ?? pipeline.languageRequest()
             preview.start(
+                lasting: session.limit.stopAfter - activeSeconds,
                 source: { await capture.previewSnapshot(maxSamples: $0) }, recognize: { try await engine.preview(samples: $0, language: language) },
                 update: { [weak self] text in
                     guard let self, self.phase == .recording, !self.isPaused, self.session?.id == session.id else { return }
                     self.pill.showPreview(text)
                 })
         }
-        let warning = max(0, limits.warningAfter - activeSeconds)
-        let remaining = max(0, limits.stopAfter - activeSeconds - warning)
-        let stopsAfter = limits.stopAfter
+        let warning = max(0, session.limit.warningAfter - activeSeconds)
+        let remaining = max(0, session.limit.stopAfter - activeSeconds - warning)
+        let stopsAfter = session.limit.stopAfter
         let clock = clock
         capTimer = Task { [weak self] in
             do {
