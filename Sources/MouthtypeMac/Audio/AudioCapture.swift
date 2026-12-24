@@ -3,8 +3,10 @@ import AVFoundation
 import Foundation
 
 /// Captures microphone audio between `start` and `stop` and returns 16 kHz
-/// mono Float32. The AUHAL unit is built by `prepare()` at launch but only
-/// runs while recording, so there is no microphone indicator while idle.
+/// mono Float32. The AUHAL unit is built by `prepare()` at launch and runs
+/// while recording, so there is no microphone indicator while idle. With Keep
+/// Bluetooth mic ready on (off by default), a Bluetooth input's unit keeps
+/// running for a while after a take and the indicator stays on for that time.
 ///
 /// An actor so `HALInput`'s blocking start and stop stay off the main thread.
 /// The render callback never touches actor state: it works on the `CaptureBuffer`,
@@ -69,6 +71,12 @@ actor AudioCapture {
     func setInterruptionHandler(_ handler: (@Sendable () -> Void)?) {
         interruption = handler
     }
+
+    /// Stops a microphone kept running after a take. With `wait` it is done on return.
+    nonisolated func releaseReadyInput(wait: Bool = false) { input.releaseReady(wait: wait) }
+
+    /// The Keep Bluetooth mic ready setting changed.
+    nonisolated func readySettingChanged() { input.readySettingChanged() }
 
     /// Builds the audio unit without starting it. Call at launch once microphone access is granted.
     @discardableResult func prepare() throws -> Bool {
