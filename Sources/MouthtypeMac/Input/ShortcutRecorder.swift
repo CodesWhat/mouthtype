@@ -86,21 +86,35 @@ import CoreGraphics
 }
 
 enum ShortcutKeyNames {
+    private static let special: [UInt16: String] = [
+        36: "Return", 48: "Tab", 49: "Space", 51: "Delete", 53: "Escape", 54: "Right Command", 55: "Left Command",
+        56: "Left Shift", 57: "Caps Lock", 58: "Left Option", 59: "Left Control", 60: "Right Shift", 61: "Right Option", 62: "Right Control",
+        63: "Fn / Globe", 71: "Clear", 76: "Keypad Enter", 114: "Help", 115: "Home", 116: "Page Up", 117: "Forward Delete",
+        119: "End", 121: "Page Down", 123: "Left Arrow", 124: "Right Arrow", 125: "Down Arrow", 126: "Up Arrow",
+    ]
+    private static let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+
+    /// The name of a key that is called the same on every layout. Other keys are named after what the layout types.
+    private static func fixedName(for code: UInt16) -> String? {
+        special[code] ?? functions.firstIndex(of: code).map { "F\($0 + 1)" }
+    }
+
     static func name(for code: UInt16, characters: String? = nil) -> String {
-        let special: [UInt16: String] = [
-            36: "Return", 48: "Tab", 49: "Space", 51: "Delete", 53: "Escape", 54: "Right Command", 55: "Left Command",
-            56: "Left Shift", 57: "Caps Lock", 58: "Left Option", 59: "Left Control", 60: "Right Shift", 61: "Right Option", 62: "Right Control",
-            63: "Fn / Globe", 71: "Clear", 76: "Keypad Enter", 114: "Help", 115: "Home", 116: "Page Up", 117: "Forward Delete",
-            119: "End", 121: "Page Down", 123: "Left Arrow", 124: "Right Arrow", 125: "Down Arrow", 126: "Up Arrow",
-        ]
-        if let name = special[code] { return name }
-        let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
-        if let index = functions.firstIndex(of: code) { return "F\(index + 1)" }
+        if let name = fixedName(for: code) { return name }
         if let characters, !characters.isEmpty, characters.count <= 8,
             !characters.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || (0xF700...0xF8FF).contains($0.value) })
         {
             return characters.uppercased()
         }
         return "Key \(code)"
+    }
+
+    /// Whether the recorder could have named this key `name`, so a name from a file can't pass one key off as another.
+    static func allows(_ name: String, for code: UInt16) -> Bool {
+        if let fixed = fixedName(for: code) { return name == fixed }
+        if name == "Key \(code)" { return true }
+        let plain = name.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+        let taken = (0..<128).contains { fixedName(for: $0)?.lowercased() == plain }
+        return name.count <= 8 && !taken && !plain.hasPrefix("key ") && !plain.contains("fn+") && !name.contains { "⌃⌥⇧⌘".contains($0) }
     }
 }

@@ -201,6 +201,10 @@ History, settings, dictionary and audio stay on this Mac. The default store is `
 
 **Settings > Advanced > Storage** offers 1, 7, 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
 
+## Move your settings to another Mac
+
+Open **Settings > Advanced > Settings file** and choose **Export…**. On the other Mac, choose **Import…**, check the list and click **Import**. The file carries your settings, dictionary and phrases, never your history or audio. [What's in the file](SETTINGS.md#settings-file).
+
 ## Website
 
 The Vercel-ready product site lives in [website/](../website/README.md), with its own static build and browser checks. It builds independently of the native app.

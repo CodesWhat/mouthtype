@@ -278,7 +278,8 @@ struct StyleCleanupTab: View {
                         .fixedSize(horizontal: false, vertical: true)
                     StyleInstructionsEditor(
                         saved: CleanupInstructions.normalize(model.cleanup.instructions), placeholder: StyleContextID.other.instructionsExample,
-                        label: "Instructions for every app", identifier: "style-instructions-global"
+                        label: "Instructions for every app", identifier: "style-instructions-global",
+                        unsaved: { model.noteInstructions("style-instructions-global", unsaved: $0) }
                     ) { model.setInstructions($0 ?? "") }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)

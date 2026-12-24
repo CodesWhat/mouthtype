@@ -5,7 +5,7 @@ import Observation
 import UniformTypeIdentifiers
 
 @MainActor @Observable final class SettingsModel {
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let loginItem: LoginItem
     private let onCleanupChanged: @MainActor () -> Void
     private let onSkinChanged: @MainActor (PillSkinKind) -> Void
@@ -36,6 +36,24 @@ import UniformTypeIdentifiers
     @ObservationIgnored let openTranscribeWindow: @MainActor () -> Void
     /// Asks whether to throw away an unsaved draft. Injectable so tests can answer without a modal alert.
     @ObservationIgnored var confirmDiscard: @MainActor (DraftExit, DraftKind) -> Bool = SettingsModel.askToDiscard
+    /// Why a settings file can't be imported right now, or nil. Set by the app.
+    @ObservationIgnored var importBlocker: @MainActor () -> String? = { nil }
+    /// Saves an imported dictation shortcut and moves the input listener to it, returning why it couldn't. Set by the app.
+    @ObservationIgnored lazy var applyImportedShortcut: @MainActor (DictationShortcut?) -> String? = { [unowned self] in
+        ShortcutSettings.save($0, in: defaults) ? nil : "That shortcut is not valid."
+    }
+    /// Sets the imported "Identify speakers" choice on the file queue, returning why it couldn't. Set by the app.
+    @ObservationIgnored lazy var applyImportedSpeakers: @MainActor (Bool) -> String? = { [unowned self] in
+        defaults.set($0, forKey: FileTranscriptionQueue.identifySpeakersKey)
+        return nil
+    }
+    /// The cleanup instruction boxes on screen that hold text which isn't saved.
+    private(set) var unsavedInstructions: Set<String> = []
+    func noteInstructions(_ editor: String, unsaved: Bool) {
+        if unsaved { unsavedInstructions.insert(editor) } else { unsavedInstructions.remove(editor) }
+    }
+    /// Export and import of the settings file.
+    @ObservationIgnored private(set) lazy var transfer = SettingsTransferModel(settings: self)
     var page = SettingsPage.home
     /// The Settings modal over the window: whether it is up, and which of its pages shows.
     var settingsOpen = false
@@ -251,7 +269,7 @@ import UniformTypeIdentifiers
         if !enabled, modalPage == .advanced { modalPage = .general }
     }
 
-    private static let easyReaderKey = "settingsEasyReader"
+    static let easyReaderKey = "settingsEasyReader"
 
     func setEasyReader(_ enabled: Bool) {
         defaults.set(enabled, forKey: Self.easyReaderKey)
@@ -821,9 +839,7 @@ import UniformTypeIdentifiers
 
     /// Takes the phrases as typed, separated by commas or new lines. Blank entries are dropped.
     func setSpokenSendPhrases(_ text: String) {
-        let phrases = text.split(whereSeparator: { $0 == "," || $0.isNewline })
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let phrases = SendAfterInsertSettings.phrases(typed: text)
         SendAfterInsertSettings(defaults: defaults).spokenSendPhrases = phrases
         spokenSendPhrases = phrases
     }

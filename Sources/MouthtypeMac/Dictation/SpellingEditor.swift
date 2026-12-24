@@ -3,7 +3,7 @@ import MouthtypeCore
 import Observation
 
 @MainActor @Observable final class SpellingEditor {
-    private let store: FileVocabulary
+    let store: FileVocabulary
     private(set) var items: [DictionaryRule] = []
     /// The word being edited as saved, empty for a new word. A word is every rule that writes the same spelling.
     private(set) var original: [DictionaryRule] = []
