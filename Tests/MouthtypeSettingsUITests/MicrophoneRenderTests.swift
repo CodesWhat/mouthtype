@@ -40,6 +40,27 @@ import Testing
         }
     }
 
+    @Test func bluetoothReadyRowRendersOnTheMicrophonePage() throws {
+        FontRegistry.registerBundledFonts()
+        let suite = "microphone-render-ready-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let headset = MicrophoneDevice(uid: "headset", name: "Wireless Headset", input: .init(sampleRate: 16_000, channels: 1, id: 41))
+        let builtIn = MicrophoneDevice(uid: "mac", name: "MacBook Pro Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
+        let microphone = MicrophoneSettingsModel(
+            defaults: defaults, devices: { [headset, builtIn] }, defaultInput: { 41 }, transport: { $0 == 41 ? "bluetooth" : "built-in" })
+        microphone.testTake = SetupTestTake(capture: RenderCapture(), engine: RenderEngine(), readLevel: { -40 })
+        microphone.setReady(.oneMinute)
+        #expect(microphone.showsReadyRow)
+        let model = SettingsModel(defaults: defaults, microphone: microphone)
+        model.modalPage = .microphone
+        for dark in [false, true] {
+            let bitmap = try SettingsRender.renderModal(model: model, actions: SettingsActions(), dark: dark)
+            #expect(bitmap.pixelsWide >= Int(SettingsModalView.size.width))
+            try SettingsRender.save(bitmap, name: "modal-microphone-ready-\(dark ? "dark" : "light")")
+        }
+    }
+
     @Test func testMicrophoneRowShowsOnlyWithATestTake() throws {
         FontRegistry.registerBundledFonts()
         let suite = "microphone-render-test-row-\(UUID().uuidString)"

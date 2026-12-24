@@ -23,8 +23,17 @@ struct InputSink: Sendable {
 /// at the device's own rate, and started; `AudioCapture` converts to 16 kHz.
 /// On release it is stopped and, unless `keepsPrepared`, disposed.
 ///
-/// With `keepsPrepared` the unit stays built and initialized between presses
-/// but never started: the device is not running, no callback fires, and the
+/// The one exception is opt-in (`BluetoothMicReady`): after a take on a
+/// Bluetooth input a prepared unit keeps running for the chosen time, so the
+/// next take uses it without another start. A take whose latest render failed, or
+/// that had none, leaves the unit stopped instead. The microphone indicator is on for
+/// that time. Nothing is rendered or delivered between takes, and the next take
+/// gets no buffer captured before it began. The unit is stopped early when the
+/// setting, the chosen microphone or the device changes, the screen goes away,
+/// or the app quits (`releaseReady`).
+///
+/// With `keepsPrepared` the unit stays built and initialized between presses.
+/// Outside that exception it is not running: no callback fires, and the
 /// microphone indicator is off. A press only starts it. The unit is rebuilt
 /// on the next press if the default input or its format changed meanwhile.
 ///
@@ -37,11 +46,13 @@ struct InputSink: Sendable {
 /// restarted in the new format and the recording continues, missing only the
 /// few tens of milliseconds the restart takes.
 ///
-/// `start`, `stop` and every reaction to a device change run on one private
-/// queue, so a change arriving during a release cannot race it.
+/// `start`, `stop`, every reaction to a device change and the end of a wait run
+/// on one private queue, so a change arriving during a release cannot race it.
+/// Once `stop` returns, no delivery is in progress and none follows.
 ///
 /// `@unchecked Sendable`: every stored property below `control` is read and
-/// written only on that serial queue, and `keepsPrepared` is an immutable `let`.
+/// written only on that serial queue, and `keepsPrepared` and `driver` are
+/// immutable `let`s.
 final class HALInput: @unchecked Sendable {
     /// What a device notification means for a unit built for one input.
     enum Change: Equatable {
@@ -56,6 +67,7 @@ final class HALInput: @unchecked Sendable {
 
     let keepsPrepared: Bool
 
+    private let driver: HALDriver
     private let control = DispatchQueue(label: "mouthtype.capture.hal")
     // Everything below is touched only on `control`.
     private var unit: AudioUnit?
@@ -68,9 +80,14 @@ final class HALInput: @unchecked Sendable {
     /// The input changed while idle; rebuild before the next start.
     private var stale = false
     private var followsDefault = true
+    /// The wait keeping the unit running after a take, if one is.
+    private var hold = MicReadyHold()
+    /// `releaseReady` or a change of choice arrived, so the take in progress stops the unit when it ends.
+    private var released = false
 
-    init(keepsPrepared: Bool) {
+    init(keepsPrepared: Bool, driver: HALDriver = .coreAudio) {
         self.keepsPrepared = keepsPrepared
+        self.driver = driver
     }
 
     deinit {
@@ -93,12 +110,18 @@ final class HALInput: @unchecked Sendable {
             try prepare(device: device)
             guard let unit, let context, let delivering else { throw CaptureError.noInputDevice }
 
-            context.begin(sink)
-            let status = AudioOutputUnitStart(unit)
-            guard status == noErr else {
-                context.end()
-                teardown()
-                throw CaptureError.engineStartFailed(Self.error(status, "AudioOutputUnitStart"))
+            // A unit still running from the last take is used as it is, and takes nothing captured before now.
+            let running = hold.isWaiting && driver.isRunning(unit)
+            hold.cancel()
+            released = false
+            context.gate.begin(sink, notBefore: running ? driver.now() : nil)
+            if !running {
+                let status = driver.start(unit)
+                guard status == noErr else {
+                    context.gate.end()
+                    teardown()
+                    throw CaptureError.engineStartFailed(Self.error(status, "AudioOutputUnitStart"))
+                }
             }
             return delivering
         }
@@ -108,12 +131,78 @@ final class HALInput: @unchecked Sendable {
         control.sync {
             guard let unit, let context else { return }
             if context.isRecording {
-                // Returns once the device's IO has stopped: no callback after it.
-                AudioOutputUnitStop(unit)
-                context.end()
+                if !waits(unit) {
+                    // Returns once the device's IO has stopped: no callback after it.
+                    driver.stop(unit)
+                }
+                // Returns once nothing is being delivered, whether or not the unit still runs.
+                context.gate.end()
             }
             if !keepsPrepared { teardown() }
         }
+    }
+
+    /// Stops a unit kept running after a take, and keeps a take in progress from leaving one. With `wait` it is done on
+    /// return unless `control` is stuck for over a second; without, the caller doesn't wait for a start or stop already
+    /// under way.
+    func releaseReady(wait: Bool) {
+        let release: @Sendable () -> Void = { [self] in
+            released = true
+            stopWaiting()
+        }
+        guard wait else { return control.async(execute: release) }
+        // Bounded, because a quit waits here and `control` may be inside a Core Audio call that doesn't return.
+        let done = DispatchSemaphore(value: 0)
+        control.async {
+            release()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 1)
+    }
+
+    /// The setting for keeping the unit running changed.
+    func readySettingChanged() {
+        control.async { [self] in
+            guard hold.isWaiting else { return }
+            if let next = hold.settingChanged(to: driver.setting(), now: driver.now()) {
+                schedule(next)
+            } else if let unit {
+                driver.stop(unit)
+            }
+        }
+    }
+
+    /// Whether a unit is running with no take, waiting for the next one.
+    var isKeptReady: Bool { control.sync { hold.isWaiting } }
+
+    /// What a device notification does, run now.
+    func deviceChanged() { control.sync { inputChanged() } }
+
+    /// Whether the take ending now leaves `unit` running, starting the wait if so. On `control`.
+    private func waits(_ unit: AudioUnit) -> Bool {
+        // A unit whose input is failing is stopped, so the next take starts it again.
+        guard keepsPrepared, !stale, !released, let built, context?.gate.lastRenderSucceeded == true else { return false }
+        let setting = driver.setting()
+        guard setting != .off, driver.isRunning(unit), !driver.screenAway(),
+            let wait = hold.takeEnded(transport: driver.transport(built.id), setting: setting, now: driver.now())
+        else { return false }
+        schedule(wait)
+        return true
+    }
+
+    /// On `control`.
+    private func schedule(_ wait: MicReadyHold.Wait) {
+        driver.schedule(wait.seconds) { [weak self] in
+            guard let self else { return }
+            control.async { if self.hold.isCurrent(wait) { self.stopWaiting() } }
+        }
+    }
+
+    /// Stops a waiting unit and leaves it built. On `control`.
+    private func stopWaiting() {
+        guard hold.isWaiting else { return }
+        hold.cancel()
+        if let unit { driver.stop(unit) }
     }
 
     /// Builds the unit for `device` unless it is already built for it and
@@ -124,6 +213,21 @@ final class HALInput: @unchecked Sendable {
         }
         teardown()
 
+        let fresh = try driver.build(device)
+        unit = fresh.unit
+        context = fresh.context
+        built = device
+        delivering = InputDevice(sampleRate: fresh.format.sampleRate, channels: fresh.format.channelCount, id: device.id)
+        stale = false
+        let control = self.control
+        watcher = DeviceWatcher(device: device.id) { [weak self] in
+            guard let self else { return }
+            control.async { self.inputChanged() }
+        }
+    }
+
+    /// Creates, configures and initializes a unit for `device`, without starting it.
+    static func build(device: InputDevice) throws -> HALBuiltUnit {
         var description = AudioComponentDescription(
             componentType: kAudioUnitType_Output,
             componentSubType: kAudioUnitSubType_HALOutput,
@@ -151,17 +255,7 @@ final class HALInput: @unchecked Sendable {
                     &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)
                 ), "SetInputCallback")
             try Self.check(AudioUnitInitialize(unit), "AudioUnitInitialize")
-
-            self.unit = unit
-            self.context = context
-            self.built = device
-            self.delivering = InputDevice(sampleRate: format.sampleRate, channels: format.channelCount, id: device.id)
-            self.stale = false
-            let control = self.control
-            self.watcher = DeviceWatcher(device: device.id) { [weak self] in
-                guard let self else { return }
-                control.async { self.inputChanged() }
-            }
+            return HALBuiltUnit(unit: unit, context: context, format: format)
         } catch {
             AudioComponentInstanceDispose(unit)
             throw error
@@ -172,17 +266,25 @@ final class HALInput: @unchecked Sendable {
     private func inputChanged() {
         guard let built else { return }
         let recording = context?.isRecording == true
-        switch Self.classify(built: built, current: DeviceWatcher.snapshot(of: built.id), followsDefault: followsDefault) {
+        switch Self.classify(built: built, current: driver.snapshot(built.id), followsDefault: followsDefault) {
         case .none:
-            return
+            // A higher-priority input connecting changes the choice without changing this device.
+            // Only a Bluetooth unit is ever kept, so no other input pays for the device scan.
+            if recording || hold.isWaiting, driver.setting() != .off, driver.transport(built.id) == "bluetooth",
+                !driver.isChosen(built.id)
+            {
+                released = true
+                stopWaiting()
+            }
         case .route:
             stale = true
-            if recording { context?.routeChanged() }
+            if recording { context?.routeChanged() } else { stopWaiting() }
         case .format(let now):
             if recording {
                 reformat(to: now)
             } else {
                 stale = true
+                stopWaiting()
             }
         }
     }
@@ -192,13 +294,8 @@ final class HALInput: @unchecked Sendable {
     /// change. On `control`.
     private func reformat(to device: InputDevice) {
         guard let unit, let context else { return }
-        AudioOutputUnitStop(unit)
-        AudioUnitUninitialize(unit)
         do {
-            let format = try Self.configure(unit, device: device)
-            context.replace(try Self.buffer(for: unit, format: format))
-            try Self.check(AudioUnitInitialize(unit), "AudioUnitInitialize")
-            try Self.check(AudioOutputUnitStart(unit), "AudioOutputUnitStart")
+            let format = try driver.reformat(unit, device, context)
             built = device
             delivering = InputDevice(sampleRate: format.sampleRate, channels: format.channelCount, id: device.id)
             Log.capture.info("input changed to \(format.sampleRate, format: .fixed(precision: 0), privacy: .public) Hz x \(format.channelCount, privacy: .public) mid-recording; continuing")
@@ -207,6 +304,18 @@ final class HALInput: @unchecked Sendable {
             stale = true
             context.routeChanged()
         }
+    }
+
+    /// Stops `unit`, configures it for `device`'s new format with a matching buffer in `context`, and starts it again.
+    /// Returns what it now delivers.
+    static func restart(_ unit: AudioUnit, device: InputDevice, context: RenderContext) throws -> AVAudioFormat {
+        AudioOutputUnitStop(unit)
+        AudioUnitUninitialize(unit)
+        let format = try configure(unit, device: device)
+        context.replace(try buffer(for: unit, format: format))
+        try check(AudioUnitInitialize(unit), "AudioUnitInitialize")
+        try check(AudioOutputUnitStart(unit), "AudioOutputUnitStart")
+        return format
     }
 
     /// Enables input only, binds the device, and sets the client format:
@@ -285,13 +394,14 @@ final class HALInput: @unchecked Sendable {
     private func teardown() {
         watcher = nil
         if let unit {
-            if context?.isRecording == true {
-                AudioOutputUnitStop(unit)
-                context?.end()
+            if context?.isRecording == true || hold.isWaiting {
+                driver.stop(unit)
+                context?.gate.end()
             }
             AudioUnitUninitialize(unit)
             AudioComponentInstanceDispose(unit)
         }
+        hold.cancel()
         unit = nil
         context = nil
         built = nil
@@ -311,51 +421,44 @@ final class HALInput: @unchecked Sendable {
 /// What the render callback needs, shared between the realtime thread and
 /// the control queue.
 ///
-/// `@unchecked Sendable`: `pcm` and `sink` (the non-Sendable AVAudioPCMBuffer
-/// among them) are only touched under `lock`; `unit` is an immutable handle.
-private final class RenderContext: @unchecked Sendable {
+/// `@unchecked Sendable`: the non-Sendable AVAudioPCMBuffer `pcm` is only
+/// touched under `lock`; `unit` is an immutable handle.
+final class RenderContext: @unchecked Sendable {
+    /// `AudioUnitRender`, or a test's stand-in for it.
+    typealias Pull =
+        @Sendable (
+            AudioUnit, UnsafeMutablePointer<AudioUnitRenderActionFlags>, UnsafePointer<AudioTimeStamp>, UInt32, UInt32,
+            UnsafeMutablePointer<AudioBufferList>
+        ) -> OSStatus
+
     let unit: AudioUnit
+    let gate = SinkGate()
     private let lock = NSLock()
     private var pcm: AVAudioPCMBuffer
-    private var sink: InputSink?
+    private let pull: Pull
 
-    init(unit: AudioUnit, pcm: AVAudioPCMBuffer) {
+    init(
+        unit: AudioUnit, pcm: AVAudioPCMBuffer,
+        pull: @escaping Pull = { AudioUnitRender($0, $1, $2, $3, $4, $5) }
+    ) {
         self.unit = unit
         self.pcm = pcm
+        self.pull = pull
     }
 
-    var isRecording: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return sink != nil
-    }
-
-    func begin(_ sink: InputSink) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.sink = sink
-    }
-
-    func end() {
-        lock.lock()
-        defer { lock.unlock() }
-        sink = nil
-    }
+    var isRecording: Bool { gate.current != nil }
 
     /// A buffer in the unit's new format. Only while the unit is stopped.
     func replace(_ pcm: AVAudioPCMBuffer) {
+        // Renders in the old format say nothing about the new one.
+        gate.rendered(false)
         lock.lock()
         defer { lock.unlock() }
         self.pcm = pcm
     }
 
     /// Discards the recording in progress, if any.
-    func routeChanged() {
-        lock.lock()
-        let sink = self.sink
-        lock.unlock()
-        sink?.routeChanged()
-    }
+    func routeChanged() { gate.current?.routeChanged() }
 
     func render(
         _ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
@@ -365,31 +468,35 @@ private final class RenderContext: @unchecked Sendable {
     ) -> OSStatus {
         let now = HostClock.now()
         lock.lock()
-        let sink = self.sink
         let pcm = self.pcm
         lock.unlock()
-        guard let sink else { return noErr }
-        guard frames <= pcm.frameCapacity else {
-            sink.inputFailed()
-            return noErr
-        }
-        pcm.frameLength = frames
-        let buffers = UnsafeMutableAudioBufferListPointer(pcm.mutableAudioBufferList)
-        for i in 0..<buffers.count {
-            buffers[i].mDataByteSize = frames * UInt32(MemoryLayout<Float>.size)
-        }
-        let status = AudioUnitRender(unit, flags, timestamp, bus, frames, pcm.mutableAudioBufferList)
-        guard status == noErr else {
-            sink.inputFailed()
-            return status
-        }
         let stamp = timestamp.pointee
         let firstFrame =
             stamp.mFlags.contains(.hostTimeValid)
             ? HostClock.nanoseconds(fromHostTime: stamp.mHostTime)
             : now &- UInt64(Double(frames) / pcm.format.sampleRate * 1_000_000_000)
-        sink.deliver(pcm, firstFrame, now)
-        return noErr
+        // With no take, or a buffer from before it, nothing is read from the unit.
+        return gate.deliver(firstFrame: firstFrame) { sink in
+            guard frames <= pcm.frameCapacity else {
+                gate.rendered(false)
+                sink.inputFailed()
+                return noErr
+            }
+            pcm.frameLength = frames
+            let buffers = UnsafeMutableAudioBufferListPointer(pcm.mutableAudioBufferList)
+            for i in 0..<buffers.count {
+                buffers[i].mDataByteSize = frames * UInt32(MemoryLayout<Float>.size)
+            }
+            let status = pull(unit, flags, timestamp, bus, frames, pcm.mutableAudioBufferList)
+            // Recorded before the sink hears of it, as it may stop the take.
+            gate.rendered(status == noErr)
+            guard status == noErr else {
+                sink.inputFailed()
+                return status
+            }
+            sink.deliver(pcm, firstFrame, now)
+            return noErr
+        }
     }
 }
 

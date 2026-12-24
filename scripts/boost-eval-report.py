@@ -91,5 +91,6 @@ def report(path):
         print(f"   ref {ref!r}\n     off {off!r}\n     on  {on!r}")
 
 
-for p in [a for a in sys.argv[1:] if not a.startswith('--')]:
-    report(p)
+if __name__ == "__main__":
+    for p in [a for a in sys.argv[1:] if not a.startswith('--')]:
+        report(p)

@@ -166,6 +166,7 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var playingID: String?
     private(set) var playbackError: String?
     private(set) var deleteError: String?
+    private(set) var isDeletingSelection = false
     private(set) var clearError: String?
     private(set) var isClearing = false
     private(set) var exportError: String?
@@ -580,6 +581,7 @@ struct HomeTake: Identifiable, Equatable {
 
     /// First click arms the confirm, a second click on the same take within three seconds deletes it.
     func requestDelete(_ take: HomeTake) {
+        guard !isDeletingSelection, !isClearing else { return }
         let id = take.id
         if confirmingDeleteID == id {
             cancelConfirm()
@@ -602,10 +604,36 @@ struct HomeTake: Identifiable, Equatable {
         confirmingDeleteID = nil
     }
 
+    func deleteSelected(_ ids: Set<String>) async -> Set<String> {
+        guard !isDeletingSelection, !isClearing else { return [] }
+        let selected = takes.map(\.id).filter { ids.contains($0) }
+        guard !selected.isEmpty else { return [] }
+        cancelConfirm()
+        isDeletingSelection = true
+        defer { isDeletingSelection = false }
+        var removed: Set<String> = []
+        var firstError: String?
+        for id in selected {
+            if await delete(id) {
+                removed.insert(id)
+            } else if firstError == nil {
+                firstError = deleteError ?? "Try again when Mouthtype is ready."
+            }
+        }
+        if let firstError {
+            let remaining = selected.count - removed.count
+            deleteError =
+                remaining == 1
+                ? "1 selected take wasn’t deleted. \(firstError)"
+                : "\(remaining) selected takes weren’t deleted. \(firstError)"
+        }
+        return removed
+    }
+
     /// Hard delete: the row, its text, its audio. Returns whether it went. Refused while that take is being recovered.
     @discardableResult
     func delete(_ id: String) async -> Bool {
-        guard let store else { return false }
+        guard let store, !isClearing else { return false }
         deleteError = nil
         guard !isRecovering(id) else {
             deleteError = "This take is being recovered. Try again when it finishes."
@@ -647,7 +675,7 @@ struct HomeTake: Identifiable, Equatable {
     func clearHistory() async -> Bool {
         guard let store, !isClearing else { return false }
         clearError = nil
-        guard canClear() else {
+        guard !isDeletingSelection, deletingIDs.isEmpty, canClear() else {
             clearError = "Mouthtype is busy. Try again when the current dictation finishes."
             return false
         }

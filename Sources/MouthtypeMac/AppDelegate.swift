@@ -139,6 +139,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
     private lazy var fileTranscriptionWindow = FileTranscriptionWindow(queue: fileTranscriptionQueue)
+    /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
+    private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
     /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
@@ -161,11 +163,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
                 onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
-                onQuietOtherAudioChanged: { [weak self] enabled in if !enabled { self?.audioQuiet.end() } },
+                onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
+                onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
                 onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+                translationAvailability: .apple,
+                missingTranslationSources: missingTranslationSources,
+                onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
                 customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
@@ -307,8 +313,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private let micCapture = MicCapture()
+    private var micReadyInterruptions: MicReadyInterruptions?
     private let audioQuiet = RecordingAudioQuiet(
-        output: CoreAudioQuietOutput(), enabled: { QuietAudioPreference.isEnabled() }, marker: DefaultsQuietMuteMarker())
+        output: CoreAudioQuietOutput(), mode: { QuietAudioPreference.mode() }, marker: DefaultsQuietMuteMarker())
     private let microphoneSection = MicrophoneMenuSection()
     private let systemSection = SystemAccessMenuSection()
     private let accessibility = AccessibilityAccess()
@@ -545,6 +552,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         inserter.screenAway = { screenObserver.isAway }
         inserter.screenEpoch = { screenObserver.awayEpoch }
         inserter.liveScreenAway = { screenObserver.liveIsAway() }
+        micReadyInterruptions = MicReadyInterruptions { [weak self] in self?.micCapture.capture.releaseReadyInput() }
         if let store {
             // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
             // Last restored before it finishes is checked against the same cutoff when it does.
@@ -577,7 +585,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
             audioQuiet: audioQuiet, activity: ProcessRecordingActivity(), previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
-            keyboardLanguage: { KeyboardLanguageMatcher().language() }
+            keyboardLanguage: { KeyboardLanguageMatcher().language() },
+            missingTranslationSources: missingTranslationSources
         )
         self.pill = pill
         self.inserter = inserter
@@ -890,6 +899,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
+        micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
         audioPurgeLoop?.cancel()
         audioQuiet.end()
         fileTranscriptionQueue.cancel()
@@ -1242,6 +1253,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let tone = registration.tone
             shortcuts.register(registration.shortcut) { [weak self] in self?.dictation?.enqueueAutomation(.toggle, tone: tone) }
         }
+        if let translate = TranslateShortcut.registration(dictationShortcut: shortcut) {
+            shortcuts.register(translate) { [weak self] in
+                // Without a language this would start an ordinary take, so it starts nothing.
+                guard let target = TranslateShortcut.target() else { return }
+                self?.dictation?.enqueueAutomation(.toggle, translation: target)
+            }
+        }
     }
 
     private func openVoiceEdit(_ mode: VoiceEditMode = .selection) {
@@ -1373,6 +1391,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func microphoneSelectionChanged() {
         micCapture.invalidatePreparation()
+        micCapture.capture.releaseReadyInput()
         guard dictation?.phase == .idle, micCapture.holder == nil, !isTerminating else { return }
         Task { _ = await prepareCapture() }
     }
