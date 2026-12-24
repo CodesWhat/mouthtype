@@ -25,8 +25,8 @@ struct InputSink: Sendable {
 ///
 /// The one exception is opt-in (`BluetoothMicReady`): after a take on a
 /// Bluetooth input a prepared unit keeps running for the chosen time, so the
-/// next take uses it without another start. A take whose latest render failed, or
-/// that had none, leaves the unit stopped instead. The microphone indicator is on for
+/// next take uses it without another start. A take whose latest render failed,
+/// that had none, or whose callbacks had stopped by its end, leaves the unit stopped instead. The microphone indicator is on for
 /// that time. Nothing is rendered or delivered between takes, and the next take
 /// gets no buffer captured before it began. The unit is stopped early when the
 /// setting, the chosen microphone or the device changes, the screen goes away,
@@ -180,8 +180,8 @@ final class HALInput: @unchecked Sendable {
 
     /// Whether the take ending now leaves `unit` running, starting the wait if so. On `control`.
     private func waits(_ unit: AudioUnit) -> Bool {
-        // A unit whose input is failing is stopped, so the next take starts it again.
-        guard keepsPrepared, !stale, !released, let built, context?.gate.lastRenderSucceeded == true else { return false }
+        // A unit whose input is failing or silent is stopped, so the next take starts it again.
+        guard keepsPrepared, !stale, !released, let built, context?.gate.isDelivering(at: driver.now()) == true else { return false }
         let setting = driver.setting()
         guard setting != .off, driver.isRunning(unit), !driver.screenAway(),
             let wait = hold.takeEnded(transport: driver.transport(built.id), setting: setting, now: driver.now())
@@ -306,15 +306,26 @@ final class HALInput: @unchecked Sendable {
         }
     }
 
+    /// The Core Audio calls `restart` makes on a unit, so tests can run it on a unit with no device.
+    struct RestartCalls: Sendable {
+        var stop: @Sendable (AudioUnit) -> Void = { AudioOutputUnitStop($0) }
+        var uninitialize: @Sendable (AudioUnit) -> Void = { AudioUnitUninitialize($0) }
+        var configure: @Sendable (AudioUnit, InputDevice) throws -> AVAudioFormat = { try HALInput.configure($0, device: $1) }
+        var initialize: @Sendable (AudioUnit) -> OSStatus = { AudioUnitInitialize($0) }
+        var start: @Sendable (AudioUnit) -> OSStatus = { AudioOutputUnitStart($0) }
+    }
+
     /// Stops `unit`, configures it for `device`'s new format with a matching buffer in `context`, and starts it again.
     /// Returns what it now delivers.
-    static func restart(_ unit: AudioUnit, device: InputDevice, context: RenderContext) throws -> AVAudioFormat {
-        AudioOutputUnitStop(unit)
-        AudioUnitUninitialize(unit)
-        let format = try configure(unit, device: device)
+    static func restart(
+        _ unit: AudioUnit, device: InputDevice, context: RenderContext, calls: RestartCalls = RestartCalls()
+    ) throws -> AVAudioFormat {
+        calls.stop(unit)
+        calls.uninitialize(unit)
+        let format = try calls.configure(unit, device)
         context.replace(try buffer(for: unit, format: format))
-        try check(AudioUnitInitialize(unit), "AudioUnitInitialize")
-        try check(AudioOutputUnitStart(unit), "AudioOutputUnitStart")
+        try check(calls.initialize(unit), "AudioUnitInitialize")
+        try check(calls.start(unit), "AudioOutputUnitStart")
         return format
     }
 
@@ -436,14 +447,17 @@ final class RenderContext: @unchecked Sendable {
     private let lock = NSLock()
     private var pcm: AVAudioPCMBuffer
     private let pull: Pull
+    private let clock: @Sendable () -> UInt64
 
     init(
         unit: AudioUnit, pcm: AVAudioPCMBuffer,
-        pull: @escaping Pull = { AudioUnitRender($0, $1, $2, $3, $4, $5) }
+        pull: @escaping Pull = { AudioUnitRender($0, $1, $2, $3, $4, $5) },
+        clock: @escaping @Sendable () -> UInt64 = { HostClock.now() }
     ) {
         self.unit = unit
         self.pcm = pcm
         self.pull = pull
+        self.clock = clock
     }
 
     var isRecording: Bool { gate.current != nil }
@@ -451,7 +465,7 @@ final class RenderContext: @unchecked Sendable {
     /// A buffer in the unit's new format. Only while the unit is stopped.
     func replace(_ pcm: AVAudioPCMBuffer) {
         // Renders in the old format say nothing about the new one.
-        gate.rendered(false)
+        gate.renderFailed()
         lock.lock()
         defer { lock.unlock() }
         self.pcm = pcm
@@ -466,7 +480,7 @@ final class RenderContext: @unchecked Sendable {
         _ bus: UInt32,
         _ frames: UInt32
     ) -> OSStatus {
-        let now = HostClock.now()
+        let now = clock()
         lock.lock()
         let pcm = self.pcm
         lock.unlock()
@@ -478,7 +492,7 @@ final class RenderContext: @unchecked Sendable {
         // With no take, or a buffer from before it, nothing is read from the unit.
         return gate.deliver(firstFrame: firstFrame) { sink in
             guard frames <= pcm.frameCapacity else {
-                gate.rendered(false)
+                gate.renderFailed()
                 sink.inputFailed()
                 return noErr
             }
@@ -489,11 +503,12 @@ final class RenderContext: @unchecked Sendable {
             }
             let status = pull(unit, flags, timestamp, bus, frames, pcm.mutableAudioBufferList)
             // Recorded before the sink hears of it, as it may stop the take.
-            gate.rendered(status == noErr)
             guard status == noErr else {
+                gate.renderFailed()
                 sink.inputFailed()
                 return status
             }
+            gate.rendered(lasting: Double(frames) / pcm.format.sampleRate, at: now)
             sink.deliver(pcm, firstFrame, now)
             return noErr
         }
