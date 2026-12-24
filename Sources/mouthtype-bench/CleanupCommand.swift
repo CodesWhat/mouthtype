@@ -21,7 +21,7 @@ struct CleanupCommand: AsyncParsableCommand {
         let ids =
             cleaners.map { $0.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) } }
             ?? CleanerCatalog.ids
-        for id in ids { _ = try CleanerCatalog.make(id: id) }
+        for id in ids { _ = try BenchCleaners.make(id: id) }
         let cases = try CleanupFixtures.load()
 
         if let free = Self.freeDiskBytes(), free < Self.minimumFreeBytes {
