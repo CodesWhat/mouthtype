@@ -46,24 +46,32 @@ extension TakeEvent.Outcome {
     private let bundleID: String?
     private var field = Field.ordinary
     private var finished = false
+    /// The start field, when it read as ordinary text. The key-up read has no role, so this is what can vouch for it.
+    private var confirmedField: FocusedElement?
 
     /// `focusRead` is whether the detailed read of the start field came back for the app the take started in.
     init(take: String, startFocus: FocusSnapshot?, focusRead: Bool, secureInput: Bool) {
         self.take = take
         bundleID = startFocus?.bundleID
         if !focusRead { field = .unknown }
+        if startFocus?.isConfirmedNormalField == true { confirmedField = startFocus?.element }
         note(startFocus, secureInput: secureInput)
     }
 
-    /// A later read of where the take was released or delivered. `secureInput` is Secure Input at the time of that read: with
-    /// no element exposed, it is the only sign left of a password field.
+    /// A later read of where the take was released or delivered. `secureInput` is Secure Input around that read. With it on,
+    /// only a field confirmed as ordinary text rules out a password field, as in `DeliveryDecision`: an app may report a
+    /// container, or nothing, in place of the password field.
     func note(_ focus: FocusSnapshot?, secureInput: Bool = false) {
         guard let focus else { return }
         if focus.isSecure {
             field = .password
-        } else if focus.secureUnread || focus.elementLookup == .unknown || (secureInput && focus.elementLookup == .absent) {
+        } else if focus.secureUnread || focus.elementLookup == .unknown || (secureInput && !isOrdinaryText(focus)) {
             field = max(field, .unknown)
         }
+    }
+
+    private func isOrdinaryText(_ focus: FocusSnapshot) -> Bool {
+        focus.isConfirmedNormalField || (focus.element != nil && focus.element == confirmedField)
     }
 
     func note(_ result: DeliveryResult) {

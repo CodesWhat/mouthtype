@@ -292,8 +292,11 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         await pollUntil { hook.cantRun }
         hook.recheck()
         #expect(hook.cantRun)
+        // Choosing it again clears the note, and the next event decides.
         hook.choose(URL(fileURLWithPath: script))
-        #expect(hook.cantRun)
+        #expect(!hook.cantRun)
+        hook.send(event("2"))
+        await pollUntil { hook.cantRun }
         _ = try folder.script("odd.sh", "exit 0 # fixed")
         hook.recheck()
         #expect(!hook.cantRun)

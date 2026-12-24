@@ -481,6 +481,8 @@ final class DictationController {
             // read. After the await, the frontmost app is checked again: if it is no longer the key-down app, the user
             // switched while the read ran and the detail may belong to the other one.
             var detailedFocus: FocusSnapshot?
+            // Secure Input is sampled on both sides of the read, for the take's events only.
+            startSecureInput = inserter.isSecureInputEnabled
             if let read = inserter.detailedFocusReader(for: startFocus, budget: startFocusBudget) {
                 detailedFocus = await BoundedBackgroundRead.run(budget: startFocusBudget, timedOut: nil) { _ in read() }
                 if detailedFocus == nil {
@@ -496,7 +498,7 @@ final class DictationController {
                 startFocus = detailedFocus
                 startFocusRead = true
             }
-            startSecureInput = inserter.isSecureInputEnabled
+            startSecureInput = inserter.isSecureInputEnabled || startSecureInput
             if let clipboardRead {
                 current.startClipboard = await clipboardRead.value
                 current.clipboardCaptured = true
@@ -882,9 +884,10 @@ final class DictationController {
         let awayEpoch = screenInterruptions?.awayEpoch
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
+        let secureInputBefore = inserter.isSecureInputEnabled
         let releaseFocus = inserter.snapshotIdentity()
         // Before `stopped`, so a take released in a password field names no app there.
-        current.report?.note(releaseFocus, secureInput: inserter.isSecureInputEnabled)
+        current.report?.note(releaseFocus, secureInput: inserter.isSecureInputEnabled || secureInputBefore)
         reportStopped()
         enqueue { [self] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }

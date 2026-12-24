@@ -36,8 +36,9 @@ import Observation
         if path != scriptPath {
             defaults.removeObject(forKey: Self.includeTextKey)
             includesText = false
-            refused = nil
         }
+        // Choosing again clears a failed start: what it lacked, such as its interpreter, may be there now.
+        refused = nil
         defaults.set(path, forKey: Self.pathKey)
         scriptPath = path
         queue.choiceChanged()

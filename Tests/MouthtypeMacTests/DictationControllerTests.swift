@@ -342,6 +342,7 @@ private final class FakeInserter: DictationInserting {
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
         log.add("inserter.identity")
+        defer { duringSnapshotIdentity?() }
         var read = FocusSnapshot(
             pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element,
             secureUnread: identityUnread)
@@ -358,6 +359,8 @@ private final class FakeInserter: DictationInserting {
     /// Whether the key-up element lookup errored.
     var identityLookupFails = false
     var isSecureInputEnabled = false
+    /// Runs inside the key-up read.
+    var duringSnapshotIdentity: (@MainActor () -> Void)?
 
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
@@ -6469,13 +6472,97 @@ private struct RewritingSmart: SmartCleaning {
         #expect(events.all.allSatisfy { $0.text == nil })
     }
 
-    @Test func aFoundElementUnderSecureInputIsStillAnOrdinaryField() async {
-        let rig = Rig()
-        rig.inserter.focus.element = FocusedElement(AXUIElementCreateApplication(7))
-        rig.inserter.isSecureInputEnabled = true
+    /// Dictates with Secure Input as given at each key, then lets the take end as `ending` says.
+    private func take(
+        _ rig: Rig, ending: String, secureAtPress: Bool = false, secureAtRelease: Bool = false,
+        beforeRelease: () -> Void = {}
+    ) async -> Events {
+        rig.engine.holds = 1
         let events = watch(rig)
-        await rig.dictate()
+        rig.inserter.isSecureInputEnabled = secureAtPress
+        await rig.controller.handle(.pressed(at: keyDown))
+        beforeRelease()
+        rig.inserter.isSecureInputEnabled = secureAtRelease
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.engine.waitForHeld()
+        if ending == "cancelled" { await rig.controller.handle(.cancelled(reason: .escape)) }
+        if ending == "focus moved" { rig.inserter.focus.pid = 8 }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        let outcome = ["inserted": "inserted", "focus moved": "kept", "cancelled": "cancelled"][ending] ?? ""
+        #expect(events.shape == shape(outcome))
+        return events
+    }
+
+    private static func element(_ pid: pid_t) -> FocusedElement { FocusedElement(AXUIElementCreateApplication(pid)) }
+
+    private static let endings = ["inserted", "focus moved", "cancelled"]
+
+    /// An app may report a container, its web page or its window in place of the password field.
+    @Test(arguments: ["AXGroup", "AXWebArea", "AXWindow", "AXUnknown"], ["start", "release"])
+    func anUnconfirmedFieldUnderSecureInputNamesNoAppAndNoText(role: String, at moment: String) async {
+        for ending in Self.endings {
+            let rig = Rig()
+            rig.inserter.focus.element = Self.element(7)
+            rig.inserter.focus.role = role
+            let events = await take(rig, ending: ending, secureAtPress: moment == "start", secureAtRelease: moment == "release")
+            #expect(events.all.map(\.app) == [moment == "start" ? nil : Self.notes, nil, nil], "\(ending)")
+            #expect(events.all.allSatisfy { $0.text == nil }, "\(ending)")
+        }
+    }
+
+    @Test(arguments: ["AXTextField", "AXTextArea"], ["inserted", "focus moved", "cancelled"])
+    func aFoundElementUnderSecureInputIsStillAnOrdinaryField(role: String, ending: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = role
+        let events = await take(rig, ending: ending, secureAtPress: true, secureAtRelease: true)
         #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.last?.text == (ending == "cancelled" ? nil : "Hello world."))
+    }
+
+    @Test(arguments: ["inserted", "focus moved", "cancelled"])
+    func aReleaseInAnotherElementUnderSecureInputNamesNoApp(ending: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        let events = await take(rig, ending: ending, secureAtRelease: true) { rig.inserter.focus.element = Self.element(9) }
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: ["AXGroup", "AXWindow"])
+    func withSecureInputOffAnUnconfirmedFieldIsOrdinary(role: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = role
+        let events = await take(rig, ending: "inserted") { rig.inserter.focus.element = Self.element(9) }
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    /// Secure Input can come or go while a focus read is under way.
+    @Test(arguments: ["start", "release"], ["before", "after"])
+    func secureInputOnEitherSideOfAFocusReadCounts(read: String, side: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = "AXGroup"
+        let inserter = rig.inserter
+        let flip: @MainActor () -> Void = {
+            inserter.isSecureInputEnabled = side == "after"
+        }
+        if read == "start" { inserter.duringSnapshotFocus = flip } else { inserter.duringSnapshotIdentity = flip }
+        let events = watch(rig)
+        inserter.isSecureInputEnabled = read == "start" && side == "before"
+        await rig.controller.handle(.pressed(at: keyDown))
+        inserter.duringSnapshotFocus = nil
+        inserter.isSecureInputEnabled = read == "release" && side == "before"
+        await rig.controller.handle(.released(at: keyUp))
+        inserter.isSecureInputEnabled = false
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [read == "start" ? nil : Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
     }
 
     @Test func escapeDuringProcessingEndsCancelled() async {
