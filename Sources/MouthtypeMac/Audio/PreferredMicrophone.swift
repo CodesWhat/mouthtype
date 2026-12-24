@@ -68,7 +68,7 @@ protocol CaptureInputDriving: Sendable {
     func start(device: InputDevice, followsDefault: Bool, sink: InputSink) throws -> InputDevice
     func stop()
     /// Stops an input kept running between takes, and keeps a take in progress from leaving one. With `wait` it is done
-    /// on return.
+    /// on return, unless the input is stuck for over a second.
     func releaseReady(wait: Bool)
     /// The Keep Bluetooth mic ready setting changed.
     func readySettingChanged()

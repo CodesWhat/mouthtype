@@ -888,7 +888,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
-        // Waited for only with the setting on, so quitting never waits on the audio queue otherwise.
+        // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
         micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
         audioPurgeLoop?.cancel()
         audioQuiet.end()

@@ -14,6 +14,10 @@ struct HALBuiltUnit {
 /// What `HALInput` asks of Core Audio and the system around it. Tests supply their own, so no microphone is opened.
 struct HALDriver: Sendable {
     var build: @Sendable (InputDevice) throws -> HALBuiltUnit = { try HALInput.build(device: $0) }
+    /// Restarts a running unit in the device's new format.
+    var reformat: @Sendable (AudioUnit, InputDevice, RenderContext) throws -> AVAudioFormat = {
+        try HALInput.restart($0, device: $1, context: $2)
+    }
     var start: @Sendable (AudioUnit) -> OSStatus = { AudioOutputUnitStart($0) }
     var stop: @Sendable (AudioUnit) -> Void = { AudioOutputUnitStop($0) }
     var isRunning: @Sendable (AudioUnit) -> Bool = { unit in

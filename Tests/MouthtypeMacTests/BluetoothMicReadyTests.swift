@@ -22,6 +22,9 @@ private final class FakeHardware: Sendable {
         var transportReads = 0
         var setting = BluetoothMicReady.oneMinute
         var chosen = true
+        var chosenReads = 0
+        /// What a render returns. Nil asks the fake unit, which fails.
+        var renderStatus: OSStatus?
         var away = false
         /// Added to the clock, so a test can let time pass.
         var elapsed: UInt64 = 0
@@ -59,6 +62,9 @@ private final class FakeHardware: Sendable {
             inputFailed: { [self] in failed.withLock { $0 += 1 } })
     }
 
+    /// Records a render of the take in progress as having succeeded, without delivering a buffer.
+    func renderSucceeded() throws { try context.gate.rendered(true) }
+
     /// What the realtime callback does for a buffer stamped `hostTime` (mach ticks). `noErr` when the unit isn't asked.
     func render(at hostTime: UInt64 = mach_absolute_time(), frames: UInt32 = 512) throws -> OSStatus {
         var flags = AudioUnitRenderActionFlags()
@@ -81,13 +87,23 @@ private final class FakeHardware: Sendable {
             try #require(status == noErr)
             let unit = try #require(instance)
             let format = try #require(HALInput.clientFormat(sampleRate: 48_000, channels: 1))
-            let context = RenderContext(unit: unit, pcm: try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)))
+            let context = RenderContext(
+                unit: unit, pcm: try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)),
+                pull: { [self] unit, flags, timestamp, bus, frames, list in
+                    state.withLock { $0.renderStatus } ?? AudioUnitRender(unit, flags, timestamp, bus, frames, list)
+                })
             built.withLock { $0 = context }
             state.withLock {
                 $0.builds += 1
                 $0.running = false
             }
             return HALBuiltUnit(unit: unit, context: context, format: format)
+        }
+        driver.reformat = { [self] _, device, context in
+            let format = try #require(HALInput.clientFormat(sampleRate: device.sampleRate, channels: device.channels))
+            context.replace(try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)))
+            state.withLock { $0.running = true }
+            return format
         }
         driver.start = { [self] _ in
             state.withLock {
@@ -111,7 +127,12 @@ private final class FakeHardware: Sendable {
                 return $0.transport
             }
         }
-        driver.isChosen = { [self] _ in state.withLock { $0.chosen } }
+        driver.isChosen = { [self] _ in
+            state.withLock {
+                $0.chosenReads += 1
+                return $0.chosen
+            }
+        }
         driver.screenAway = { [self] in state.withLock { $0.away } }
         driver.setting = { [self] in state.withLock { $0.setting } }
         driver.now = { [self] in HostClock.now() + state.withLock { $0.elapsed } }
@@ -121,8 +142,23 @@ private final class FakeHardware: Sendable {
 }
 
 extension HALInput {
+    /// Starts a take that has had a successful render.
     fileprivate func take(_ hardware: FakeHardware, followsDefault: Bool = false) throws {
         _ = try start(device: headset, followsDefault: followsDefault, sink: hardware.sink)
+        try hardware.renderSucceeded()
+    }
+}
+
+/// Reports the thread that drops the last reference to it.
+private final class SinkProbe: Sendable {
+    private let released: @Sendable (String?) -> Void
+    init(released: @escaping @Sendable (String?) -> Void) { self.released = released }
+    deinit { released(Thread.current.name) }
+
+    /// A sink that alone holds a new probe.
+    static func sink(released: @escaping @Sendable (String?) -> Void) -> InputSink {
+        let probe = SinkProbe(released: released)
+        return InputSink(deliver: { _, _, _ in }, routeChanged: { [probe] in _ = probe }, inputFailed: {})
     }
 }
 
@@ -246,10 +282,12 @@ extension HALInput {
         let lease = CaptureLease(owner: .dictation)
 
         try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try hardware.renderSucceeded()
         _ = try await capture.stop(lease)
         #expect(input.isKeptReady && hardware.stops == 0)
 
         try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try hardware.renderSucceeded()
         #expect(await capture.cancel(lease))
         #expect(input.isKeptReady && hardware.stops == 0 && hardware.starts == 1)
         #expect(hardware.timers.count == 2)
@@ -260,6 +298,7 @@ extension HALInput {
 
         hardware.set { $0.setting = .oneMinute }
         try await capture.start(keyDownAtNanos: HostClock.now(), lease: lease)
+        try hardware.renderSucceeded()
         _ = try await capture.stop(lease)
         capture.releaseReadyInput(wait: true)
         #expect(!input.isKeptReady && hardware.stops == 2)
@@ -485,6 +524,7 @@ extension HALInput {
         let gate = try hardware.context.gate
         let realtime: @Sendable () -> Void = {
             _ = gate.deliver(firstFrame: HostClock.now()) { sink in
+                gate.rendered(true)
                 if let pcm = try? makePCM(sampleRate: 48_000, channels: 1, frames: 16) { sink.deliver(pcm, 0, 0) }
                 return noErr
             }
@@ -512,6 +552,7 @@ extension HALInput {
         let hardware = FakeHardware()
         let input = hardware.input()
         let stopped = DispatchSemaphore(value: 0)
+        let overlapped = Mutex(false)
         let sink = InputSink(
             deliver: { _, _, _ in }, routeChanged: {},
             inputFailed: {
@@ -519,10 +560,172 @@ extension HALInput {
                     input.stop()
                     stopped.signal()
                 }
+                // The callback stays until the stop has cleared the sink, and so is waiting for this callback.
+                guard let gate = try? hardware.context.gate else { return }
+                let deadline = Date().addingTimeInterval(10)
+                while gate.current != nil, Date() < deadline { usleep(1000) }
+                let waiting = gate.current == nil && stopped.wait(timeout: .now() + 0.2) == .timedOut
+                overlapped.withLock { $0 = waiting }
             })
         _ = try input.start(device: headset, followsDefault: false, sink: sink)
         // More frames than the buffer holds: the callback reports a failed input.
         #expect(try hardware.render(frames: 8192) == noErr)
+        #expect(overlapped.withLock { $0 }, "stop waits for the callback that asked for it")
         #expect(stopped.wait(timeout: .now() + 10) == .success)
+        #expect(hardware.stops == 1 && !input.isKeptReady)
+    }
+
+    enum FailedTake: CaseIterable, Sendable {
+        case noCallbacks, onlyFailures, failedAfterSuccess, tooManyFrames
+    }
+
+    @Test(arguments: FailedTake.allCases)
+    func aTakeWithoutAWorkingInputStopsTheUnit(take: FailedTake) throws {
+        let hardware = FakeHardware()
+        let input = hardware.input()
+        _ = try input.start(device: headset, followsDefault: false, sink: hardware.sink)
+        switch take {
+        case .noCallbacks: break
+        case .onlyFailures: #expect(try hardware.render() != noErr)
+        case .failedAfterSuccess:
+            hardware.set { $0.renderStatus = noErr }
+            #expect(try hardware.render() == noErr)
+            hardware.set { $0.renderStatus = -1 }
+            #expect(try hardware.render() == -1)
+        case .tooManyFrames:
+            hardware.set { $0.renderStatus = noErr }
+            #expect(try hardware.render() == noErr)
+            #expect(try hardware.render(frames: 8192) == noErr)
+        }
+        input.stop()
+        #expect(hardware.stops == 1 && !input.isKeptReady && hardware.timers.isEmpty)
+
+        try input.take(hardware)
+        #expect(hardware.starts == 2 && hardware.builds == 1, "the next take starts the unit again")
+    }
+
+    @Test func aTakeWhoseLatestRenderWorkedIsKept() throws {
+        let hardware = FakeHardware()
+        let input = hardware.input()
+        _ = try input.start(device: headset, followsDefault: false, sink: hardware.sink)
+        #expect(try hardware.render() != noErr)
+        hardware.set { $0.renderStatus = noErr }
+        #expect(try hardware.render() == noErr)
+        #expect(hardware.deliveries == 1)
+        input.stop()
+        #expect(hardware.stops == 0 && input.isKeptReady)
+    }
+
+    @Test func aWarmTakeDoesNotInheritTheLastTakesRenders() throws {
+        let hardware = FakeHardware()
+        let input = hardware.input()
+        try input.take(hardware)
+        input.stop()
+        #expect(input.isKeptReady)
+        _ = try input.start(device: headset, followsDefault: false, sink: hardware.sink)
+        input.stop()
+        #expect(hardware.stops == 1 && !input.isKeptReady)
+    }
+
+    @Test(arguments: [true, false])
+    func aFormatChangeDuringAKeptTakeIsFollowed(renderedAfter: Bool) throws {
+        let hardware = FakeHardware()
+        let input = hardware.input()
+        try input.take(hardware)
+        input.stop()
+        try input.take(hardware)
+
+        var changed = headset
+        changed.sampleRate = 16_000
+        hardware.set { $0.snapshot.device = changed }
+        input.deviceChanged()
+        #expect(try hardware.context.gate.current != nil, "the take carries on")
+        if renderedAfter {
+            hardware.set { $0.renderStatus = noErr }
+            #expect(try hardware.render() == noErr)
+        }
+        input.stop()
+        #expect(input.isKeptReady == renderedAfter)
+        #expect(hardware.stops == (renderedAfter ? 0 : 1))
+
+        let delivering = try input.start(device: changed, followsDefault: false, sink: hardware.sink)
+        #expect(delivering.sampleRate == 16_000)
+        #expect(hardware.builds == 1 && hardware.starts == (renderedAfter ? 1 : 2))
+    }
+
+    @Test(arguments: [("built-in", 0), ("usb", 0), ("bluetooth", 1)])
+    func onlyABluetoothInputIsCheckedForTheChoice(transport: String, reads: Int) throws {
+        let hardware = FakeHardware()
+        hardware.set { $0.transport = transport }
+        let input = hardware.input()
+        try input.take(hardware)
+        input.deviceChanged()
+        #expect(hardware.state.withLock { $0.chosenReads } == reads)
+        input.stop()
+    }
+
+    @Test func aQuitDoesNotWaitOnABusyQueueForLong() throws {
+        let hardware = FakeHardware()
+        let input = hardware.input()
+        let entered = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        let stopped = DispatchSemaphore(value: 0)
+        let released = DispatchSemaphore(value: 0)
+        let sink = InputSink(
+            deliver: { _, _, _ in
+                entered.signal()
+                finish.wait()
+            }, routeChanged: {}, inputFailed: {})
+        _ = try input.start(device: headset, followsDefault: false, sink: sink)
+        hardware.set { $0.renderStatus = noErr }
+        let context = try hardware.context
+        Thread.detachNewThread { _ = try? hardware.render() }
+        entered.wait()
+        // The stop holds the control queue until the delivery ends.
+        Thread.detachNewThread {
+            input.stop()
+            stopped.signal()
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while context.gate.current != nil, Date() < deadline { usleep(1000) }
+        Thread.detachNewThread {
+            input.releaseReady(wait: true)
+            released.signal()
+        }
+        #expect(released.wait(timeout: .now() + 10) == .success)
+        #expect(stopped.wait(timeout: .now()) == .timedOut, "the queue was still busy")
+        finish.signal()
+        #expect(stopped.wait(timeout: .now() + 10) == .success)
+    }
+
+    @Test func theOldSinkIsLetGoByTheThreadThatEndsIt() {
+        let gate = SinkGate()
+        let entered = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        let ended = DispatchSemaphore(value: 0)
+        let releasedOn = Mutex<String?>(nil)
+        gate.begin(SinkProbe.sink { name in releasedOn.withLock { $0 = name } })
+
+        let audio = Thread {
+            _ = gate.deliver(firstFrame: 0) { _ in
+                entered.signal()
+                finish.wait()
+                return noErr
+            }
+        }
+        audio.name = "audio"
+        audio.start()
+        entered.wait()
+        let control = Thread {
+            gate.end()
+            ended.signal()
+        }
+        control.name = "control"
+        control.start()
+        let deadline = Date().addingTimeInterval(10)
+        while gate.current != nil, Date() < deadline { usleep(1000) }
+        finish.signal()
+        #expect(ended.wait(timeout: .now() + 10) == .success)
+        #expect(releasedOn.withLock { $0 } == "control")
     }
 }
