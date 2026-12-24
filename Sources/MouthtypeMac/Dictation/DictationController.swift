@@ -1180,7 +1180,7 @@ final class DictationController {
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
         // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
         if result.method == .paste, result.outcome == .unknown, !session.historyPaused, !translated {
-            corrections?.pasted(result.finalText, dictationID: session.id, target: result.target)
+            corrections?.pasted(result.fieldText ?? result.finalText, dictationID: session.id, target: result.target)
         }
         // A deleted take raises no card, so nothing is left to hold the pill up.
         // Held, partial and delivered results all pick their card in one place, the same one Paste Last uses.

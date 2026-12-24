@@ -115,6 +115,8 @@ import UniformTypeIdentifiers
     private(set) var sendAfterInsertError: String?
     private(set) var typedDeliveryBundleIDs: [String] = []
     private(set) var typedDeliveryError: String?
+    private(set) var formattedPasteBundleIDs: [String] = []
+    private(set) var formattedPasteError: String?
     private(set) var spokenSendEnabled = false
     private(set) var spokenToneEnabled = false
     private(set) var spokenSendPhrases = SendAfterInsertSettings.defaultSpokenSendPhrases
@@ -533,6 +535,7 @@ import UniformTypeIdentifiers
         sendChord = sendSettings.chord
         sendAfterInsertBundleIDs = sendSettings.bundleIDs.sorted()
         typedDeliveryBundleIDs = TypedDeliverySettings(defaults: defaults).bundleIDs.sorted()
+        formattedPasteBundleIDs = FormattedPasteSettings(defaults: defaults).bundleIDs.sorted()
         spokenSendEnabled = sendSettings.spokenSendEnabled
         spokenSendPhrases = sendSettings.spokenSendPhrases
         spokenToneEnabled = SpokenToneSettings(defaults: defaults).enabled
@@ -825,6 +828,42 @@ import UniformTypeIdentifiers
         }
         typedDeliveryError = nil
         addTypedDelivery(bundleID: bundleID)
+    }
+
+    func addFormattedPaste(bundleID: String) {
+        let settings = FormattedPasteSettings(defaults: defaults)
+        settings.add(bundleID)
+        formattedPasteBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func removeFormattedPaste(bundleID: String) {
+        let settings = FormattedPasteSettings(defaults: defaults)
+        settings.remove(bundleID)
+        formattedPasteBundleIDs = settings.bundleIDs.sorted()
+    }
+
+    func chooseFormattedPasteApplication() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose an application"
+        panel.prompt = "Add application"
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.addFormattedPasteApplication(at: url)
+        }
+    }
+
+    func addFormattedPasteApplication(at url: URL) {
+        guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
+            formattedPasteError = "That application has no readable bundle identifier."
+            return
+        }
+        formattedPasteError = nil
+        addFormattedPaste(bundleID: bundleID)
     }
 
     func setSpokenToneEnabled(_ enabled: Bool) {

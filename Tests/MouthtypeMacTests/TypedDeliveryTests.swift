@@ -197,6 +197,7 @@ private final class RecordingPasteboard: PasteboardAccess {
     func restore(_ snapshot: PasteboardSnapshot) { touches += 1 }
     func write(_ text: String, markers: [String]) { touches += 1 }
     func writePromise(_ text: String, markers: [String], onRead: @escaping @Sendable () -> Void) { touches += 1 }
+    func writePromise(_ formatted: FormattedPaste, markers: [String], onRead: @escaping @Sendable () -> Void) { touches += 1 }
 }
 
 @MainActor

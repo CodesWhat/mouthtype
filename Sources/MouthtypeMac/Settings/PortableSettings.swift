@@ -570,6 +570,15 @@ import MouthtypeCore
                     return nil
                 }),
             .make(
+                "delivery.formattedApps", "Paste with formatting", keys: [FormattedPasteSettings.Key.bundleIDs],
+                read: { FormattedPasteSettings(defaults: $0).bundleIDs.sorted() },
+                normalize: normalizedBundleIDs, describe: listed, differences: { listChanges($0, $1) { $0 } },
+                apply: { ids, model in
+                    for id in model.formattedPasteBundleIDs where !ids.contains(id) { model.removeFormattedPaste(bundleID: id) }
+                    for id in ids where !model.formattedPasteBundleIDs.contains(id) { model.addFormattedPaste(bundleID: id) }
+                    return nil
+                }),
+            .make(
                 "delivery.splitPasteTerminals", "Split long pastes in these terminals", keys: [PasteSettings.key],
                 read: { defaults in
                     PasteSettings.supportedTerminals.map(\.bundleID).filter { PasteSettings.chunksEnabled($0, defaults: defaults) }.sorted()
@@ -814,7 +823,7 @@ import MouthtypeCore
         return lines
     }
 
-    /// What Send after inserting, Type instead of paste and the Style contexts save: whatever an app calls itself. The
+    /// What Send after inserting, Type instead of paste, Paste with formatting and the Style contexts save: whatever an app calls itself. The
     /// app rules are stricter and check their own.
     private static func isAppID(_ id: String) -> Bool {
         !id.isEmpty && !id.unicodeScalars.contains { CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains($0) }

@@ -143,6 +143,7 @@ private final class OffLoginService: LoginItemService {
         model.setSpokenSendPhrases("ship it, over and out")
         model.setSpokenSendEnabled(true)
         model.addTypedDelivery(bundleID: "test.typed")
+        model.addFormattedPaste(bundleID: "test.formatted")
         model.setChunks(true, bundleID: "com.apple.Terminal")
         model.setSounds(!SoundPreference.isEnabled(defaults))
         model.setLivePreview(!LivePreviewPreference.isEnabled(defaults))

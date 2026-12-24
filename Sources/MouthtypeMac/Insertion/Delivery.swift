@@ -53,6 +53,9 @@ struct DeliveryResult: Sendable {
     /// The clipboard held only a file promise (a copied Photos picture, a Mail attachment), which can't be put back
     /// once borrowed, so the transcript stays on the clipboard after the paste.
     var transcriptStaysOnClipboard: Bool = false
+    /// What the field was given when a paste with formatting made it differ from `finalText`: the words without their
+    /// Markdown symbols. Nil otherwise.
+    var fieldText: String? = nil
     /// When typing stopped early, the text that was never typed: what the Copy card offers. Nil otherwise.
     var untypedText: String? = nil
     /// Typing stopped partway because the screen locked or the Mac slept. Only meaningful with a typed `.partialPaste`.

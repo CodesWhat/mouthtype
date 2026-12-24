@@ -565,13 +565,15 @@ import Testing
         let long = String(repeating: "Keep every word of this. ", count: 18) + "Last."
         fixture.preview(
             try Fixture.file(settings: [
-                "send.apps": ids, "delivery.typedApps": ids, "delivery.splitPasteTerminals": ["com.mitchellh.ghostty"],
+                "send.apps": ids, "delivery.typedApps": ids, "delivery.formattedApps": ids,
+                "delivery.splitPasteTerminals": ["com.mitchellh.ghostty"],
                 "cleanup.instructions": long, "send.byVoicePhrases": ["send it", "and go"], "text.roleFonts": ["body": "Menlo"],
             ]))
         let plan = try #require(fixture.model.transfer.plan)
         let details = Dictionary(uniqueKeysWithValues: plan.changes.map { ($0.name, $0.details) })
         #expect(details["send.apps"] == ids.map { "Add \($0)" } + ["Remove test.old"])
         #expect(details["delivery.typedApps"] == ids.map { "Add \($0)" })
+        #expect(details["delivery.formattedApps"] == ids.map { "Add \($0)" })
         #expect(details["delivery.splitPasteTerminals"] == ["Add Ghostty"])
         #expect(details["cleanup.instructions"] == ["Now: Old words.", "New: \(long)"])
         #expect(details["send.byVoicePhrases"] == ["Add \u{201C}and go\u{201D}", "Remove \u{201C}send message\u{201D}"])
@@ -607,6 +609,7 @@ import Testing
             "send.byVoicePhrases": { $0.spokenSendPhrases == $1.spokenSendPhrases },
             "send.byVoice": { $0.spokenSendEnabled == $1.spokenSendEnabled },
             "delivery.typedApps": { $0.typedDeliveryBundleIDs == $1.typedDeliveryBundleIDs },
+            "delivery.formattedApps": { $0.formattedPasteBundleIDs == $1.formattedPasteBundleIDs },
             "delivery.splitPasteTerminals": { $0.chunkedTerminals == $1.chunkedTerminals },
             "recording.sounds": { $0.sounds == $1.sounds },
             "recording.liveWords": { $0.livePreview == $1.livePreview },
@@ -781,6 +784,7 @@ import Testing
         defer { source.tearDown() }
         source.model.addSendAfterInsert(bundleID: "test.my_sender")
         source.model.addTypedDelivery(bundleID: "test.my_typist")
+        source.model.addFormattedPaste(bundleID: "test.my_writer")
         source.model.addContextApp(.work, bundleID: "test.my_chat", appName: "Chat")
         // The app rules refuse an underscore themselves, so no export can carry one.
         source.model.setAppStyle(bundleID: "test.my_rule", appName: "Rule", tone: .formal)
@@ -794,16 +798,17 @@ import Testing
         target.model.transfer.confirmImport()
         #expect(target.model.sendAfterInsertBundleIDs == ["test.my_sender"])
         #expect(target.model.typedDeliveryBundleIDs == ["test.my_typist"])
+        #expect(target.model.formattedPasteBundleIDs == ["test.my_writer"])
         #expect(target.model.appStyles.contexts.context(bundleID: "test.my_chat") == .work)
 
         target.preview(
             try Fixture.file(settings: [
-                "send.apps": ["has space"], "delivery.typedApps": [""],
+                "send.apps": ["has space"], "delivery.typedApps": [""], "delivery.formattedApps": ["test.a", "test.a"],
                 "style.contexts": ["work": ["removed": [String](), "apps": [["bundleID": "a\nb", "appName": "A"]], "sites": [String]()]],
                 "style.appRules": ["apps": [["bundleID": "test.my_rule", "appName": "R", "level": "off"]], "websites": [Any]()],
             ]))
         #expect(target.model.transfer.plan?.changes == [])
-        #expect(target.model.transfer.plan?.skipped.count == 4)
+        #expect(target.model.transfer.plan?.skipped.count == 5)
     }
 
     @Test func sendByVoiceTakesWhatTheSettingsBoxCanHold() throws {
