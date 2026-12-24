@@ -8,6 +8,8 @@ public final class MCPServer {
     private typealias Object = [String: Any]
     private enum Phase { case fresh, initializing, ready }
     private var phase = Phase.fresh
+    /// Transcriptions accepted and not yet finished, by request ID. A string ID never equals a number.
+    private var transcriptions: [NSObject: Task<Void, Never>] = [:]
     private let enabled: () -> Bool
     private let store: () throws -> TranscriptStore
     private let vocabulary: () -> FileVocabulary
@@ -41,11 +43,50 @@ public final class MCPServer {
                 let result = try await FileTranscriptionCommand.transcribe(url, speakers: false)
                 return result.transcription.text
             })
-        while let line = readLine() {
-            guard let reply = await server.respond(to: line) else { continue }
-            do { try output.write(contentsOf: Data((reply + "\n").utf8)) } catch { return EX_IOERR }
+        let (lines, input) = AsyncStream.makeStream(of: String.self)
+        // readLine() blocks, so it gets its own thread instead of the main actor or the shared pool.
+        Thread.detachNewThread {
+            while let line = readLine() { input.yield(line) }
+            input.finish()
         }
-        return 0
+        return await server.serve(lines) { try output.write(contentsOf: Data($0.utf8)) }
+    }
+
+    /// Answers lines as they arrive. Transcriptions run one at a time beside the loop, so a long one
+    /// doesn't hold up `ping` or `notifications/cancelled`.
+    func serve(_ lines: AsyncStream<String>, write: @escaping (String) throws -> Void) async -> Int32 {
+        var status: Int32 = 0
+        var reader: Task<Void, Never>?
+        var last: Task<Void, Never>?
+        func send(_ reply: String?) {
+            guard status == 0, let reply else { return }
+            do { try write(reply + "\n") } catch {
+                status = EX_IOERR
+                reader?.cancel()
+                transcriptions.values.forEach { $0.cancel() }
+            }
+        }
+        reader = Task {
+            for await line in lines {
+                switch receive(line) {
+                case .reply(let reply): send(reply)
+                case .transcription(let id, let run):
+                    let previous = last
+                    last = Task {
+                        await previous?.value
+                        let reply = Task.isCancelled ? nil : await run()
+                        transcriptions[id] = nil
+                        if !Task.isCancelled { send(reply) }
+                    }
+                    transcriptions[id] = last
+                }
+                if status != 0 { break }
+            }
+        }
+        await reader?.value
+        // End of input: finish what was accepted. After a failed write there is nobody left to answer.
+        if status == 0 { await last?.value }
+        return status
     }
 
     private enum Tool: String, CaseIterable {
@@ -81,7 +122,7 @@ public final class MCPServer {
         }
     }
 
-    private func call(_ tool: Tool, arguments: [String: String]) async throws -> String {
+    private func call(_ tool: Tool, arguments: [String: String]) throws -> String {
         switch tool {
         case .search:
             guard let query = arguments["query"] else { throw CocoaError(.coderValueNotFound) }
@@ -95,43 +136,97 @@ public final class MCPServer {
             try vocabulary().save(original: nil, rule: DictionaryRule(heard: heard, written: written))
             return "Spelling added."
         case .file:
-            guard let path = arguments["path"], path.hasPrefix("/"), !path.utf8.contains(0) else { throw CocoaError(.fileReadInvalidFileName) }
-            let url = try FileTranscriptionCommand.Options(["--", path]).inputURL()
-            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
-            return try await transcribe(url)
+            throw CocoaError(.featureUnsupported)  // `transcribeFile` runs this one.
         }
     }
 
+    private func transcribeFile(_ arguments: [String: String]) async throws -> String {
+        guard let path = arguments["path"], path.hasPrefix("/"), !path.utf8.contains(0) else { throw CocoaError(.fileReadInvalidFileName) }
+        let url = try FileTranscriptionCommand.Options(["--", path]).inputURL()
+        guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
+        return try await transcribe(url)
+    }
+
+    private enum Incoming {
+        case reply(String?)
+        case transcription(id: NSObject, run: () async -> String?)
+    }
+
     func respond(to line: String) async -> String? {
+        switch receive(line) {
+        case .reply(let reply): reply
+        case .transcription(_, let run): await run()
+        }
+    }
+
+    private static func requestID(_ value: Any?) -> NSObject? {
+        if let string = value as? NSString { return string }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number
+    }
+
+    private static func message(_ id: Any, _ key: String, _ value: Object) -> String? {
+        let message: Object = ["jsonrpc": "2.0", "id": id, key: value]
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func failure(_ id: Any, _ code: Int, _ text: String) -> String? {
+        message(id, "error", ["code": code, "message": text])
+    }
+
+    private func disabled(_ id: Any) -> String? {
+        phase = .fresh
+        return Self.failure(id, -32001, "Mouthtype automation is off.")
+    }
+
+    private func result(_ id: Any, _ tool: Tool, _ outcome: Result<String, Error>) -> String? {
+        guard enabled() else { return disabled(id) }
+        let text: String
+        let failed: Bool
+        switch outcome {
+        case .success(let value):
+            text = value
+            failed = false
+        case .failure:
+            text = tool == .spelling ? "Could not add spelling. Check for a duplicate or invalid entry." : "Could not complete the requested operation."
+            failed = true
+        }
+        return Self.message(id, "result", ["content": [["type": "text", "text": text]], "isError": failed])
+    }
+
+    /// Handles one line. Everything is answered here except `transcribe_file`, which is returned to run.
+    private func receive(_ line: String) -> Incoming {
         var id: Any = NSNull()
-        func reply(_ key: String, _ value: Object) -> String? {
-            let message: Object = ["jsonrpc": "2.0", "id": id, key: value]
-            guard let data = try? JSONSerialization.data(withJSONObject: message) else { return nil }
-            return String(decoding: data, as: UTF8.self)
-        }
-        func error(_ code: Int, _ message: String) -> String? {
-            reply("error", ["code": code, "message": message])
-        }
+        func reply(_ key: String, _ value: Object) -> Incoming { .reply(Self.message(id, key, value)) }
+        func error(_ code: Int, _ message: String) -> Incoming { .reply(Self.failure(id, code, message)) }
         guard let json = try? JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed) else {
             return error(-32700, "Parse error")
         }
         guard let request = json as? Object, request["jsonrpc"] as? String == "2.0", let method = request["method"] as? String else {
             return error(-32600, "Invalid request")
         }
+        var requestID: NSObject?
         if let supplied = request["id"] {
-            guard supplied is String || (supplied is NSNumber && CFGetTypeID(supplied as CFTypeRef) != CFBooleanGetTypeID()) else {
-                return error(-32600, "Invalid request ID")
-            }
-            id = supplied
+            guard let valid = Self.requestID(supplied) else { return error(-32600, "Invalid request ID") }
+            requestID = valid
+            id = valid
+        }
+        // Cancelling only stops work, so it applies even once automation has been turned off.
+        if requestID == nil, method == "notifications/cancelled",
+            let target = Self.requestID((request["params"] as? Object)?["requestId"])
+        {
+            transcriptions[target]?.cancel()
         }
         guard enabled() else {
             phase = .fresh
-            return request["id"] == nil ? nil : error(-32001, "Mouthtype automation is off.")
+            return requestID == nil ? .reply(nil) : .reply(disabled(id))
         }
-        guard request["id"] != nil else {
+        guard let requestID else {
             if method == "notifications/initialized", phase == .initializing { phase = .ready }
-            return nil
+            return .reply(nil)
         }
+        guard transcriptions[requestID] == nil else { return error(-32600, "Request ID already in use") }
         guard let params = (request["params"] ?? Object()) as? Object else { return error(-32602, "Invalid parameters") }
         if method == "ping" { return reply("result", [:]) }
         if method == "initialize" {
@@ -157,19 +252,15 @@ public final class MCPServer {
             Set(arguments.keys) == Set(tool.fields.keys),
             arguments.values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return error(-32602, "Unknown tool or invalid arguments") }
-        let text: String
-        let failed: Bool
-        do {
-            text = try await call(tool, arguments: arguments)
-            failed = false
-        } catch {
-            text = tool == .spelling ? "Could not add spelling. Check for a duplicate or invalid entry." : "Could not complete the requested operation."
-            failed = true
+        guard tool == .file else { return .reply(result(id, tool, Result { try call(tool, arguments: arguments) })) }
+        return .transcription(id: requestID) { [id] in
+            // It may have waited behind another transcription.
+            guard self.enabled() else { return self.disabled(id) }
+            do {
+                return self.result(id, tool, .success(try await self.transcribeFile(arguments)))
+            } catch {
+                return self.result(id, tool, .failure(error))
+            }
         }
-        guard enabled() else {
-            phase = .fresh
-            return error(-32001, "Mouthtype automation is off.")
-        }
-        return reply("result", ["content": [["type": "text", "text": text]], "isError": failed])
     }
 }

@@ -28,6 +28,8 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 
 History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
+The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
+
 ## URLs
 
 | URL | What it does |
