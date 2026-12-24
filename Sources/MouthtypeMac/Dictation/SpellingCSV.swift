@@ -22,6 +22,19 @@ struct SpellingImportPreview {
     let rows: [Row]
     let problem: String?
     let originalContents: Data?
+    /// Entries left out before the rows were built: off or a regular expression in the source app, or a correction with no replacement.
+    var skippedOff = 0
+    var skippedRegularExpressions = 0
+    var skippedNoReplacement = 0
+    var skippedNote: String? {
+        var parts: [String] = []
+        if skippedOff > 0 { parts.append("\(skippedOff) turned off") }
+        if skippedRegularExpressions > 0 {
+            parts.append("\(skippedRegularExpressions) regular expression\(skippedRegularExpressions == 1 ? "" : "s")")
+        }
+        if skippedNoReplacement > 0 { parts.append("\(skippedNoReplacement) with no replacement") }
+        return parts.isEmpty ? nil : "Left out: \(parts.joined(separator: ", "))."
+    }
     var additions: [DictionaryRule] { rows.filter { $0.status == .add }.map(\.rule) }
     var canImport: Bool {
         problem == nil && !additions.isEmpty && !rows.contains { if case .invalid = $0.status { true } else { false } }

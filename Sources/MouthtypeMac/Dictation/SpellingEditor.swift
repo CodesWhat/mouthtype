@@ -33,7 +33,7 @@ import Observation
         importFileName = fileName
         importSource = source
         showingImport = true
-        do { importPreview = try store.previewImport(data, source: source) } catch { importError = error.localizedDescription }
+        do { importPreview = try store.previewImport(data, source: source, fileName: fileName) } catch { importError = error.localizedDescription }
     }
 
     func previewImport(fileURL: URL, source: SpellingImportSource = .mouthtype) {
@@ -79,7 +79,7 @@ import Observation
             onLibraryChanged()
             importMessage = "Imported \(count) spelling\(count == 1 ? "" : "s")."
         } catch FileVocabulary.WriteError.changed {
-            importError = "The spelling library changed after this preview. Cancel and choose the CSV again."
+            importError = "The spelling library changed after this preview. Cancel and choose the file again."
         } catch { importError = error.localizedDescription }
     }
 

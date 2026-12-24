@@ -499,15 +499,21 @@ Switching to another page, or closing the window, with an unsaved spelling or ph
 > [!NOTE]
 > Import stays off, with the reason beside it, while any row is invalid. A conflicting alias or invalid row blocks the whole import until the CSV is fixed.
 
-The preview shows new rows, already-saved aliases, repeated rows and errors. Identical aliases are skipped. **Import** adds only the previewed new spellings and preserves existing entries, their order and metadata. **Cancel** changes nothing. Save or cancel a dirty spelling draft first. If another writer changes the library after preview, cancel and choose the CSV again to review the current state.
+The preview shows new rows, already-saved aliases, repeated rows and errors. Identical aliases are skipped. **Import** adds only the previewed new spellings and preserves existing entries, their order and metadata. **Cancel** changes nothing. Save or cancel a dirty spelling draft first. If another writer changes the library after preview, cancel and choose the file again to review the current state.
 
 ### Import from another app
 
-The **More…** menu next to Import CSV reads other dictation apps' dictionary exports into the same preview, so nothing is overwritten and nothing changes until you confirm.
+The **More…** menu next to Import CSV reads word lists from other dictation apps into the same preview, so nothing is overwritten and nothing changes until you confirm. It only reads the file you pick.
 
-- **Wispr Flow (CSV).** One word per row, or `misspelling,correction` with no header row, as Wispr Flow writes it. Empty fields are dropped. A row with more than two filled columns is an error.
+- **Wispr Flow (CSV).** Wispr Flow has no dictionary export. This reads the CSV layout its own bulk import takes: one word per row, or `misspelling,correction`, with no header row. Empty fields are dropped. A row with more than two filled columns is an error.
 - **VoiceInk (JSON).** A VoiceInk dictionary export. Each vocabulary term saves as a name, and each source phrase of a replacement saves as a heard form for that replacement.
-- Superwhisper and MacWhisper are not supported. Neither publishes a documented dictionary file format.
+- **FluidVoice (JSON).** The `FluidVoice_Dictionary_*.json` dictionary export. Each custom word saves as a name, and each source phrase of a replacement saves as a heard form. Mouthtype has no word weights or case-sensitive replacements, so those settings are dropped and the word is imported.
+- **TypeWhisper (JSON).** The `dictionary-export.json` dictionary export. A term saves as a name and a correction saves as a heard form for its replacement. Entries that are off, are regular expressions or are corrections with a missing or blank replacement are left out, and the preview says how many of each.
+- **Aqua Voice (TXT, CSV, JSON).** A dictionary or replacements file. In TXT, one word per line or `from<TAB>to`, and lines starting with `#` are comments. In CSV, one column of words or two of `from,to`, with an optional `word` or `from,to` header. In JSON, a list of words or of `{"from", "to"}` objects, on its own or as the only list inside an object. Aqua doesn't document what surrounds the list, so other shapes are refused.
+- **Word List (TXT).** One word or phrase per line, each saved as a name. It works for OpenWhispr's `dictionary.txt` and any other plain list.
+- Superwhisper, Handy, MacWhisper and Spokenly files aren't supported.
+
+Text and JSON files from FluidVoice, TypeWhisper, Aqua Voice and word lists must be UTF-8, with or without a byte order mark. Blank lines in text files are skipped.
 
 The preview, duplicate handling and limits are the same as Import CSV. Rows already saved are skipped, and a heard phrase that is saved with a different spelling blocks the import until the file is fixed.
 

@@ -309,16 +309,28 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         try write(Self.render(entries))
     }
 
-    func previewImport(_ data: Data, source: SpellingImportSource = .mouthtype) throws -> SpellingImportPreview {
+    func previewImport(_ data: Data, source: SpellingImportSource = .mouthtype, fileName: String = "") throws -> SpellingImportPreview {
         let original = try libraryContents()
         let entries = try managedEntries(contents: original)
         let candidates: [SpellingImportSource.Candidate]
-        do { candidates = try source.candidates(from: data) } catch { return SpellingImportPreview(rows: [], problem: error.localizedDescription, originalContents: original) }
+        do { candidates = try source.candidates(from: data, fileName: fileName) } catch { return SpellingImportPreview(rows: [], problem: error.localizedDescription, originalContents: original) }
         let existing = Dictionary(uniqueKeysWithValues: entries.map { (Self.heardKey(Self.rule($0).heard), Self.rule($0).written) })
         var seen: [String: String] = [:]
-        let rows = candidates.map { candidate -> SpellingImportPreview.Row in
+        var skippedOff = 0
+        var skippedRegularExpressions = 0
+        var skippedNoReplacement = 0
+        let rows = candidates.compactMap { candidate -> SpellingImportPreview.Row? in
             let line: Int, heard: String, written: String
             switch candidate {
+            case .skipped(.off):
+                skippedOff += 1
+                return nil
+            case .skipped(.regularExpression):
+                skippedRegularExpressions += 1
+                return nil
+            case .skipped(.noReplacement):
+                skippedNoReplacement += 1
+                return nil
             case let .bad(badLine, badHeard, message):
                 return .init(id: badLine, rule: DictionaryRule(heard: badHeard, written: ""), status: .invalid(message))
             case let .pair(pairLine, pairHeard, pairWritten):
@@ -334,18 +346,20 @@ final class FileVocabulary: VocabularyProviding, Sendable {
             } else if let saved = existing[key] {
                 status = saved == written ? .existing : .invalid("Conflicts with the saved spelling “\(saved)”.")
             } else if let earlier = seen[key] {
-                status = earlier == written ? .duplicate : .invalid("Conflicts with another CSV row.")
+                status = earlier == written ? .duplicate : .invalid("Conflicts with another row in this file.")
             } else {
                 status = .add
             }
             seen[key] = written
             return .init(id: line, rule: rule, status: status)
         }
-        return SpellingImportPreview(rows: rows, problem: rows.isEmpty ? source.emptyProblem : nil, originalContents: original)
+        return SpellingImportPreview(
+            rows: rows, problem: rows.isEmpty ? source.emptyProblem : nil, originalContents: original, skippedOff: skippedOff,
+            skippedRegularExpressions: skippedRegularExpressions, skippedNoReplacement: skippedNoReplacement)
     }
 
     func importSpellings(_ preview: SpellingImportPreview) throws {
-        guard preview.canImport else { throw WriteError.invalid("Fix the CSV errors before importing.") }
+        guard preview.canImport else { throw WriteError.invalid("Fix the errors in this file before importing.") }
         let contents = try libraryContents()
         guard contents == preview.originalContents else { throw WriteError.changed }
         var entries = try managedEntries(contents: contents)
