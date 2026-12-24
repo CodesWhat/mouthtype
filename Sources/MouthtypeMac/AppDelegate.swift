@@ -48,7 +48,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         activity: { [weak self] in
             .resolve(
                 phase: self?.dictation?.phase, recovering: self?.recovery?.isRecovering == true,
-                transcribingFile: self?.fileTranscriptionModel.isBusy == true, editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
+                transcribingFile: self?.fileTranscriptionQueue.isBusy == true, editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
         })
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
@@ -59,7 +59,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }, transformer: cleanerHost,
         busy: { [weak self] in
             guard let self else { return true }
-            return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionModel.isBusy || self.recovery?.isRecovering == true || self.appUpdater.blocksNewWork
+            return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionQueue.isBusy || self.recovery?.isRecovering == true || self.appUpdater.blocksNewWork
         }, changed: { [weak self] in self?.appUpdater.refreshActivity() },
         styleFor: { selection in
             let styles = (try? AppCleanupStyles.load()) ?? AppCleanupStyles()
@@ -84,7 +84,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             engine: cleanerHost, lastTake: { [weak self] in self?.inserter?.currentTake },
             busy: { [weak self] in
                 guard let self else { return true }
-                return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionModel.isBusy || self.recovery?.isRecovering == true
+                return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionQueue.isBusy || self.recovery?.isRecovering == true
                     || self.appUpdater.blocksNewWork || self.selectionCleanupModel.hasPreview || self.microphoneHeld(byOtherThan: .voiceEdit)
             },
             secureContext: { AccessibilityFocusReader().isSecureInputEnabled || AccessibilityFocusReader().snapshotApplication().isSecure },
@@ -100,7 +100,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self[keyPath: slot] = value
         return value
     }
-    private lazy var fileTranscriptionModel: FileTranscriptionModel = FileTranscriptionModel(
+    private lazy var fileTranscriptionQueue: FileTranscriptionQueue = FileTranscriptionQueue(
         makeJob: { [weak self] in
             guard let self, case .ready = self.engineHost.state, let engine = self.engineHost.engine else {
                 throw CocoaError(.featureUnsupported)
@@ -127,7 +127,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         copy: { SystemClipboard().write($0) })
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
-    private lazy var fileTranscriptionWindow = FileTranscriptionWindow(model: fileTranscriptionModel)
+    private lazy var fileTranscriptionWindow = FileTranscriptionWindow(queue: fileTranscriptionQueue)
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
     /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
@@ -214,7 +214,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.canPlay = { [weak self] in
             guard let self else { return false }
             return self.dictation?.phase == .idle && self.recovery?.isRecovering != true
-                && !self.fileTranscriptionModel.isBusy && !self.isTerminating && !self.appUpdater.blocksNewWork
+                && !self.fileTranscriptionQueue.isBusy && !self.isTerminating && !self.appUpdater.blocksNewWork
         }
         if let recovery {
             let home = model.home
@@ -651,7 +651,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
                 guard self?.isTerminating != true, self?.historyClearing != true, self?.appUpdater.blocksNewWork != true,
-                    self?.fileTranscriptionModel.isBusy != true
+                    self?.fileTranscriptionQueue.isBusy != true
                 else { return false }
                 if case .ready = engineHost.state { return true }
                 return false
@@ -667,7 +667,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dictation.canStartRecording = { [weak self] in
             guard self?.isTerminating != true, self?.historyClearing != true, self?.recovery?.isRecovering != true,
-                self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionModel.isBusy != true,
+                self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionQueue.isBusy != true,
                 self?.voiceEditModel.phase.holdsMicrophone != true, self?.microphoneHeld(byOtherThan: .dictation) != true
             else { return false }
             self?.builtSettingsWindow?.model.home.stopPlayback()
@@ -881,7 +881,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         isTerminating = true
         audioPurgeLoop?.cancel()
         audioQuiet.end()
-        fileTranscriptionModel.cancel()
+        fileTranscriptionQueue.cancel()
         guard menuBar != nil else { return }
         shortcuts.unregisterAll()
         hotkeyService?.stop()

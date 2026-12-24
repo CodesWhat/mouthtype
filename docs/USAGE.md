@@ -165,7 +165,7 @@ To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual 
 
 **Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. Quieting mutes supported output while recording and restores the state Mouthtype still owns. If a crash leaves the output muted, the next launch unmutes it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
-Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import one WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV file (choose it or drop it on the window) up to 2 hours and 4 GB. The full raw result is selectable, with explicit Copy and Save (Text, SRT or WebVTT). It preserves the original and does not paste, run cleanup or change dictation statistics. See [file transcription](FILE-TRANSCRIPTION.md).
+Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). It preserves the originals and does not paste, run cleanup or change dictation statistics. See [file transcription](FILE-TRANSCRIPTION.md).
 
 ## Experimental Linux source
 

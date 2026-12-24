@@ -32,21 +32,27 @@ private struct PageEngine: Transcriber {
     func thePickerDropAndDecoderAcceptTheSameType(ext: String) async throws {
         let type = try #require(UTType(filenameExtension: ext))
         #expect(FileTranscriptionPanels.contentTypes.contains(type))
-        let transcription = FileTranscriptionModel(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in })
-        transcription.drop([URL(fileURLWithPath: "/a/take.\(ext)")])
-        #expect(transcription.errorMessage != AudioFileError.unsupportedFormat.errorDescription)
+        let queue = FileTranscriptionQueue(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in })
+        queue.add([URL(fileURLWithPath: "/a/take.\(ext)")])
+        // Waiting for the model, not listed as unsupported.
+        #expect(queue.items.first?.model.state == .idle)
         // A missing file of a listed type is unreadable, not an unsupported one.
         await #expect(throws: AudioFileError.invalidAudio) {
             try await MacAudioFileDecoder().decode(URL(fileURLWithPath: "/missing/take.\(ext)"), limits: .standard)
         }
     }
 
-    private func running() async -> (FileTranscriptionModel, PageGate) {
+    @Test func theWindowAndTheOpenPanelSpeakOfSeveralFiles() {
+        #expect(FileTranscriptionView.summary.hasSuffix("up to 2 hours and 4 GB each. Drop files here or choose them. Your originals stay unchanged."))
+        #expect(FileTranscriptionPanels.message.hasSuffix("up to 2 hours and 4 GB each. Your originals stay unchanged."))
+    }
+
+    private func running() async -> (FileTranscriptionQueue, PageGate) {
         let gate = PageGate()
-        let transcription = FileTranscriptionModel(makeJob: { AudioFileTranscription(decoder: PageDecoder(), engine: PageEngine(gate: gate)) }, copy: { _ in })
-        transcription.start(URL(fileURLWithPath: "/audio.wav"))
+        let queue = FileTranscriptionQueue(makeJob: { AudioFileTranscription(decoder: PageDecoder(), engine: PageEngine(gate: gate)) }, copy: { _ in })
+        queue.add([URL(fileURLWithPath: "/audio.wav")])
         for _ in 0..<500 where await !gate.entered { await Task.yield() }
-        return (transcription, gate)
+        return (queue, gate)
     }
 
     private func settings(_ transcribeOpens: @escaping @MainActor () -> Void) -> SettingsModel {
@@ -62,8 +68,9 @@ private struct PageEngine: Transcriber {
         #expect(opens == 1 && model.page == .style && model.settingsOpen)
     }
 
-    @Test func switchingPagesAndClosingTheMainWindowLeaveARunGoing() async {
-        let (transcription, gate) = await running()
+    @Test func switchingPagesAndClosingTheMainWindowLeaveARunGoing() async throws {
+        let (queue, gate) = await running()
+        let transcription = try #require(queue.items.first?.model)
         let model = settings {}
         #expect(model.select(.style) && model.select(.home))
         let main = SettingsWindow(model: model)
@@ -75,9 +82,10 @@ private struct PageEngine: Transcriber {
         main.window?.delegate = nil
     }
 
-    @Test func closingTheTranscribeWindowCancelsARunningTranscription() async {
-        let (transcription, gate) = await running()
-        let controller = FileTranscriptionWindow(model: transcription)
+    @Test func closingTheTranscribeWindowCancelsARunningTranscription() async throws {
+        let (queue, gate) = await running()
+        let transcription = try #require(queue.items.first?.model)
+        let controller = FileTranscriptionWindow(queue: queue)
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         #expect(transcription.state == .cancelling)
         await gate.release()
@@ -87,7 +95,7 @@ private struct PageEngine: Transcriber {
     }
 
     @Test func theTranscribeWindowIsItsOwnTitledWindow() {
-        let controller = FileTranscriptionWindow(model: FileTranscriptionModel(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in }))
+        let controller = FileTranscriptionWindow(queue: FileTranscriptionQueue(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in }))
         #expect(controller.window?.title == "Transcribe Audio File")
         #expect(controller.window?.styleMask.contains(.closable) == true)
         #expect(controller.window?.contentLayoutRect.size.width == FileTranscriptionView.size.width)

@@ -68,10 +68,10 @@ VoiceOver reads the menu bar icon's state ("Mouthtype", "recording", "processing
 
 ### Transcribe Audio File
 
-**Transcribe Audio File…** in the menu opens the Transcribe Audio File window. Home also has a Transcribe a file button. Choose or drop one WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV file, then explicitly Copy or Save (Text, SRT or WebVTT).
+**Transcribe Audio File…** in the menu opens the Transcribe Audio File window. Home also has a Transcribe a file button. Choose or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, which are transcribed one at a time, then explicitly Copy, Save or Save All (Text, SRT or WebVTT).
 
 > [!NOTE]
-> Closing the Transcribe Audio File window cancels a running transcription. The Mouthtype window can close without affecting it.
+> Closing the Transcribe Audio File window cancels the running file and pauses the rest. The Mouthtype window can close without affecting it.
 
 See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation behavior.
 

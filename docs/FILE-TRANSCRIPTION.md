@@ -1,13 +1,30 @@
 # Transcribe an audio file
 
-Mouthtype can turn one audio or video file into a raw transcript using the speech model already loaded on your Mac. It doesn't record the microphone or upload your audio.
+Mouthtype can turn audio and video files into raw transcripts using the speech model already loaded on your Mac. It doesn't record the microphone or upload your audio.
 
 ## Transcribe a file
 
 1. Choose **Transcribe Audio File…** in Mouthtype's menu, or the **Transcribe a file…** button on Home. The window opens even when no Mouthtype window is up.
-2. Choose one WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV file, or drop it on the window. If you drop several, Mouthtype takes the first. Drops are ignored while a transcription is running.
+2. Choose WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, or drop them on the window. Several files are transcribed one at a time, in order.
 3. Wait for the status chip to finish. Mouthtype reads and resamples the file in small chunks and shows preparation, transcription and cancellation states.
 4. Use **Copy** to put the transcript on the clipboard, or **Save…** to write a UTF-8 file. The save panel has a Format menu: Text, SRT or WebVTT. SRT and WebVTT are built from the speech model’s word timings (cues break at sentence ends, pauses over 0.6 s, 84 characters or 7 seconds) and are greyed out when the model gave no timings. Times are measured from the start of the file. Neither action runs automatically.
+
+## Several files
+
+With two or more files, the window lists them with a status for each. You can add more while one is running, by drop or with **Add Files…**.
+
+- **Picking a file.** The window shows the running file until you pick one. Click a row, or use the arrow keys, to see that file's transcript or error. Copy and Save act on the file shown.
+- **Pause** lets the running file finish and then stops, so you can dictate. **Resume** carries on with the next waiting file.
+- **Cancel** stops the running file and pauses the rest.
+- **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting, running or done does nothing.
+- **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. Without that change, adding a done file does nothing. If the second run fails or you cancel it, the earlier transcript stays.
+- **Unsupported files** and folders in a drop are listed as Failed, with the reason.
+- **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. **Clear Finished** removes the files that are done. Neither touches anything on disk.
+- **Save All…** appears once two or more transcripts are ready. Pick a folder and one format, and each transcript is written as the source file's name with `.txt`, `.srt` or `.vtt`. Nothing is overwritten: a name that is taken gets " 2", " 3" and so on. SRT and WebVTT skip files with no word timings and say which.
+- **If Mouthtype is busy** with a dictation, recovery or update when the next file is due, the list pauses and says why. Press Resume when it's done.
+- **If the speech model isn't ready**, the list pauses and the files keep waiting. Press Resume when it has loaded.
+
+The list is kept while Mouthtype is running. Quitting clears it, along with any transcript you haven't saved.
 
 ## From Terminal (unreleased)
 
@@ -40,7 +57,7 @@ WebM and Ogg Vorbis aren't supported. A video with no sound is refused with a me
 
 ## What you get
 
-The window shows the file's name, length and size with a status chip, then the full raw transcript with a word count and a RAW · NO CLEANUP tag. The text is selectable. Your original audio is preserved, and Mouthtype refuses to save the transcript over that source file.
+For the file shown, the window has its name, length and size with a status chip, then the full raw transcript with a word count and a RAW · NO CLEANUP tag. The text is selectable. Your original audio is preserved, and Mouthtype refuses to save the transcript over that source file.
 
 ## What it doesn't do
 
@@ -51,9 +68,9 @@ The window shows the file's name, length and size with a status chip, then the f
 
 ## While it runs
 
-Cancel stops further work when the current recognition operation returns. A file that fails to import, or a run you cancel, leaves the previous transcript on screen. A failure also says which file failed.
+Cancel stops further work when the current recognition operation returns. A file that fails to import, or a run you cancel, never touches the transcripts of other files. A failure also says which file failed.
 
 > [!NOTE]
-> Closing the Transcribe Audio File window also cancels a running import. Closing or switching the Mouthtype window does not; the transcript is there when you reopen it.
+> Closing the Transcribe Audio File window also cancels the running file and pauses the rest. Finished transcripts are there when you reopen it. Closing or switching the Mouthtype window cancels nothing.
 
-Dictation, saved-recording recovery and update installation wait until file transcription has finished or cancellation has settled. Finish any dictation or recovery before importing a file.
+Dictation, saved-recording recovery and update installation wait while a file is running or cancelling, and through the whole list unless you pause it. Finish any dictation or recovery before importing a file.
