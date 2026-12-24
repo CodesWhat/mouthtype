@@ -241,6 +241,7 @@ enum SpellingImportSource: Equatable, Sendable {
         return try capped(
             list.enumerated().map { index, element in
                 guard let pair = element as? [String: Any], let from = pair["from"] as? String, let to = pair["to"] as? String else { throw refusal }
+                if to.allSatisfy(\.isWhitespace) { return .skipped(.noText) }
                 return .pair(line: index + 1, heard: from, written: to)
             })
     }
@@ -284,7 +285,7 @@ enum SpellingImportSource: Equatable, Sendable {
     private static func wordListCandidates(_ data: Data, fileName: String) throws -> [Candidate] {
         // Both conform to plain text, so the picker lets them through.
         if ["csv", "tsv"].contains((fileName as NSString).pathExtension.lowercased()) {
-            throw SpellingCSV.Invalid(message: "A word list is plain text, not CSV or TSV. Use Import CSV, with heard,written columns.")
+            throw SpellingCSV.Invalid(message: "A word list is plain text with one word or phrase per line. For a table, save it as CSV and use Import CSV.")
         }
         let contents = try text(from: data)
         try refuseJSON(contents, message: "This file holds JSON, not a word list.")

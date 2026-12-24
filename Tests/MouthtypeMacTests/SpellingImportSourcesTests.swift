@@ -283,7 +283,7 @@ import MouthtypeCore
         let editor = SpellingEditor(store: store)
         editor.previewImport(fileURL: file, source: .wordList)
         #expect(editor.showingImport && !editor.canImport && editor.importPreview?.rows.isEmpty == true)
-        #expect(editor.importPreview?.problem == "A word list is plain text, not CSV or TSV. Use Import CSV, with heard,written columns.")
+        #expect(editor.importPreview?.problem == "A word list is plain text with one word or phrase per line. For a table, save it as CSV and use Import CSV.")
     }
 
     @Test func caseSensitiveCorrectionsAreLeftOutAndTermsAreNot() throws {
@@ -330,6 +330,12 @@ import MouthtypeCore
     func aquaCSVSkipsTheOtherHeaderRows(csv: String) throws {
         let result = try preview(csv, .aqua, fileName: "a.csv")
         #expect(result.canImport && result.additions == [rule("Blorptastic")] && result.rows.count == 1)
+    }
+
+    @Test func aquaJSONReplacementWithNothingToWriteIsLeftOutAndTheRestImports() throws {
+        let result = try preview(##"[{"from":"new line","to":"\n"},{"from":"zib zab","to":"ZibZab"}]"##, .aqua, fileName: "replacements.json")
+        #expect(result.additions == [rule("zib zab", "ZibZab")] && result.canImport)
+        #expect(result.skippedNote == "Left out: 1 with no text to write.")
     }
 
     @Test func aquaTextWordWithATrailingTabIsAPlainWord() throws {
