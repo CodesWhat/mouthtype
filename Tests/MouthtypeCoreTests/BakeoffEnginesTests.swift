@@ -16,6 +16,11 @@ import Testing
         #expect(revision.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase })
     }
 
+    @Test func cohereNanoCacheFolderIsPerRevision() throws {
+        let engine = try #require(try BenchEngines.make(id: CohereNanoEngine.englishID) as? CohereNanoEngine)
+        #expect(engine.modelDirectory.path.contains("bench-\(CohereNanoEngine.revision.prefix(8))"))
+    }
+
     @Test func cohereNanoRepoMatchesTheRevisionOverrideKey() {
         #expect(CohereNanoEngine.repo.remotePath == "FluidInference/cohere-transcribe-2.0-nano-coreml")
         #expect(CohereNanoEngine.repo.subPath == "q8")
