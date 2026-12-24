@@ -32,7 +32,7 @@ The bundled app also has isolated paste and recovery self-tests, which take desk
 
 The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Microphone, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
 
-Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed and wait for dictation, recovery and file transcription to finish.
+Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for waiting files and unsaved file transcripts to be dealt with.
 
 ## Recording and shortcuts
 
@@ -167,7 +167,7 @@ To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual 
 
 **Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. It mutes the current output while you record, or lowers it to 20% if you choose Lower, then restores what Mouthtype still owns. If a crash skips that, the next launch restores it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
-Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). It preserves the originals and does not paste, run cleanup or change dictation statistics. See [file transcription](FILE-TRANSCRIPTION.md).
+Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear Finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
 
 ## Experimental Linux source
 

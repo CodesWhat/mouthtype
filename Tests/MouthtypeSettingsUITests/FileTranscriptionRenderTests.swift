@@ -141,6 +141,17 @@ import Testing
         await until { !downloading.isBusy }
     }
 
+    /// The only window with three buttons on the card: a single waiting file that can be resumed, swapped or removed.
+    @Test func aSingleWaitingFileRendersWithRemove() throws {
+        let long = "Quarterly planning call with the whole design and engineering group, second half, recorded on the laptop.m4a"
+        for (name, file, size) in [("one-paused", "standup.m4a", FileTranscriptionView.size), ("minimum-one-paused", long, FileTranscriptionView.minimumSize)] {
+            let queue = queue(canBegin: { false })
+            queue.add(urls([file]))
+            #expect(queue.canResume && queue.items.count == 1)
+            try renderBoth(queue, name: name, size: size)
+        }
+    }
+
     @Test func aDoneFileOfferingRunAgainRenders() async throws {
         let long = "Quarterly planning call with the whole design and engineering group, second half, recorded on the laptop.m4a"
         for (name, file, size) in [("one-run-again", "standup.m4a", FileTranscriptionView.size), ("minimum-run-again", long, FileTranscriptionView.minimumSize)] {
@@ -177,6 +188,28 @@ import Testing
         #expect(copies == 0)
     }
 
+    /// The sheet can't draw offscreen, so this draws the alert's own window.
+    @Test func theClearQuestionRenders() throws {
+        for dark in [false, true] {
+            let alert = FileTranscriptionPanels.clearAlert(unsaved: 2)
+            alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            alert.layout()
+            let view = try #require(alert.window.contentView)
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            // The content view draws no background of its own, so the window's goes under it.
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            alert.window.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                NSRect(origin: .zero, size: view.bounds.size).fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            #expect(!alert.window.isVisible)
+            try SettingsRender.save(bitmap, name: "clear-question-\(dark ? "dark" : "light")")
+        }
+    }
+
     @Test func durationReadsAsMinutesAndSeconds() {
         #expect(FileTranscriptionView.durationText(252) == "4 min 12 s")
         #expect(FileTranscriptionView.durationText(42.4) == "42 s")
@@ -184,7 +217,7 @@ import Testing
 
     private func renderBoth(_ queue: FileTranscriptionQueue, name: String, size: NSSize = FileTranscriptionView.size) throws {
         for dark in [false, true] {
-            let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {})
+            let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
             let bitmap = try SettingsRender.render(view, dark: dark, size: size)
             #expect(bitmap.pixelsWide >= Int(size.width) && bitmap.pixelsHigh >= Int(size.height))
             try SettingsRender.save(bitmap, name: "\(name)-\(dark ? "dark" : "light")")

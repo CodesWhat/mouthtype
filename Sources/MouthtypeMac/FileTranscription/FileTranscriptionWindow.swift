@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Transcribe Audio File window. It is its own window because the menu bar opens it when no Mouthtype window is up.
-/// Closing it cancels the running file and pauses the queue; the choose and save panels attach to it.
+/// Closing it cancels the running file and pauses the queue; the choose and save panels and the clear question attach to it.
 @MainActor final class FileTranscriptionWindow: NSWindowController, NSWindowDelegate {
     let queue: FileTranscriptionQueue
 
@@ -26,7 +26,8 @@ import SwiftUI
                     guard let model = queue.shown?.model else { return }
                     FileTranscriptionPanels.saveText(model: model, over: self?.window)
                 },
-                saveAll: { [weak self] in FileTranscriptionPanels.saveAll(queue: queue, over: self?.window) }))
+                saveAll: { [weak self] in FileTranscriptionPanels.saveAll(queue: queue, over: self?.window) },
+                clearFinished: { [weak self] in FileTranscriptionPanels.clearFinished(queue: queue, over: self?.window) }))
         hosting.sizingOptions = []
         window.contentView = hosting
         window.setContentSize(FileTranscriptionView.size)

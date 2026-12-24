@@ -7,6 +7,7 @@ struct FileTranscriptionList: View {
     static let visibleRows = 4
 
     let queue: FileTranscriptionQueue
+    var clearFinished: () -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -38,7 +39,7 @@ struct FileTranscriptionList: View {
                     .accessibilityLabel("Pause after this file").help("Pause after this file").accessibilityIdentifier("file-pause")
             }
             if queue.canClearFinished {
-                Button("Clear Finished", action: queue.clearFinished).buttonStyle(.designSecondary).accessibilityIdentifier("file-clear")
+                Button("Clear Finished", action: clearFinished).buttonStyle(.designSecondary).accessibilityIdentifier("file-clear")
             }
         }
         .frame(minHeight: 28).padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)

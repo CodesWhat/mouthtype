@@ -43,15 +43,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, retrySpeech: { [weak self] in self?.engineHost.start() },
             inputSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.health)) }))
     private let fontChooser = TextFontMenuSection()
-    lazy var appUpdater: AppUpdater = AppUpdater(
+    lazy var appUpdater: AppUpdater = makeUpdater(
         driver: UpdateLaunchPolicy.allows(
             arguments: CommandLine.arguments, bundleURL: Bundle.main.bundleURL,
             info: Bundle.main.infoDictionary ?? [:]) ? SparkleDriver() : nil,
-        activity: { [weak self] in
-            .resolve(
-                phase: self?.dictation?.phase, recovering: self?.recovery?.isRecovering == true,
-                transcribingFile: self?.fileTranscriptionQueue.isBusy == true, editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
-        })
+        phase: { [weak self] in self?.dictation?.phase })
+    /// The updater wired to the app's work. Tests pass their own driver and dictation phase, which only a launched app has.
+    func makeUpdater(driver: (any UpdateDriving)?, phase: @escaping @MainActor () -> DictationController.Phase?) -> AppUpdater {
+        AppUpdater(
+            driver: driver,
+            activity: { [weak self] in
+                .resolve(
+                    phase: phase(), recovering: self?.recovery?.isRecovering == true,
+                    transcribingFile: self?.fileTranscriptionQueue.isBusy == true,
+                    editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
+            }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
+    }
+    var updateInstallHold: UpdateInstallHold {
+        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+    }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
     private lazy var selectionCleanupModel: SelectionCleanupModel = remember(\.builtSelectionCleanupModel, makeSelectionCleanupModel())
@@ -106,7 +116,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self[keyPath: slot] = value
         return value
     }
-    private lazy var fileTranscriptionQueue: FileTranscriptionQueue = FileTranscriptionQueue(
+    lazy var fileTranscriptionQueue: FileTranscriptionQueue = FileTranscriptionQueue(
         makeJob: { [weak self] in
             guard let self, case .ready = self.engineHost.state, let engine = self.engineHost.engine else {
                 throw CocoaError(.featureUnsupported)
@@ -187,7 +197,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 editDictionary: { [weak self] in self?.editDictionary() },
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
                 chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
-    private(set) var settingsWindowBuilt = false
+    var settingsWindowBuilt = false
     var settingsStore: TranscriptStore?
     var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
@@ -321,7 +331,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let systemSection = SystemAccessMenuSection()
     private let accessibility = AccessibilityAccess()
     private let fnRemap = FnRemap()
-    private var signalShutdown = false
+    var signalShutdown = false
+    /// Keeps the recording in progress before a quit goes ahead. Tests replace it.
+    lazy var preserveForQuit: @MainActor () async -> Bool = { [weak self] in await self?.dictation?.prepareForTermination() ?? true }
+    /// Says why a quit was stopped. Tests replace it.
+    lazy var reportUnsavedRecording: @MainActor () -> Void = {
+        let alert = NSAlert()
+        alert.messageText = "Couldn't finish saving the recording"
+        alert.informativeText = "Mouthtype stayed open because the recording hasn't been fully saved. Resolve the storage or microphone problem, then try Quit again."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+    /// Asks about the unsaved transcripts and unfinished files a quit would lose. Shows the list first, as the draft question
+    /// shows its page. Tests replace it.
+    lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in
+        self?.fileTranscriptionWindow.present()
+        return FileTranscriptionPanels.quitAlert(losses).runModal() == .alertSecondButtonReturn
+    }
+    /// Set while a quit question is up, so a second quit doesn't put another one on top of it.
+    private var askingToQuit = false
     private var wakeObserver: NSObjectProtocol?
     private lazy var remapCoordinator = FnRemapCoordinator(
         remap: fnRemap, guardian: FnGuardLauncher(),
@@ -856,15 +884,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             holdQuitForStore(sender: sender)
             return .terminateLater
         }
-        guard Self.mayQuit(allowsTermination: appUpdater.allowsTermination, resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) }) else {
+        guard !askingToQuit || signalShutdown else {
             appUpdater.installWasDeferred()
             return .terminateCancel
         }
+        askingToQuit = true
+        appUpdater.quitBegan()
+        let mayQuit = Self.mayQuit(
+            allowsTermination: appUpdater.allowsTermination,
+            resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) },
+            resolveFiles: { signalShutdown || resolveFilesForQuit() })
+        askingToQuit = false
+        guard mayQuit else {
+            appUpdater.installWasDeferred()
+            // A signal can quit while a question is up, and that quit is still going ahead.
+            if !isTerminating { appUpdater.quitWasCancelled() }
+            return .terminateCancel
+        }
+        // Again, as a signal quit that failed under the question has cleared it.
+        appUpdater.quitBegan()
         isTerminating = true
         termination.begin(
-            preserve: { [self] in
-                await dictation?.prepareForTermination() ?? true
-            },
+            preserve: preserveForQuit,
             settleClipboard: { [self] in
                 await inserter?.prepareForTermination()
             },
@@ -873,13 +914,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 // The draft the user agreed to discard goes only once the quit is certain; a delayed quit keeps it.
                 if ready, !signalShutdown { builtSettingsWindow?.discardDraftForQuit() }
                 replyToTermination(sender, ready)
-                if !ready, !signalShutdown {
-                    let alert = NSAlert()
-                    alert.messageText = "Couldn't finish saving the recording"
-                    alert.informativeText = "Mouthtype stayed open because the recording hasn't been fully saved. Resolve the storage or microphone problem, then try Quit again."
-                    alert.addButton(withTitle: "OK")
-                    alert.runModal()
-                }
+                if !ready, !signalShutdown { reportUnsavedRecording() }
+                // After the alert, so a pending install doesn't ask for another quit under it. A second quit agreed to
+                // meanwhile is still going ahead.
+                if !ready, !isTerminating { appUpdater.quitWasCancelled() }
             })
         return .terminateLater
     }
@@ -893,8 +931,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool) -> Bool {
-        allowsTermination && resolveDraft()
+    /// The file list is only in memory, so a quit that would lose part of it asks. A signal can't, and nothing is written for it.
+    private func resolveFilesForQuit() -> Bool {
+        let named = fileTranscriptionQueue.quitLosses
+        guard named != FileTranscriptionQueue.QuitLosses() else { return true }
+        guard confirmQuitWithFiles(named) else { return false }
+        // Files keep finishing under the question. A transcript it didn't count is asked about, once.
+        let now = fileTranscriptionQueue.quitLosses
+        return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
+    }
+
+    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
+        allowsTermination && resolveDraft() && resolveFiles()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

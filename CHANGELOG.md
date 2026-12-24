@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Transcribe longer files on Mac, up to 2 hours and 4 GB (was 10 minutes and 512 MB). You can now pick Ogg Opus audio and MP4, M4V or MOV video as well, and a video with no sound says so.
 - Choose or drop several files in Transcribe Audio File on Mac and they're transcribed one at a time, in order. You can add more while it runs, pause, cancel and resume, retry a failed file, and use **Save All…** to write every finished transcript into one folder without overwriting anything.
+- Mouthtype on Mac asks before **Clear Finished** or quitting would lose a file transcript you haven't copied or saved, and quitting also asks about files still being transcribed or waiting. An update waits to install until waiting files and unsaved transcripts are dealt with.
 - Home keeps controls below each transcript so the text stays put during playback. Right-click a take to copy the text before cleanup or delete the take.
 - On Mac, keep text and finished recordings for 1 or 7 days independently. On Home, use **Select takes** to delete several transcripts and their recordings together.
 - Choose Return, Command–Return or Control–Return for automatic and voice sends in Advanced. Return stays the default.

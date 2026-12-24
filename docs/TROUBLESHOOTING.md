@@ -89,6 +89,7 @@ Likely cause: checks are off, or an install is waiting for a task to finish.
 - Use **Check for Updates…** in the menu. When one is found, **Update Available…** also appears at the top of the menu.
 - Automatic checks are on by default. Turn them off with **Check for updates automatically** in Settings → Mac.
 - Updates wait while a dictation, recovery or file transcription is running.
+- An update also won't install while Transcribe Audio File has waiting files, even paused ones, or a transcript you haven't copied or saved. Finish or remove the waiting files, and copy or save the transcripts.
 - Checks go over HTTPS and don't send transcripts or recordings.
 
 > [!NOTE]

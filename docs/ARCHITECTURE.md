@@ -13,7 +13,7 @@ Mouthtype is a single-user, local macOS 26 menu bar dictation app written in Swi
 | `mouthtype-fn-guard` | executable | A small helper the app launches with its parent pid. When the parent exits, it removes the Fn remap so a crash can't leave the keyboard remapped. |
 | `mouthtype-bench` | executable | Developer benchmark for engines and cleaners, built on `MouthtypeCore` and swift-argument-parser. Not shipped in the app. |
 
-Tests live in `Tests/` as `MouthtypeCoreTests`, `FnRemapKitTests`, `MouthtypeMacTests` and `MouthtypeSettingsUITests`. Third-party dependencies are FluidAudio, WhisperKit, mlx-swift-lm, swift-huggingface, swift-transformers, GRDB and Sparkle (pinned `exact: "2.10.1"`).
+Tests live in `Tests/` as `MouthtypeCoreTests`, `FnRemapKitTests`, `MouthtypeMacTests` and `MouthtypeSettingsUITests`. Third-party dependencies are FluidAudio, WhisperKit, mlx-swift-lm, swift-huggingface, swift-transformers, GRDB and Sparkle (pinned `exact: "2.11.0"`).
 
 ## Dictation pipeline
 
@@ -48,7 +48,7 @@ Speech and cleanup models are not bundled. They download on first use and then r
 
 ## Updates
 
-Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://mouthtype.app/updates/appcast.xml`, and `UpdateLaunchPolicy` refuses to start the updater unless the feed URL matches and `SUPublicEDKey` decodes to a 32-byte key. Installation waits until the app isn't recording, processing or transcribing (`UpdateActivity`). Release and signing steps are in [RELEASING.md](RELEASING.md).
+Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://mouthtype.app/updates/appcast.xml`, and `UpdateLaunchPolicy` refuses to start the updater unless the feed URL matches and `SUPublicEDKey` decodes to a 32-byte key. Checks and installation wait until the app isn't recording, processing or transcribing (`UpdateActivity`). Installation also waits while the file list has waiting files or unsaved transcripts (`UpdateInstallHold`), since the list is only in memory. Release and signing steps are in [RELEASING.md](RELEASING.md).
 
 ## Automation: URL scheme and CLI
 

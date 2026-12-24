@@ -212,6 +212,8 @@ Updates are in **Mac**, and **Check for Updates…** is also in the menu.
 - Automatic checks are on by default without a prompt; turn them off in Mac.
 - You choose when to download and install; automatic installation is disabled.
 - Checks wait while dictation, recovery or file transcription is busy.
+- Installing also waits while Transcribe Audio File has waiting files, paused ones included, or a transcript you haven't copied or saved. It goes ahead by itself once that clears. Checks and downloads aren't held up by either.
+- You can quit while an install is waiting. Mouthtype asks its usual questions, then the update installs as it closes and Mouthtype doesn't reopen.
 - Scheduled offers update the menu and Settings without raising a window. Choose Review Update… in Settings (Update Available… at the top of the menu) when you are ready.
 - If you agree to install while a take is running, installation waits for it and queued processing to finish, then pauses new recording and replay work until the update completes or is cancelled.
 - Unconfigured source builds and diagnostic runs never start the updater.
