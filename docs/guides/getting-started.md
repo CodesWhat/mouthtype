@@ -18,7 +18,7 @@ Or install it with Homebrew from the CodesWhat tap:
 brew install --cask codeswhat/tap/mouthtype
 ```
 
-It installs the same signed, notarized build. Mouthtype updates itself from the menu, so you don't need `brew upgrade`. `brew uninstall --zap --cask mouthtype` also removes its settings and history.
+It installs the same signed, notarized build. Mouthtype updates itself from the menu, so you don't need `brew upgrade`. `brew uninstall --zap --cask mouthtype` also removes its settings and history, but not the models it downloaded. See [removing downloaded models](privacy-and-data.md#removing-downloaded-models).
 
 > [!NOTE]
 > The app is Developer ID signed and notarized. If macOS rejects it anyway, note the exact message. Don't turn off Gatekeeper.
