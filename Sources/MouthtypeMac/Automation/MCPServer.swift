@@ -9,7 +9,7 @@ public final class MCPServer {
     private enum Phase { case fresh, initializing, ready }
     private var phase = Phase.fresh
     /// Transcriptions accepted and not yet finished, by request ID. A string ID never equals a number.
-    private var transcriptions: [NSObject: Task<Void, Never>] = [:]
+    private(set) var transcriptions: [NSObject: Task<Void, Never>] = [:]
     private let enabled: () -> Bool
     private let store: () throws -> TranscriptStore
     private let vocabulary: () -> FileVocabulary
@@ -27,6 +27,8 @@ public final class MCPServer {
 
     public static func run() async -> Int32 {
         guard CommandLine.arguments.count == 2 else { return EX_USAGE }
+        // A client that closes the pipe should surface as a failed write, not kill the process.
+        signal(SIGPIPE, SIG_IGN)
         // Reserve the original pipe for JSON-RPC. Speech libraries can print during model preparation.
         let descriptor = dup(STDOUT_FILENO)
         guard descriptor >= 0 else { return EX_IOERR }
@@ -218,6 +220,8 @@ public final class MCPServer {
         {
             transcriptions[target]?.cancel()
         }
+        // Ahead of the switch, so a reused ID is never answered as if it were the request in flight.
+        if let requestID, transcriptions[requestID] != nil { return error(-32600, "Request ID already in use") }
         guard enabled() else {
             phase = .fresh
             return requestID == nil ? .reply(nil) : .reply(disabled(id))
@@ -226,7 +230,6 @@ public final class MCPServer {
             if method == "notifications/initialized", phase == .initializing { phase = .ready }
             return .reply(nil)
         }
-        guard transcriptions[requestID] == nil else { return error(-32600, "Request ID already in use") }
         guard let params = (request["params"] ?? Object()) as? Object else { return error(-32602, "Invalid parameters") }
         if method == "ping" { return reply("result", [:]) }
         if method == "initialize" {

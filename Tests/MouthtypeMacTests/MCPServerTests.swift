@@ -413,10 +413,15 @@ import MouthtypeCore
         try loop.transcribe(1, audio)
         let held = try await loop.hold()
         try loop.transcribe(2, try file("second.wav"))
+        try await loop.ping(3)
+        let queued = try #require(server.transcriptions[NSNumber(value: 2)])
+        // If the queued work runs after all, it returns at once and is counted.
+        holds = nil
         if inputEnded { loop.closeInput() }
         held.finish()
         #expect(await loop.status.value == EX_IOERR)
         await loop.noMoreReplies()
+        await queued.value
         #expect(transcribed.count == 1)
     }
 
@@ -449,5 +454,37 @@ import MouthtypeCore
         #expect((try await loop.reply()["error"] as? Object)?["code"] as? Int == -32002)
         loop.closeInput()
         #expect(await loop.status.value == 0)
+    }
+
+    @Test func cancellingAfterAutomationIsTurnedOffStopsTheWorkWithoutAReply() async throws {
+        let loop = try await startLoop()
+        try loop.transcribe(1, audio)
+        let held = try await loop.hold()
+        enabled = false
+        try loop.cancel(1)
+        try loop.send(["id": 2, "method": "ping"])
+        #expect(try await loop.reply()["id"] as? Int == 2)
+        // Releases the work if the cancel was dropped, so that fails here instead of hanging.
+        held.finish()
+        #expect(await held.wasCancelled() == true)
+        loop.closeInput()
+        #expect(await loop.status.value == 0)
+        await loop.noMoreReplies()
+    }
+
+    @Test func refusesAnIDAlreadyInFlightAfterAutomationIsTurnedOff() async throws {
+        let loop = try await startLoop()
+        try loop.transcribe(1, audio)
+        let held = try await loop.hold()
+        enabled = false
+        try loop.send(["id": 1, "method": "ping"])
+        let refused = try await loop.reply()
+        #expect((refused["error"] as? Object)?["code"] as? Int == -32600)
+        held.finish()
+        let original = try await loop.reply()
+        #expect((original["error"] as? Object)?["code"] as? Int == -32001)
+        loop.closeInput()
+        #expect(await loop.status.value == 0)
+        await loop.noMoreReplies()
     }
 }
