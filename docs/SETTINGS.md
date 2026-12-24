@@ -305,7 +305,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - **History > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
 - **History > Remove imported history…** shows once you've imported something. It deletes the imported takes after a confirmation and leaves your own.
 - **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
-- **Automation > Run a script** (unreleased) runs a script you pick when a recording starts, stops and finishes. **Choose…** picks the file, **Remove** clears it and turns the text off again. **Include the text** is off by default and needs a script. Mouthtype doesn't wait for the script. If it can't run it, the row says so. See [run a script](AUTOMATION.md#run-a-script-unreleased).
+- **Automation > Run a script** (unreleased) runs a script you pick when a recording starts, stops and finishes. **Choose…** picks the file and **Remove** clears it. **Include the text** is off by default, needs a script, and turns off again when you remove the script or choose another. Mouthtype doesn't wait for the script. If it can't run it, the row says so. See [run a script](AUTOMATION.md#run-a-script-unreleased).
 
 ### Import history
 

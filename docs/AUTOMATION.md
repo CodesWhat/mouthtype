@@ -129,7 +129,9 @@ Mouthtype runs the file itself, with no shell, as `<script> <event>`. It has to 
 | `stopped` | The microphone stopped, for any reason. |
 | `finished` | The take is over. |
 
-Every `started` gets one `stopped` and then one `finished`. **Undo** after a cancel, and **Insert** on the microphone disconnected card, run the take again, so they send a second `finished` for it. Pausing a take sends nothing. Voice edits, running a take again from Home, file transcription and the setup test take send nothing.
+Every `started` gets one `stopped` and then one `finished`, unless Mouthtype quits or [an event is dropped](#how-it-runs). **Undo** after a cancel, and **Insert** on the microphone disconnected card, run the take again, so they send a second `finished` for it. Pausing a take sends nothing. Voice edits, running a take again from Home, file transcription and the setup test take send nothing.
+
+A quick tap, and the first tap of a double-tap, is a take too: it sends `started`, `stopped` and `finished` with `empty`. A double-tap start sends those three before its own `started`.
 
 ```json
 {"app":"com.apple.Notes","event":"finished","outcome":"inserted","take":"1B4E28BA-2FA1-11D2-883F-0016D3CCA427","time":"2026-01-01T12:00:00Z","version":1}
@@ -142,7 +144,7 @@ Every `started` gets one `stopped` and then one `finished`. **Undo** after a can
 | `take` | An ID shared by every event of one take |
 | `time` | When the event happened, ISO 8601 in UTC |
 | `app` | Bundle ID of the app the take started in, or `null` |
-| `outcome` | On `finished`: `inserted`, `kept` (the text waits on a card, or only part of it went in), `empty`, `cancelled` or `failed` |
+| `outcome` | On `finished`: `inserted` (Mouthtype sent the text to the app, not that it checked it landed), `kept` (the text waits on a card, or only part of it went in), `empty`, `cancelled` or `failed` |
 | `text` | On `finished`, for `inserted` and `kept`, and only with **Include the text** on |
 
 For a take that started in, was released in or was discarded for a password field, `app` is `null`, `text` is never sent and `outcome` is `empty`. When Mouthtype can't tell whether a password field was involved, it also sends no app and no text. `started` only knows the field you started in, so it can name the app of a take that's later released in a password field.
@@ -152,18 +154,19 @@ For a take that started in, was released in or was discarded for a password fiel
 ### How it runs
 
 - One script at a time, in the order the events happened. Recording and delivery never wait for it.
-- A run gets 10 seconds. Then Mouthtype asks it to stop, and 2 seconds later kills it along with anything it started.
+- A run gets 10 seconds. Then Mouthtype asks its process group to stop, and kills it 2 seconds later. A child the script moved to its own session isn't stopped.
 - Up to 32 events can wait. Past that the oldest waiting one is dropped.
-- Quitting Mouthtype doesn't stop the running script or wait for it, and drops the events still waiting.
-- The environment holds only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR`. The working directory is your home folder.
+- Removing the script or choosing another drops the events still waiting for it. Turning **Include the text** off takes the text out of them. Choosing another script also turns it off.
+- Quitting Mouthtype doesn't stop the running script or wait for it, so its 10 second limit ends too. Events still waiting are dropped.
+- The environment holds only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR`. The working directory is your home folder. An app opened from Finder normally has only the system `PATH`, so use full paths for Homebrew tools.
 - Output is thrown away. The log has each run's event, exit status and time, never the text, the JSON or the output.
 - If the file is missing or can't be run, Mouthtype skips it and says so under the row in Settings.
 
-The script runs as part of Mouthtype, so macOS treats what it does as Mouthtype's doing, including anything your Accessibility grant allows. Only choose a script you trust.
+macOS generally treats a script as part of the app that started it, so it may be able to use permissions you gave Mouthtype, such as Accessibility and the microphone. Only choose a script you trust.
 
 ### Example: pause music while recording
 
-Mouthtype doesn't ask for permission to control other apps, so `osascript -e 'tell application "Music" to pause'` won't work from the script. Use Shortcuts instead. In the Shortcuts app, make a shortcut named `Pause Music` with a **Play/Pause** action set to Pause, and one named `Resume Music` set to Play. Save this as `pause-music.sh`, run `chmod +x pause-music.sh` and choose it in Settings.
+Mouthtype isn't set up to control other apps, so expect `osascript -e 'tell application "Music" to pause'` to be refused. Use Shortcuts instead. In the Shortcuts app, make a shortcut named `Pause Music` with a **Play/Pause** action set to Pause, and one named `Resume Music` set to Play. Save this as `pause-music.sh`, run `chmod +x pause-music.sh` and choose it in Settings.
 
 ```sh
 #!/bin/sh
@@ -173,7 +176,7 @@ case "$1" in
 esac
 ```
 
-It resumes after every recording, whether or not music was playing before.
+It resumes after every recording, whether or not music was playing before. That includes a quick tap, and a double-tap pauses, resumes and pauses again.
 
 ## Privacy
 

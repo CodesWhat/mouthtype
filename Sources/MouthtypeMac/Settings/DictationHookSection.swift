@@ -26,5 +26,6 @@ struct DictationHookSection: View {
             )
             .disabled(hook.scriptPath == nil)
         }
+        .onAppear { hook.recheck() }
     }
 }

@@ -30,7 +30,7 @@ private final class OffLoginService: LoginItemService {
 
 /// A settings model over its own defaults suite and a temp directory, so nothing reaches the real app's settings or files.
 @MainActor final class SettingsTransferFixture {
-    let suite = "SettingsTransferTests-\(UUID().uuidString)"
+    let suite: String
     let defaults: UserDefaults
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("settings-transfer-\(UUID().uuidString)", isDirectory: true)
     let dictionaryFolder: URL
@@ -40,7 +40,11 @@ private final class OffLoginService: LoginItemService {
     let model: SettingsModel
     let calls = AppCalls()
 
-    init() throws {
+    /// `suiteInDirectory` keeps the preferences in the temporary folder, so nothing is left in ~/Library/Preferences.
+    init(suiteInDirectory: Bool = false) throws {
+        suite =
+            suiteInDirectory
+            ? directory.appendingPathComponent("suite").path(percentEncoded: false) : "SettingsTransferTests-\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: suite))
         dictionaryFolder = directory.appendingPathComponent("dictionary", isDirectory: true)
         phrasesFolder = directory.appendingPathComponent("phrases", isDirectory: true)

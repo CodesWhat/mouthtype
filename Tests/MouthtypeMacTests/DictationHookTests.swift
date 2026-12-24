@@ -39,17 +39,23 @@ final class FakeHookRunner: HookRunning, @unchecked Sendable {
     }
 }
 
-/// A preferences suite of its own, so nothing touches the app's.
+/// A preferences suite of its own, so nothing touches the app's. Its name is a path in a temporary folder: a plain name
+/// leaves an empty file in ~/Library/Preferences even after its domain is removed.
 struct HookDefaults {
-    let name = "dictation-hook-tests-\(UUID().uuidString)"
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hook-defaults-\(UUID().uuidString)", isDirectory: true)
+    var name: String { folder.appendingPathComponent("suite").path(percentEncoded: false) }
     let defaults: UserDefaults
 
     init(script: String? = "/usr/bin/true") {
-        defaults = UserDefaults(suiteName: name)!
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defaults = UserDefaults(suiteName: folder.appendingPathComponent("suite").path(percentEncoded: false))!
         if let script { defaults.set(script, forKey: DictationHook.pathKey) }
     }
 
-    func tearDown() { defaults.removePersistentDomain(forName: name) }
+    func tearDown() {
+        defaults.removePersistentDomain(forName: name)
+        try? FileManager.default.removeItem(at: folder)
+    }
 }
 
 private func event(_ take: String, _ name: TakeEvent.Name = .started, text: String? = nil, app: String? = "com.apple.Notes") -> TakeEvent {
@@ -102,6 +108,8 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         let hook = DictationHook(defaults: store.defaults, runner: runner)
         hook.setIncludesText(true)
         hook.send(event("on", .finished, text: "say \"hi\"\nthen / go"))
+        // Turning it off would also strip an event still waiting.
+        await pollUntil { runner.calls.count == 1 }
         hook.setIncludesText(false)
         hook.send(event("off", .finished, text: "private words"))
         await pollUntil { runner.calls.count == 2 }
@@ -162,6 +170,133 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         // Time for a wrongly kept event to run.
         try? await Task.sleep(for: .milliseconds(100))
         #expect(runner.calls.count == 1)
+    }
+
+    /// A hook whose first event is still running, so whatever is sent next waits behind it.
+    private func busyHook(_ store: HookDefaults, _ runner: FakeHookRunner) async -> DictationHook {
+        runner.hang()
+        let hook = DictationHook(defaults: store.defaults, runner: runner)
+        hook.send(event("running"))
+        await pollUntil { runner.calls.count == 1 }
+        return hook
+    }
+
+    /// Lets the queue go and returns what ran after the first event, once an event sent now has run.
+    private func rest(_ hook: DictationHook, _ runner: FakeHookRunner) async -> [FakeHookRunner.Call] {
+        hook.send(event("last"))
+        runner.release()
+        await pollUntil { runner.calls.last?.object["take"] as? String == "last" }
+        return Array(runner.calls.dropFirst())
+    }
+
+    private func takes(_ calls: [FakeHookRunner.Call]) -> [String] { calls.compactMap { $0.object["take"] as? String } }
+
+    @Test(arguments: ["remove", "another script"])
+    func whatWaitsForAScriptNoLongerChosenIsDropped(change: String) async {
+        let store = HookDefaults()
+        defer { store.tearDown() }
+        let runner = FakeHookRunner()
+        let hook = await busyHook(store, runner)
+        hook.send(event("waiting"))
+        if change == "remove" {
+            hook.remove()
+            hook.choose(URL(fileURLWithPath: "/usr/bin/true"))
+        } else {
+            hook.choose(URL(fileURLWithPath: "/usr/bin/false"))
+            // Back again doesn't bring it back.
+            hook.choose(URL(fileURLWithPath: "/usr/bin/true"))
+        }
+        let ran = await rest(hook, runner)
+        #expect(takes(ran) == ["last"])
+    }
+
+    @Test(arguments: [false, true])
+    func turningTheTextOffStripsItFromWhatWaits(backOn: Bool) async {
+        let store = HookDefaults()
+        defer { store.tearDown() }
+        store.defaults.set(true, forKey: DictationHook.includeTextKey)
+        let runner = FakeHookRunner()
+        let hook = await busyHook(store, runner)
+        hook.send(event("waiting", .finished, text: "private words"))
+        hook.setIncludesText(false)
+        if backOn { hook.setIncludesText(true) }
+        let ran = await rest(hook, runner)
+        #expect(takes(ran) == ["waiting", "last"])
+        #expect(ran.first?.object["text"] == nil)
+    }
+
+    /// The preferences can change without going through the hook.
+    @Test(arguments: ["text off", "script gone", "another script"])
+    func theChoiceIsReadAgainAsEachJobStarts(change: String) async {
+        let store = HookDefaults()
+        defer { store.tearDown() }
+        store.defaults.set(true, forKey: DictationHook.includeTextKey)
+        let runner = FakeHookRunner()
+        let hook = await busyHook(store, runner)
+        hook.send(event("waiting", .finished, text: "private words"))
+        switch change {
+        case "text off": store.defaults.set(false, forKey: DictationHook.includeTextKey)
+        case "script gone": store.defaults.removeObject(forKey: DictationHook.pathKey)
+        default: store.defaults.set("/usr/bin/false", forKey: DictationHook.pathKey)
+        }
+        runner.release()
+        if change == "text off" {
+            await pollUntil { runner.calls.count == 2 }
+            #expect(runner.calls.last?.object["take"] as? String == "waiting")
+            #expect(runner.calls.last?.object["text"] == nil)
+        } else {
+            // Time for a wrongly kept event to run.
+            try? await Task.sleep(for: .milliseconds(100))
+            #expect(runner.calls.count == 1)
+        }
+    }
+
+    @Test func aJobQueuedWithTheTextOffNeverGainsIt() async {
+        let store = HookDefaults()
+        defer { store.tearDown() }
+        let runner = FakeHookRunner()
+        let hook = await busyHook(store, runner)
+        hook.send(event("waiting", .finished, text: "private words"))
+        hook.setIncludesText(true)
+        let ran = await rest(hook, runner)
+        #expect(takes(ran) == ["waiting", "last"])
+        #expect(ran.first?.object["text"] == nil)
+    }
+
+    @Test func anotherScriptStartsWithTheTextOffAndTheSameOneKeepsIt() async {
+        let store = HookDefaults()
+        defer { store.tearDown() }
+        let runner = FakeHookRunner()
+        let hook = DictationHook(defaults: store.defaults, runner: runner)
+        hook.setIncludesText(true)
+        hook.choose(URL(fileURLWithPath: "/usr/bin/true"))
+        #expect(hook.includesText && store.defaults.bool(forKey: DictationHook.includeTextKey))
+        hook.choose(URL(fileURLWithPath: "/usr/bin/false"))
+        #expect(!hook.includesText && store.defaults.object(forKey: DictationHook.includeTextKey) == nil)
+        hook.send(event("1", .finished, text: "private words"))
+        await pollUntil { runner.calls.count == 1 }
+        #expect(runner.calls.first?.object["text"] == nil)
+    }
+
+    /// A file that passes the check but can't start, such as a script with no `#!` line.
+    @Test func theNoteForAFileThatWouldNotStartStaysUntilTheFileChanges() async throws {
+        let folder = try ScriptFolder()
+        defer { folder.remove() }
+        let script = try folder.script("odd.sh", "exit 0")
+        let store = HookDefaults(script: script)
+        defer { store.tearDown() }
+        let runner = FakeHookRunner()
+        runner.result = .cantRun
+        let hook = DictationHook(defaults: store.defaults, runner: runner)
+        hook.send(event("1"))
+        await pollUntil { hook.cantRun }
+        hook.recheck()
+        #expect(hook.cantRun)
+        hook.choose(URL(fileURLWithPath: script))
+        #expect(hook.cantRun)
+        _ = try folder.script("odd.sh", "exit 0 # fixed")
+        hook.recheck()
+        #expect(!hook.cantRun)
     }
 
     @Test func choosingAndRemovingAScript() throws {

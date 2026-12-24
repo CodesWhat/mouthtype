@@ -441,6 +441,7 @@ final class DictationController {
         // The capture goes first: nothing else waits ahead of it.
         var startError: Error?
         var startFocusRead = false
+        var startSecureInput = false
         var websiteRead: Task<String?, Never>?
         do {
             try await capture.start(keyDownAtNanos: nanos)
@@ -495,6 +496,7 @@ final class DictationController {
                 startFocus = detailedFocus
                 startFocusRead = true
             }
+            startSecureInput = inserter.isSecureInputEnabled
             if let clipboardRead {
                 current.startClipboard = await clipboardRead.value
                 current.clipboardCaptured = true
@@ -567,7 +569,7 @@ final class DictationController {
             await captureInterrupted()
         } else {
             startTimers(for: current)
-            let report = TakeReport(take: current.id, startFocus: startFocus, focusRead: startFocusRead)
+            let report = TakeReport(take: current.id, startFocus: startFocus, focusRead: startFocusRead, secureInput: startSecureInput)
             session?.report = report
             recordingReport = report
             onTakeEvent?(report.event(.started, at: clock.now()))
@@ -882,7 +884,7 @@ final class DictationController {
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         let releaseFocus = inserter.snapshotIdentity()
         // Before `stopped`, so a take released in a password field names no app there.
-        current.report?.note(releaseFocus)
+        current.report?.note(releaseFocus, secureInput: inserter.isSecureInputEnabled)
         reportStopped()
         enqueue { [self] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }

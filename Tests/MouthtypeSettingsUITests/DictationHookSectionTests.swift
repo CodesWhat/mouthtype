@@ -6,7 +6,7 @@ import Testing
 
 @MainActor @Suite(.serialized) struct DictationHookSectionTests {
     @Test(arguments: [false, true]) func theSectionRendersEmptyChosenAndUnrunnable(enlarged: Bool) throws {
-        let fixture = try SettingsTransferFixture()
+        let fixture = try SettingsTransferFixture(suiteInDirectory: true)
         defer { fixture.tearDown() }
         FontRegistry.registerBundledFonts()
         let script = fixture.directory.appendingPathComponent("pause-music.sh")
@@ -32,13 +32,33 @@ import Testing
         #expect(chosen[0] != unrunnable[0] && chosen[1] != unrunnable[1])
     }
 
+    @Test func theNoteIsCheckedAgainWhenTheSectionAppearsAndTheWindowBecomesActive() throws {
+        let fixture = try SettingsTransferFixture(suiteInDirectory: true)
+        defer { fixture.tearDown() }
+        let script = fixture.directory.appendingPathComponent("hook.sh")
+        try Data("#!/bin/sh\n".utf8).write(to: script)
+        func setMode(_ mode: Int) throws { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: script.path) }
+        try setMode(0o644)
+        let hook = fixture.model.dictationHook
+        hook.choose(script)
+        #expect(hook.cantRun)
+        // Fixed in another app, then back to the window, which refreshes the model.
+        try setMode(0o755)
+        SettingsWindow(model: fixture.model, reduceTransparency: { true }, favicons: SettingsRender.favicons)
+            .windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        #expect(!hook.cantRun)
+        try setMode(0o644)
+        _ = try SettingsRender.render(DictationHookSection(model: fixture.model), dark: false, size: NSSize(width: 540, height: 300))
+        #expect(hook.cantRun)
+    }
+
     @Test func theJumpMenuOffersTheSection() {
         #expect(AdvancedSection.allCases.contains(.automation))
         #expect(AdvancedSection.automation.rawValue == "Automation")
     }
 
     @Test func theChoiceAndTheTextSwitchStayOutOfASettingsFile() throws {
-        let fixture = try SettingsTransferFixture()
+        let fixture = try SettingsTransferFixture(suiteInDirectory: true)
         defer { fixture.tearDown() }
         fixture.defaults.set("/tmp/private-script.sh", forKey: DictationHook.pathKey)
         fixture.defaults.set(true, forKey: DictationHook.includeTextKey)

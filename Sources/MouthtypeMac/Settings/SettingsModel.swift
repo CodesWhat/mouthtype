@@ -495,6 +495,8 @@ import UniformTypeIdentifiers
         refreshPending = false
         refreshCount += 1
         microphone.refresh()
+        // The window becoming key lands here, after the script may have been fixed in another app.
+        dictationHook.recheck()
         easyReader = defaults.bool(forKey: Self.easyReaderKey)
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         audioRetention = AudioRetentionPreference.load(defaults)

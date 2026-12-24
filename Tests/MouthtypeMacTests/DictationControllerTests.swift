@@ -357,6 +357,7 @@ private final class FakeInserter: DictationInserting {
     var identityUnread = false
     /// Whether the key-up element lookup errored.
     var identityLookupFails = false
+    var isSecureInputEnabled = false
 
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
@@ -4051,6 +4052,8 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented == [.limitWarning(stopsAfter: 5)])
         #expect(rig.cards.presented.first?.header == "One minute left\nRecording stops at 5 seconds")
         #expect(rig.controller.phase == .recording)
+        // The second wait is registered off the main actor; moving the clock first would push its deadline past the test.
+        await rig.until { rig.clock.sleeperCount == 1 }
 
         rig.clock.advance(by: 1.9)
         await rig.settle()
@@ -6438,6 +6441,41 @@ private struct RewritingSmart: SmartCleaning {
         rig.engine.releaseHeld()
         await undo.value
         #expect(events.shape == shape("cancelled") + ["finished:cancelled"])
+    }
+
+    /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or
+    /// cancelling, ends the take before delivery would have looked.
+    @Test(arguments: ["start", "release"], ["focus moved", "cancelled"])
+    func noElementUnderSecureInputNamesNoAppAndNoText(at moment: String, ending: String) async {
+        let rig = Rig()
+        #expect(rig.inserter.focus.element == nil)
+        rig.engine.holds = 1
+        let events = watch(rig)
+        rig.inserter.isSecureInputEnabled = moment == "start"
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.isSecureInputEnabled = moment == "release"
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.engine.waitForHeld()
+        if ending == "cancelled" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.inserter.focus.pid = 8
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape(ending == "cancelled" ? "cancelled" : "kept"))
+        #expect(events.all.map(\.app) == [moment == "start" ? nil : Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test func aFoundElementUnderSecureInputIsStillAnOrdinaryField() async {
+        let rig = Rig()
+        rig.inserter.focus.element = FocusedElement(AXUIElementCreateApplication(7))
+        rig.inserter.isSecureInputEnabled = true
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
     }
 
     @Test func escapeDuringProcessingEndsCancelled() async {

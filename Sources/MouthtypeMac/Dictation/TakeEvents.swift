@@ -48,19 +48,20 @@ extension TakeEvent.Outcome {
     private var finished = false
 
     /// `focusRead` is whether the detailed read of the start field came back for the app the take started in.
-    init(take: String, startFocus: FocusSnapshot?, focusRead: Bool) {
+    init(take: String, startFocus: FocusSnapshot?, focusRead: Bool, secureInput: Bool) {
         self.take = take
         bundleID = startFocus?.bundleID
         if !focusRead { field = .unknown }
-        note(startFocus)
+        note(startFocus, secureInput: secureInput)
     }
 
-    /// A later read of where the take was released or delivered.
-    func note(_ focus: FocusSnapshot?) {
+    /// A later read of where the take was released or delivered. `secureInput` is Secure Input at the time of that read: with
+    /// no element exposed, it is the only sign left of a password field.
+    func note(_ focus: FocusSnapshot?, secureInput: Bool = false) {
         guard let focus else { return }
         if focus.isSecure {
             field = .password
-        } else if focus.secureUnread || focus.elementLookup == .unknown {
+        } else if focus.secureUnread || focus.elementLookup == .unknown || (secureInput && focus.elementLookup == .absent) {
             field = max(field, .unknown)
         }
     }

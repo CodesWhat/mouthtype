@@ -146,6 +146,8 @@ protocol DictationInserting: AnyObject {
     func snapshotFocus() -> FocusSnapshot
     /// Only the app and focused element: what a key-up records to compare against when the text is ready.
     func snapshotIdentity() -> FocusSnapshot
+    /// Whether some app holds Secure Input, as a password field does.
+    var isSecureInputEnabled: Bool { get }
     /// The detailed read behind `snapshotFocus()` for the app `base` names, as a blocking closure to run off the main actor
     /// within `budget`. Nil when it can't be read that way; the caller then reads `snapshotFocus()` itself.
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)?
