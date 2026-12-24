@@ -252,7 +252,8 @@ private actor FlakyDiarizer: SpeakerDiarizing {
         queue.retry(queue.items[0].id)
         #expect(states(queue) == [.idle, .idle] && queue.isPaused && !queue.isBusy)
         queue.resume()
-        await until { await gate.entered == ["one.wav", "one.wav"] }
+        // The second run of one.wav isn't held, so wait for the file after it, which is.
+        await until { await gate.entered == ["one.wav", "one.wav", "two.wav"] }
         await gate.release("two.wav")
         await idle(queue)
         #expect(states(queue) == [.finished, .finished])
