@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 @testable import MouthtypeMac
 
@@ -44,9 +45,25 @@ import Testing
             #expect(slot.x >= w.x && slot.x + slot.maxWidth <= w.x + w.w)
         }
         let f3 = try #require(assets.fonts[layout.text.timerLocked.font])
-        #expect(f3.width(of: PillTimeline.timerText(seconds: 599)) <= layout.text.timerLocked.maxWidth)
         let padlock = try #require(layout.sprites["padlock"])
-        #expect(padlock.x + padlock.w <= layout.text.timerLocked.x)
+        #expect(f3.width(of: "9:59") <= layout.text.timerLocked.maxWidth)
+        // Under ten minutes nothing moves.
+        for locked in [false, true] {
+            let slot = locked ? layout.text.timerLocked : layout.text.timer
+            #expect(layout.timerX(locked: locked, width: f3.width(of: "9:59")) == slot.x)
+        }
+        // Five characters stay in the window, clear of the meter, with the padlock still ahead of them.
+        let meterEnd = try #require(layout.meter.segments.flatMap { $0 }.map { $0.x + $0.w }.max())
+        let long = f3.width(of: "59:59")
+        #expect(layout.timerX(locked: false, width: long) == layout.text.timer.x)
+        for locked in [false, true] {
+            let x = layout.timerX(locked: locked, width: long)
+            #expect(x > meterEnd)
+            #expect(x + long < w.x + w.w)
+        }
+        let shift = layout.timerX(locked: true, width: long) - layout.text.timerLocked.x
+        #expect(padlock.x + shift > meterEnd)
+        #expect(padlock.x + padlock.w + shift < layout.timerX(locked: true, width: long))
     }
 
     @Test func everyStateSpriteIsPresentAndStatePairsShareARect() {
@@ -75,7 +92,9 @@ import Testing
         #expect(PillTimeline.timerText(seconds: 7) == "0:07")
         #expect(PillTimeline.timerText(seconds: 84) == "1:24")
         #expect(PillTimeline.timerText(seconds: 599) == "9:59")
-        #expect(PillTimeline.timerText(seconds: 5000) == "9:59")
+        #expect(PillTimeline.timerText(seconds: 600) == "10:00")
+        #expect(PillTimeline.timerText(seconds: 3599) == "59:59")
+        #expect(PillTimeline.timerText(seconds: 5000) == "59:59")
         #expect(PillTimeline.timerText(seconds: -4) == "0:00")
     }
 
@@ -98,5 +117,83 @@ import Testing
         #expect(Marquee.offset(distance: 79, at: Marquee.hold + 1) == -30)
         #expect(Marquee.offset(distance: 79, at: 100) == -79)
         #expect(Marquee.duration(distance: 79) > Marquee.hold * 2)
+    }
+}
+
+@MainActor
+@Suite(.serialized) struct PillClockFitTests {
+    /// The skins that draw no clock.
+    private static let clockless: Set<PillSkinKind> = [.classic, .glass]
+
+    @Test func theLongestReadingFitsEverySkinAtEverySize() throws {
+        _ = NSApplication.shared
+        for kind in PillSkinKind.allCases {
+            for size in PillSize.allCases {
+                let scale = kind.scale(for: size, visibleWidth: 0)
+                let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: kind, scale: scale))
+                for locked in [false, true] {
+                    let skin = try PillSkinFactory.make(kind, frame: frame, scale: scale)
+                    if let squircle = skin as? SquirclePillView { squircle.reduceMotionOverride = true }
+                    skin.appear(reduceMotion: true)
+                    skin.showRecording(locked: locked)
+                    skin.setElapsed(599)
+                    let body = skin.bodyFrame
+                    skin.setElapsed(600)
+                    #expect(skin.bodyFrame == body, "\(kind) \(size) moved at 10:00")
+                    skin.setElapsed(3599)
+                    #expect(skin.bodyFrame == body)
+                    // Matrix and Minimal show REC, not a clock, while the key is held.
+                    let shows = !Self.clockless.contains(kind) && (locked || kind == .hifi || kind == .notch)
+                    #expect((skin.clockFit != nil) == shows, "\(kind) locked \(locked)")
+                    guard let clock = skin.clockFit else { continue }
+                    #expect(clock.textWidth <= clock.frame.width + 0.01, "\(kind) \(size) \(locked) \(clock)")
+                    #expect(body.contains(clock.frame), "\(kind) \(size) \(clock.frame) \(body)")
+                    for control in skin.controlFrames.values {
+                        #expect(!control.intersects(clock.frame), "\(kind) \(size) \(clock.frame) \(control)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The light Matrix clock sits in a window, and a long reading keeps clear of its right edge.
+    @Test(arguments: [PillScale.standard, .large], [600, 3599])
+    func aLongMatrixReadingLeavesThreePointsInsideTheWindow(scale: PillScale, seconds: Int) throws {
+        _ = NSApplication.shared
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .matrix, scale: scale))
+        let skin = try #require(try PillSkinFactory.make(.matrix, frame: frame, scale: scale) as? SquirclePillView)
+        skin.reduceMotionOverride = true
+        skin.appear(reduceMotion: true)
+        skin.showRecording(locked: true)
+        skin.setElapsed(599)
+        let short = try #require(skin.clockFit)
+        skin.setElapsed(TimeInterval(seconds))
+        let long = try #require(skin.clockFit)
+        let window = MatrixPillLayout.windowFrame(capsule: skin.bodyFrame, locked: true, metrics: .init(scale))
+        #expect(window.maxX - (long.frame.minX + long.textWidth) >= 3 * scale.factor - 0.01, "\(window) \(long)")
+        #expect(long.frame.minX == short.frame.minX)
+        #expect(abs(long.frame.midY - short.frame.midY) <= 1 * scale.factor)
+    }
+
+    @Test func aPausedLongReadingStaysClearOfThePauseButton() throws {
+        _ = NSApplication.shared
+        for kind in PillSkinKind.allCases where !Self.clockless.contains(kind) {
+            for size in PillSize.allCases {
+                let name = "clock-pill-\(UUID().uuidString)"
+                let defaults = try #require(UserDefaults(suiteName: name))
+                defer { defaults.removePersistentDomain(forName: name) }
+                PillSkinPreference.set(kind, in: defaults)
+                PillSizePreference.set(size, in: defaults)
+                let pill = PillController(level: { .silence }, defaults: defaults)
+                defer { pill.hide(); pill.panel.orderOut(nil) }
+                pill.showRecording()
+                pill.showHandsFree()
+                pill.setRecordingPaused(true)
+                pill.skin.setElapsed(3599)
+                let clock = try #require(pill.skin.clockFit)
+                #expect(!pill.host.pauseButton.isHidden)
+                #expect(!clock.frame.intersects(pill.host.pauseButton.frame), "\(kind) \(size)")
+            }
+        }
     }
 }

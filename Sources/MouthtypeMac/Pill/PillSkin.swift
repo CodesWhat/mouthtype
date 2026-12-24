@@ -319,6 +319,8 @@ protocol PillSkinView: NSView {
     func updateProcessing(time: TimeInterval)
     /// Seconds into the recording, nil outside one.
     func setElapsed(_ seconds: TimeInterval?)
+    /// Where the clock is drawn, in this view's coordinates, and how wide its text is. Nil while no clock shows.
+    var clockFit: (frame: CGRect, textWidth: CGFloat)? { get }
     func setMessageOffset(_ offset: Int)
     func setHovered(_ control: PillControl?)
     func setPressed(_ control: PillControl?)
@@ -342,6 +344,7 @@ protocol PillSkinView: NSView {
 
 extension PillSkinView {
     var messageSize: CGSize { .zero }
+    var clockFit: (frame: CGRect, textWidth: CGFloat)? { nil }
 
     func renderOffscreen(in context: CGContext) { layer?.render(in: context) }
 

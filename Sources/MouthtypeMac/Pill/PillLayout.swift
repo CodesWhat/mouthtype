@@ -71,6 +71,13 @@ struct PillLayout: Decodable, Sendable {
     var colors: Colors
     var fonts: [String: FontSpec]
 
+    /// The timer's left edge for a reading `width` art pixels wide. A reading wider than its slot moves left so it ends
+    /// where the unlocked slot does.
+    func timerX(locked: Bool, width: Int) -> Int {
+        let slot = locked ? text.timerLocked : text.timer
+        return min(slot.x, text.timer.x + text.timer.maxWidth - width)
+    }
+
     static func color(hex: String) -> CGColor {
         let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
         return CGColor(

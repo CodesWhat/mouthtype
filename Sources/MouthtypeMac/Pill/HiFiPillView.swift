@@ -198,6 +198,12 @@ final class HiFiPillView: NSView, PillSkinView {
 
     /// The colour a meter row is drawn in, for tests.
     func segmentColor(column: Int, row: Int) -> CGColor? { segments[column][row].backgroundColor }
+    var clockFit: (frame: CGRect, textWidth: CGFloat)? {
+        guard !timer.isHidden, let layer, let parent = timer.superlayer else { return nil }
+        let frame = layer.convert(timer.frame, from: parent)
+        return (frame, CGFloat((timer.contents.map { ($0 as! CGImage).width }) ?? 0) * artScale)
+    }
+
     /// The colour the timer and message text are tinted, for tests.
     var textColor: CGColor { PillLayout.color(hex: readout.palette(base: layout.colors).text) }
 
@@ -266,7 +272,13 @@ final class HiFiPillView: NSView, PillSkinView {
                 )
             else { return }
             timer.contents = image
-            timer.frame = layerFrame(of: PillLayout.Rect(x: slot.x, y: slot.y, w: image.width, h: image.height))
+            let x = layout.timerX(locked: isLocked, width: image.width)
+            timer.frame = layerFrame(of: PillLayout.Rect(x: x, y: slot.y, w: image.width, h: image.height))
+            // The padlock keeps its distance from a locked timer that had to move left.
+            if var lock = layout.sprites["padlock"]?.rect {
+                if isLocked { lock.x += x - slot.x }
+                padlock.frame = layerFrame(of: lock)
+            }
             timer.isHidden = mode != .meter
         }
     }
