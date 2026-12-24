@@ -30,7 +30,11 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 | `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
 | `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
 
-History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model. A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them. A client with a fixed request timeout may need a longer one.
+History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
+
+The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
+
+A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
 
 ## URLs
 

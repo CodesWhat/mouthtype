@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A single dictation on Mac can now run for 60 minutes (was 20) when Parakeet transcribes it. Takes Whisper transcribes, such as Japanese, Hindi and Tamil, still stop at 20. The "One minute left" card appears a minute before either limit. The display no longer idle sleeps while you record, which would have ended a hands-free take.
 - The recording clock on the pill now counts past 9:59, up to 59:59.
 - Run `mouthtype mcp` to connect a trusted local MCP client over stdio. The server requires the automation switch and exposes history search, the last delivered take, adding a saved spelling and file transcription.
+- The MCP server answers `ping` during a long file transcription, and `notifications/cancelled` cancels it. A client that asks for MCP progress notifications gets one every 10 seconds until the reply.
 - Run `mouthtype transcribe recording.wav` to write text, SRT, WebVTT or JSON to standard output. Add `--speakers` for speaker labels.
 - Transcribe longer files on Mac, up to 2 hours and 4 GB (was 10 minutes and 512 MB). You can now pick Ogg Opus audio and MP4, M4V or MOV video as well, and a video with no sound says so.
 - Choose or drop several files in Transcribe Audio File on Mac and they're transcribed one at a time, in order. You can add more while it runs, pause, cancel and resume, retry a failed file, and use **Save All…** to write every finished transcript into one folder without overwriting anything.
