@@ -164,4 +164,73 @@ private final class Desk {
         }
         #expect(drawn > bitmap.pixelsWide * bitmap.pixelsHigh / 2)
     }
+
+    /// The three longest-lived messages stay up no more than a tenth longer than before the redraw.
+    @Test(arguments: [PillSize.small, .standard, .large])
+    func longMessagesLeaveAboutAsSoonAsTheyUsedTo(size: PillSize) throws {
+        _ = NSApplication.shared
+        let defaults = try #require(TestDefaults.suite(TestDefaults.name("marquee-time")))
+        PillSkinPreference.set(.hifi, in: defaults)
+        PillSizePreference.set(size, in: defaults)
+        let pill = PillController(level: { .silence }, defaults: defaults)
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        let messages: [(PillMessage, old: TimeInterval)] = [
+            (PillMessage("Microphone access needed", detail: "Allow it in System Settings", isError: true), 10.1),
+            (PillMessage("Chosen microphone unavailable", detail: "Choose an input in Mouthtype Settings", isError: true), 13.1),
+            (PillMessage("Mouthtype is busy", detail: "Try again in a moment"), 7.5),
+        ]
+        for (message, old) in messages {
+            pill.showMessage(message, duration: 2.5)
+            let distance = pill.skin.messageScrollDistance
+            #expect(distance > 0)
+            let shown = PillController.shownFor(2.5, distance: distance, speed: pill.skin.messageScrollSpeed, reduceMotion: false)
+            #expect(shown <= old * 1.1, "\(message.headline): \(shown)s against \(old)s")
+        }
+    }
+
+    @Test(arguments: [PillSize.small, .standard, .large])
+    func cancelledIsDrawnWholeAtEverySize(size: PillSize) throws {
+        _ = NSApplication.shared
+        let defaults = try #require(TestDefaults.suite(TestDefaults.name("cancelled-fits")))
+        PillSkinPreference.set(.hifi, in: defaults)
+        PillSizePreference.set(size, in: defaults)
+        let pill = PillController(level: { .silence }, defaults: defaults)
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        pill.showMessage("Cancelled", duration: 2.5)
+        #expect(pill.skin.messageScrollDistance == 0)
+    }
+
+    @Test func aCardWithNoArtForItsSizeDrawsAsClassic() throws {
+        _ = NSApplication.shared
+        let view = DeliveryCardView(frame: .zero)
+        let card = CardViewState(card: .pasteFailed("words"))
+        view.configure(style: .hifi, scale: .small, embedded: false)
+        view.render(card, typography: Typography.current())
+        #expect(view.showsHiFi)
+        view.hifiAssets = { _ in nil }
+        view.configure(style: .hifi, scale: .large, embedded: false)
+        view.render(card, typography: Typography.current())
+        #expect(view.hifi == nil && !view.showsHiFi && view.faceSize != .zero)
+    }
+
+    /// A pill up on a big display doesn't lend its size to a card that sits on a small one.
+    @Test func aCardOnAnotherDisplayIsSizedForThatDisplay() throws {
+        _ = NSApplication.shared
+        let defaults = try #require(TestDefaults.suite(TestDefaults.name("card-other-display")))
+        PillSkinPreference.set(.hifi, in: defaults)
+        PillSizePreference.set(.automatic, in: defaults)
+        let big = PillPlacement.Screen(
+            frame: CGRect(x: 0, y: 0, width: 3440, height: 1440), visibleFrame: CGRect(x: 0, y: 0, width: 3440, height: 1415), id: 1)
+        let small = PillPlacement.Screen(
+            frame: CGRect(x: 3440, y: 0, width: 1280, height: 800), visibleFrame: CGRect(x: 3440, y: 0, width: 1280, height: 775), id: 2)
+        let pill = PillController(level: { .silence }, defaults: defaults)
+        pill.screensSource = { [big, small] }
+        pill.pointerSource = { CGPoint(x: 1000, y: 700) }
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        pill.showRecording()
+        let there = PillSkinKind.hifi.scale(for: .automatic, visibleWidth: small.visibleFrame.width)
+        #expect(pill.pillScale != there)
+        #expect(pill.cardAnchor(keeping: big.id)?.scale == pill.pillScale)
+        #expect(pill.cardAnchor(keeping: small.id)?.scale == there)
+    }
 }

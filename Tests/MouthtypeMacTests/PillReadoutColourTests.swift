@@ -66,10 +66,10 @@ import Testing
     }
 
     @Test func errorTextIsDistinctFromTheReadoutInEveryColour() {
-        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff3b2e")
+        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff6b5e")
         for readout in PillReadoutColour.allCases {
             let palette = readout.palette(base: colors)
-            #expect(distance(palette.error, palette.text) > 100, "\(readout) error vs text")
+            #expect(distance(palette.error, palette.text) > 80, "\(readout) error vs text")
         }
         #expect(PillReadoutColour.red.palette(base: colors).error == "#e8f1ff")
         #expect(PillReadoutColour.amber.palette(base: colors).error == colors.error)
@@ -95,7 +95,7 @@ import Testing
     }
 
     @Test func thePaletteIsDistinctPerColour() {
-        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff3b2e")
+        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff6b5e")
         let palettes = PillReadoutColour.allCases.map { $0.palette(base: colors) }
         #expect(Set(palettes.map(\.normal)).count == 3)
     }

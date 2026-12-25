@@ -72,8 +72,8 @@ struct DeliveryCard: Equatable, Sendable {
     var shownTranscript: String? { kind == .needsAccessibility ? nil : transcript }
 
     /// Command-V as the card writes it, and as it is read aloud.
-    static let pasteKeys = "\u{2318}V"
-    static func spoken(_ text: String) -> String { text.replacingOccurrences(of: pasteKeys, with: "Command V") }
+    static let pasteShortcut = "\u{2318}V"
+    static func spoken(_ text: String) -> String { text.replacingOccurrences(of: pasteShortcut, with: "Command V") }
 
     /// The line VoiceOver hears after the header, so it adds to the header instead of repeating it: the header's detail
     /// line when it has one, else that the transcript is safe, else nothing. The bar stays quiet under a card.
@@ -117,7 +117,7 @@ struct DeliveryCard: Equatable, Sendable {
     static func needsAccessibility(_ text: String) -> DeliveryCard {
         DeliveryCard(
             kind: .needsAccessibility,
-            header: "Copied. Press \(pasteKeys) to paste\nAllow Accessibility and Mouthtype pastes for you.",
+            header: "Copied. Press \(pasteShortcut) to paste\nAllow Accessibility and Mouthtype pastes for you.",
             transcript: text, actions: [.copy], countdown: offerWindow)
     }
 

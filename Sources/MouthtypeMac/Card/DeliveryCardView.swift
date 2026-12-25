@@ -243,6 +243,8 @@ final class DeliveryCardView: NSView {
     private(set) var hifiReadout = PillReadoutColour.default
     /// The Hi-Fi card's window, built when the skin first asks for it; nil without its art.
     private(set) var hifi: HiFiCardView?
+    /// Where a size's art comes from. Tests make it fail.
+    var hifiAssets: @MainActor (PillScale) -> HiFiCardAssets? = HiFiCardAssets.shared
     private(set) var palette = CardPalette.classic
     private(set) var glassDecision: GlassPillPolicy.Decision = .solid(.materialUnavailable)
     /// The face size, without the shadow margin.
@@ -353,13 +355,17 @@ final class DeliveryCardView: NSView {
         self.embedded = embedded
         hifiReadout = readout
         // Each size has its own art, so a change of size takes a new window.
-        if style == .hifi, hifi?.assets.size != scale, let assets = HiFiCardAssets.shared(scale) {
+        if style == .hifi, hifi?.assets.size != scale {
+            // With no art for this size the old window goes too, and the Classic card draws.
             hifi?.removeFromSuperview()
-            let window = HiFiCardView(assets: assets)
-            window.onAction = { [weak self] in self?.onAction?($0) }
-            window.onDismiss = { [weak self] in self?.onDismiss?() }
-            content.addSubview(window)
-            hifi = window
+            hifi = nil
+            if let assets = hifiAssets(scale) {
+                let window = HiFiCardView(assets: assets)
+                window.onAction = { [weak self] in self?.onAction?($0) }
+                window.onDismiss = { [weak self] in self?.onDismiss?() }
+                content.addSubview(window)
+                hifi = window
+            }
         }
         resolvePalette()
     }
