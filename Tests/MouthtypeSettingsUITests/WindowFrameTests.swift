@@ -15,8 +15,13 @@ import MouthtypeCore
         return SettingsModel(defaults: defaults)
     }
 
-    private func controller(_ model: SettingsModel, visible: @escaping @MainActor () -> NSRect = { large }) throws -> (SettingsWindow, SettingsNSWindow) {
-        let controller = SettingsWindow(model: model, reduceTransparency: { true }, favicons: SettingsRender.favicons, visibleFrame: { _ in visible() })
+    private func controller(
+        _ model: SettingsModel, visible: @escaping @MainActor () -> NSRect = { large }, notifications: NotificationCenter = NotificationCenter(),
+        dragging: @escaping @MainActor () -> Bool = { false }
+    ) throws -> (SettingsWindow, SettingsNSWindow) {
+        let controller = SettingsWindow(
+            model: model, reduceTransparency: { true }, favicons: SettingsRender.favicons, visibleFrame: { _ in visible() },
+            screenNotifications: notifications, isDragging: dragging)
         let window = try #require(controller.window as? SettingsNSWindow)
         window.contentView?.layoutSubtreeIfNeeded()
         return (controller, window)
@@ -58,6 +63,42 @@ import MouthtypeCore
         #expect(SettingsWindowFit.frame(NSRect(x: 600, y: -40, width: 1350, height: 620), within: visible) == NSRect(x: 0, y: 0, width: 1280, height: 620))
     }
 
+    @Test func aWindowStretchedPastOneScreenKeepsItsSize() throws {
+        let (controller, window) = try controller(model())
+        controller.fitToScreen()  // the first show
+        window.setFrame(NSRect(x: 0, y: 0, width: 2600, height: 900), display: false)
+        controller.fitToScreen()  // a later present
+        #expect(window.frame.width == 2600)
+        _ = controller
+    }
+
+    @Test func aLowerResolutionOnTheSameDisplayRefits() throws {
+        var visible = Self.large
+        let notifications = NotificationCenter()
+        let (controller, window) = try controller(model(), visible: { visible }, notifications: notifications)
+        controller.fitToScreen()
+        visible = NSRect(x: 0, y: 0, width: 1024, height: 700)
+        notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        #expect(window.frame.width <= 1024 && window.frame.height <= 700, "\(window.frame)")
+        _ = controller
+    }
+
+    @Test func draggingToASmallerDisplayResizesOnlyAfterTheDrag() async throws {
+        var visible = Self.large
+        var dragging = false
+        let (controller, window) = try controller(model(), visible: { visible }, dragging: { dragging })
+        controller.fitToScreen()
+        let before = window.frame.size
+        dragging = true
+        visible = NSRect(x: 2000, y: 100, width: 800, height: 550)
+        controller.windowDidChangeScreen(Notification(name: NSWindow.didChangeScreenNotification, object: window))
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(window.frame.size == before, "no resize while the button is down")
+        dragging = false
+        #expect(await awaitCondition { window.frame == visible })
+        _ = controller
+    }
+
     // MARK: Header
 
     @Test func trafficLightsSitWhereDrawnAndStayThereAfterAResize() throws {
@@ -97,6 +138,10 @@ import MouthtypeCore
         let strip = try #require(descendants(of: content).compactMap { $0 as? WindowDragView }.first)
         #expect(strip.convert(strip.bounds, to: nil) == NSRect(x: 0, y: 850 - 48, width: 1350, height: 48))
         _ = controller
+    }
+
+    @Test func theDragStripTakesTheFirstClickInAnInactiveWindow() {
+        #expect(WindowDragView().acceptsFirstMouse(for: nil))
     }
 
     // MARK: Sidebar toggle
@@ -146,7 +191,69 @@ import MouthtypeCore
         _ = controller
     }
 
+    private final class FocusableView: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+
+    @Test func clearingSidebarFocusLeavesTheToggleAndThePageAlone() throws {
+        let model = model()
+        let (controller, window) = try controller(model)
+        let button = try #require(window.sidebarToggle)
+        #expect(window.makeFirstResponder(button))
+        controller.clearSidebarFocus()
+        #expect(window.firstResponder === button, "the toggle keeps focus with the sidebar shown")
+
+        model.setSidebarHidden(true)
+        window.contentView?.layoutSubtreeIfNeeded()
+        // A page control where the sidebar used to be.
+        let control = FocusableView(frame: NSRect(x: 40, y: 200, width: 80, height: 24))
+        try #require(window.contentView).addSubview(control)
+        #expect(window.makeFirstResponder(control))
+        controller.clearSidebarFocus()
+        #expect(window.firstResponder === control, "with the sidebar hidden nothing on the left is a sidebar row")
+        _ = controller
+    }
+
     // MARK: Contrast
+
+    @Test(arguments: [false, true])
+    func frameTextHoldsContrastOnGlassOverBlackAndWhite(dark: Bool) throws {
+        func components(_ colour: NSColor) -> (Double, Double, Double, Double) {
+            var out = (0.0, 0.0, 0.0, 1.0)
+            NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+                let c = colour.usingColorSpace(.sRGB)!
+                out = (c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent)
+            }
+            return out
+        }
+        func luminance(_ c: (Double, Double, Double, Double)) -> Double {
+            func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2)
+        }
+        let size = NSSize(width: 216, height: 800)
+        for backdrop in [Color.black, Color.white] {
+            let view = ZStack {
+                backdrop; DesignSidebarBackground(solid: false)
+            }
+            let bitmap = try SettingsRender.render(view, dark: dark, size: size)
+            for y in [4, bitmap.pixelsHigh / 2, bitmap.pixelsHigh - 4] {
+                let pixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: y)?.usingColorSpace(.sRGB))
+                let ground = (Double(pixel.redComponent), Double(pixel.greenComponent), Double(pixel.blueComponent), 1.0)
+                let sel = components(DesignPalette.NS.sel)
+                let selected = (
+                    sel.0 * sel.3 + ground.0 * (1 - sel.3), sel.1 * sel.3 + ground.1 * (1 - sel.3), sel.2 * sel.3 + ground.2 * (1 - sel.3), 1.0
+                )
+                for (label, ink, under) in [
+                    ("row", DesignPalette.NS.ink, ground), ("selected row", DesignPalette.NS.ink, selected),
+                    ("icon and version", DesignPalette.NS.sideGlyph, ground),
+                ] {
+                    let (a, b) = (luminance(components(ink)), luminance(under))
+                    let value = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+                    #expect(value >= 4.5, "\(label) over \(backdrop) dark=\(dark) y=\(y): \(value)")
+                }
+            }
+        }
+    }
 
     @Test(arguments: [false, true])
     func frameTextHoldsContrast(dark: Bool) throws {

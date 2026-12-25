@@ -76,7 +76,7 @@ import SwiftUI
         empty.query = "no such words"
         await empty.loadText()
         #expect(empty.takes.isEmpty)
-        #expect(empty.emptyMessage == "No takes match \"no such words\".")
+        #expect(empty.emptyMessage == "No takes match “no such words”.")
         let emptyModel = SettingsModel(defaults: defaults, home: empty)
         emptyModel.page = .home
         try SettingsRender.save(try SettingsRender.render(model: emptyModel, actions: actions, dark: false), name: "home-no-match-light")

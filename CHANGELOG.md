@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - The Mouthtype window on Mac opens bigger, 1350 by 850 or as much as your screen holds, with the page in its own panel and a sidebar you can hide with its button, ⌃⌘S or the View menu.
+- Home and Stats on Mac are redrawn: Home shows your shortcut, your takes in one list and your numbers beside it, with Select takes and Export under **Manage takes**, and Play and Recover appearing when you point at or Tab to a take.
 - The recording pill and its cards are bigger on Mac. Standard is now 1.5 times its old size, and the old size is a new **Small** choice under Settings > Appearance > Pill size. If you'd picked Standard, you get the bigger one. Outside Hi-Fi, the pills and cards also have a new look: a paused take says "Paused" in place of the meter, errors carry a warning triangle, card text and buttons line up on the left, a ring around the close button shows how long a card has left, and the pill no longer repeats what a card says. The Notch style keeps its height, with a larger timer, meter and buttons.
 - The Hi-Fi pill and cards on Mac are redrawn, with their own pixel art at each size, mixed-case card text and "Paused" spelled out.
 - A dictation started without Accessibility access on Mac now stays on the clipboard, with a note to press ⌘V, instead of disappearing.

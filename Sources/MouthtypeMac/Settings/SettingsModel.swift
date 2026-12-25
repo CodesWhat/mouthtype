@@ -21,7 +21,7 @@ import UniformTypeIdentifiers
     private let translationAvailability: TranslationAvailability
     private let missingTranslationSources: MissingTranslationSources
     private let onTranslateShortcutChanged: @MainActor () -> Void
-    private var capsLockShortcut = false
+    private(set) var capsLockShortcut = false
     private var escapeShortcut = false
     let microphone: MicrophoneSettingsModel
     let dictationHook: DictationHook

@@ -600,7 +600,7 @@ import Testing
         model.query = "zebra"
         #expect(model.emptyMessage == "Searching…")
         await model.reload()
-        #expect(model.emptyMessage == "No takes match \"zebra\".")
+        #expect(model.emptyMessage == "No takes match “zebra”.")
     }
 
     @Test func deleteIsRefusedWhileThatTakeIsBeingRecovered() async throws {
@@ -744,7 +744,7 @@ import Testing
         model.query = "zebra"
         await model.reload()
         #expect(model.takes.isEmpty)
-        #expect(model.emptyMessage == "No takes match \"zebra\".")
+        #expect(model.emptyMessage == "No takes match “zebra”.")
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {

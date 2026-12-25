@@ -8,24 +8,18 @@ extension SettingsView {
     var homePage: HomePage {
         HomePage(
             model: model.home, attention: actions.diagnostics?.attentionText, fix: { model.openSettings(.health) },
-            resumeHistory: model.historyPaused ? { model.setHistoryPaused(false) } : nil)
+            resumeHistory: model.historyPaused ? { model.setHistoryPaused(false) } : nil,
+            title: HomeTitle(shortcut: model.shortcut, toggles: model.recordingMode == .toggle || model.capsLockShortcut),
+            transcribe: { model.open(.transcribeFile) }, stats: model.stats)
     }
 
     @ViewBuilder var pageContent: some View {
         let page = model.page
         switch page {
         case .home:
-            DesignPage(
-                title: page.headline, summary: page.summary, maxWidth: DesignFrame.homeWidth,
-                trailing: {
-                    Button("Transcribe a file…") { model.open(.transcribeFile) }
-                        .buttonStyle(.designSecondary).fixedSize().accessibilityIdentifier("home-transcribe")
-                },
-                content: {
-                    homePage
-                })
+            HomeScreen(page: homePage)
         case .stats:
-            DesignPage(title: page.headline, summary: page.summary) {
+            DesignPage(title: page.headline, titleIdentifier: "stats-title") {
                 StatsHostPage(model: model.stats)
             }
         case .dictionary:

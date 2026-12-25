@@ -52,13 +52,13 @@ enum StatsFormat {
         return "\(h % 12 == 0 ? 12 : h % 12) \(h < 12 ? "AM" : "PM")"
     }
 
-    /// "88 hours you didn't have to type." Under an hour it counts minutes; with nothing saved it says so.
+    /// "88 hours you didn’t have to type." Under an hour it counts minutes; with nothing saved it says so.
     static func savedHeadline(minutes: Double) -> String {
         let total = Int(minutes.rounded())
         if total < 1 { return "Nothing saved yet." }
-        if total < 60 { return "\(total) \(total == 1 ? "minute" : "minutes") you didn't have to type." }
+        if total < 60 { return "\(total) \(total == 1 ? "minute" : "minutes") you didn’t have to type." }
         let hours = Int((minutes / 60).rounded())
-        return "\(number(hours)) \(hours == 1 ? "hour" : "hours") you didn't have to type."
+        return "\(number(hours)) \(hours == 1 ? "hour" : "hours") you didn’t have to type."
     }
 
     /// "22 h 10 min" from a minute count, for the mono readouts. "0 min" when empty.
@@ -74,13 +74,6 @@ enum StatsFormat {
     /// A record's date: "Oct 9" this year, "Oct 9, 2025" otherwise.
     static func recordDate(_ day: String, today: String) -> String {
         day.prefix(4) == today.prefix(4) ? shortDay(day) : date(day)
-    }
-
-    /// The meter segment holding `value`, 0-based, over `segments` segments spanning 0 to `top`. Nil for no value.
-    static func meterSegment(_ value: Double?, segments: Int = 25, top: Double = 250) -> Int? {
-        guard let value, value > 0 else { return nil }
-        let width = top / Double(segments)
-        return min(segments - 1, max(0, Int((value / width).rounded(.up)) - 1))
     }
 
     /// The typist comparison for the speed card: "4× a typist." style, or nothing when slower.
