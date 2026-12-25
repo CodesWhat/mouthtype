@@ -4,7 +4,7 @@ import AppKit
 /// text. It follows the system appearance: a light body with ink #1D1D1F, or the Matrix dark body with ink #F4F3E8.
 @MainActor
 final class MinimalPillView: SquirclePillView {
-    init(frame: NSRect, size: PillScale = .standard) {
+    init(frame: NSRect, size: PillScale = .small) {
         super.init(frame: frame, size: size, flavor: .minimal)
     }
 

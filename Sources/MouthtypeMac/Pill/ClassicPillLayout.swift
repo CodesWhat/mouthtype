@@ -24,12 +24,14 @@ enum ClassicPillLayout {
     static let cornerRadius: CGFloat = height / 2
 
     /// The same measurements at a pill size. Large is exactly 2x every length, so the 28 pt pill becomes 56 pt. The
-    /// bars are the exception to snapping after scaling: they are the Standard bars snapped to the pixel grid and then
-    /// doubled, so Large is an exact 2x of Standard at every backing scale.
+    /// bars are the exception to snapping after scaling: Large's are the Small bars snapped to the pixel grid and then
+    /// doubled, so it is an exact 2x of Small at every backing scale. Standard's 1.5x bars are rounded down to whole
+    /// pixels after scaling.
     struct Metrics: Equatable, Sendable {
         let factor: CGFloat
         init(_ scale: PillScale) { factor = scale.factor }
 
+        static let small = Metrics(.small)
         static let standard = Metrics(.standard)
         static let large = Metrics(.large)
 
@@ -69,23 +71,41 @@ enum ClassicPillLayout {
         2 * (value * scale / 2).rounded(.up) / scale
     }
 
+    /// Rounds down to a whole number of device pixels. A 1.5x bar rounded to the nearest one closes up the gaps at 1x.
+    static func floorToPixel(_ value: CGFloat, scale: CGFloat) -> CGFloat {
+        (value * scale).rounded(.down) / scale
+    }
+
+    /// `rect` with its origin and size on whole device pixels.
+    static func aligned(_ rect: CGRect, scale: CGFloat) -> CGRect {
+        CGRect(
+            x: snap(rect.minX, scale: scale), y: snap(rect.minY, scale: scale), width: snap(rect.width, scale: scale),
+            height: snap(rect.height, scale: scale))
+    }
+
     /// Bar width and pitch on the pixel grid.
-    static func barMetrics(scale: CGFloat, metrics m: Metrics = .standard) -> (width: CGFloat, pitch: CGFloat) {
-        (
+    static func barMetrics(scale: CGFloat, metrics m: Metrics = .small) -> (width: CGFloat, pitch: CGFloat) {
+        if m.factor != m.factor.rounded() {
+            return (floorToPixel(m.barWidth, scale: scale), floorToPixel(m.barPitch, scale: scale))
+        }
+        return (
             max(2 / scale, snapEven(barWidth, scale: scale)) * m.factor,
             max(2 / scale, snapEven(barPitch, scale: scale)) * m.factor
         )
     }
 
     /// Dot height for silence and the tallest bar, both on the grid.
-    static func barHeightRange(scale: CGFloat, metrics m: Metrics = .standard) -> ClosedRange<CGFloat> {
+    static func barHeightRange(scale: CGFloat, metrics m: Metrics = .small) -> ClosedRange<CGFloat> {
         let width = barMetrics(scale: scale, metrics: m).width
-        return width...max(width, snapEven(maxBarHeight, scale: scale) * m.factor)
+        let tallest =
+            m.factor != m.factor.rounded()
+            ? floorToPixel(m.maxBarHeight, scale: scale) : snapEven(maxBarHeight, scale: scale) * m.factor
+        return width...max(width, tallest)
     }
 
     /// A smoothed 0...1 fraction as a bar height. The dB mapping and its knee are already in the fraction, so this is
     /// linear: 0 is the resting dot, 1 the tallest bar.
-    static func barHeight(fraction: Float, scale: CGFloat, metrics m: Metrics = .standard) -> CGFloat {
+    static func barHeight(fraction: Float, scale: CGFloat, metrics m: Metrics = .small) -> CGFloat {
         let f = fraction.isFinite ? min(1, max(0, fraction)) : 0
         let range = barHeightRange(scale: scale, metrics: m)
         return snapEven(range.lowerBound + (range.upperBound - range.lowerBound) * CGFloat(f), scale: scale)
@@ -101,17 +121,17 @@ enum ClassicPillLayout {
     }
 
     /// Width of the bars alone, first edge to last.
-    static func barsSpan(scale: CGFloat, metrics: Metrics = .standard) -> CGFloat {
+    static func barsSpan(scale: CGFloat, metrics: Metrics = .small) -> CGFloat {
         let m = barMetrics(scale: scale, metrics: metrics)
         return 9 * m.pitch + m.width
     }
 
     /// The hold capsule: the bars with the same padding either side.
-    static func holdWidth(scale: CGFloat, metrics m: Metrics = .standard) -> CGFloat {
+    static func holdWidth(scale: CGFloat, metrics m: Metrics = .small) -> CGFloat {
         evenCeil(barsSpan(scale: scale, metrics: m) + 2 * m.barSidePadding, scale: scale)
     }
 
-    static func lockedWidth(scale: CGFloat, metrics m: Metrics = .standard) -> CGFloat {
+    static func lockedWidth(scale: CGFloat, metrics m: Metrics = .small) -> CGFloat {
         evenCeil(2 * (m.controlInset + m.controlDiameter + m.controlGap) + barsSpan(scale: scale, metrics: m), scale: scale)
     }
 
@@ -140,7 +160,7 @@ enum ClassicPillLayout {
     /// the text has to scroll.
     static func messageBlock(
         headline: String, detail: String?, headlineLineHeight: CGFloat, detailLineHeight: CGFloat,
-        scale: CGFloat, metrics m: Metrics = .standard, maxHeight: CGFloat = .greatestFiniteMagnitude,
+        scale: CGFloat, metrics m: Metrics = .small, maxHeight: CGFloat = .greatestFiniteMagnitude,
         measure: (String, _ isDetail: Bool) -> CGFloat
     ) -> MessageBlock {
         let available = m.messageCap - 2 * m.messagePadding
@@ -209,7 +229,7 @@ enum ClassicPillLayout {
         return lines.isEmpty ? [""] : lines
     }
 
-    static func capsuleWidth(_ mode: Mode, scale: CGFloat, metrics m: Metrics = .standard) -> CGFloat {
+    static func capsuleWidth(_ mode: Mode, scale: CGFloat, metrics m: Metrics = .small) -> CGFloat {
         switch mode {
         case .hold, .processing: holdWidth(scale: scale, metrics: m)
         case .locked: lockedWidth(scale: scale, metrics: m)
@@ -217,7 +237,7 @@ enum ClassicPillLayout {
         }
     }
 
-    static func capsuleHeight(_ mode: Mode, metrics m: Metrics = .standard) -> CGFloat {
+    static func capsuleHeight(_ mode: Mode, metrics m: Metrics = .small) -> CGFloat {
         if case .message(_, let height) = mode { return height }
         return m.height
     }
@@ -235,23 +255,23 @@ enum ClassicPillLayout {
     }
 
     /// One frame per bar, centred on the capsule's middle.
-    static func barFrames(capsule: CGRect, heights: [CGFloat], scale: CGFloat, metrics: Metrics = .standard) -> [CGRect] {
+    static func barFrames(capsule: CGRect, heights: [CGFloat], scale: CGFloat, metrics: Metrics = .small) -> [CGRect] {
         let m = barMetrics(scale: scale, metrics: metrics)
         let range = barHeightRange(scale: scale, metrics: metrics)
         return heights.enumerated().map { i, raw in
             let h = raw.clamped(to: range)
             let centre = capsule.midX + (CGFloat(i) - CGFloat(heights.count - 1) / 2) * m.pitch
-            return CGRect(x: centre - m.width / 2, y: capsule.midY - h / 2, width: m.width, height: h)
+            return CGRect(x: snap(centre - m.width / 2, scale: scale), y: snap(capsule.midY - h / 2, scale: scale), width: m.width, height: h)
         }
     }
 
     /// The cancel disc at the left end and the stop disc at the right.
-    static func controlFrames(capsule: CGRect, metrics m: Metrics = .standard) -> [PillControl: CGRect] {
+    static func controlFrames(capsule: CGRect, metrics m: Metrics = .small, scale: CGFloat = 2) -> [PillControl: CGRect] {
         let d = m.controlDiameter
         let y = capsule.midY - d / 2
         return [
-            .cancel: CGRect(x: capsule.minX + m.controlInset, y: y, width: d, height: d),
-            .stop: CGRect(x: capsule.maxX - m.controlInset - d, y: y, width: d, height: d),
+            .cancel: aligned(CGRect(x: capsule.minX + m.controlInset, y: y, width: d, height: d), scale: scale),
+            .stop: aligned(CGRect(x: capsule.maxX - m.controlInset - d, y: y, width: d, height: d), scale: scale),
         ]
     }
 }

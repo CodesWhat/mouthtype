@@ -282,7 +282,7 @@ func makePillController(skin: PillSkinKind? = nil, level: @escaping @MainActor (
     let defaults = TestDefaults.make("pill-tests")
     if let skin { PillSkinPreference.set(skin, in: defaults) }
     // Automatic would follow whatever screen the test machine has.
-    PillSizePreference.set(.standard, in: defaults)
+    PillSizePreference.set(.small, in: defaults)
     return PillController(level: level, defaults: defaults)
 }
 

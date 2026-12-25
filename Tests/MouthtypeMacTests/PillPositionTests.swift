@@ -123,9 +123,9 @@ import Testing
     }
 
     @Test func theGlassSampleRegionFollowsTheAnchor() {
-        let panel = PillGeometry.panelSize(for: .standard)
-        let bottom = GlassPillView.heldBodyRegion(bounds: panel, size: .standard, backing: 2)
-        let top = GlassPillView.heldBodyRegion(bounds: panel, size: .standard, backing: 2, anchor: .top)
+        let panel = PillGeometry.panelSize(for: .small)
+        let bottom = GlassPillView.heldBodyRegion(bounds: panel, size: .small, backing: 2)
+        let top = GlassPillView.heldBodyRegion(bounds: panel, size: .small, backing: 2, anchor: .top)
         #expect(bottom.minY == PillGeometry.verticalMargin)
         #expect(panel.height - top.maxY == PillGeometry.verticalMargin)
         #expect(top.size == bottom.size)
@@ -134,8 +134,8 @@ import Testing
     @Test func theHeldRegionSitsUnderTheMenuBarAtTheTop() {
         let frame = CGRect(x: 0, y: 0, width: 1512, height: 982)
         let visible = CGRect(x: 0, y: 70, width: 1512, height: 880)
-        let bottom = GlassBackdropCache.heldRegion(frame: frame, visibleFrame: visible, backing: 2, size: .standard)
-        let top = GlassBackdropCache.heldRegion(frame: frame, visibleFrame: visible, backing: 2, size: .standard, position: .top)
+        let bottom = GlassBackdropCache.heldRegion(frame: frame, visibleFrame: visible, backing: 2, size: .small)
+        let top = GlassBackdropCache.heldRegion(frame: frame, visibleFrame: visible, backing: 2, size: .small, position: .top)
         #expect(bottom.minY == visible.minY + PillPlacement.bottomInset)
         #expect(top.maxY == visible.maxY - PillPlacement.topInset)
         #expect(top.midX == bottom.midX)
@@ -197,7 +197,7 @@ import Testing
         _ = NSApplication.shared
         let defaults = TestDefaults.make("pill-position-controller")
         PillSkinPreference.set(skin, in: defaults)
-        PillSizePreference.set(.standard, in: defaults)
+        PillSizePreference.set(.small, in: defaults)
         PillPositionPreference.set(position, in: defaults)
         let controller = PillController(level: { .silence }, defaults: defaults)
         controller.screensSource = { [screen] }
@@ -325,7 +325,7 @@ import Testing
     }
 
     @Test func theLivePreviewReadoutSitsOnTheFarSideOfTheTopPill() {
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let panel = PillGeometry.panelSize(for: scale)
             let bottom = PillController.previewFrame(panelSize: panel, scale: scale)
             let top = PillController.previewFrame(panelSize: panel, scale: scale, position: .top)
@@ -372,7 +372,7 @@ import Testing
     @Test func everySkinDrawsItsCapsuleNearTheEdgeItIsAnchoredTo() throws {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
             for kind in PillSkinKind.allCases where kind != .notch {
                 for anchor in [PillAnchor.bottom, .top] {
@@ -400,16 +400,16 @@ import Testing
     @Test func aTopMessageHangsDownFromTheSameTopEdgeAsTheHeldPill() throws {
         _ = NSApplication.shared
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize)
-        let held = try PillSkinFactory.make(.classic, frame: frame, scale: .standard)
+        let held = try PillSkinFactory.make(.classic, frame: frame, scale: .small)
         held.anchor = .top
         held.appear(reduceMotion: true)
         held.showRecording(locked: false)
-        let message = try PillSkinFactory.make(.classic, frame: frame, scale: .standard)
+        let message = try PillSkinFactory.make(.classic, frame: frame, scale: .small)
         message.anchor = .top
         message.appear(reduceMotion: true)
         message.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)
-        let heldBand = try #require(inkBand(try rowAlphas(held, scale: .standard)))
-        let messageBand = try #require(inkBand(try rowAlphas(message, scale: .standard)))
+        let heldBand = try #require(inkBand(try rowAlphas(held, scale: .small)))
+        let messageBand = try #require(inkBand(try rowAlphas(message, scale: .small)))
         #expect(abs(messageBand.lowerBound - heldBand.lowerBound) <= Int(2 * backing))
         #expect(messageBand.upperBound > heldBand.upperBound)
     }

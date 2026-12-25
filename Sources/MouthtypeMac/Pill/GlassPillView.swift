@@ -89,7 +89,7 @@ final class GlassPillView: NSView, PillSkinView {
     var messageLines: [ClassicPillLayout.MessageLine] { classic.messageLines }
     var messageSize: CGSize { classic.messageSize }
 
-    init(frame: NSRect, size: PillScale = .standard, environment: GlassPillEnvironment = .system) {
+    init(frame: NSRect, size: PillScale = .small, environment: GlassPillEnvironment = .system) {
         self.environment = environment
         classic = ClassicPillView(frame: NSRect(origin: .zero, size: frame.size), size: size)
         super.init(frame: frame)

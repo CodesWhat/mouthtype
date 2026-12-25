@@ -119,7 +119,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         FontRegistry.registerBundledFonts()
         let backing: CGFloat = 2
         let view = DeliveryCardView(frame: .zero)
-        view.configure(style: kind.cardStyle, scale: .standard, embedded: false)
+        view.configure(style: kind.cardStyle, scale: .small, embedded: false)
         view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let size = view.render(CardViewState(card: card), typography: Typography.current())
         let canvas = CGSize(width: size.width + 24, height: size.height + 24)

@@ -4,7 +4,7 @@ import AppKit
 /// once locked. On a light desktop the readout sits in a pager LCD window.
 @MainActor
 final class MatrixPillView: SquirclePillView {
-    init(frame: NSRect, size: PillScale = .standard) {
+    init(frame: NSRect, size: PillScale = .small) {
         super.init(frame: frame, size: size, flavor: .matrix)
     }
 

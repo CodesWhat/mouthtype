@@ -140,8 +140,8 @@ import Testing
         FontRegistry.registerBundledFonts()
         let directory = ProcessInfo.processInfo.environment["MOUTHTYPE_CARD_PREVIEWS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let directory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        for scale in [PillScale.standard, .large] {
-            let size = scale == .large ? "large" : "standard"
+        for scale in [PillScale.small, .standard, .large] {
+            let size = "\(scale)"
             for scene in Scene.allCases {
                 for look in Look.allCases {
                     for kind in [PillSkinKind.classic, .hifi, .glass, .matrix, .minimal] {

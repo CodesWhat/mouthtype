@@ -6,7 +6,7 @@ import Testing
 @Suite struct MatrixPillLayoutTests {
     typealias L = MatrixPillLayout
 
-    @Test(arguments: [PillScale.standard, .large])
+    @Test(arguments: [PillScale.small, .standard, .large])
     func theSquircleIs30PointsAndTwiceThatAtLarge(scale: PillScale) {
         let m = L.Metrics(scale)
         #expect(m.height == 30 * scale.factor)
@@ -17,7 +17,7 @@ import Testing
         #expect(L.capsuleWidth(.locked, metrics: m) == 155 * scale.factor)
     }
 
-    @Test(arguments: [PillScale.standard, .large])
+    @Test(arguments: [PillScale.small, .standard, .large])
     func theGridOf13x7DotsFitsTheMeterSlot(scale: PillScale) {
         let m = L.Metrics(scale)
         let midY: CGFloat = 15 * scale.factor
@@ -35,7 +35,7 @@ import Testing
         #expect(next.minX - first.minX == 3 * scale.factor && next.minY - first.minY == 3 * scale.factor)
     }
 
-    @Test(arguments: [PillScale.standard, .large])
+    @Test(arguments: [PillScale.small, .standard, .large])
     func tenPlainBarsSitAt4PointPitch(scale: PillScale) {
         let m = L.Metrics(scale)
         let frames = (0..<L.barCount).map { L.barFrame(index: $0, halfRows: 2, x: m.meterX, midY: 15 * scale.factor, metrics: m) }
@@ -49,7 +49,7 @@ import Testing
     }
 
     @Test func slotsAddUpToTheHeldAndLockedWidths() {
-        let m = L.Metrics.standard
+        let m = L.Metrics.small
         #expect(m.indicatorCentre == 17 && m.meterX == 29 && m.labelX == 74 && m.textX == 29)
         #expect(m.heldWidth == 108)
         #expect(m.lockedWidth == 155)
@@ -64,7 +64,7 @@ import Testing
     }
 
     @Test func messageGrowsFromTheHeldWidthAndWrapsAt150() {
-        func block(_ text: String, detail: String? = nil, metrics: L.Metrics = .standard) -> ClassicPillLayout.MessageBlock {
+        func block(_ text: String, detail: String? = nil, metrics: L.Metrics = .small) -> ClassicPillLayout.MessageBlock {
             L.messageBlock(
                 headline: text, detail: detail, headlineLineHeight: 17, detailLineHeight: 14, scale: 2, metrics: metrics
             ) { string, _ in CGFloat(string.count) * 7 * metrics.factor }
@@ -154,7 +154,7 @@ import Testing
 
 @MainActor
 @Suite struct SquirclePillViewTests {
-    private func view(_ kind: PillSkinKind, scale: PillScale = .standard, dark: Bool = true, reduceMotion: Bool = false) throws -> SquirclePillView {
+    private func view(_ kind: PillSkinKind, scale: PillScale = .small, dark: Bool = true, reduceMotion: Bool = false) throws -> SquirclePillView {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
@@ -173,14 +173,14 @@ import Testing
         #expect(PillSkinKind.matrix.pillHeight == 30 && PillSkinKind.minimal.pillHeight == 30 && PillSkinKind.glass.pillHeight == 28)
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.small, .standard, .large])
     func capsuleAndControlsFollowTheLayoutAtEverySize(kind: PillSkinKind, scale: PillScale) throws {
         let skin = try view(kind, scale: scale)
         let m = MatrixPillLayout.Metrics(scale)
         skin.showRecording(locked: false)
         // As wide as "PAUSED" needs in each skin's face, so it isn't the Large size's exact double in Minimal.
         // It's rounded up to an even number of pixels, so Minimal is a point wider on a 1x display.
-        let needed: CGFloat = kind == .matrix ? 124 * scale.factor : scale == .large ? 257 : 131
+        let needed: CGFloat = kind == .matrix ? 124 * scale.factor : scale == .large ? 257 : scale == .standard ? 195 : 131
         let held = ClassicPillLayout.evenCeil(needed, scale: NSScreen.main?.backingScaleFactor ?? 2)
         #expect(skin.capsuleRect.size == CGSize(width: held, height: 30 * scale.factor))
         #expect(skin.controlFrames.isEmpty)
@@ -278,7 +278,7 @@ import Testing
         #expect(flash.duration == 1.1 && flash.repeatCount == 0)
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.small, .standard, .large])
     func messagesErrorsAndDetailsLayOut(kind: PillSkinKind, scale: PillScale) throws {
         let skin = try view(kind, scale: scale)
         skin.showMessage(PillMessage("Pasted"), overRecording: false)
@@ -308,7 +308,7 @@ import Testing
             + "Check that the model folder still exists and has enough free space, then try again in a moment. "
             + "If it keeps failing, quit Mouthtype from the menu bar and open it again to reload everything.")
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.small, .standard, .large])
     func aLongMessageStaysInThePanelAndScrollsUntilAllOfItHasBeenSeen(kind: PillSkinKind, scale: PillScale) throws {
         #expect(Self.longError.count >= 280)
         let skin = try view(kind, scale: scale)
@@ -351,7 +351,7 @@ import Testing
         #expect(skin.messageViewport == CGRect(x: 0, y: 0, width: skin.capsuleRect.width, height: skin.capsuleRect.height))
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.small, .standard, .large])
     func aOneLineMessageDoesNotScroll(kind: PillSkinKind, scale: PillScale) throws {
         let skin = try view(kind, scale: scale)
         if kind == .matrix { skin.applyTypography(Typography(choice: .systema)) }
@@ -375,7 +375,8 @@ import Testing
         skin.showRecording(locked: true)
         #expect(ghost.path === path)
         #expect(ghost.position.x == MatrixPillLayout.Metrics.large.meterX)
-        #expect(ghost.position.y == skin.capsuleRect.height / 2)
+        // The layer sits at the grid's bottom left.
+        #expect(ghost.position.y + path.boundingBox.height / 2 == skin.capsuleRect.height / 2)
     }
 
     @Test(arguments: [PillSkinKind.matrix, .minimal])

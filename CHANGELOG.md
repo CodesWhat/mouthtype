@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The recording pill and its cards are bigger on Mac. Standard is now 1.5 times its old size, and the old size is a new **Small** choice under Settings > Appearance > Pill size. If you'd picked Standard, you get the bigger one. Large and the Notch style haven't changed.
 - The spelling import preview on Mac lists every everyday-word warning, not just those in the first rows, and opens quickly for a file with thousands of errors.
 - Run your own script when a recording starts, stops and finishes on Mac. Choose it under Settings > Advanced > Automation. It gets the event as JSON, and your words only if you turn **Include the text** on. A password field never sends its text or app name.
 - Import past dictations on Mac from a VoiceInk CSV, a FluidVoice backup or a TypeWhisper export, under Settings > Advanced > History. You see a preview first and can remove imported history later. Audio isn't imported and imported takes don't count in Stats.

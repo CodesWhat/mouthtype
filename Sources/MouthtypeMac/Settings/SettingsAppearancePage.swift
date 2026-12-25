@@ -3,7 +3,7 @@ import SwiftUI
 
 extension PillSize {
     /// The size the preview draws: Automatic previews as Standard, because the preview cannot know which screen the pill lands on.
-    var previewTitle: String { self == .large ? "Large" : "Standard" }
+    var previewTitle: String { self == .automatic ? PillSize.standard.title : title }
 }
 
 extension PillSkinKind {
@@ -196,9 +196,9 @@ private struct PreviewWidthKey: PreferenceKey {
     ) -> NSImage? {
         let canvas = PreviewFit.canvas
         let scale = skin.scale(for: size, visibleWidth: 0)
-        let height = skin.pillHeight * scale.factor + 2 * PillGeometry.verticalMargin
+        let height = skin.pillHeight * skin.drawFactor(scale, backing: 2) + 2 * PillGeometry.verticalMargin
         let frame = NSRect(x: 0, y: 0, width: canvas.width, height: height)
-        guard let view = try? PillSkinFactory.make(skin, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment) else { return nil }
+        guard let view = try? PillSkinFactory.make(skin, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment, backing: 2) else { return nil }
         view.appearance = wallpaper.appearance
         view.appear(reduceMotion: true)
         view.showRecording(locked: false)

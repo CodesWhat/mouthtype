@@ -17,8 +17,12 @@ import Testing
         try PillSkinFactory.make(kind, frame: NSRect(origin: .zero, size: size), scale: scale)
     }
 
-    private func cardImage(_ card: DeliveryCard) -> (image: CGImage, size: CGSize)? {
+    private func cardImage(_ card: DeliveryCard, kind: PillSkinKind, scale: PillScale) -> (image: CGImage, size: CGSize)? {
         let view = DeliveryCardView(frame: .zero)
+        // Glass can't draw its material offscreen and Matrix and Minimal fold their card into the pill (CardPreviewTests
+        // draws that), so those show the Classic card.
+        let style = kind.cardStyle == .glass || kind.cardStyle.mergesIntoPill ? .classic : kind.cardStyle
+        view.configure(style: style, scale: scale, embedded: false)
         let size = view.render(CardViewState(card: card), typography: Typography.current())
         view.setFrameSize(size)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: true)
@@ -59,11 +63,11 @@ import Testing
         context.scaleBy(x: Self.backing, y: Self.backing)
         context.setFillColor(NSColor(hex: 0x8E96A3).cgColor)
         context.fill(CGRect(origin: .zero, size: canvas))
-        if scene == .cardWithPill, let (image, size) = cardImage(card) {
-            let pillHeight = kind.pillHeight * scale.factor
+        if scene == .cardWithPill, let (image, size) = cardImage(card, kind: kind, scale: scale) {
+            let pillHeight = kind.pillHeight * kind.drawFactor(scale, backing: Self.backing)
             let origin = CGPoint(
                 x: ((canvas.width - size.width) / 2).rounded(.down),
-                y: PillGeometry.verticalMargin + pillHeight + CardLayout.pillGap - CardLayout.shadowMargin
+                y: PillGeometry.verticalMargin + pillHeight + (CardLayout.pillGap - CardLayout.shadowMargin) * scale.factor
             )
             context.draw(image, in: CGRect(origin: origin, size: size))
         }
@@ -77,12 +81,12 @@ import Testing
         let directory = ProcessInfo.processInfo.environment["MOUTHTYPE_PILL_SIZE_PREVIEWS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let directory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         for kind in PillSkinKind.allCases {
-            for scale in [PillScale.standard, .large] {
-                for scene in Scene.allCases {
+            for scale in [PillScale.small, .standard, .large] {
+                for scene in Scene.allCases where kind != .notch || scale == .small {
                     let image = try render(kind, scale: scale, scene: scene)
                     #expect(image.width > 0 && image.height > 0)
                     guard let directory else { continue }
-                    let name = "\(kind.rawValue)-\(scale == .large ? "large" : "standard")-\(scene.rawValue).png"
+                    let name = "\(kind.rawValue)-\(scale)-\(scene.rawValue).png"
                     let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
                     try data.write(to: directory.appendingPathComponent(name))
                 }

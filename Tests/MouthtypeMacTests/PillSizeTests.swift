@@ -27,7 +27,7 @@ import Testing
     }
 
     @Test func largeControlsScaleWithTheArtAndStayInsideThePanel() throws {
-        let standard = controller(size: "standard")
+        let standard = controller(size: "small")
         let large = controller(size: "large")
         standard.skin.showRecording(locked: true)
         large.skin.showRecording(locked: true)
@@ -41,7 +41,7 @@ import Testing
     }
 
     @Test func cardClearsTheLargerPill() throws {
-        let standard = controller(size: "standard")
+        let standard = controller(size: "small")
         let large = controller(size: "large")
         let normal = try #require(standard.cardAnchor())
         let bigger = try #require(large.cardAnchor())
@@ -60,14 +60,14 @@ import Testing
     @Test func aRecordingKeepsItsSizeUntilTheNextAppearance() throws {
         let preferences = defaults()
         preferences.set("hifi", forKey: "pillSkin")
-        preferences.set("standard", forKey: "pillSize")
+        preferences.set("small", forKey: "pillSize")
         let pill = PillController(level: { .silence }, defaults: preferences)
         pill.showHandsFree()
         defer { pill.hide() }
         let original = pill.skin
         PillSizePreference.set(.large, in: preferences)
         pill.setSkin(.hifi)
-        #expect(pill.skin === original && pill.skin.isLocked && pill.pillScale == .standard)
+        #expect(pill.skin === original && pill.skin.isLocked && pill.pillScale == .small)
         pill.hide()
         pill.showRecording()
         let view = try #require(pill.skin as? HiFiPillView)
@@ -84,23 +84,23 @@ import Testing
     @Test func theLastSizeChoiceWinsBeforeTheNextAppearance() throws {
         let preferences = defaults()
         preferences.set("hifi", forKey: "pillSkin")
-        preferences.set("standard", forKey: "pillSize")
+        preferences.set("small", forKey: "pillSize")
         let pill = PillController(level: { .silence }, defaults: preferences)
         pill.showRecording()
         defer { pill.hide() }
         let original = pill.skin
-        for size in [PillSize.large, .standard] {
+        for size in [PillSize.large, .small] {
             PillSizePreference.set(size, in: preferences)
             pill.setSkin(.hifi)
         }
         pill.hide()
         pill.showRecording()
         #expect(pill.skin === original)
-        #expect(preferences.string(forKey: "pillSize") == "standard")
+        #expect(preferences.string(forKey: "pillSize") == "small")
     }
 
     @Test func bitmapMessagesKeepTheirScrollTimingAtBothSizes() throws {
-        let normal = try #require(controller(size: "standard").skin as? HiFiPillView)
+        let normal = try #require(controller(size: "small").skin as? HiFiPillView)
         let large = try #require(controller(size: "large").skin as? HiFiPillView)
         let message = PillMessage("Secure field, not pasted. Copied to the clipboard instead.")
         for view in [normal, large] { view.showMessage(message, overRecording: false) }

@@ -183,8 +183,10 @@ final class DeliveryCardView: NSView {
     private var backdrop: GlassPillPolicy.Backdrop?
     private(set) var frames: CardLayout.Frames?
     private(set) var style = CardStyle.classic
-    private(set) var pillScale = PillScale.standard
+    private(set) var pillScale = PillScale.small
     private(set) var embedded = false
+    /// Device pixels per point on the screen the card is drawn for.
+    private(set) var backing: CGFloat = 2
     /// The Hi-Fi readout colour the Hi-Fi card's text and bar wear.
     private(set) var hifiReadout = PillReadoutColour.default
     /// The Hi-Fi card's window, built when the skin first asks for it; nil without its art.
@@ -276,7 +278,10 @@ final class DeliveryCardView: NSView {
     }
 
     /// Picks the skin, size and whether the card is folded into a pill. Takes effect at the next `render`.
-    func configure(style: CardStyle, scale: PillScale, embedded: Bool, readout: PillReadoutColour = .default) {
+    func configure(
+        style: CardStyle, scale: PillScale, embedded: Bool, readout: PillReadoutColour = .default, backing: CGFloat = 2
+    ) {
+        self.backing = backing
         self.style = style
         pillScale = scale
         self.embedded = embedded
@@ -393,7 +398,7 @@ final class DeliveryCardView: NSView {
                 transcriptTextHeight: transcriptHeight, transcriptLineHeight: lineHeight,
                 buttonLabelWidths: card.actions.map { action in (labels[action] ?? []).map { $0.size().width }.max() ?? 0 },
                 hasCountdownBar: card.countdown != nil && !embedded, maxHeight: maxFaceHeight
-            ), scale: k, showsDot: palette.showsDot)
+            ), scale: k, showsDot: palette.showsDot, backing: backing)
         frames = layout
 
         let margin = embedded ? 0 : CardLayout.shadowMargin * k
@@ -488,7 +493,7 @@ final class DeliveryCardView: NSView {
             barClip.isHidden = layout.bar == nil
             barClip.cornerRadius = radius
             barClip.frame = face
-            barFill.frame = CGRect(x: 0, y: 0, width: face.width, height: CardLayout.barHeight * k)
+            barFill.frame = CGRect(x: 0, y: 0, width: face.width, height: layout.bar?.height ?? 0)
         }
         tick()
         needsDisplay = true
@@ -499,7 +504,7 @@ final class DeliveryCardView: NSView {
     private func renderHiFi(_ new: CardViewState) -> CGSize {
         guard let hifi else { return .zero }
         let k = self.k
-        let size = hifi.render(new, scale: pillScale, readout: hifiReadout, remaining: remaining, fraction: barFraction)
+        let size = hifi.render(new, scale: pillScale, readout: hifiReadout, remaining: remaining, fraction: barFraction, backing: backing)
         frames = nil
         let margin = CardLayout.shadowMargin * k
         let panelSize = CGSize(width: size.width + 2 * margin, height: size.height + 2 * margin)
@@ -577,7 +582,7 @@ final class DeliveryCardView: NSView {
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let shown = reduce ? ceil(remaining) : remaining
             let fraction = CardLayout.countdownFraction(remaining: shown, total: total)
-            withoutActions { barFill.frame = CGRect(x: 0, y: 0, width: CardLayout.width * k * fraction, height: CardLayout.barHeight * k) }
+            withoutActions { barFill.frame = CGRect(x: 0, y: 0, width: CardLayout.width * k * fraction, height: layout.bar?.height ?? 0) }
         }
     }
 

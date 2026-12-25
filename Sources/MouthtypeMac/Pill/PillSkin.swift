@@ -23,7 +23,7 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// The pill's height at Standard size, for placing a card above it.
+    /// The pill's height at Small (1x) size, for placing a card above it.
     @MainActor var pillHeight: CGFloat {
         switch self {
         case .classic, .glass: ClassicPillLayout.height
@@ -33,9 +33,15 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// What the size setting resolves to for this skin. The notch pill matches the hardware, so it is always Standard.
+    /// What the size setting resolves to for this skin. The notch pill matches the hardware, so it is always the 1x Small.
     func scale(for size: PillSize, visibleWidth: CGFloat) -> PillScale {
-        self == .notch ? .standard : size.resolved(visibleWidth: visibleWidth)
+        self == .notch ? .small : size.resolved(visibleWidth: visibleWidth)
+    }
+
+    /// The multiple this skin's pill is really drawn at on a display of `backing` pixels per point: Hi-Fi is pixel art, so
+    /// it only takes a scale that gives every art pixel a whole number of device pixels.
+    func drawFactor(_ scale: PillScale, backing: CGFloat) -> CGFloat {
+        self == .hifi ? scale.artFactor(backing: backing) : scale.factor
     }
 }
 
@@ -44,14 +50,17 @@ enum PillSkinKind: String, CaseIterable, Sendable {
 enum PillSkinFactory {
     static func make(
         _ kind: PillSkinKind, frame: NSRect, scale: PillScale, readout: PillReadoutColour = .default,
-        glassEnvironment: GlassPillEnvironment = .system
+        glassEnvironment: GlassPillEnvironment = .system, backing: CGFloat? = nil
     ) throws -> any PillSkinView {
         switch kind {
         case .classic: return ClassicPillView(frame: frame, size: scale)
         case .glass: return GlassPillView(frame: frame, size: scale, environment: glassEnvironment)
         case .matrix: return MatrixPillView(frame: frame, size: scale)
         case .minimal: return MinimalPillView(frame: frame, size: scale)
-        case .hifi: return HiFiPillView(frame: frame, assets: try PillAssets.loadHiFi(), size: scale, readout: readout)
+        case .hifi:
+            return HiFiPillView(
+                frame: frame, assets: try PillAssets.loadHiFi(), size: scale, readout: readout,
+                backing: backing ?? NSScreen.main?.backingScaleFactor ?? 2)
         case .notch: return NotchPillView(frame: frame, size: scale)
         }
     }
@@ -131,7 +140,7 @@ enum PillReadoutPreference {
 
 /// The size setting. Automatic is decided each time the pill shows, from the screen it lands on.
 enum PillSize: String, CaseIterable, Sendable {
-    case automatic, standard, large
+    case automatic, small, standard, large
 
     static let `default` = PillSize.automatic
     /// A visible frame at least this wide (in points) gets the large pill under Automatic.
@@ -140,6 +149,7 @@ enum PillSize: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .automatic: "Automatic"
+        case .small: "Small"
         case .standard: "Standard"
         case .large: "Large"
         }
@@ -147,6 +157,7 @@ enum PillSize: String, CaseIterable, Sendable {
 
     func resolved(visibleWidth: CGFloat) -> PillScale {
         switch self {
+        case .small: .small
         case .standard: .standard
         case .large: .large
         case .automatic: visibleWidth >= Self.largeScreenWidth ? .large : .standard
@@ -154,11 +165,33 @@ enum PillSize: String, CaseIterable, Sendable {
     }
 }
 
-/// What a size setting resolves to: the integer multiple every length in the pill is drawn at.
-enum PillScale: Int, Sendable {
-    case standard = 1, large = 2
+/// What a size setting resolves to: the multiple every length in the pill is drawn at.
+enum PillScale: Sendable {
+    case small, standard, large
 
-    var factor: CGFloat { CGFloat(rawValue) }
+    var factor: CGFloat {
+        switch self {
+        case .small: 1
+        case .standard: 1.5
+        case .large: 2
+        }
+    }
+
+    /// The multiple pixel art is magnified by on a display of `backing` pixels per point: the factor when that makes every
+    /// art pixel a whole number of device pixels, else the whole number below it.
+    func artFactor(backing: CGFloat) -> CGFloat {
+        let pixels = factor * backing
+        return pixels == pixels.rounded() ? factor : factor.rounded(.down)
+    }
+
+    /// The setting that picks this scale outright.
+    var size: PillSize {
+        switch self {
+        case .small: .small
+        case .standard: .standard
+        case .large: .large
+        }
+    }
 }
 
 enum PillSizePreference {
@@ -251,14 +284,15 @@ enum PillGeometry {
     static let verticalMargin: CGFloat = 20
     /// Tall enough for a message wrapped onto many lines; the panel is click-through, so spare room costs nothing.
     static let maxPillSize = CGSize(width: ClassicPillLayout.messageCap, height: 160)
-    static let panelSize = panelSize(for: .standard)
+    /// The panel at the 1x Small size.
+    static let panelSize = panelSize(for: .small)
 
     /// The panel for a skin: the notch pill's is fixed, the others grow with the pill.
     static func panelSize(for kind: PillSkinKind, scale: PillScale) -> CGSize {
         kind == .notch ? NotchPillLayout.panelSize : panelSize(for: scale)
     }
 
-    /// The panel grows with the pill, so a large message has the same room a standard one does.
+    /// The panel grows with the pill, so a large message has the same room a small one does.
     static func panelSize(for scale: PillScale) -> CGSize {
         CGSize(
             width: maxPillSize.width * scale.factor + 2 * horizontalMargin,

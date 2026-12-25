@@ -1,6 +1,6 @@
 import AppKit
 
-/// Draws a card control from art: composed at 1 art pixel per pixel, then magnified at the integer card scale with no
+/// Draws a card control from art: composed at 1 art pixel per pixel, then magnified at the card's art scale with no
 /// smoothing. Not flipped, so the image draws upright.
 @MainActor
 private func drawArt(_ image: CGImage, in bounds: CGRect) {
@@ -86,7 +86,8 @@ private final class HiFiReadoutProxy: NSView {
 
 /// The Hi-Fi delivery card: a brushed-metal window with a pixel title bar (status LED, header, close), the transcript
 /// in an amber VFD panel in the 5x7 face, bevelled pixel buttons, and a pixel countdown bar in the panel. The window is
-/// composed at 1 art pixel per pixel and magnified by the pill's scale (1 or 2), so it is always whole pixels. All of it
+/// composed at 1 art pixel per pixel and magnified by the pill's art scale (1, 1.5 on a 2x display, or 2), so every art pixel
+/// is a whole number of device pixels. All of it
 /// is display: the buttons run the same actions on the original text.
 @MainActor
 final class HiFiCardView: NSView {
@@ -186,10 +187,12 @@ final class HiFiCardView: NSView {
     /// Lays out and draws `state` at `scale`; `remaining` and `fraction` are the countdown's seconds left and bar fill.
     /// Returns the card's size.
     @discardableResult
-    func render(_ new: CardViewState, scale: PillScale, readout: PillReadoutColour, remaining: TimeInterval?, fraction: CGFloat?) -> CGSize {
+    func render(
+        _ new: CardViewState, scale: PillScale, readout: PillReadoutColour, remaining: TimeInterval?, fraction: CGFloat?, backing: CGFloat = 2
+    ) -> CGSize {
         let isNew = state?.card != new.card
         state = new
-        k = scale.factor
+        k = scale.artFactor(backing: backing)
         self.readout = readout
         self.fraction = fraction
         let m = assets.metrics

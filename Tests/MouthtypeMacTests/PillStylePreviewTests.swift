@@ -78,14 +78,14 @@ import Testing
         try data.write(to: directory.appendingPathComponent(name + ".png"))
     }
 
-    private func sizeName(_ scale: PillScale) -> String { scale == .large ? "large" : "standard" }
+    private func sizeName(_ scale: PillScale) -> String { "\(scale)" }
 
     @Test func everyStyleSizeStateAndAppearanceRendersAndOptionallyWritesPNGs() throws {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let directory = ProcessInfo.processInfo.environment["MOUTHTYPE_PILL_STYLE_PREVIEWS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let directory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
             for scene in Scene.allCases {
                 for kind in [PillSkinKind.matrix, .minimal] {
@@ -122,7 +122,7 @@ import Testing
         FontRegistry.registerBundledFonts()
         let directory = ProcessInfo.processInfo.environment["MOUTHTYPE_PILL_STYLE_PREVIEWS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let directory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
             for kind in [PillSkinKind.matrix, .minimal] {
                 for (appearance, backdrop) in [(NSAppearance.Name.aqua, Backdrop.light), (.darkAqua, .dark)] {

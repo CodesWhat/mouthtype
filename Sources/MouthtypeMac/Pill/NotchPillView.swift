@@ -75,7 +75,7 @@ final class NotchPillView: NSView, PillSkinView {
         return NotchPillLayout.controlFrames(wings: wings)
     }
 
-    init(frame: NSRect, size: PillScale = .standard) {
+    init(frame: NSRect, size: PillScale = .small) {
         heights = [CGFloat](repeating: NotchPillLayout.barWidth, count: BarModel.barCount)
         super.init(frame: frame)
         wantsLayer = true

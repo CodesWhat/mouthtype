@@ -296,7 +296,7 @@ private enum GeometryHelper {
 @MainActor
 @Suite struct NotchPillControllerTests {
     private func make(
-        position: PillPosition = .bottom, size: PillSize = .standard, screens: [PillPlacement.Screen] = [notchScreen]
+        position: PillPosition = .bottom, size: PillSize = .small, screens: [PillPlacement.Screen] = [notchScreen]
     ) -> PillController {
         _ = NSApplication.shared
         let defaults = TestDefaults.make("notch-pill")
@@ -347,7 +347,7 @@ private enum GeometryHelper {
         controller.showRecording()
         #expect(controller.position == .bottom && controller.effectivePosition == .top)
         #expect(controller.skin.anchor == .top)
-        #expect(controller.pillScale == .standard)
+        #expect(controller.pillScale == .small)
         #expect(controller.panel.frame.size == NotchPillLayout.panelSize)
         controller.hide()
     }
@@ -359,7 +359,7 @@ private enum GeometryHelper {
         controller.setSkin(.classic)
         controller.showRecording()
         #expect(!controller.panel.allowsTopFlush)
-        #expect(controller.panel.frame.size == PillGeometry.panelSize(for: .standard))
+        #expect(controller.panel.frame.size == PillGeometry.panelSize(for: .small))
         #expect(controller.panel.frame.minY == notchScreen.visibleFrame.minY + PillPlacement.bottomInset - PillController.pillPadding)
         controller.hide()
     }
@@ -706,7 +706,7 @@ private enum GeometryHelper {
     @Test func itWearsTheDarkClassicCardAndIgnoresTheSizeSetting() {
         #expect(PillSkinKind.notch.cardStyle == .classic)
         for size in PillSize.allCases {
-            #expect(PillSkinKind.notch.scale(for: size, visibleWidth: 3000) == .standard)
+            #expect(PillSkinKind.notch.scale(for: size, visibleWidth: 3000) == .small)
         }
         #expect(PillSkinKind.classic.scale(for: .large, visibleWidth: 0) == .large)
         #expect(PillGeometry.panelSize(for: .notch, scale: .large) == NotchPillLayout.panelSize)
@@ -717,7 +717,7 @@ private enum GeometryHelper {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let frame = NSRect(origin: .zero, size: NotchPillLayout.panelSize)
-        #expect(try PillSkinFactory.make(.notch, frame: frame, scale: .standard) is NotchPillView)
+        #expect(try PillSkinFactory.make(.notch, frame: frame, scale: .small) is NotchPillView)
         for wallpaper in PreviewWallpaper.allCases {
             let image = try #require(SettingsPillImage.make(skin: .notch, size: .large, wallpaper: wallpaper))
             #expect(image.size.width == PreviewFit.canvas.width)

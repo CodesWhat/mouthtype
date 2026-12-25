@@ -158,7 +158,7 @@ import Testing
     }
 
     /// The light Matrix clock sits in a window, and a long reading keeps clear of its right edge.
-    @Test(arguments: [PillScale.standard, .large], [600, 3599])
+    @Test(arguments: [PillScale.small, .standard, .large], [600, 3599])
     func aLongMatrixReadingLeavesThreePointsInsideTheWindow(scale: PillScale, seconds: Int) throws {
         _ = NSApplication.shared
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .matrix, scale: scale))
@@ -177,7 +177,7 @@ import Testing
     }
 
     /// The next take starts short again on the same skin.
-    @Test(arguments: [PillSkinKind.matrix, .minimal, .hifi, .notch], [PillScale.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal, .hifi, .notch], [PillScale.small, .standard, .large])
     func aClockThatShowedFiveCharactersGoesBackToFour(kind: PillSkinKind, scale: PillScale) throws {
         _ = NSApplication.shared
         func skin() throws -> any PillSkinView {
@@ -200,7 +200,7 @@ import Testing
         #expect(actual.textWidth == expected.textWidth)
     }
 
-    @Test(arguments: [PillScale.standard, .large])
+    @Test(arguments: [PillScale.small, .standard, .large])
     func theHiFiPadlockIsBackInItsPlaceOnTheNextTake(scale: PillScale) throws {
         _ = NSApplication.shared
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .hifi, scale: scale))

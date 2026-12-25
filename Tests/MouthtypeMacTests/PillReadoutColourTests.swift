@@ -10,7 +10,7 @@ import Testing
     }
 
     private func hifi(_ readout: PillReadoutColour) throws -> HiFiPillView {
-        let view = try #require(try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: 200, height: 60), scale: .standard, readout: readout) as? HiFiPillView)
+        let view = try #require(try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: 200, height: 60), scale: .small, readout: readout) as? HiFiPillView)
         view.showFractions([1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
         return view
     }

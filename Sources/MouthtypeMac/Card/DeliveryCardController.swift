@@ -32,7 +32,7 @@ final class DeliveryCardController: CardSurface {
         var top: CGFloat
         var visible: CGRect
         var style: CardStyle = .classic
-        var scale: PillScale = .standard
+        var scale: PillScale = .small
         /// The tallest a card folded into the pill may be and still fit above it on the screen; nil is no limit.
         var maxFaceHeight: CGFloat?
         /// Where the pill sits on its screen. A top pill's card goes below it, from `bottom` down.
@@ -41,6 +41,8 @@ final class DeliveryCardController: CardSurface {
         var bottom: CGFloat = 0
         /// The Hi-Fi readout colour, which the Hi-Fi card's text and bar wear.
         var readout: PillReadoutColour = .default
+        /// Device pixels per point on the pill's screen.
+        var backing: CGFloat = 2
         weak var merger: (any CardMerging)?
     }
 
@@ -127,9 +129,9 @@ final class DeliveryCardController: CardSurface {
         }
         let first = anchor()
         let firstStyle = first?.style ?? .classic
-        let firstScale = first?.scale ?? .standard
+        let firstScale = first?.scale ?? .small
         if firstStyle.mergesIntoPill, let merger = first?.merger,
-            renderMerged(state, style: firstStyle, scale: firstScale, maxFaceHeight: first?.maxFaceHeight, merger: merger)
+            renderMerged(state, style: firstStyle, scale: firstScale, anchor: first, merger: merger)
         {
             return
         }
@@ -158,10 +160,10 @@ final class DeliveryCardController: CardSurface {
 
     /// The card goes into the pill. False when the pill has no card form after all.
     private func renderMerged(
-        _ state: CardViewState, style: CardStyle, scale: PillScale, maxFaceHeight: CGFloat?, merger: any CardMerging
+        _ state: CardViewState, style: CardStyle, scale: PillScale, anchor: Anchor?, merger: any CardMerging
     ) -> Bool {
-        mergedView.configure(style: style, scale: scale, embedded: true)
-        mergedView.maxFaceHeight = maxFaceHeight
+        mergedView.configure(style: style, scale: scale, embedded: true, backing: anchor?.backing ?? 2)
+        mergedView.maxFaceHeight = anchor?.maxFaceHeight
         mergedView.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state.card))
         guard let readout = mergedView.readout, merger.growCard(view: mergedView, face: mergedView.faceSize, readout: readout) else {
             return false
@@ -194,7 +196,9 @@ final class DeliveryCardController: CardSurface {
         let isNew = current?.card != state.card || !shown
         current = state
         view.maxFaceHeight = anchor?.position == .top ? anchor?.maxFaceHeight : nil
-        view.configure(style: style, scale: scale, embedded: false, readout: readoutOverride ?? anchor?.readout ?? .default)
+        view.configure(
+            style: style, scale: scale, embedded: false, readout: readoutOverride ?? anchor?.readout ?? .default,
+            backing: anchor?.backing ?? 2)
         let size = view.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state.card))
         if let anchor {
             panel.setFrame(

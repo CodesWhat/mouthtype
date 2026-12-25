@@ -82,7 +82,7 @@ private struct AppearanceStyleTile: View {
     static func image(skin: PillSkinKind, readout: PillReadoutColour, wallpaper: PreviewWallpaper) -> NSImage? {
         let key = "\(skin.rawValue)-\(readout.rawValue)-\(wallpaper.rawValue)"
         if let cached = cache[key] { return cached }
-        guard let full = SettingsPillImage.make(skin: skin, size: .standard, readout: readout, wallpaper: wallpaper),
+        guard let full = SettingsPillImage.make(skin: skin, size: .small, readout: readout, wallpaper: wallpaper),
             let cg = full.cgImage(forProposedRect: nil, context: nil, hints: nil), let box = opaqueBounds(cg),
             let part = cg.cropping(to: box)
         else { return nil }

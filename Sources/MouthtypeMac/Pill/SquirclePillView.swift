@@ -196,7 +196,7 @@ class SquirclePillView: NSView, PillSkinView {
 
     var controlFrames: [PillControl: CGRect] {
         guard isLocked, mode == .locked else { return [:] }
-        return MatrixPillLayout.controlFrames(capsule: rowRect, metrics: metrics)
+        return MatrixPillLayout.controlFrames(capsule: rowRect, metrics: metrics, scale: scale)
     }
 
     private var isDark: Bool {
@@ -257,12 +257,10 @@ class SquirclePillView: NSView, PillSkinView {
         lamp.shadowOffset = .zero
         lamp.shadowRadius = 2 * k
         content.addSublayer(lampGroup)
-        lips.bounds = CGRect(x: 0, y: 0, width: CGFloat(LipsSprite.size) * k, height: CGFloat(LipsSprite.size) * k)
         lips.magnificationFilter = .nearest
         lips.minificationFilter = .nearest
         lips.opacity = 0
         content.addSublayer(lips)
-        if flavor == .matrix { ghost.path = Self.ghostPath(metrics: metrics) }
         meterGroup.addSublayer(ghost)
         meterGroup.addSublayer(idle)
         meterGroup.addSublayer(lit)
@@ -362,13 +360,13 @@ class SquirclePillView: NSView, PillSkinView {
             bodyShape.setColors(bodyColours)
             highlightShape.setColors([p.highlight, p.highlight.withAlphaComponent(0)])
             rim.strokeColor = p.hairline.cgColor
-            rim.lineWidth = max(0.5 * k, 1 / scale)
+            rim.lineWidth = hairline
             if let window = p.window {
                 windowShape.setColors([window.top, window.bottom])
                 windowShape.layer.isHidden = false
                 windowEdge.isHidden = false
                 windowEdge.strokeColor = NSColor.white.withAlphaComponent(0.7).cgColor
-                windowEdge.lineWidth = max(0.5 * k, 1 / scale)
+                windowEdge.lineWidth = hairline
             } else {
                 windowShape.layer.isHidden = true
                 windowEdge.isHidden = true
@@ -429,8 +427,18 @@ class SquirclePillView: NSView, PillSkinView {
         scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         for layer in allLayers { layer.contentsScale = scale }
         container.contentsScale = scale
-        PillMotion.withoutActions { rim.lineWidth = max(0.5 * k, 1 / scale) }
+        PillMotion.withoutActions {
+            rim.lineWidth = hairline
+            lips.bounds = CGRect(x: 0, y: 0, width: lipsSide, height: lipsSide)
+            if flavor == .matrix { ghost.path = Self.ghostPath(metrics: metrics, scale: scale) }
+        }
     }
+
+    /// The body's edge, in whole device pixels.
+    private var hairline: CGFloat { max(1, (0.5 * k * scale).rounded(.down)) / scale }
+
+    /// The lips are pixel art, so they only take a whole number of device pixels per art pixel.
+    private var lipsSide: CGFloat { CGFloat(LipsSprite.size) * pillScale.artFactor(backing: scale) }
 
     private var allLayers: [CALayer] {
         [
@@ -473,7 +481,7 @@ class SquirclePillView: NSView, PillSkinView {
         PillMotion.set(rowClipMask, "path", path, timing)
         PillMotion.set(ambient, "shadowPath", path, timing)
         PillMotion.set(contact, "shadowPath", path, timing)
-        PillMotion.set(rim, "path", MatrixPillLayout.squirclePath(rect.insetBy(dx: 0.25 * k, dy: 0.25 * k), reference: reference), timing)
+        PillMotion.set(rim, "path", MatrixPillLayout.squirclePath(rect.insetBy(dx: hairline / 2, dy: hairline / 2), reference: reference), timing)
         var window =
             cardWidth == nil
             ? MatrixPillLayout.windowFrame(capsule: rect, locked: newWidth == metrics.lockedWidth, metrics: metrics)
@@ -489,7 +497,7 @@ class SquirclePillView: NSView, PillSkinView {
         PillMotion.withoutActions { content.bounds = CGRect(origin: .zero, size: rect.size) }
         placeRowChrome(rect: rect, timing: timing)
         // Controls travel with the capsule's right end while hidden too, so they fade in where they will sit.
-        let frames = MatrixPillLayout.controlFrames(capsule: row, metrics: metrics)
+        let frames = MatrixPillLayout.controlFrames(capsule: row, metrics: metrics, scale: scale)
         for (control, disc) in discs {
             guard let frame = frames[control] else { continue }
             PillMotion.set(disc.group, "position", NSValue(point: CGPoint(x: frame.midX, y: frame.midY)), timing)
@@ -503,7 +511,7 @@ class SquirclePillView: NSView, PillSkinView {
         PillMotion.set(rowShade, "position", origin, timing)
         PillMotion.set(rowShade, "bounds", NSValue(rect: CGRect(x: 0, y: 0, width: rect.width, height: rowHeight)), timing)
         PillMotion.set(rowRule, "position", NSValue(point: CGPoint(x: rect.minX, y: rect.minY + rowHeight)), timing)
-        PillMotion.set(rowRule, "bounds", NSValue(rect: CGRect(x: 0, y: 0, width: rect.width, height: 0.5 * k)), timing)
+        PillMotion.set(rowRule, "bounds", NSValue(rect: CGRect(x: 0, y: 0, width: rect.width, height: hairline)), timing)
         PillMotion.set(cardBar, "position", origin, timing)
         applyCardChrome()
     }
@@ -527,7 +535,7 @@ class SquirclePillView: NSView, PillSkinView {
             if let readout = cardReadout, let progress = readout.progress {
                 cardBar.isHidden = false
                 cardBar.backgroundColor = toneColor(readout.tone).withAlphaComponent(0.7).cgColor
-                cardBar.bounds = CGRect(x: 0, y: 0, width: capsuleRect.width * min(1, max(0, progress)), height: 3 * k)
+                cardBar.bounds = CGRect(x: 0, y: 0, width: capsuleRect.width * min(1, max(0, progress)), height: ClassicPillLayout.snap(3 * k, scale: scale))
             } else {
                 cardBar.isHidden = true
             }
@@ -541,7 +549,9 @@ class SquirclePillView: NSView, PillSkinView {
             // The first text line's middle, so a wrapped message keeps its indicator beside the headline.
             let indicatorY = mode.isMessage && !block.lines.isEmpty ? midY - block.lines[0].centerOffset - block.overflow / 2 : midY
             lampGroup.position = CGPoint(x: metrics.indicatorCentre + rowShift, y: indicatorY)
-            lips.position = CGPoint(x: metrics.indicatorCentre + rowShift, y: midY)
+            lips.position = CGPoint(
+                x: ClassicPillLayout.snap(metrics.indicatorCentre + rowShift - lipsSide / 2, scale: scale) + lipsSide / 2,
+                y: ClassicPillLayout.snap(midY - lipsSide / 2, scale: scale) + lipsSide / 2)
             for (i, dot) in processingDots.enumerated() {
                 dot.position = CGPoint(x: metrics.labelX + (1.5 + 6 * CGFloat(i)) * k, y: midY)
             }
@@ -578,7 +588,7 @@ class SquirclePillView: NSView, PillSkinView {
     private func textFrame(font: NSFont, x: CGFloat, width: CGFloat, midY: CGFloat) -> CGRect {
         let baseline = midY - font.capHeight / 2
         return CGRect(
-            x: x, y: ClassicPillLayout.snap(baseline + font.descender, scale: scale), width: width, height: Typography.lineHeight(font)
+            x: ClassicPillLayout.snap(x, scale: scale), y: ClassicPillLayout.snap(baseline + font.descender, scale: scale), width: width, height: Typography.lineHeight(font)
         )
     }
 
@@ -677,7 +687,7 @@ class SquirclePillView: NSView, PillSkinView {
         let litPath = CGMutablePath(), idlePath = CGMutablePath()
         if isBars {
             for (i, n) in halfRows.enumerated() {
-                let frame = MatrixPillLayout.barFrame(index: i, halfRows: n, x: x, midY: midY, metrics: metrics)
+                let frame = MatrixPillLayout.barFrame(index: i, halfRows: n, x: x, midY: midY, metrics: metrics, scale: scale)
                 let corner = metrics.barWidth / 2
                 (n > 0 ? litPath : idlePath).addRoundedRect(in: frame, cornerWidth: corner, cornerHeight: corner)
             }
@@ -687,16 +697,16 @@ class SquirclePillView: NSView, PillSkinView {
                 let n = halfRows[column]
                 if let rows = MatrixPillLayout.litRows(halfRows: n) {
                     for row in rows {
-                        litPath.addEllipse(in: MatrixPillLayout.dotFrame(column: column, row: row, x: x, midY: midY, metrics: metrics))
+                        litPath.addEllipse(in: MatrixPillLayout.dotFrame(column: column, row: row, x: x, midY: midY, metrics: metrics, scale: scale))
                     }
                 } else {
-                    idlePath.addEllipse(in: MatrixPillLayout.dotFrame(column: column, row: middle, x: x, midY: midY, metrics: metrics))
+                    idlePath.addEllipse(in: MatrixPillLayout.dotFrame(column: column, row: middle, x: x, midY: midY, metrics: metrics, scale: scale))
                 }
             }
         }
         PillMotion.withoutActions {
             // The unlit grid never changes, so its path is built once at the origin and the layer moves with the capsule.
-            ghost.position = CGPoint(x: x, y: midY)
+            ghost.position = MatrixPillLayout.gridOrigin(x: x, midY: midY, metrics: metrics, scale: scale)
             lit.path = litPath
             idle.path = idlePath
             // A shadow path spares the glow an offscreen pass to find the shape's edge on every redraw.
@@ -705,12 +715,13 @@ class SquirclePillView: NSView, PillSkinView {
         }
     }
 
-    /// The 13 x 7 grid of unlit dots with the grid's left edge at 0 and its middle at 0.
-    private static func ghostPath(metrics: MatrixPillLayout.Metrics) -> CGPath {
+    /// The 13 x 7 grid of unlit dots with the grid's bottom left at 0, 0.
+    private static func ghostPath(metrics: MatrixPillLayout.Metrics, scale: CGFloat) -> CGPath {
+        let middle = (CGFloat(MatrixPillLayout.rows - 1) * MatrixPillLayout.dotPitch(metrics: metrics, scale: scale) + metrics.dotSize) / 2
         let path = CGMutablePath()
         for column in 0..<MatrixPillLayout.columns {
             for row in 0..<MatrixPillLayout.rows {
-                path.addEllipse(in: MatrixPillLayout.dotFrame(column: column, row: row, x: 0, midY: 0, metrics: metrics))
+                path.addEllipse(in: MatrixPillLayout.dotFrame(column: column, row: row, x: 0, midY: middle, metrics: metrics, scale: scale))
             }
         }
         return path

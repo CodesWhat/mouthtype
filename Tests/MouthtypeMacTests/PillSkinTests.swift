@@ -25,7 +25,7 @@ import Testing
 
     @Test func aSkinThatFailsToLoadFallsBackToClassic() {
         struct Missing: Error {}
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let skin = PillController.makeSkin(.hifi, scale: scale) { _, _, _, _ in throw Missing() }
             #expect(skin is ClassicPillView)
             #expect(skin.frame.size == PillGeometry.panelSize(for: scale))

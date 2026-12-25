@@ -8,7 +8,7 @@ struct AchievementToastHost: View {
     var center: AchievementToastCenter
     var skin: PillSkinKind
     var readout: PillReadoutColour
-    var scale: PillScale = .standard
+    var scale: PillScale = .small
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -30,7 +30,7 @@ struct AchievementToastView: View {
     let toast: AchievementToast
     var skin: PillSkinKind
     var readout: PillReadoutColour
-    var scale: PillScale = .standard
+    var scale: PillScale = .small
 
     @State private var hovering = false
     @FocusState private var focus: Control?
@@ -118,7 +118,7 @@ private struct ClassicToastBody: View {
     }
 }
 
-/// The Hi-Fi toast: the composed pixel window at a whole-number scale, with the open and close targets laid over it. Falls back
+/// The Hi-Fi toast: the composed pixel window at a scale of whole device pixels, with the open and close targets laid over it. Falls back
 /// to the Classic toast when the pixel faces cannot draw the words as written.
 private struct HiFiToastBody: View {
     var center: AchievementToastCenter
@@ -127,12 +127,13 @@ private struct HiFiToastBody: View {
     var readout: PillReadoutColour
     var scale: PillScale
     var focus: FocusState<AchievementToastView.Control?>.Binding
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
             let fraction = center.fractionLeft(at: timeline.date)
             if let face = HiFiAchievementToast.compose(toast: toast, assets: assets, readout: readout, fraction: fraction) {
-                let k = scale.factor
+                let k = scale.artFactor(backing: displayScale)
                 let size = CGSize(width: CGFloat(face.frames.width) * k, height: CGFloat(face.frames.height) * k)
                 let hit = face.frames.closeHit
                 Image(decorative: face.image, scale: 1).resizable().interpolation(.none).frame(width: size.width, height: size.height)

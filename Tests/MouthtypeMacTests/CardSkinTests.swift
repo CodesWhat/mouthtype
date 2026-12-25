@@ -19,7 +19,7 @@ private final class CardRig {
     let clock = FakeClock(start: 0)
     let defaults: UserDefaults
 
-    init(skin: String, size: String = "standard") {
+    init(skin: String, size: String = "small") {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         defaults = TestDefaults.make("card-skin-test")
@@ -95,7 +95,7 @@ private final class CardRig {
         #expect(standard.minY == 60 + 8 - 16 && large.minY == 60 + 16 - 32)
     }
 
-    @Test(arguments: [CardStyle.classic, .glass, .matrix, .minimal], [PillScale.standard, .large])
+    @Test(arguments: [CardStyle.classic, .glass, .matrix, .minimal], [PillScale.small, .standard, .large])
     func everySkinsCardLaysOutAtTheScale(style: CardStyle, scale: PillScale) throws {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
@@ -115,7 +115,7 @@ private final class CardRig {
         #expect(view.palette.showsDot == !style.mergesIntoPill)
     }
 
-    @Test(arguments: [CardStyle.classic, .glass, .matrix, .minimal], [PillScale.standard, .large])
+    @Test(arguments: [CardStyle.classic, .glass, .matrix, .minimal], [PillScale.small, .standard, .large])
     func aLongTranscriptStopsAtFiveLinesAtEitherSize(style: CardStyle, scale: PillScale) throws {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
@@ -239,7 +239,7 @@ private final class CardRig {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let view = DeliveryCardView(frame: .zero, environment: environment)
-        view.configure(style: .glass, scale: .standard, embedded: false)
+        view.configure(style: .glass, scale: .small, embedded: false)
         view.render(CardViewState(card: .pasteFailed("Send the notes.")), typography: Typography(choice: .systema))
         view.refreshBackdrop()
         return view
@@ -264,7 +264,7 @@ private final class CardRig {
     @Test func otherSkinsNeverUseTheMaterial() {
         _ = NSApplication.shared
         let view = DeliveryCardView(frame: .zero, environment: env())
-        view.configure(style: .classic, scale: .standard, embedded: false)
+        view.configure(style: .classic, scale: .small, embedded: false)
         view.render(CardViewState(card: .pasteFailed("x")), typography: Typography(choice: .systema))
         view.refreshBackdrop()
         #expect(!view.showsMaterial)
@@ -277,7 +277,7 @@ private final class CardRig {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let view = DeliveryCardView(frame: .zero)
-        view.configure(style: .matrix, scale: .standard, embedded: true)
+        view.configure(style: .matrix, scale: .small, embedded: true)
         view.render(CardViewState(card: card), typography: Typography(choice: .systema))
         return view.readout
     }
@@ -313,11 +313,11 @@ private final class CardRig {
 
     @Test func eachSkinPicksItsCardStyleAndSizeFromTheAnchor() throws {
         for kind in PillSkinKind.allCases {
-            for (size, scale) in [("standard", PillScale.standard), ("large", .large)] {
+            for (size, scale) in [("small", PillScale.small), ("standard", .standard), ("large", .large)] {
                 let rig = CardRig(skin: kind.rawValue, size: size)
                 let anchor = try #require(rig.pill.cardAnchor())
                 // The notch tab ignores the size setting and never folds a card into itself.
-                let expected = kind == .notch ? PillScale.standard : scale
+                let expected = kind == .notch ? PillScale.small : scale
                 #expect(anchor.style == kind.cardStyle && anchor.scale == expected && (anchor.merger != nil) == (kind != .notch))
             }
         }
@@ -335,7 +335,7 @@ private final class CardRig {
         rig.finish()
     }
 
-    @Test func largeCardsAreTwiceAsWideForEverySkinWithAPanel() {
+    @Test func largeCardsAreTwiceAsWideAsSmallForEverySkinWithAPanel() {
         for skin in ["classic", "glass", "hifi"] {
             let rig = CardRig(skin: skin, size: "large")
             rig.presenter.present(.pasteFailed("Send the notes."))
@@ -345,10 +345,73 @@ private final class CardRig {
         }
     }
 
-    @Test(arguments: ["matrix", "minimal"], ["standard", "large"])
+    @Test func standardCardsAre336PointsWideForEverySkinWithAPanel() {
+        for skin in ["classic", "glass", "hifi"] {
+            let rig = CardRig(skin: skin, size: "standard")
+            // Hi-Fi's pixel window is measured in art pixels, so only the drawn cards have the classic face.
+            rig.presenter.present(.pasteFailed("Send the notes."))
+            if skin != "hifi" {
+                #expect(rig.cards.view.faceSize.width == 336)
+                #expect(rig.cards.panel.frame.width == 384)
+            } else {
+                let art = rig.cards.view.hifi
+                #expect(art != nil && rig.cards.view.faceSize.width == CGFloat(art?.frames?.width ?? 0) * PillScale.standard.artFactor(backing: 2))
+            }
+            rig.finish()
+        }
+    }
+
+    /// The smallest display the app is likely to meet: the cards, the toasts' cards and wrapped messages stay on it at
+    /// Standard, clear of the pill, at either edge.
+    @Test(arguments: PillSkinKind.allCases, PillPosition.allCases)
+    func cardAndPillFitA1280By800DisplayAtStandard(kind: PillSkinKind, position: PillPosition) throws {
+        let screen = PillPlacement.Screen(
+            frame: CGRect(x: 0, y: 0, width: 1280, height: 800), visibleFrame: CGRect(x: 0, y: 70, width: 1280, height: 705))
+        let long = String(repeating: "Send the notes to Priya before the review. ", count: 12)
+        let cards: [DeliveryCard] = [
+            .pasteFailed(long), .cancelled(), .micDisconnected(seconds: 4), .limitWarning(stopsAfter: 1200),
+            .rememberSpelling(SpellingPair(heard: "mouth type", corrected: "Mouthtype")),
+        ]
+        for card in cards {
+            let rig = CardRig(skin: kind.rawValue, size: "standard")
+            rig.defaults.set(position.rawValue, forKey: PillPositionPreference.key)
+            rig.pill.screensSource = { [screen] }
+            rig.pill.pointerSource = { CGPoint(x: 640, y: 400) }
+            rig.presenter.present(card)
+            let body = rig.pill.panel.convertToScreen(rig.pill.host.convert(rig.pill.skin.bodyFrame, to: nil))
+            if rig.cards.isMerged {
+                let grown = try #require(rig.squircle?.grownFrame)
+                let onScreen = rig.pill.panel.convertToScreen(rig.pill.host.convert(grown, to: nil))
+                #expect(screen.frame.contains(onScreen), "\(card.header) \(onScreen)")
+            } else {
+                let margin = CardLayout.shadowMargin * (kind == .notch ? 1 : 1.5)
+                let face = rig.cards.panel.frame.insetBy(dx: margin, dy: margin)
+                #expect(screen.frame.contains(face), "\(card.header) \(face)")
+                if rig.pill.state != .hidden { #expect(!face.intersects(body), "\(card.header) \(face) \(body)") }
+            }
+            if rig.pill.state != .hidden { #expect(screen.frame.contains(body), "\(body)") }
+            rig.finish()
+        }
+    }
+
+    @Test(arguments: PillSkinKind.allCases, PillPosition.allCases)
+    func aWrappedMessageFitsA1280By800DisplayAtStandard(kind: PillSkinKind, position: PillPosition) {
+        let screen = PillPlacement.Screen(
+            frame: CGRect(x: 0, y: 0, width: 1280, height: 800), visibleFrame: CGRect(x: 0, y: 70, width: 1280, height: 705))
+        let rig = CardRig(skin: kind.rawValue, size: "standard")
+        rig.defaults.set(position.rawValue, forKey: PillPositionPreference.key)
+        rig.pill.screensSource = { [screen] }
+        rig.pill.pointerSource = { CGPoint(x: 640, y: 400) }
+        rig.pill.showCardMessage(PillMessage(String(repeating: "The field did not change. ", count: 20), isError: true))
+        let body = rig.pill.panel.convertToScreen(rig.pill.host.convert(rig.pill.skin.bodyFrame, to: nil))
+        #expect(screen.frame.contains(body) && rig.pill.panel.frame.width <= 1280, "\(body)")
+        rig.finish()
+    }
+
+    @Test(arguments: ["matrix", "minimal"], ["small", "standard", "large"])
     func thePillGrowsUpwardIntoTheCardWithNoPanelOfItsOwn(skin: String, size: String) throws {
         let rig = CardRig(skin: skin, size: size)
-        let k: CGFloat = size == "large" ? 2 : 1
+        let k: CGFloat = size == "large" ? 2 : size == "standard" ? 1.5 : 1
         rig.presenter.present(.pasteFailed("Send the notes to Priya."))
         #expect(rig.cards.isMerged && rig.pill.isGrown)
         #expect(!rig.cards.panel.isVisible)
@@ -359,7 +422,7 @@ private final class CardRig {
         #expect(grown.height == face.height + 30 * k)
         let panel = rig.pill.panel.frame
         #expect(panel.height >= grown.height + 20 + 16 * k && panel.width >= grown.width + 32 * k)
-        #expect(panel.height > PillGeometry.panelSize(for: k == 2 ? .large : .standard).height || panel.width > grown.width)
+        #expect(panel.height > PillGeometry.panelSize(for: k == 2 ? .large : k == 1.5 ? .standard : .small).height || panel.width > grown.width)
         #expect(abs(panel.midX - (rig.screen(CGPoint(x: grown.midX, y: grown.midY)).x)) <= 1)
         #expect(squircle.cardFrame?.maxY == grown.maxY && squircle.cardFrame?.height == face.height)
         #expect(rig.pill.cardView === rig.cards.mergedView && rig.pill.host.cardView === rig.cards.mergedView)
@@ -588,9 +651,9 @@ private final class RefusingMerger: CardMerging {
 
     // MARK: Centred readout
 
-    @Test(arguments: ["matrix", "minimal"], ["standard", "large"])
+    @Test(arguments: ["matrix", "minimal"], ["small", "standard", "large"])
     func theReadoutGroupSitsInTheMiddleOfTheGrownRow(skin: String, size: String) throws {
-        let k: CGFloat = size == "large" ? 2 : 1
+        let k: CGFloat = size == "large" ? 2 : size == "standard" ? 1.5 : 1
         for card in [DeliveryCard.pasteFailed("Send the notes."), .cancelled()] {
             let rig = CardRig(skin: skin, size: size)
             rig.presenter.present(card)
@@ -633,7 +696,7 @@ private final class RefusingMerger: CardMerging {
         let rig = CardRig(skin: "matrix")
         let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let merger = RefusingMerger()
-        rig.cards.anchor = { .init(midX: 500, top: 100, visible: visible, style: .matrix, scale: .standard, merger: merger) }
+        rig.cards.anchor = { .init(midX: 500, top: 100, visible: visible, style: .matrix, scale: .small, merger: merger) }
         rig.presenter.present(.pasteFailed("x"))
         #expect(!rig.cards.isMerged && rig.cards.panel.isVisible)
         #expect(rig.cards.view.style == .classic && rig.cards.view.palette.bodyFill != nil)
@@ -643,12 +706,12 @@ private final class RefusingMerger: CardMerging {
     // MARK: F2
 
     @Test func aGrownHiddenPillKeepsItsScaleWhateverTheSettingResolvesTo() throws {
-        let rig = CardRig(skin: "matrix", size: "standard")
+        let rig = CardRig(skin: "matrix", size: "small")
         rig.presenter.present(.cancelled())
         #expect(rig.pill.isGrown && rig.pill.state == .hidden)
         rig.defaults.set("large", forKey: "pillSize")
         let anchor = try #require(rig.pill.cardAnchor())
-        #expect(anchor.scale == .standard && rig.cards.mergedView.pillScale == .standard)
+        #expect(anchor.scale == .small && rig.cards.mergedView.pillScale == .small)
         rig.presenter.dismiss()
         // Once it is down the new setting is picked up, for the card and the pill together.
         #expect(rig.pill.cardAnchor()?.scale == .large)
@@ -700,7 +763,7 @@ private final class RefusingMerger: CardMerging {
             materialAvailable: { true }, reduceTransparency: { false }, backdrop: { _ in .init(luminance: 0.1, spread: 0.02) }
         )
         let view = DeliveryCardView(frame: .zero, environment: env)
-        view.configure(style: .glass, scale: .standard, embedded: false)
+        view.configure(style: .glass, scale: .small, embedded: false)
         view.render(CardViewState(card: .pasteFailed("Send the notes.")), typography: Typography(choice: .systema))
         view.refreshBackdrop()
         #expect(view.showsMaterial)

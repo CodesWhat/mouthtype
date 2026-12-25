@@ -11,7 +11,7 @@ The latest published release, 0.13.8, supports Apple Silicon Macs on macOS 26 or
 > [!NOTE]
 > Existing alpha.1–3 users need this download once to get the built-in updater.
 
-For a larger pill in any style, choose **Settings → Appearance → Pill size → Large**. Automatic, the default, picks Large on screens at least 2000 pt wide. The size is saved. Changes during recording take effect the next time the pill appears.
+For a larger pill in any style but Notch, choose **Settings → Appearance → Pill size → Large**, or **Small** for a more compact one. Automatic, the default, picks Large on screens at least 2000 pt wide and Standard otherwise. The size is saved. Changes during recording take effect the next time the pill appears.
 
 ## Run from source
 

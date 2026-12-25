@@ -89,7 +89,7 @@ import MouthtypeCore
         for kind in PillSkinKind.allCases {
             model.setSkin(kind)
             #expect(model.skin == kind && PillSkinPreference.current(defaults) == kind)
-            #expect(SettingsPillImage.make(skin: kind, size: .standard) != nil)
+            #expect(SettingsPillImage.make(skin: kind, size: .small) != nil)
             #expect(SettingsPillImage.make(skin: kind, size: .large) != nil)
         }
         #expect(selected == PillSkinKind.allCases)

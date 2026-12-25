@@ -20,7 +20,7 @@ private final class HiFiRig {
     let defaults: UserDefaults
     var dismissed = 0
 
-    init(skin: String = "hifi", size: String = "standard", readout: PillReadoutColour = .amber) {
+    init(skin: String = "hifi", size: String = "small", readout: PillReadoutColour = .amber) {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let defaults = TestDefaults.make("card-hifi-test")
@@ -47,7 +47,7 @@ private final class HiFiRig {
 }
 
 @MainActor
-private func hifiView(_ card: DeliveryCard, scale: PillScale = .standard, readout: PillReadoutColour = .amber) -> DeliveryCardView {
+private func hifiView(_ card: DeliveryCard, scale: PillScale = .small, readout: PillReadoutColour = .amber) -> DeliveryCardView {
     _ = NSApplication.shared
     FontRegistry.registerBundledFonts()
     let view = DeliveryCardView(frame: .zero)
@@ -149,7 +149,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     }
 
     @Test func thePanelKeepsTheSharedWidthsAtBothSizes() {
-        for (size, width) in [("standard", CGFloat(224)), ("large", 448)] {
+        for (size, width) in [("small", CGFloat(224)), ("standard", 336), ("large", 448)] {
             let rig = HiFiRig(size: size)
             rig.presenter.present(.pasteFailed("Send the notes."))
             #expect(rig.cards.view.faceSize.width == width)
@@ -354,7 +354,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     ]
 
     @Test func everyButtonIsHitAndFiresAtStandardAndLarge() throws {
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             for entry in Self.buttonCards {
                 let view = hifiView(entry.card, scale: scale)
                 let hifi = try #require(view.hifi)
@@ -383,7 +383,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     }
 
     @Test func theCloseButtonHitAreaIsAtLeast24PointsAtBothSizes() throws {
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             for card in [DeliveryCard.pasteFailed("Hi"), .cancelled(), .recoverOffer(seconds: 12, ago: 30, older: 0)] {
                 let view = hifiView(card, scale: scale)
                 let hifi = try #require(view.hifi)

@@ -2,8 +2,8 @@ import AppKit
 import QuartzCore
 
 /// The pill, drawn from sprites: a static chassis with live layers over it (meter segments, timer, lamps, caps,
-/// message text), all placed on whole points from the skin's layout. Sprites are magnified nearest-neighbour at an
-/// integer art scale so every art pixel stays a crisp block. The view never takes events, the host view over it does.
+/// message text), all placed from the skin's layout. Sprites are magnified nearest-neighbour by an art scale that puts a
+/// whole number of device pixels on every art pixel (1.5x only on a 2x display), so each one stays a crisp block. The view never takes events, the host view over it does.
 @MainActor
 final class HiFiPillView: NSView, PillSkinView {
     let artScale: CGFloat
@@ -64,9 +64,12 @@ final class HiFiPillView: NSView, PillSkinView {
     /// How far the current message has to scroll, 0 when it sits centred.
     private(set) var messageScrollDistance = 0
 
-    init(frame: NSRect, assets: PillAssets, size: PillScale = .standard, readout: PillReadoutColour = .default) {
+    init(
+        frame: NSRect, assets: PillAssets, size: PillScale = .small, readout: PillReadoutColour = .default,
+        backing: CGFloat = 2
+    ) {
         self.readout = readout
-        artScale = size.factor
+        artScale = size.artFactor(backing: backing)
         self.assets = assets
         layout = assets.layout
         super.init(frame: frame)

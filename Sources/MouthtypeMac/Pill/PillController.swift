@@ -28,7 +28,7 @@ final class PillController {
     }
 
     static let pillPadding = PillGeometry.verticalMargin
-    /// The standard-size panel; a large pill sits in a larger one, see `panelSize`.
+    /// The Small-size panel; a bigger pill sits in a larger one, see `panelSize`.
     static let panelSize = PillGeometry.panelSize
 
     private(set) var state: State = .hidden
@@ -41,6 +41,8 @@ final class PillController {
     private(set) var position: PillPosition
     /// What the size setting resolved to for the pill on screen or about to be.
     private(set) var pillScale: PillScale
+    /// The pixels per point of the display the installed skin was built for, which Hi-Fi's art scale depends on.
+    private var skinBacking: CGFloat
     var panelSize: CGSize { PillGeometry.panelSize(for: skinKind, scale: pillScale) }
     /// Where the pill really sits: the notch pill is always at the top, whatever the position setting says.
     var effectivePosition: PillPosition { Self.effectivePosition(skinKind, position) }
@@ -108,7 +110,7 @@ final class PillController {
         button.isHidden = !pauseAvailable || (state != .recording && state != .handsFree)
         guard !button.isHidden else { return }
         let body = skin.bodyFrame
-        let scale = pillScale.factor
+        let scale = skinKind.drawFactor(pillScale, backing: skinBacking)
         let size = 28 * scale
         let frame = CGRect(x: body.maxX + 8 * scale, y: body.midY - size / 2, width: size, height: size)
         if button.frame != frame { button.frame = frame }
@@ -140,9 +142,11 @@ final class PillController {
         pillSize = PillSizePreference.current(defaults)
         position = PillPositionPreference.current(defaults)
         readout = PillReadoutPreference.current(defaults)
-        let scale = skinKind.scale(for: pillSize, visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
+        let screen = Self.pointerScreen()
+        let scale = skinKind.scale(for: pillSize, visibleWidth: screen?.visibleFrame.width ?? 0)
         pillScale = scale
-        skin = Self.makeSkin(skinKind, scale: scale, readout: readout)
+        skinBacking = screen?.backing ?? 2
+        skin = Self.makeSkin(skinKind, scale: scale, readout: readout, backing: skinBacking)
         let panelSize = PillGeometry.panelSize(for: skinKind, scale: scale)
         host = PillHostView(frame: NSRect(origin: .zero, size: panelSize))
         previewView = PillPreviewView(
@@ -197,7 +201,7 @@ final class PillController {
         place(keepingScreen: true)
     }
 
-    /// The live preview readout sits centred over the pill, one pill height higher at the large size. A pill at the top of
+    /// The live preview readout sits centred over the pill, higher by as much as the pill is taller than the Small one. A pill at the top of
     /// the screen has it the same distance under instead.
     static func previewFrame(panelSize: CGSize, scale: PillScale, position: PillPosition = .bottom) -> NSRect {
         let width = ClassicPillLayout.messageCap * scale.factor
@@ -217,14 +221,13 @@ final class PillController {
     /// A skin whose assets can't load (a Hi-Fi bundle missing its art) falls back to Classic rather than crashing the
     /// app on a hotkey press.
     static func makeSkin(
-        _ kind: PillSkinKind, scale: PillScale, readout: PillReadoutColour = .default,
-        factory: (PillSkinKind, NSRect, PillScale, PillReadoutColour) throws -> any PillSkinView = {
-            try PillSkinFactory.make($0, frame: $1, scale: $2, readout: $3)
-        }
+        _ kind: PillSkinKind, scale: PillScale, readout: PillReadoutColour = .default, backing: CGFloat? = nil,
+        factory: ((PillSkinKind, NSRect, PillScale, PillReadoutColour) throws -> any PillSkinView)? = nil
     ) -> any PillSkinView {
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: kind, scale: scale))
         do {
-            return try factory(kind, frame, scale, readout)
+            if let factory { return try factory(kind, frame, scale, readout) }
+            return try PillSkinFactory.make(kind, frame: frame, scale: scale, readout: readout, backing: backing)
         } catch {
             Log.app.error("pill skin \(kind.rawValue, privacy: .public) unavailable, using Classic: \(String(describing: error), privacy: .public)")
             return ClassicPillView(frame: frame, size: scale)
@@ -260,12 +263,15 @@ final class PillController {
         let kind = pendingSkin ?? skinKind
         pendingSkin = nil
         pillSize = PillSizePreference.current(defaults)
-        let scale = kind.scale(for: pillSize, visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
+        let screen = PillPlacement.screen(pointer: pointerSource(), screens: screensSource())
+        let scale = kind.scale(for: pillSize, visibleWidth: screen?.visibleFrame.width ?? 0)
+        let backing = screen?.backing ?? skinBacking
+        let redrawn = kind == .hifi && kind.drawFactor(scale, backing: backing) != kind.drawFactor(scale, backing: skinBacking)
         let colour = PillReadoutPreference.current(defaults)
         let nextPosition = PillPositionPreference.current(defaults)
         let moved = nextPosition != position
         position = nextPosition
-        guard kind != skinKind || scale != pillScale || (kind == .hifi && colour != readout) else {
+        guard kind != skinKind || scale != pillScale || redrawn || (kind == .hifi && colour != readout) else {
             if moved {
                 skin.anchor = effectivePosition.anchor
                 previewView.frame = Self.previewFrame(panelSize: panelSize, scale: pillScale, position: effectivePosition)
@@ -275,9 +281,10 @@ final class PillController {
         readout = colour
         skinKind = kind
         pillScale = scale
+        skinBacking = backing
         panel.setContentSize(panelSize)
         previewView.frame = Self.previewFrame(panelSize: panelSize, scale: scale, position: effectivePosition)
-        install(Self.makeSkin(kind, scale: scale, readout: colour))
+        install(Self.makeSkin(kind, scale: scale, readout: colour, backing: backing))
     }
 
     func showRecording() {
@@ -530,7 +537,7 @@ final class PillController {
             else { return nil }
             origin = placed
             topPadding = Self.pillPadding
-            pillHeight = skinKind.pillHeight * scale.factor
+            pillHeight = skinKind.pillHeight * skinKind.drawFactor(scale, backing: screen.backing)
         }
         if isShown, !isGrown, case .message = state { pillHeight = max(pillHeight, skin.messageSize.height) }
         let originY = origin.y.rounded(.down)
@@ -548,7 +555,7 @@ final class PillController {
         return .init(
             midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale,
             maxFaceHeight: atBottom ? maxFace : maxFaceBelow, position: effectivePosition, bottom: bottom, readout: readout,
-            merger: atBottom ? self : nil
+            backing: screen.backing, merger: atBottom ? self : nil
         )
     }
 
@@ -832,6 +839,7 @@ extension PillPlacement.Screen {
         self.init(
             frame: screen.frame, visibleFrame: screen.visibleFrame, safeAreaTop: screen.safeAreaInsets.top,
             auxLeftWidth: screen.auxiliaryTopLeftArea?.width, auxRightWidth: screen.auxiliaryTopRightArea?.width,
-            id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value)
+            id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+            backing: screen.backingScaleFactor)
     }
 }

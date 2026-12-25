@@ -17,7 +17,7 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
         #expect(Typography(choice: .system).font(.pillMessage).pointSize == 12)
     }
 
-    @Test(arguments: [PillScale.standard, .large])
+    @Test(arguments: [PillScale.small, .standard, .large])
     func aLongClassicMessageStopsAtTheCapAndScrollsWithoutTruncating(scale: PillScale) {
         _ = NSApplication.shared
         let view = ClassicPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale)), size: scale)
@@ -33,7 +33,7 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
 
     @Test func aShortClassicMessageDoesNotScroll() {
         _ = NSApplication.shared
-        let view = ClassicPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .standard)
+        let view = ClassicPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .small)
         view.appear(reduceMotion: true)
         view.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)
         #expect(view.messageScrollDistance == 0)
@@ -41,7 +41,7 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
 
     @Test func theLivePreviewReadoutScalesWithThePillSize() {
         _ = NSApplication.shared
-        for (size, factor) in [(PillSize.standard, CGFloat(1)), (.large, 2)] {
+        for (size, factor) in [(PillSize.small, CGFloat(1)), (.standard, 1.5), (.large, 2)] {
             let defaults = TestDefaults.make("pill-followup")
             PillSizePreference.set(size, in: defaults)
             let pill = PillController(level: { .silence }, defaults: defaults)
@@ -55,7 +55,7 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let skin = try #require(
-            try PillSkinFactory.make(kind, frame: NSRect(origin: .zero, size: PillGeometry.panelSize), scale: .standard) as? SquirclePillView
+            try PillSkinFactory.make(kind, frame: NSRect(origin: .zero, size: PillGeometry.panelSize), scale: .small) as? SquirclePillView
         )
         skin.reduceMotionOverride = false
         skin.appear(reduceMotion: false)
@@ -109,7 +109,7 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
 
     @Test func theHeldRegionSitsOnWholePointsLikeThePanel() {
         let screen = CGRect(x: 0, y: 0, width: 1511, height: 982)
-        for size in [PillSize.standard, .large] {
+        for size in [PillSize.small, .standard, .large] {
             let region = GlassBackdropCache.heldRegion(frame: screen, visibleFrame: screen, backing: 2, size: size)
             let scale = size.resolved(visibleWidth: screen.width)
             let body = GlassPillView.heldBodyRegion(bounds: PillGeometry.panelSize(for: scale), size: scale, backing: 2)

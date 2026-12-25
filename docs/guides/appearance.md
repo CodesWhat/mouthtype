@@ -22,8 +22,11 @@ A size change applies the next time the pill shows up.
 | Size | What it does |
 | --- | --- |
 | **Automatic** | Picks Large on screens at least 2000 points wide and Standard otherwise. |
-| **Standard** | The normal size. |
-| **Large** | Draws everything at twice the Standard size. |
+| **Small** | The compact size, which used to be Standard. |
+| **Standard** | The normal size, 1.5 times Small. |
+| **Large** | Draws everything at twice the Small size. |
+
+On a display that isn't Retina, the Hi-Fi pill and card stay at their Small size under Standard, so the pixel art stays sharp.
 
 ## Pill position
 

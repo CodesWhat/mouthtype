@@ -94,10 +94,10 @@ final class ClassicPillView: NSView, PillSkinView {
 
     var controlFrames: [PillControl: CGRect] {
         guard isLocked, mode == .locked else { return [:] }
-        return ClassicPillLayout.controlFrames(capsule: capsule(width: width), metrics: metrics)
+        return ClassicPillLayout.controlFrames(capsule: capsule(width: width), metrics: metrics, scale: scale)
     }
 
-    init(frame: NSRect, size: PillScale = .standard) {
+    init(frame: NSRect, size: PillScale = .small) {
         pillScale = size
         metrics = ClassicPillLayout.Metrics(size)
         width = metrics.dotWidth
@@ -236,6 +236,9 @@ final class ClassicPillView: NSView, PillSkinView {
         )
     }
 
+    /// The rim in whole device pixels, so a 1.5x pill's edge stays sharp on a 1x display.
+    private var rimWidth: CGFloat { max(1, (k * scale).rounded(.down)) / scale }
+
     private func capsulePath(_ rect: CGRect, inset: CGFloat = 0) -> CGPath {
         let r = rect.insetBy(dx: inset, dy: inset)
         let radius = min(metrics.cornerRadius - inset, r.height / 2)
@@ -258,7 +261,8 @@ final class ClassicPillView: NSView, PillSkinView {
         set(body, "path", path, timing)
         set(ambient, "shadowPath", path, timing)
         set(contact, "shadowPath", path, timing)
-        set(rim, "path", capsulePath(rect, inset: 0.5 * k), timing)
+        if !glassBody { withoutActions { rim.lineWidth = rimWidth } }
+        set(rim, "path", capsulePath(rect, inset: (glassBody ? k : rimWidth) / 2), timing)
         if glassBody {
             withoutActions {
                 specular.frame = container.bounds
@@ -268,7 +272,7 @@ final class ClassicPillView: NSView, PillSkinView {
         }
         onBodyPlaced?(rect, timing.isAnimated)
         // Controls travel with the capsule's ends while hidden too, so they fade in where they will sit.
-        let frames = ClassicPillLayout.controlFrames(capsule: rect, metrics: metrics)
+        let frames = ClassicPillLayout.controlFrames(capsule: rect, metrics: metrics, scale: scale)
         for (control, disc) in discs {
             guard let frame = frames[control] else { continue }
             set(disc.group, "position", NSValue(point: CGPoint(x: frame.midX, y: frame.midY)), timing)

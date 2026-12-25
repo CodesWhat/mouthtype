@@ -70,6 +70,19 @@ import Testing
         #expect(!target.model.transfer.canImport)
     }
 
+    @Test func pillSizeImportsSmallAndStillReadsOlderFiles() throws {
+        for (value, size) in [("small", PillSize.small), ("standard", .standard), ("large", .large)] {
+            let fixture = try Fixture()
+            defer { fixture.tearDown() }
+            fixture.preview(try Fixture.file(settings: ["pill.size": value]))
+            let plan = try #require(fixture.model.transfer.plan)
+            #expect(plan.skipped == [] && plan.changes.map(\.name) == ["pill.size"])
+            fixture.model.transfer.confirmImport()
+            #expect(fixture.model.pillSize == size)
+            #expect(PortableSettings.all.first { $0.name == "pill.size" }?.read(fixture.defaults) == .string(value))
+        }
+    }
+
     @Test func importRunsTheCallbacksTheRunningAppListensTo() throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }

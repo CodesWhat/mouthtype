@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// The delivery card's measurements and the maths behind them, with no views in it. Coordinates have their origin at
-/// the card's top left. The face is 224 pt wide at the Standard pill size and twice that at Large (every length, the
-/// type included, scales with the pill); the transcript grows to five lines and then scrolls inside.
+/// the card's top left. The face is 224 pt wide at the Small pill size, 336 at Standard and 448 at Large (every length,
+/// the type included, scales with the pill); the transcript grows to five lines and then scrolls inside.
 enum CardLayout {
     static let width: CGFloat = 224
     static let insets = (top: CGFloat(11), side: CGFloat(12), bottom: CGFloat(12))
@@ -66,9 +66,9 @@ enum CardLayout {
         max(minButtonWidth * k, ceil(label) + 2 * buttonPadding * k)
     }
 
-    /// The card at `scale` times the Standard size. `input` is measured at that scale already: text laid out at
+    /// The card at `scale` times the Small size. At a fractional `scale` every frame is put on `backing`'s pixel grid. `input` is measured at that scale already: text laid out at
     /// `headerTextWidth(scale:)` and `contentWidth(scale:)` in the scaled fonts.
-    static func make(_ input: Input, scale k: CGFloat = 1, showsDot: Bool = true) -> Frames {
+    static func make(_ input: Input, scale k: CGFloat = 1, showsDot: Bool = true, backing: CGFloat = 2) -> Frames {
         let width = Self.width * k
         let left = insets.side * k
         let right = width - left
@@ -117,10 +117,24 @@ enum CardLayout {
 
         y += insets.bottom * k
         let bar = input.hasCountdownBar ? CGRect(x: 0, y: y - barHeight * k, width: width, height: barHeight * k) : nil
-        return Frames(
+        let frames = Frames(
             size: CGSize(width: width, height: y), dot: dot, header: header, dismiss: dismiss,
             transcript: transcript, transcriptScrolls: scrolls, buttons: buttons, bar: bar
         )
+        return k == k.rounded() ? frames : aligned(frames, backing: backing)
+    }
+
+    private static func aligned(_ frames: Frames, backing: CGFloat) -> Frames {
+        func on(_ rect: CGRect) -> CGRect { ClassicPillLayout.aligned(rect, scale: backing) }
+        var result = frames
+        result.size = CGSize(width: frames.size.width, height: (frames.size.height * backing).rounded(.up) / backing)
+        result.dot = on(frames.dot)
+        result.header = on(frames.header)
+        result.dismiss = on(frames.dismiss)
+        result.transcript = frames.transcript.map(on)
+        result.buttons = frames.buttons.map(on)
+        result.bar = frames.bar.map(on)
+        return result
     }
 
     /// The seconds shown on the Undo button: whole seconds left, rounded up, never below 0.

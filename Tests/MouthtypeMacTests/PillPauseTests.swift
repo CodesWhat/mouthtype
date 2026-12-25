@@ -8,7 +8,7 @@ import Testing
     @Test func pauseAndResumeStayBesideEverySkin() throws {
         _ = NSApplication.shared
         for kind in PillSkinKind.allCases {
-            for size in [PillSize.standard, .large] {
+            for size in [PillSize.small, .standard, .large] {
                 let name = TestDefaults.name("pause-pill")
                 let defaults = try #require(TestDefaults.suite(name))
                 PillSkinPreference.set(kind, in: defaults)
@@ -80,7 +80,7 @@ import Testing
         #expect(looks == paused, sourceLocation: sourceLocation)
     }
 
-    private func withPill(_ kind: PillSkinKind, size: PillSize = .standard, _ body: @MainActor (PillController, UserDefaults) throws -> Void) throws {
+    private func withPill(_ kind: PillSkinKind, size: PillSize = .small, _ body: @MainActor (PillController, UserDefaults) throws -> Void) throws {
         _ = NSApplication.shared
         let name = TestDefaults.name("paused-look")
         let defaults = try #require(TestDefaults.suite(name))
@@ -91,7 +91,7 @@ import Testing
         try body(pill, defaults)
     }
 
-    @Test(arguments: marked, [PillSize.standard, .large])
+    @Test(arguments: marked, [PillSize.small, .standard, .large])
     func aPausedTakeStopsLookingLikeItRecords(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             pill.showRecording()
@@ -197,7 +197,7 @@ import Testing
     }
 
     /// "PAUSED" is longer than the slot "REC" fits, so a held pill is that wide from the start.
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.small, .standard, .large])
     func theWordPausedFitsInsideThePill(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             pill.showRecording()
@@ -213,7 +213,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.small, .standard, .large])
     func aHeldPillOpensAtTheWidthItKeeps(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             let skin = try #require(pill.skin as? SquirclePillView)
@@ -229,7 +229,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.small, .standard, .large])
     func lettingGoKeepsTheWidth(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             let skin = try #require(pill.skin as? SquirclePillView)
@@ -277,7 +277,7 @@ import Testing
         }
     }
 
-    @Test(arguments: marked, [PillSize.standard, .large])
+    @Test(arguments: marked, [PillSize.small, .standard, .large])
     func thePauseButtonStaysUnderThePointer(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             pill.showRecording()
@@ -302,7 +302,7 @@ import Testing
     }
 
     /// A card folded into the light Matrix pill has a readout window that ends after the clock.
-    @Test(arguments: [PillSize.standard, .large], [NSAppearance.Name.aqua, .darkAqua])
+    @Test(arguments: [PillSize.small, .standard, .large], [NSAppearance.Name.aqua, .darkAqua])
     func theReadoutWindowHoldsTheWordPaused(size: PillSize, appearance: NSAppearance.Name) throws {
         try withPill(.matrix, size: size) { pill, _ in
             pill.panel.appearance = NSAppearance(named: appearance)
