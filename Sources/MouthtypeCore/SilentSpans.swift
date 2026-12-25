@@ -10,15 +10,20 @@ import Foundation
 ///
 /// A span that starts at least `margin` past the last sample needs neither test: nothing can have been said there.
 ///
-/// An engine's times can be off by a second or more, so even then a span is kept when there is sound above the threshold that
-/// no neighbor claims: between `margin` after the span before it in time and `margin` before the one after it.
+/// An engine's times can be off by a second or more, so even then a span is kept when there is sound above the threshold within
+/// `timingError` of it that no neighbor claims: none before `margin` after the span before it in time, and none after `margin`
+/// before the one after it.
 enum SilentSpans {
     /// Audio looked at on each side of a span, because an engine's times are not exact.
     static let margin = 0.5
-    /// A span is flat when its loudest frame is under this many times the level of its 10th percentile frame. Steady noise
-    /// measured about 1.3 times, the quietest real speech about 25 times.
-    static let flatRatio: Float = 4
-    /// The same limit after the filter. Both have to hold: alone, the filtered one drops speech over white noise.
+    /// How far a span's times can be off. Unclaimed sound farther away isn't the span's: Whisper often ends a line early, and
+    /// that tail would keep a line it made up half a minute later.
+    static let timingError = 3.0
+    /// A span is flat when its loudest frame is under this many times the level of its 10th percentile frame. Measured:
+    /// steady noise about 1.2 times, up to about 1.3 over a long span, and real speech 6 dB over hiss from 1.6 times. Uneven
+    /// noise goes over it and keeps an invented line, which is accepted rather than losing speech.
+    static let flatRatio: Float = 1.4
+    /// The limit after the filter. Both have to hold: alone, the filtered one drops speech over white noise.
     static let filteredFlatRatio: Float = 2
     /// Each sample has this much of the one before it taken away, which removes a DC offset and most of a hum.
     static let preEmphasis: Float = 0.97
@@ -56,8 +61,10 @@ enum SilentSpans {
             .sorted { (spans[$0].start, spans[$0].end) < (spans[$1].start, spans[$1].end) }
         var silent = [Bool](repeating: false, count: spans.count)
         for (position, index) in order.enumerated() where seemsSilent(spans[index]) {
-            let from = position > 0 ? spans[order[position - 1]].end + margin : 0
-            let to = position + 1 < order.count ? spans[order[position + 1]].start - margin : duration
+            let claimedBefore = position > 0 ? spans[order[position - 1]].end + margin : 0
+            let claimedAfter = position + 1 < order.count ? spans[order[position + 1]].start - margin : duration
+            let from = max(claimedBefore, spans[index].start - timingError)
+            let to = min(claimedAfter, spans[index].end + timingError)
             silent[index] = !levels[frames(from: from, to: to)].contains { $0 > threshold }
         }
         return silent

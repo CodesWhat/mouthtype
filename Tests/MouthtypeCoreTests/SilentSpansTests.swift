@@ -15,8 +15,8 @@ import struct WhisperKit.WordTiming
     }
 
     /// Seeded white noise, so a run repeats.
-    private func hiss(_ seconds: Double, level: Float) -> [Float] {
-        var state: UInt32 = 1
+    private func hiss(_ seconds: Double, level: Float, seed: UInt32 = 1) -> [Float] {
+        var state = seed
         return (0..<Int(seconds * 16_000)).map { _ in
             state = state &* 1_664_525 &+ 1_013_904_223
             return level * (Float(state >> 16) / 32_767.5 - 1)
@@ -55,9 +55,10 @@ import struct WhisperKit.WordTiming
         #expect(silent((0, 2), (8, 10), (22, 25), in: audio) == [false, true, false])
     }
 
-    @Test func slowlyDriftingHissIsSilent() {
+    @Test func hissThatDriftsByTwiceIsKept() {
+        // Uneven noise keeps an invented line rather than risk speech.
         let drift = hiss(6, level: 0.001).enumerated().map { $0.element * (1 + Float($0.offset) / 96_000) }
-        #expect(silent((0, 2), (3, 7), in: speech(2, level: 0.3) + drift) == [false, true])
+        #expect(silent((0, 2), (3, 7), in: speech(2, level: 0.3) + drift) == [false, false])
     }
 
     @Test func aClickOrACoughInQuietAudioKeepsTheSpan() {
@@ -129,25 +130,44 @@ import struct WhisperKit.WordTiming
     }
 
     /// Loud speech, then quiet speech from 6 to 9 s, all of it over `bed`.
-    private func quietSpeech(over bed: [Float]) -> [Float] {
-        zip(speech(2, level: 0.3) + quiet(4) + voice(3, level: 0.0012) + quiet(2), bed).map(+)
+    private func quietSpeech(level: Float, over bed: [Float]) -> [Float] {
+        zip(speech(2, level: 0.3) + quiet(4) + voice(3, level: level) + quiet(2), bed).map(+)
     }
 
     @Test func quietSpeechOverAnOffsetOrAHumIsKept() {
         let offset = [Float](repeating: 0.002, count: 11 * 16_000)
         for bed in [offset, hum(50, 11, level: 0.0021), hum(60, 11, level: 0.0021), hum(120, 11, level: 0.0021)] {
-            #expect(silent((0, 2), (6, 9), in: quietSpeech(over: bed)) == [false, false])
+            #expect(silent((0, 2), (6, 9), in: quietSpeech(level: 0.0008, over: bed)) == [false, false])
         }
     }
 
     @Test func noiseHumOrAnOffsetAloneIsSilent() {
         let beds = [
-            hiss(6, level: 0.002), pink(6, level: 0.002), [Float](repeating: 0.002, count: 6 * 16_000),
+            hiss(6, level: 0.002), [Float](repeating: 0.002, count: 6 * 16_000),
             hum(50, 6, level: 0.002), hum(60, 6, level: 0.002), hum(120, 6, level: 0.002),
         ]
         for bed in beds {
             #expect(silent((0, 2), (3, 7), in: speech(2, level: 0.3) + bed) == [false, true])
         }
+    }
+
+    @Test func pinkNoiseIsKept() {
+        // Its low end makes the frame levels uneven, so a line invented over it stays.
+        #expect(silent((0, 2), (3, 7), in: speech(2, level: 0.3) + pink(6, level: 0.002)) == [false, false])
+    }
+
+    @Test(arguments: [6.0, 10])
+    func speechJustOverHissIsKept(decibels: Double) {
+        let bed = hiss(11, level: 0.0006)
+        // Uniform noise has an RMS of its level over root 3, and three sines one of their level times root 1.5.
+        let level = Float(0.0006 / 3.0.squareRoot() * pow(10, decibels / 20) / 1.5.squareRoot())
+        #expect(silent((0, 2), (6, 9), in: quietSpeech(level: level, over: bed)) == [false, false])
+    }
+
+    @Test(arguments: [1.0, 10, 30], [UInt32(1), 2, 3, 4, 5])
+    func whiteHissAloneIsSilent(seconds: Double, seed: UInt32) {
+        let audio = speech(2, level: 0.3) + hiss(seconds + 2, level: 0.002, seed: seed)
+        #expect(silent((0, 2), (3, 3 + seconds), in: audio) == [false, true])
     }
 
     @Test(arguments: [-3.0, -2, -1, 1, 2, 3])
@@ -161,6 +181,27 @@ import struct WhisperKit.WordTiming
         #expect(silent((0, 2), (5, 5.4), in: audio) == [false, false])
     }
 
+    @Test func aSpeechTailAPreviousSpanMissedDoesNotKeepALaterLine() {
+        // A real recording: speech to about 10 s, the line for it ending at 8.6 s, then zeros and an invented line.
+        let audio = speech(10, level: 0.3) + quiet(42.1)
+        #expect(silent((3.6, 8.6), (40.8, 49.6), in: audio) == [false, true])
+    }
+
+    @Test func unclaimedSoundCountsOnlyWithinTheTimingError() {
+        /// A short sound at `time` s in 24 s of zeros, next to a span from 10 to 11 s.
+        func sound(at time: Double) -> [Bool] {
+            silent((10, 11), in: quiet(time) + speech(0.1, level: 0.05) + quiet(23.9 - time))
+        }
+        #expect(sound(at: 7.0) == [false])
+        #expect(sound(at: 6.8) == [true])
+        #expect(sound(at: 13.8) == [false])
+        #expect(sound(at: 14.1) == [true])
+    }
+
+    @Test func anEarlyInventedLineFarFromTheSpeechIsDropped() {
+        #expect(silent((0, 1), in: quiet(8) + speech(2, level: 0.3)) == [true])
+    }
+
     @Test func twoInventedLinesInOnePauseAreDropped() {
         let audio = speech(2, level: 0.3) + quiet(20) + speech(2, level: 0.3)
         #expect(silent((0, 2), (6, 8), (12, 14), (22, 24), in: audio) == [false, true, true, false])
@@ -169,14 +210,15 @@ import struct WhisperKit.WordTiming
     @Test func soundThePreviousSpanClaimsDoesNotKeepALineAfterIt() {
         let audio = speech(8.3, level: 0.3)
         #expect(silent((0, 8.3), (17.3, 26.1), in: audio) == [false, true])
-        #expect(silent((17.3, 26.1), in: audio) == [false])
+        // With no neighbor it still goes: the speech ended too long before it to be its own.
+        #expect(silent((17.3, 26.1), in: audio) == [true])
     }
 
     @Test func spansOutOfOrderOrOverlappingDropNoMore() {
         let audio = speech(2, level: 0.3) + quiet(20) + speech(2, level: 0.3)
         #expect(silent((22, 24), (12, 14), (0, 2), (6, 8), in: audio) == [false, true, false, true])
         // A span with invalid times claims nothing.
-        #expect(silent((0, .nan), (6, 8), in: audio) == [false, false])
+        #expect(silent((0, .nan), (4, 6), in: audio) == [false, false])
         #expect(silent((6, 14), (7, 8), (0, 2), (22, 24), in: audio) == [true, true, false, false])
     }
 
