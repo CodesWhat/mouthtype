@@ -55,7 +55,7 @@ import MouthtypeCore
         #expect(SettingsModalPage.visible(advanced: false).map(\.title) == ["General", "Microphone", "Mac", "Health"])
         #expect(SettingsModalPage.visible(advanced: true).map(\.title) == ["General", "Microphone", "Mac", "Health", "Advanced"])
         #expect(SettingsPage.allCases.map(\.symbol) == ["house", "chart.bar", "book.closed", "wand.and.stars", "textformat", "capsule"])
-        #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart.text.square", "slider.horizontal.3"])
+        #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart", "slider.horizontal.3"])
     }
 
     @Test func advancedSwitchPersistsAndAddsThePage() throws {
@@ -176,17 +176,16 @@ import MouthtypeCore
 
     // MARK: Layout
 
-    @Test func generalFitsTheModalWithoutScrolling() throws {
+    /// The redrawn General page is taller than the panel, so it scrolls, but never sideways.
+    @Test func generalScrollsDownOnlyInsideTheModal() throws {
         let model = try makeModel()
         for dark in [false, true] {
             model.modalPage = .general
             let (view, _) = SettingsRender.hostModal(model: model, actions: actions(), dark: dark)
             let scroll = try #require(descendants(of: view).compactMap { $0 as? NSScrollView }.first)
             let document = try #require(scroll.documentView)
-            print("MEASURED General dark=\(dark) content=\(document.frame.height) visible=\(scroll.contentView.bounds.height)")
-            #expect(
-                document.frame.height <= scroll.contentView.bounds.height + 1,
-                "General needs \(document.frame.height) pt but only \(scroll.contentView.bounds.height) pt is visible")
+            #expect(document.frame.width <= scroll.contentView.bounds.width + 1)
+            #expect(textsAreUntruncated(in: view).isEmpty, "\(textsAreUntruncated(in: view))")
         }
     }
 

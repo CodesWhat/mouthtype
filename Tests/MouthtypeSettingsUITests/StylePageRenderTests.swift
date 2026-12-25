@@ -94,7 +94,8 @@ import MouthtypeCore
     @Test func writingSwitchesLiveOnAdvancedAndNotOnStyle() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let settings = root.appendingPathComponent("Sources/MouthtypeMac/Settings")
-        let advanced = try String(contentsOf: settings.appendingPathComponent("SettingsAdvancedPage.swift"), encoding: .utf8)
+        let advanced = try ["SettingsAdvancedPage", "SettingsSearch"]
+            .map { try String(contentsOf: settings.appendingPathComponent("\($0).swift"), encoding: .utf8) }.joined()
         for title in [
             "Remove fillers", "Spoken commands and lists", "Format numbers", "Lowercase sentence starts", "Drop the final full stop",
             "Learn from my corrections", "Edit dictionary file…",

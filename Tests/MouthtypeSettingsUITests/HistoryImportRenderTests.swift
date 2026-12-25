@@ -13,10 +13,11 @@ import Testing
         let suffix = enlarged ? "-easy" : ""
         func renderSection(_ name: String) throws {
             for dark in [false, true] {
-                let section = HistoryDataSection(model: fixture.settings.model)
+                let section = HistoryDataSection(model: fixture.settings.model).panelRows(fixture.settings.model)
                     .environment(\.designReading, DesignReading(enlarged: enlarged))
                     .padding(16).frame(width: 540).background(DesignPalette.bg)
-                try render(section, width: 540, name: name + suffix, dark: dark)
+                // A panel section scrolls, so only the sheets have to fit the window.
+                try render(section, width: 540, name: name + suffix, dark: dark, mustFit: false)
             }
         }
         try renderSection("history-section-none")
@@ -124,14 +125,14 @@ import Testing
         }
     }
 
-    private func render(_ content: some View, width: CGFloat, name: String, dark: Bool) throws {
+    private func render(_ content: some View, width: CGFloat, name: String, dark: Bool, mustFit: Bool = true) throws {
         let host = NSHostingView(rootView: content.environment(\.colorScheme, dark ? .dark : .light))
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host
         let size = host.fittingSize
         #expect(size.width == width)
-        #expect(size.height <= SettingsTheme.minimumSize.height, "\(name) is \(size.height) tall")
+        if mustFit { #expect(size.height <= SettingsTheme.minimumSize.height, "\(name) is \(size.height) tall") }
         host.setFrameSize(size)
         host.layoutSubtreeIfNeeded()
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))

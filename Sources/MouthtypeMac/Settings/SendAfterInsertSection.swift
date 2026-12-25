@@ -9,39 +9,33 @@ struct SendAfterInsertSection: View {
     @FocusState private var phrasesFocused: Bool
 
     var body: some View {
-        DesignSection(
-            eyebrow: "SEND AFTER INSERTING",
+        SettingsSection(
+            title: "Send after inserting",
             footer:
                 "Mouthtype checks that the text landed before sending. In terminals, it waits for the app to read the clipboard. It never sends in password fields."
         ) {
-            DesignRow(title: "Send shortcut", detail: "Used for automatic sends and send by voice.") {
-                DesignPopup(
+            SettingsRow(.sendShortcut) {
+                SettingsPopup(
                     title: "Send shortcut",
                     selection: Binding(get: { model.sendChord }, set: { model.setSendChord($0) }),
                     choices: SendChord.allCases.map { DesignChoice($0.label, $0) }
                 )
                 .accessibilityIdentifier("settings-send-chord")
             }
-            if model.sendAfterInsertBundleIDs.isEmpty {
-                DesignRow(title: "Off", detail: "No apps send automatically after a paste.") { addButton }
-            } else {
-                ForEach(model.sendAfterInsertBundleIDs, id: \.self) { bundleID in
-                    appRow(bundleID)
-                }
-                DesignRow(title: "Add app") { addButton }
+            ForEach(model.sendAfterInsertBundleIDs, id: \.self) { bundleID in
+                appRow(bundleID)
             }
+            SettingsRow(.sendApps) { addButton }
             if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: .red) }
         }.id(AdvancedSection.send)
-        DesignSection(eyebrow: "SEND BY VOICE") {
-            ModalToggleRow(
-                title: "Say a phrase at the end to send",
-                detail: "Mouthtype removes the phrase and uses the send shortcut once it confirms the paste, or once a terminal reads it. It doesn’t send in apps on the Type instead of paste list.",
-                isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
+        SettingsSection(title: "Send by voice") {
+            SettingsToggleRow(
+                .spokenSend, isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {
-                DesignRow(title: "Phrases", detail: "Separate them with commas. Use words and numbers only; a phrase with anything else, or one a saved spelling already rewrites, is ignored.") {
+                SettingsRow(.spokenPhrases) {
                     TextField("send it, send message", text: phraseBinding)
-                        .textFieldStyle(.roundedBorder).frame(width: 220).focused($phrasesFocused)
+                        .textFieldStyle(.roundedBorder).controlSize(.large).frame(width: DesignReading.controlWidth).focused($phrasesFocused)
                         .onSubmit(commitPhrases).onChange(of: phrasesFocused) { _, focused in if !focused { commitPhrases() } }
                         .accessibilityLabel("Spoken send phrases").accessibilityIdentifier("settings-spoken-send-phrases")
                 }
@@ -60,7 +54,7 @@ struct SendAfterInsertSection: View {
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseSendAfterInsertApplication).buttonStyle(.designSecondary).fixedSize()
+        Button("Add App…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that sends after inserting").accessibilityIdentifier("settings-send-after-insert-add")
     }
 
@@ -93,7 +87,7 @@ struct SendAfterInsertSection: View {
             .buttonStyle(.plain).accessibilityLabel("Remove \(name) from Send after inserting")
             .accessibilityIdentifier("settings-send-after-insert-remove")
         }
-        .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 6).frame(minHeight: 40)
+        .padding(.vertical, 6).frame(minHeight: 48)
     }
 }
 

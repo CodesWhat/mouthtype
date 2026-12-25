@@ -16,22 +16,20 @@ struct MicrophoneSettingsSection: View {
 
     var body: some View {
         Group {
-            DesignRow(title: "Microphone", detail: model.status) {
-                DesignPopup(
+            SettingsRow(.microphone) {
+                SettingsPopup(
                     title: "Microphone", selection: Binding(get: { model.choice }, set: { if $0 != model.choice { model.choose($0) } }),
                     choices: choices
                 ).accessibilityIdentifier("settings-microphone")
-                Button("Refresh inputs", action: model.refresh).buttonStyle(.designSecondary).fixedSize()
+            }
+            SettingsRow(.inputs) {
+                Button("Refresh inputs", action: model.refresh).buttonStyle(.settings).fixedSize()
                     .accessibilityIdentifier("settings-microphone-refresh")
             }
             if let error = model.error { ModalCardNote(text: error, tone: .red) }
             if model.showsReadyRow {
-                DesignRow(
-                    title: "Keep Bluetooth mic ready",
-                    detail:
-                        "After a take, the next one starts sooner. macOS keeps showing the mic indicator, and headphone sound quality can drop until it ends."
-                ) {
-                    DesignPopup(
+                SettingsRow(.bluetoothReady) {
+                    SettingsPopup(
                         title: "Keep Bluetooth mic ready", selection: Binding(get: { model.ready }, set: { model.setReady($0) }),
                         choices: BluetoothMicReady.allCases.map { DesignChoice($0.label, $0) }
                     ).accessibilityIdentifier("settings-microphone-ready")
@@ -49,19 +47,19 @@ struct MicrophoneTestRows: View {
 
     var body: some View {
         Group {
-            DesignRow(title: "Test microphone", detail: "Say something and see what Mouthtype hears. Nothing is pasted or saved.") {
+            SettingsRow(.microphoneTest) {
                 switch take.state {
                 case .recording:
                     SetupProgressBar(fraction: take.level).frame(width: 120).accessibilityHidden(true)
-                    Button("Stop", action: take.stop).buttonStyle(.designSecondary).fixedSize()
+                    Button("Stop", action: take.stop).buttonStyle(.settings).fixedSize()
                         .accessibilityIdentifier("settings-microphone-test-stop")
                 case .transcribing:
                     ProgressView().controlSize(.small).accessibilityLabel("Transcribing the test take")
                 case .idle:
-                    Button("Test microphone") { take.start(owner: .settings) }.buttonStyle(.designSecondary).fixedSize()
+                    Button("Test microphone") { take.start(owner: .settings) }.buttonStyle(.settings).fixedSize()
                         .accessibilityIdentifier("settings-microphone-test")
                 case .finished, .failed:
-                    Button("Test again") { take.start(owner: .settings) }.buttonStyle(.designSecondary).fixedSize()
+                    Button("Test again") { take.start(owner: .settings) }.buttonStyle(.settings).fixedSize()
                         .accessibilityIdentifier("settings-microphone-test")
                 }
             }
@@ -92,11 +90,9 @@ struct MicrophonePriorityRows: View {
     var body: some View {
         Group {
             if model.choice == .priorityList, let priority = model.priority {
-                DesignRow(title: "Microphone priority list", detail: "Rank your inputs. The first one that's connected wins the take.") {
-                    EmptyView()
-                }
+                SettingsRow(.microphonePriority) { EmptyView() }
                 ForEach(Array(priority.devices.enumerated()), id: \.element.uid) { index, device in
-                    DesignRow(title: device.name + (model.inputs.contains(where: { $0.uid == device.uid }) ? "" : " (unavailable)")) {
+                    SettingsItemRow(title: device.name + (model.inputs.contains(where: { $0.uid == device.uid }) ? "" : " (unavailable)")) {
                         Button {
                             model.movePriority(uid: device.uid, offset: -1)
                         } label: {
@@ -118,24 +114,26 @@ struct MicrophonePriorityRows: View {
                         .accessibilityLabel("Remove \(device.name)")
                     }
                 }
-                DesignRow(title: "Add microphone") {
-                    Menu("Add microphone") {
+                SettingsItemRow(title: "Add microphone") {
+                    SettingsMenu(title: "Add microphone") {
                         ForEach(model.inputs.filter { input in !priority.devices.contains(where: { $0.uid == input.uid }) }, id: \.uid) { input in
                             Button(input.name) { model.addPriority(uid: input.uid) }
                         }
-                    }.menuStyle(.button).buttonStyle(.designSecondary).fixedSize().disabled(priority.devices.count >= 32)
-                        .accessibilityLabel("Add microphone to the priority list")
+                    }
+                    .disabled(priority.devices.count >= 32).accessibilityLabel("Add microphone to the priority list")
                 }
-                ModalToggleRow(
-                    title: "Use System Default if no listed microphone is available",
-                    isOn: Binding(get: { priority.fallbackToDefault }, set: { model.setPriorityFallback($0) })
-                )
+                SettingsItemRow(title: "Use System Default if no listed microphone is available") {
+                    Toggle(
+                        "Use System Default if no listed microphone is available",
+                        isOn: Binding(get: { priority.fallbackToDefault }, set: { model.setPriorityFallback($0) })
+                    ).labelsHidden().toggleStyle(.designSwitch)
+                }
                 .disabled(priority.devices.isEmpty)
                 if priority.devices.isEmpty { ModalCardNote(text: "Add a microphone before turning off System Default fallback.") }
                 ModalCardNote(text: "A device change during recording still cancels that take.")
             } else {
-                DesignRow(title: "Microphone priority list", detail: "Rank your inputs. The first one that's connected wins the take.") {
-                    Button("Use priority list") { model.choose(.priorityList) }.buttonStyle(.designSecondary).fixedSize()
+                SettingsRow(.microphonePriority) {
+                    Button("Use priority list") { model.choose(.priorityList) }.buttonStyle(.settings).fixedSize()
                         .accessibilityIdentifier("settings-microphone-priority")
                 }
             }

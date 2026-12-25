@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Settings on Mac is redrawn with a search field that finds any setting by name or description and takes you to its row. <kbd>Escape</kbd> clears a search, then closes Settings. Advanced’s Storage and History sections are now one, **History and storage**, and Files & keys is **Files and automation**.
 - The Mouthtype window on Mac opens bigger, 1350 by 850 or as much as your screen holds, with the page in its own panel and a sidebar you can hide with its button, ⌃⌘S or the View menu.
 - Home and Stats on Mac are redrawn: Home shows your shortcut, your takes in one list and your numbers beside it, with Select takes and Export under **Manage takes**, and Play and Recover appearing when you point at or Tab to a take.
 - Dictionary and Transforms on Mac are redrawn and titled by name: one list each with edit and delete on the row, search behind a magnifier, and Transforms split into three tabs.
@@ -26,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Auto-detect with Japanese, Hindi or Tamil on Mac now only decodes in the languages on your Auto-detect list. From eight words, a take's language comes from its text first, so a quiet or short ending no longer turns German text into an English take with English cleanup.
 - The spelling import preview on Mac lists every everyday-word warning, not just those in the first rows, and opens quickly for a file with thousands of errors.
 - Run your own script when a recording starts, stops and finishes on Mac. Choose it under Settings > Advanced > Automation. It gets the event as JSON, and your words only if you turn **Include the text** on. A password field never sends its text or app name.
-- Import past dictations on Mac from a VoiceInk CSV, a FluidVoice backup or a TypeWhisper export, under Settings > Advanced > History. You see a preview first and can remove imported history later. Audio isn't imported and imported takes don't count in Stats.
+- Import past dictations on Mac from a VoiceInk CSV, a FluidVoice backup or a TypeWhisper export, under Settings > Advanced > History and storage. You see a preview first and can remove imported history later. Audio isn't imported and imported takes don't count in Stats.
 - Import word lists from more apps on Mac. Dictionary > More… now reads FluidVoice and TypeWhisper dictionary exports, Aqua Voice files and plain word lists, with the same preview before anything is saved.
 - Paste Markdown as formatted text on Mac. Add an app under Settings > Advanced > Paste with formatting and bold, italic, code, links, headings and lists in your text paste as formatting there, in the font and size of the text by the cursor when the field reports them. It's off by default, and terminals stay plain.
 - Export your settings, dictionary and phrases to a file and import them on another Mac, under Settings > Advanced > Settings file. Import shows what will change first, only adds spellings and phrases, and leaves history, audio, retention, automation and microphone choices alone.

@@ -32,7 +32,8 @@ import Testing
         #expect(diagnostics.latencyReadout == "Speed (last 8 takes): speech 0.21 s · insert 0.03 s")
         func height() -> CGFloat {
             let view = SettingsDiagnosticsView(state: diagnostics, model: model, actions: SettingsActions())
-            return NSHostingView(rootView: view.frame(width: 600)).fittingSize.height
+            let rows = view.panelRows(model, actions: SettingsActions(diagnostics: diagnostics))
+            return NSHostingView(rootView: rows.frame(width: 600)).fittingSize.height
         }
         let withRow = height()
         diagnostics.latency = nil

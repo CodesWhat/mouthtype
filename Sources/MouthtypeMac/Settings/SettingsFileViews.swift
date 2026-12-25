@@ -6,14 +6,13 @@ struct SettingsFileSection: View {
     let transfer: SettingsTransferModel
 
     var body: some View {
-        DesignSection(eyebrow: "SETTINGS FILE") {
-            DesignRow(
-                title: "Settings file",
-                detail: transfer.exportMessage ?? "Your settings, spellings and phrases in one file. History and audio stay here."
-            ) {
-                Button("Export\u{2026}", action: export).buttonStyle(.designSecondary).fixedSize()
+        SettingsSection(continues: true) {
+            SettingsRow(.exportSettings) {
+                Button("Export\u{2026}", action: export).buttonStyle(.settings).fixedSize()
                     .accessibilityLabel("Export settings").accessibilityIdentifier("settings-export")
-                Button("Import\u{2026}", action: chooseFile).buttonStyle(.designSecondary).fixedSize()
+            }
+            SettingsRow(.importSettings) {
+                Button("Import\u{2026}", action: chooseFile).buttonStyle(.settings).fixedSize()
                     .accessibilityLabel("Import settings").accessibilityIdentifier("settings-import")
             }
         }

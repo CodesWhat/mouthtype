@@ -417,11 +417,12 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
             SendAfterInsertSettings(defaults: defaults).add("com.tinyspeck.slackmacgap")
             let model = SettingsModel(defaults: defaults)
             model.setSendChord(.commandReturn)
-            let section = ScrollView { SendAfterInsertSection(model: model).padding(20) }
+            let section = ScrollView { SendAfterInsertSection(model: model).panelRows(model).padding(20) }
             try both("k-press-return-after-inserting") { try SettingsRender.render(section, dark: $0, size: NSSize(width: 720, height: 420)) }
         }
         try throwaway { defaults in
-            let section = ScrollView { SendAfterInsertSection(model: SettingsModel(defaults: defaults)).padding(20) }
+            let empty = SettingsModel(defaults: defaults)
+            let section = ScrollView { SendAfterInsertSection(model: empty).panelRows(empty).padding(20) }
             try both("k-press-return-after-inserting-empty") { try SettingsRender.render(section, dark: $0, size: NSSize(width: 720, height: 350)) }
         }
     }

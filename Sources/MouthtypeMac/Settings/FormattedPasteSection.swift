@@ -6,25 +6,21 @@ struct FormattedPasteSection: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
-        DesignSection(
-            eyebrow: "PASTE WITH FORMATTING",
+        SettingsSection(
+            title: "Paste with formatting",
             footer:
                 "Markdown like bold, links and lists pastes as formatted text in these apps. Terminals and split pastes stay plain. Type instead of paste wins if an app is on both lists."
         ) {
-            if model.formattedPasteBundleIDs.isEmpty {
-                DesignRow(title: "Off", detail: "No apps yet. Every paste is plain text.") { addButton }
-            } else {
-                ForEach(model.formattedPasteBundleIDs, id: \.self) { bundleID in
-                    appRow(bundleID)
-                }
-                DesignRow(title: "Add app") { addButton }
+            ForEach(model.formattedPasteBundleIDs, id: \.self) { bundleID in
+                appRow(bundleID)
             }
+            SettingsRow(.formattedApps) { addButton }
             if let error = model.formattedPasteError { ModalCardNote(text: error, tone: .red) }
         }
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseFormattedPasteApplication).buttonStyle(.designSecondary).fixedSize()
+        Button("Add App…", action: model.chooseFormattedPasteApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that gets formatted text").accessibilityIdentifier("settings-formatted-paste-add")
     }
 
@@ -44,6 +40,6 @@ struct FormattedPasteSection: View {
             .buttonStyle(.plain).accessibilityLabel("Remove \(name) from Paste with formatting")
             .accessibilityIdentifier("settings-formatted-paste-remove")
         }
-        .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 6).frame(minHeight: 40)
+        .padding(.vertical, 6).frame(minHeight: 48)
     }
 }

@@ -11,7 +11,7 @@ import Testing
         FontRegistry.registerBundledFonts()
         let suffix = enlarged ? "-easy" : ""
         func render(_ name: String, dark: Bool) throws -> Data? {
-            let section = FormattedPasteSection(model: fixture.model)
+            let section = FormattedPasteSection(model: fixture.model).panelRows(fixture.model)
                 .environment(\.designReading, DesignReading(enlarged: enlarged))
                 .padding(16).frame(width: 540).background(DesignPalette.bg)
             let bitmap = try SettingsRender.render(section, dark: dark, size: NSSize(width: 540, height: 320))

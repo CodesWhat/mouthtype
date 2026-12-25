@@ -24,6 +24,7 @@ import Testing
         func render(_ name: String, dark: Bool) throws -> Data? {
             let section = DictationHookSection(model: fixture.model)
                 .environment(\.designReading, DesignReading(enlarged: enlarged))
+                .panelRows(fixture.model)
                 .padding(16).frame(width: 540).background(DesignPalette.bg)
             let bitmap = try SettingsRender.render(section, dark: dark, size: NSSize(width: 540, height: 300))
             #expect(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0)
@@ -60,7 +61,7 @@ import Testing
         await looked(hook)
         #expect(!hook.cantRun)
         try setMode(0o644)
-        _ = try SettingsRender.render(DictationHookSection(model: fixture.model), dark: false, size: NSSize(width: 540, height: 300))
+        _ = try SettingsRender.render(DictationHookSection(model: fixture.model).panelRows(fixture.model), dark: false, size: NSSize(width: 540, height: 300))
         await looked(hook)
         #expect(hook.cantRun)
     }

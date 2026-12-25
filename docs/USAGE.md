@@ -78,7 +78,7 @@ Open **Dictionary** in the Mouthtype window sidebar to add, edit or delete words
 - Leaving Heard as empty fixes capitalization only.
 - Rules match whole words and phrases regardless of capitalization, so use a specific phrase for ambiguous common words. An exact “geoff → Jeff” rule leaves “Geoffrey” alone through model cleanup too.
 - The editor uses the existing local dictionary and learned corrections. It rejects blank or duplicate rules, preserves other entries, and keeps your draft if the file changes outside the editor.
-- **Edit dictionary file…** under Settings > Advanced > Files and keys still opens the file for manual repair.
+- **Edit dictionary file…** under Settings > Advanced > Files and automation still opens the file for manual repair.
 - Cleanup Off leaves words unchanged.
 
 Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on up to two lines, and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
@@ -211,7 +211,7 @@ Click is the default sound set: a bright key-down thunk to start, a duller key-u
 
 History, settings, dictionary and audio stay on this Mac. The default store is `~/Library/Application Support/Mouthtype/mouthtype.sqlite`; recordings are in its sibling `audio` directory. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
-**Settings > Advanced > Storage** offers 1, 7, 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
+**Settings > Advanced > History and storage** offers 1, 7, 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
 
 ## Move your settings to another Mac
 
