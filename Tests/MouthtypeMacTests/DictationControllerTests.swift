@@ -342,7 +342,12 @@ private final class FakeInserter: DictationInserting {
 
     /// When set, the focus reads and delivery are a real inserter's, over a fake desktop.
     var desktop: TextInserter?
-    func discountingLockScreen(_ read: FocusSnapshot) -> FocusSnapshot { desktop?.discountingLockScreen(read) ?? read }
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot {
+        desktop?.snapshotIdentity(lockScreen: lockScreen) ?? snapshotIdentity()
+    }
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? {
+        desktop.map { $0.secureDestination(lockScreen: lockScreen) } ?? secureDestination()
+    }
 
     func snapshotApplication() -> FocusSnapshot {
         if let desktop { return desktop.snapshotApplication() }
@@ -5571,7 +5576,7 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.waitForProcessing()
     }
 
-    @Test(arguments: ["release", "start", "start, unlocked before release", "during delivery"])
+    @Test(arguments: ["release", "release ahead of the session's flag", "during delivery"])
     func theLockScreensFieldKeepsTheTake(at moment: String) async throws {
         let rig = Rig()
         let desktop = desktop(rig)
@@ -5579,16 +5584,12 @@ private final class SlowCapture: DictationCapturing {
         case "release":
             await rig.controller.handle(.pressed(at: keyDown))
             lock(rig, desktop)
-        case "start":
-            lock(rig, desktop)
-            await rig.dictate()
-        case "start, unlocked before release":
-            lock(rig, desktop)
+        case "release ahead of the session's flag":
+            // The notification is here and the session still says unlocked, which the observer takes for a missed unlock.
             await rig.controller.handle(.pressed(at: keyDown))
-            desktop.showOrdinaryField()
+            desktop.showLockScreen()
             rig.screenState.locked = false
-            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
-            await rig.controller.handle(.released(at: keyDown + 2_000_000_000))
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         default:
             rig.engine.holds = 1
             await rig.controller.handle(.pressed(at: keyDown))
@@ -5606,6 +5607,42 @@ private final class SlowCapture: DictationCapturing {
         let card = try #require(rig.cards.presented.last)
         #expect(card.kind == .pasteFailed && card.transcript == "Hello world." && card.actions == [.copy])
         #expect(card.header == DeliveryCard.screenAway("Hello world.").header)
+    }
+
+    /// Accepted: nothing read the password field, so the lock can't tell this take from one that stayed in the ordinary
+    /// field, and losing every take held by a lock would be worse.
+    @Test func aPasswordFieldReachedUnseenBeforeTheLockDoesNotDiscard() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        desktop.showPasswordField()
+        lock(rig, desktop)
+        await finishLockedTake(rig)
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    /// Such a take may be the login password. No later read of the lock screen rescues it, whether the start read saw the
+    /// field or not.
+    @Test(arguments: ["held to the release", "unlocked before release", "start read missed the field"])
+    func aTakeStartedOnTheLockScreenIsDiscarded(how: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        lock(rig, desktop)
+        if how == "start read missed the field" { desktop.showOrdinaryField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        if how == "start read missed the field" { desktop.showLockScreen() }
+        if how == "unlocked before release" {
+            desktop.showOrdinaryField()
+            rig.screenState.locked = false
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        }
+        await rig.controller.handle(.released(at: keyDown + 2_000_000_000))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.count == 1)
+        #expect(rig.log.contains("archive.remove"))
+        #expect(rig.inserter.remembered.isEmpty && rig.inserter.delivered.isEmpty)
     }
 
     @Test(arguments: ["own password field", "owner unreadable", "same bundle ID elsewhere", "started in a password field"])

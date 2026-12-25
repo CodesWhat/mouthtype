@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Choose **Edit Last Take by Voice** or **Draft by Voice** from the Mac menu bar. Review the result and click **Accept** to write it into the original field.
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.
 - Updated FluidAudio to 0.18.8, WhisperKit to 1.2.0 and Sparkle to 2.11.0. On macOS 27, Whisper Turbo uses the CPU and GPU for its encoder on M1 through M3 Macs to avoid a Neural Engine loading failure.
+- A take on Mac could be thrown away when the screen locked during it. It should now be saved to History and wait on a Copy card.
 
 ## [0.13.8] - 2026-12-20
 

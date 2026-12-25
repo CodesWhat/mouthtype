@@ -429,6 +429,8 @@ final class DictationController {
         // Settled here for the whole take: an engine that loads while it records doesn't move its limit.
         current.limit = limits.take(readBy: engine.readingEngineID(for: languageRequest) ?? languageRequest.speechEngineID)
         current.historyPaused = pipeline.historyPaused()
+        // A take that starts on the lock screen may be the login password, so the lock screen's field counts for it.
+        if screenInterruptions?.isAway == true { current.lockScreen = .counts }
         current.shortcutTone = pendingShortcutTone
         pendingShortcutTone = nil
         current.translationTarget = pendingTranslationTarget
@@ -495,12 +497,6 @@ final class DictationController {
                 }
             } else {
                 detailedFocus = inserter.snapshotFocus()
-            }
-            // The lock screen's own password field isn't where the take is headed, so it must not discard the take.
-            if let seen = detailedFocus {
-                let counted = inserter.discountingLockScreen(seen)
-                current.startedAtLockScreen = seen.isSecure && !counted.isSecure
-                detailedFocus = counted
             }
             if let detailedFocus, detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
@@ -573,7 +569,7 @@ final class DictationController {
             // Ahead of a lost microphone: the salvaged audio is transcribed and kept, and nothing is delivered.
             screenAwayDuringStart = false
             interruptedDuringStart = false
-            released(at: clock.nowNanos(), holdDelivery: true)
+            released(at: clock.nowNanos(), holdDelivery: true, byLock: true)
         } else if interruptedDuringStart {
             interruptedDuringStart = false
             await captureInterrupted()
@@ -869,10 +865,11 @@ final class DictationController {
     /// Reads what has focus and tells the take's report, which withholds the app and the text unless every read of the take
     /// was clearly of an ordinary field. A read with the screen away may be of the lock screen, so the report doesn't take it.
     @discardableResult
-    private func readFocus(noting report: TakeReport?) -> FocusSnapshot {
-        let awayBefore = screenIsAway
+    private func readFocus(noting report: TakeReport?, lockScreen: LockScreenRule = .whenAway) -> FocusSnapshot {
+        // For a release the lock caused, `screenIsAway` isn't asked: a session that hasn't caught up would clear the lock.
+        let awayBefore = lockScreen == .away || screenIsAway
         let secureInputBefore = inserter.isSecureInputEnabled
-        let focus = inserter.snapshotIdentity()
+        let focus = inserter.snapshotIdentity(lockScreen: lockScreen)
         if awayBefore || screenIsAway {
             report?.noteUnread()
         } else {
@@ -916,8 +913,10 @@ final class DictationController {
     // MARK: Release
 
     /// With `holdDelivery`, the take is transcribed and kept but never pasted or typed: its text waits on a Copy card.
-    private func released(at nanos: UInt64, holdDelivery: Bool = false) {
-        guard phase == .recording, let current = session else { return }
+    /// `byLock` is a release the screen's own notification caused.
+    private func released(at nanos: UInt64, holdDelivery: Bool = false, byLock: Bool = false) {
+        guard phase == .recording, var current = session else { return }
+        if byLock, current.lockScreen == .whenAway { current.lockScreen = .away }
         session = nil
         let saving = endTimers(reportingStopped: false)
         endHandsFree()
@@ -935,11 +934,9 @@ final class DictationController {
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         // Before `stopped`, so a take released in a password field names no app there.
-        let releaseFocus = readFocus(noting: current.report)
+        let releaseFocus = readFocus(noting: current.report, lockScreen: current.lockScreen)
         reportStopped()
-        // Unlocking before the key comes up doesn't turn a take started at the lock screen into one to paste.
-        let holdDelivery = holdDelivery || current.startedAtLockScreen
-        enqueue { [self] previous in
+        enqueue { [self, current] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
@@ -970,7 +967,7 @@ final class DictationController {
             screenAwayDuringStart = true
             return
         }
-        released(at: clock.nowNanos(), holdDelivery: true)
+        released(at: clock.nowNanos(), holdDelivery: true, byLock: true)
     }
 
     /// Adds a job to the chain. It runs once every job before it has finished.
@@ -1168,7 +1165,7 @@ final class DictationController {
         // Text meant for a password field, or with one focused now, never reaches the translator.
         var withheldFromTranslation: FocusSnapshot?
         if let target = session.translationTarget {
-            withheldFromTranslation = meantSecure ?? inserter.secureDestination()
+            withheldFromTranslation = meantSecure ?? inserter.secureDestination(lockScreen: session.lockScreen)
             if withheldFromTranslation == nil {
                 do {
                     let source = Locale.Language(identifier: (transcribed.language ?? .english).code)
@@ -1196,7 +1193,9 @@ final class DictationController {
         // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
         // elsewhere is pasted nowhere and waits on a Copy card.
         // Read now, after every wait: a take queued behind others, or one that waited on the engine, is held too.
-        let hold = holdDelivery || screenHeld(since: awayEpoch)
+        // A take started on the lock screen's password field is discarded even if the user unlocked before the key came up.
+        let startedSecureAway = session.lockScreen == .counts && session.startFocus?.isSecure == true
+        let hold = holdDelivery || startedSecureAway || screenHeld(since: awayEpoch)
         // A take run again has no release read, so where it is about to go is read here.
         if session.report?.runsAgain == true { noteFocus(for: session.report) }
         var result: DeliveryResult
@@ -1214,7 +1213,7 @@ final class DictationController {
             // take meant for a password field, or held and back at one, keeps nothing at all: the hold doesn't outrank the
             // secure discard. A translation that stopped here treats a password field focused after the release as delivery
             // does: the take goes with it only when it can't be told from the field the take was released in.
-            let current = inserter.secureDestination()
+            let current = inserter.secureDestination(lockScreen: session.lockScreen)
             let discarding =
                 meantSecure ?? (hold ? current : nil)
                 ?? (withheldFromTranslation ?? current).flatMap { releaseFocus?.hasChanged(to: $0) == true ? nil : $0 }

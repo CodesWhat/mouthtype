@@ -303,34 +303,41 @@ final class TextInserter {
 
     /// The focused field when it is positively a secure (password) field. A failed read, or Secure Input alone, is not that.
     /// Nil while the screen is away: the read would be of the lock screen, not of a field.
-    func secureDestination() -> FocusSnapshot? {
+    func secureDestination() -> FocusSnapshot? { secureDestination(lockScreen: .whenAway) }
+
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? {
         guard !screenAway() else { return nil }
-        let now = discountingLockScreen(focus.recheck())
+        let now = counted(focus.recheck(), lockScreen: lockScreen, awayBefore: false)
         return now.isSecure ? now : nil
     }
 
     /// The app and focused element only, for the key-up note of where the take was meant to go.
-    func snapshotIdentity() -> FocusSnapshot {
-        discountingLockScreen(focus.identitySnapshot())
+    func snapshotIdentity() -> FocusSnapshot { snapshotIdentity(lockScreen: .whenAway) }
+
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot {
+        // `screenAway` asks the system nothing unless a notification already says away, so this costs an ordinary read nothing.
+        let awayBefore = lockScreen == .whenAway && screenAway()
+        return counted(focus.identitySnapshot(), lockScreen: lockScreen, awayBefore: awayBefore)
     }
 
     /// `read` as it counts for a take. With the screen away, the lock screen's own password field says nothing about where
     /// the take was meant to go, so a read of it is no answer at all. Any other secure field, or one whose owner can't be
     /// read, stays secure.
-    func discountingLockScreen(_ read: FocusSnapshot) -> FocusSnapshot {
-        isLockScreenRead(read) ? read.unread : read
+    private func counted(_ read: FocusSnapshot, lockScreen: LockScreenRule, awayBefore: Bool) -> FocusSnapshot {
+        guard lockScreen != .counts, isLockScreenRead(read, awayBefore: awayBefore || lockScreen == .away) else { return read }
+        return read.unread
     }
 
-    /// Nothing more is asked about a field that isn't secure.
-    private func isLockScreenRead(_ read: FocusSnapshot) -> Bool {
-        guard read.isSecure, let element = read.element, screenAway() || liveScreenAway() else { return false }
+    /// Away counts before the read or after it: an unlock can land inside one. Only a secure field is worth asking about.
+    private func isLockScreenRead(_ read: FocusSnapshot, awayBefore: Bool) -> Bool {
+        guard read.isSecure, let element = read.element, awayBefore || screenAway() || liveScreenAway() else { return false }
         return focus.isLockScreenField(element)
     }
 
     /// Whether the lock landed in these reads: they saw the lock screen's field and no other secure one.
-    private func sawOnlyLockScreen(_ reads: [FocusSnapshot]) -> Bool {
+    private func sawOnlyLockScreen(_ reads: [FocusSnapshot], awayBefore: Bool = false) -> Bool {
         let secure = reads.filter(\.isSecure)
-        return !secure.isEmpty && secure.allSatisfy(isLockScreenRead)
+        return !secure.isEmpty && secure.allSatisfy { isLockScreenRead($0, awayBefore: awayBefore) }
     }
 
     var isSecureInputEnabled: Bool { focus.isSecureInputEnabled }
@@ -520,9 +527,10 @@ final class TextInserter {
                     method: .none, outcome: .failed("Paste canceled"),
                     focusMoved: moved, target: now, finalText: text)
             }
+            let awayBefore = screenAway()
             let checked = focus.snapshot()
             let checkedSecureInput = focus.isSecureInputEnabled
-            if sawOnlyLockScreen([checked]) {
+            if sawOnlyLockScreen([checked], awayBefore: awayBefore) {
                 return heldResult(text, take: take, moved: moved, target: now, meantSecure: meantSecure)
             }
             // The lookup that found no element has answered by now: the key-up field it finds is the one to hold to.
@@ -760,6 +768,7 @@ final class TextInserter {
             return found != keyUpElement
         }
         // Read even when the first snapshot had no element: an app that exposes none at the start can expose one by now.
+        let awayBefore = screenAway()
         let light = focus.prePaste { focus.recheck() }
         // Secure Input is read after the lookups, never before or from the start: it can turn on while they wait.
         var secureInput = focus.isSecureInputEnabled
@@ -792,7 +801,7 @@ final class TextInserter {
                 checked.focusedApplicationPID = light.focusedApplicationPID
             }
         }
-        if sawOnlyLockScreen(reads) {
+        if sawOnlyLockScreen(reads, awayBefore: awayBefore) {
             return heldResult(text, take: take, moved: moved, target: now, meantSecure: meantSecure)
         }
         if DeliveryDecision.decide(now: checked, secureInput: secureInput) == .discardSecure {

@@ -11,8 +11,8 @@ struct DictationSession: Sendable {
     var startedAt: Date
     var keyDownAt: UInt64  // host nanoseconds (`HostClock`)
     var startFocus: FocusSnapshot?
-    /// The start read found the lock screen's password field. The take is held, never pasted or typed.
-    var startedAtLockScreen = false
+    /// Settled at the press and at the release.
+    var lockScreen = LockScreenRule.whenAway
     var cleanupStyle: StyleOptions?
     /// The tone of the shortcut that started this take, for the take only. A spoken tone phrase wins over it.
     var shortcutTone: StylePreset?

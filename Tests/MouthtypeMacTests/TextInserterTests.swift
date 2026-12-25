@@ -4999,6 +4999,56 @@ extension TextInserterTests {
         #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
     }
 
+    @Test(arguments: ["release read", "recheck before paste", "read after the last paste"])
+    func anUnlockDuringTheReadStillLeavesTheLockScreensFieldUnread(at moment: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        // Away as the read starts, unlocked by the time it answers.
+        let unlock = {
+            screen.away = false
+            rig.focus.current = Self.lockScreen
+        }
+        switch moment {
+        case "release read":
+            screen.away = true
+            rig.focus.onSnapshot = unlock
+            let read = rig.inserter.snapshotIdentity()
+            #expect(!screen.away && !read.isSecure && read.element == nil)
+            return
+        case "recheck before paste":
+            rig.focus.afterBeforeRead = { screen.away = true }
+            rig.focus.onRecheck = unlock
+        default:
+            _ = await rig.inserter.deliver("earlier", startFocus: Self.field)
+            var reads = 0
+            rig.focus.onSnapshot = {
+                reads += 1
+                // Away from the first read on, which sees an ordinary field, so the read after the wait starts away.
+                if reads == 1 { screen.away = true }
+                if reads == 2 { unlock() }
+            }
+        }
+        let posts = rig.poster.posts
+        let result = await rig.inserter.deliver("world", startFocus: Self.field)
+        #expect(!screen.away)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == "world")
+        #expect(rig.poster.posts == posts)
+    }
+
+    @Test func ownPasswordFieldThenTheLockScreensInOneRecheckIsDiscarded() async {
+        let screen = Screen()
+        let rig = rig(screen)
+        // The cheap read sees the user's own field; the full read that follows sees the lock screen.
+        rig.focus.onRecheck = {
+            screen.away = true
+            rig.focus.recheckResult = Self.ownPassword
+            rig.focus.current = Self.lockScreen
+        }
+        let result = await rig.inserter.deliver("world", startFocus: Self.field)
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(rig.inserter.lastDelivered == nil && rig.poster.posts == 0)
+    }
+
     /// The last check reads the system, for a lock whose notification is still queued.
     @Test(arguments: [false, true])
     func theLockScreensFieldIsNoAnswerOnlyWithTheScreenAway(onlyTheSystemSays: Bool) {

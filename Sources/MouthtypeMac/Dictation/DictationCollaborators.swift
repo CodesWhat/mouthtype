@@ -140,6 +140,16 @@ extension DictationArchiving {
     func remove(id: String) {}
 }
 
+/// What a focus read of the lock screen's own password field counts for.
+enum LockScreenRule: Sendable {
+    /// No answer if the screen is away around the read.
+    case whenAway
+    /// No answer: the lock itself ended the recording, whatever the system says yet. The take's later reads keep this.
+    case away
+    /// A password field like any other: the take started with the screen already away.
+    case counts
+}
+
 @MainActor
 protocol DictationInserting: AnyObject {
     func snapshotApplication() -> FocusSnapshot
@@ -157,8 +167,9 @@ protocol DictationInserting: AnyObject {
     /// The focused field when it is positively a secure (password) field and the screen is back to be read. A failed read, or
     /// Secure Input alone, is not that. Nil when the screen is away, since the field can't be told apart from the lock screen.
     func secureDestination() -> FocusSnapshot?
-    /// `read` as it counts for a take: with the screen away, the lock screen's own password field is no answer.
-    func discountingLockScreen(_ read: FocusSnapshot) -> FocusSnapshot
+    /// `snapshotIdentity()` and `secureDestination()` for a take with its own `LockScreenRule`.
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot?
     /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
     /// differs from `releaseFocus`, what had focus when the key came up.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
@@ -216,7 +227,8 @@ extension DictationInserting {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     func secureDestination() -> FocusSnapshot? { nil }
-    func discountingLockScreen(_ read: FocusSnapshot) -> FocusSnapshot { read }
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot { snapshotIdentity() }
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? { secureDestination() }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
