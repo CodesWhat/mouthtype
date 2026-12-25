@@ -72,7 +72,10 @@ import MouthtypeCore
         let f = try fixture(words: sample)
         defer { try? FileManager.default.removeItem(at: f.dir) }
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: SpellingEditorView(editor: f.editor, suggestions: f.suggestions, startQuery: "tahoe"))
+        var focused = false
+        let host = NSHostingView(
+            rootView: SpellingEditorView(editor: f.editor, suggestions: f.suggestions, startQuery: "tahoe")
+                .onPreferenceChange(SearchFocused.self) { value in MainActor.assumeIsolated { focused = value } })
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 676, height: 564), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -89,7 +92,7 @@ import MouthtypeCore
         #expect(window.makeFirstResponder(field))
         let text = try #require(window.firstResponder as? NSTextView)
         // SwiftUI learns of the focus on a later turn of the run loop, and only then answers Escape.
-        try await Task.sleep(for: .milliseconds(600))
+        #expect(await awaitCondition(timeout: .seconds(3)) { focused }, "the search field has focus")
         text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         #expect(await awaitCondition(timeout: .seconds(3)) { searchField(host) == nil }, "Escape closes search")
     }

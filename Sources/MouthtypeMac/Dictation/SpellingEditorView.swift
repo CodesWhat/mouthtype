@@ -5,6 +5,12 @@ import UniformTypeIdentifiers
 
 /// The Dictionary page: the title row with Import, More and New word, then suggestions, the word count with search, and the saved
 /// words in one bordered list. New word and Edit word open as a sheet.
+/// Whether SwiftUI has taken in that the search field holds focus. It answers Escape only from then on.
+struct SearchFocused: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 struct SpellingEditorView: View {
     @Bindable var editor: SpellingEditor
     var suggestions: SpellingSuggestionsModel
@@ -141,6 +147,7 @@ struct SpellingEditorView: View {
                     .frame(maxWidth: 260)
                     .onExitCommand(perform: toggleSearch)
                     .onAppear { searchFocused = true }
+                    .preference(key: SearchFocused.self, value: searchFocused)
                     .accessibilityLabel("Search words").accessibilityIdentifier("spelling-search")
             }
             Button(action: toggleSearch) { Image(systemName: searching ? "xmark" : "magnifyingglass") }

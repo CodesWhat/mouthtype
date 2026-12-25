@@ -36,8 +36,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .stats: "Stats"
         case .dictionary: "Dictionary"
         case .transforms: "Transforms"
-        case .style: "Your words. Your way."
-        case .appearance: "Clean by default. Personal by choice."
+        case .style: "Style"
+        case .appearance: "Appearance"
         }
     }
     var summary: String {

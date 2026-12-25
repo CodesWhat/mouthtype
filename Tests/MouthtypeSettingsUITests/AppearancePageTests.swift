@@ -79,4 +79,11 @@ import Testing
             }
         }
     }
+
+    @Test func tilesAreDrawnAtThePickedPillSize() throws {
+        FontRegistry.registerBundledFonts()
+        let small = try #require(PillTileImage.image(skin: .classic, readout: .amber, wallpaper: .dark, size: .small))
+        let large = try #require(PillTileImage.image(skin: .classic, readout: .amber, wallpaper: .dark, size: .large))
+        #expect(large.size.width > small.size.width)
+    }
 }

@@ -230,7 +230,7 @@ Updates are in **Mac**, and **Check for Updates…** is also in the menu.
 
 ## Style
 
-**Style** has five tabs: Personal messages, Work messages, Email, Other and Cleanup. Each context tab shows four tone cards (Formal, Casual, Very casual, Excited) with the same sample dictation run through the real tone rules, and the characters the tone adds are highlighted.
+**Style** has five tabs: Personal messages, Work messages, Email, Other and Cleanup, with **Add an app or website** beside the title on the three tabs that keep a list. Each context tab shows four tone cards (Formal, Casual, Very casual, Excited) with the same sample dictation run through the real tone rules, and the characters the tone adds are highlighted.
 
 Tone changes capitalization and ending punctuation. Formal removes or softens swearing at Basic, Fast and Thorough (Off bypasses cleanup): exclamations, emphasis and dismissals like "fuck off" are dropped, and swear nouns and verbs become a plain word ("asshole" becomes "jerk", "fucking around" becomes "messing around"). It does not otherwise authorize paraphrasing.
 
@@ -253,7 +253,7 @@ A context is a tone plus an optional cleanup level, applied to a list of apps an
 | Email | Mail, Outlook, mail.google.com and outlook.office.com (Formal) |
 | Other | No list. It is everything not listed elsewhere, its tone is the default tone, and it can hold a cleanup level |
 
-Built-in entries are tagged BUILT IN and yours ADDED BY YOU. Apps show their real icons, and built-in apps that aren't installed are hidden from the Counts as lists. Choose **Add an app or website** to add one, which moves it out of any other context.
+Built-in entries say Built in and yours Added by you. A row's instructions and remove buttons show when you point at or Tab to it, and the instructions button stays while the row has instructions. Apps show their real icons, and built-in apps that aren't installed are hidden from the lists. Choose **Add an app or website** to add one, which moves it out of any other context.
 
 In an app row, **Default** follows the group. For a website, **Default** first checks the browser’s own rule. A Chrome tone rule can override the Email tone for Gmail, for example. Cleanup follows the same order independently.
 
@@ -272,7 +272,7 @@ Instructions can change tone, wording style and formatting, never meaning. Names
 
 ### Icons in the lists
 
-Apps show their real icon from the installed app, and a letter tile when the app isn't installed. Websites show their own favicon, with a globe until it loads or when the site has none. Mouthtype fetches a site's icon once, straight from that site (its home page, then the icon it names, then `/favicon.ico`), and caches it in the Mac's Caches folder for 30 days. A failed lookup is remembered for a day. No third-party icon service is used, and there's no setting for it. Only websites you've listed or that are built in are ever contacted.
+Apps show their real icon from the installed app, and a plain letter tile when the app isn't installed. Websites show their own favicon, with a globe until it loads or when the site has none. Mouthtype fetches a site's icon once, straight from that site (its home page, then the icon it names, then `/favicon.ico`), and caches it in the Mac's Caches folder for 30 days. A failed lookup is remembered for a day. No third-party icon service is used, and there's no setting for it. Only websites you've listed or that are built in are ever contacted.
 
 ### Which rule wins
 
@@ -428,7 +428,7 @@ History, audio, transcripts, stats, device names and file paths are never in the
 
 ## Appearance
 
-**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
+**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch, and each style has a thumbnail drawn the same way at your chosen size. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card.
 

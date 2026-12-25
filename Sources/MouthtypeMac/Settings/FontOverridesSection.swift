@@ -5,6 +5,7 @@ import SwiftUI
 /// view builder so each row lands in the page's card with a hairline between it and the next.
 struct FontOverridesSection: View {
     @Bindable var model: SettingsModel
+    @Environment(\.pageRowInset) private var inset
 
     private var typography: Typography { Typography(choice: model.font, overrides: model.fontOverrides) }
 
@@ -18,11 +19,11 @@ struct FontOverridesSection: View {
     }
 
     @ViewBuilder var rows: some View {
-        DesignRow(
+        PageRow(
             title: "Override individual fonts",
             detail: model.fontOverrides.enabled
                 ? "Use the base text font, or choose a family for each part."
-                : "Pick separate heading, body and readout fonts."
+                : nil
         ) {
             Toggle("Override individual fonts", isOn: Binding(get: { model.fontOverrides.enabled }, set: { model.setFontOverridesEnabled($0) }))
                 .labelsHidden().toggleStyle(.designSwitch).accessibilityIdentifier("settings-font-overrides")
@@ -33,7 +34,7 @@ struct FontOverridesSection: View {
             }
         }
         if model.canResetFonts {
-            DesignRow(title: "Reset fonts to defaults") {
+            PageRow(title: "Reset fonts to defaults") {
                 Button("Reset", action: model.resetFonts).buttonStyle(.designSecondary)
                     .accessibilityLabel("Reset fonts to defaults").accessibilityIdentifier("settings-font-reset")
             }
@@ -46,7 +47,7 @@ struct FontOverridesSection: View {
             }
         }
         .foregroundStyle(DesignPalette.ink)
-        .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, inset).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine).accessibilityLabel("Selected font preview")
     }
 
@@ -58,7 +59,7 @@ struct FontOverridesSection: View {
         var choices = [DesignChoice("Use base font", Self.baseFont)]
         if let family, unavailable { choices.append(DesignChoice(family, family)) }
         choices += model.fontFamilies.map { DesignChoice($0, $0) }
-        return DesignRow(
+        return PageRow(
             title: group.title,
             detail: unavailable ? "Unavailable. Using the base font." : nil
         ) {

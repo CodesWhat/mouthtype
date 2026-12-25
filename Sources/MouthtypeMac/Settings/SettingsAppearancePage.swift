@@ -31,65 +31,72 @@ extension PillSkinKind {
 }
 
 extension SettingsView {
-    @ViewBuilder var appearance: some View {
-        appearancePreview
-        AppearanceStylePicker(selection: model.skin, readout: model.readoutColour, wallpaper: model.previewWallpaper) { kind in
-            // Choosing Classic while Glass is on keeps Glass: that is the same tile.
-            if kind == .classic, model.skin == .glass { return }
-            model.setSkin(kind)
-        }
-        DesignCard {
-            if model.skin.hasGlassSwitch {
-                DesignRow(title: "Glass", detail: "Uses the system glass material. Solid when Reduce Transparency is on.") {
-                    Toggle("Glass", isOn: Binding(get: { model.skin == .glass }, set: { model.setSkin($0 ? .glass : .classic) }))
-                        .labelsHidden().toggleStyle(.designSwitch).accessibilityIdentifier("settings-pill-glass")
+    var appearance: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            appearancePreview
+            AppearanceStylePicker(
+                selection: model.skin, readout: model.readoutColour, wallpaper: model.previewWallpaper, size: model.pillSize
+            ) { kind in
+                // Choosing Classic while Glass is on keeps Glass: that is the same tile.
+                if kind == .classic, model.skin == .glass { return }
+                model.setSkin(kind)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Group(subviews: appearanceRows) { rows in
+                    ForEach(rows.indices, id: \.self) { index in
+                        if index > 0 { DesignHairline() }
+                        rows[index]
+                    }
                 }
             }
-            let notch = model.skin == .notch
-            DesignRow(title: "Pill size", detail: notch ? "Not used by the Notch style, which matches your notch." : "Automatic picks Large on wide screens.") {
-                DesignSegmented(
-                    title: "Pill size", selection: Binding(get: { model.pillSize }, set: { model.setPillSize($0) }),
-                    choices: PillSize.allCases.map { DesignChoice($0.title, $0) }
-                )
-                .disabled(notch)
-                .accessibilityIdentifier("settings-pill-size")
+            .environment(\.pageRowInset, 0)
+            if !model.skin.usesTextFont {
+                PageNote("Hi-Fi uses its own bitmap type, so font settings are hidden.")
+            } else if model.fontOverrides.enabled {
+                PageNote("Turning overrides off keeps your choices.")
             }
-            DesignRow(
+        }
+    }
+
+    @ViewBuilder private var appearanceRows: some View {
+        if model.skin.hasGlassSwitch {
+            PageRow(title: "Glass", detail: "Solid when Reduce Transparency is on.") {
+                Toggle("Glass", isOn: Binding(get: { model.skin == .glass }, set: { model.setSkin($0 ? .glass : .classic) }))
+                    .labelsHidden().toggleStyle(.designSwitch).accessibilityIdentifier("settings-pill-glass")
+            }
+        }
+        let notch = model.skin == .notch
+        PageRow(title: "Pill size", detail: notch ? "Not used by the Notch style, which matches your notch." : "Automatic picks Large on wide screens.") {
+            DesignSegmented(
+                title: "Pill size", selection: Binding(get: { model.pillSize }, set: { model.setPillSize($0) }),
+                choices: PillSize.allCases.map { DesignChoice($0.title, $0) }, large: true
+            )
+            .disabled(notch)
+            .accessibilityIdentifier("settings-pill-size")
+        }
+        PageRow(title: "Pill position", detail: notch ? "Top (set by the Notch style)." : "Applies the next time the pill shows.") {
+            DesignSegmented(
                 title: "Pill position",
-                detail: notch ? "Top (set by the Notch style)." : "Top centre sits under the menu bar. Applies the next time the pill shows."
-            ) {
+                selection: Binding(get: { notch ? .top : model.pillPosition }, set: { model.setPillPosition($0) }),
+                choices: PillPosition.allCases.map { DesignChoice($0.title, $0) }, large: true
+            )
+            .disabled(notch)
+            .accessibilityIdentifier("settings-pill-position")
+        }
+        if model.skin.hasReadoutColour {
+            PageRow(title: "Readout colour", detail: "The meter, timer and message text on the chassis.") {
                 DesignSegmented(
-                    title: "Pill position",
-                    selection: Binding(get: { notch ? .top : model.pillPosition }, set: { model.setPillPosition($0) }),
-                    choices: PillPosition.allCases.map { DesignChoice($0.title, $0) }
+                    title: "Readout colour", selection: Binding(get: { model.readoutColour }, set: { model.setReadoutColour($0) }),
+                    choices: PillReadoutColour.allCases.map {
+                        DesignChoice($0.title, $0, dot: Color(cgColor: PillLayout.color(hex: $0.swatchHex)))
+                    }, large: true
                 )
-                .disabled(notch)
-                .accessibilityIdentifier("settings-pill-position")
-            }
-            if model.skin.hasReadoutColour {
-                DesignRow(title: "Readout colour", detail: "The meter, timer and message text on the chassis.") {
-                    DesignSegmented(
-                        title: "Readout colour", selection: Binding(get: { model.readoutColour }, set: { model.setReadoutColour($0) }),
-                        choices: PillReadoutColour.allCases.map {
-                            DesignChoice($0.title, $0, dot: Color(cgColor: PillLayout.color(hex: $0.swatchHex)))
-                        }
-                    )
-                    .accessibilityIdentifier("settings-readout-colour")
-                }
-            }
-            if model.skin.usesTextFont {
-                textFontRow
-                FontOverridesSection(model: model).rows
+                .accessibilityIdentifier("settings-readout-colour")
             }
         }
-        if !model.skin.usesTextFont {
-            Text("Hi-Fi uses its own bitmap type, so font settings are hidden.")
-                .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-        } else if model.fontOverrides.enabled {
-            Text("Turning overrides off keeps your choices.")
-                .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+        if model.skin.usesTextFont {
+            textFontRow
+            FontOverridesSection(model: model).rows
         }
     }
 
@@ -97,16 +104,16 @@ extension SettingsView {
         let standard = TextFontChoice.standard.map { DesignChoice($0.title, $0.title) }
         var choices = standard
         if case .custom = model.font { choices.append(DesignChoice(model.font.title, model.font.title)) }
-        return DesignRow(title: model.fontOverrides.enabled ? "Base text font" : "Text font", detail: model.skin.textFontDetail) {
+        return PageRow(title: model.fontOverrides.enabled ? "Base text font" : "Text font", detail: model.skin.textFontDetail) {
             DesignPopup(
                 title: "Text font",
                 selection: Binding(
                     get: { model.font.title },
                     set: { name in
                         if let font = TextFontChoice.standard.first(where: { $0.title == name }) { model.setFont(font) }
-                    }), choices: choices
+                    }), choices: choices, width: 150, large: true
             ).accessibilityIdentifier("settings-text-font")
-            Button("Choose Font…", action: actions.chooseFont).buttonStyle(.designSecondary)
+            Button("Choose Font…", action: actions.chooseFont).buttonStyle(HomeQuietButtonStyle())
                 .accessibilityLabel("Choose a font").accessibilityIdentifier("settings-choose-font")
         }
     }
@@ -115,7 +122,9 @@ extension SettingsView {
 extension SettingsView {
     /// The live pill over a wallpaper swatch, the swatch picker and the size caption.
     var appearancePreview: some View {
-        VStack(spacing: 8) {
+        let scale = PreviewFit.scale(availableWidth: previewWidth)
+        let notch = model.skin == .notch
+        return VStack(alignment: .leading, spacing: 6) {
             GeometryReader { proxy in
                 ZStack(alignment: .bottom) {
                     PillPreviewStageView(
@@ -124,59 +133,50 @@ extension SettingsView {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     Text(
-                        (model.skin == .notch
-                            ? "\(model.skin.title) \u{00B7} live preview"
-                            : "\(model.skin.title) \u{00B7} live preview \u{00B7} \(model.pillSize.previewTitle) size").uppercased()
+                        notch
+                            ? "\(model.skin.title), live preview"
+                            : "\(model.skin.title), live preview, \(model.pillSize.previewTitle) size"
                     )
-                    .font(DesignFont.mono(DesignFont.eyebrow)).tracking(DesignFont.eyebrowTracking)
-                    .foregroundStyle(model.previewWallpaper.captionColor).padding(.bottom, 10).accessibilityHidden(true)
+                    .font(DesignFont.sans(12.5)).foregroundStyle(Color.white)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.45)))
+                    .padding(.bottom, 8).accessibilityHidden(true)
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .overlay(alignment: .topTrailing) { wallpaperPicker.padding(10) }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DesignPalette.hair2, lineWidth: 1))
                 .preference(key: PreviewWidthKey.self, value: proxy.size.width)
-            }.frame(height: 190)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    model.skin == .notch
-                        ? PreviewFit.notchCaption(scale: PreviewFit.scale(availableWidth: previewWidth))
-                        : PreviewFit.caption(size: model.pillSize, scale: PreviewFit.scale(availableWidth: previewWidth))
-                )
-                .accessibilityIdentifier("settings-pill-size-caption")
-                if let line = GlassPreviewCaption.text(model.previewStatus) {
-                    Text(line).accessibilityIdentifier("settings-glass-caption")
-                }
+            }.frame(height: 180)
+            // The stage already names the style and size; these say what it can't.
+            if notch || scale < 0.995 {
+                PageNote(notch ? PreviewFit.notchCaption(scale: scale) : PreviewFit.caption(size: model.pillSize, scale: scale))
+                    .accessibilityIdentifier("settings-pill-size-caption")
             }
-            .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            if let line = GlassPreviewCaption.text(model.previewStatus) { PageNote(line).accessibilityIdentifier("settings-glass-caption") }
         }
         .onPreferenceChange(PreviewWidthKey.self) { previewWidth = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(model.skin.title) floating pill preview")
     }
 
-    /// Light and Dark swatch buttons, drawn on the swatch itself so they stay readable over either one.
+    /// Light and Dark buttons on a dark backing, so they read over either swatch.
     private var wallpaperPicker: some View {
-        let dark = model.previewWallpaper == .dark
-        let ink: Color = dark ? .white : .black
-        return HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(PreviewWallpaper.allCases) { wallpaper in
                 let selected = wallpaper == model.previewWallpaper
                 Button {
                     model.previewWallpaper = wallpaper
                 } label: {
-                    Text(wallpaper.title).font(DesignFont.sans(DesignFont.caption, .medium)).fixedSize()
-                        .foregroundStyle(ink.opacity(selected ? 1 : 0.7))
+                    Text(wallpaper.title).font(DesignFont.sans(13)).fixedSize().foregroundStyle(Color.white)
                         .padding(.horizontal, 10).frame(minHeight: 24)
-                        .background { if selected { RoundedRectangle(cornerRadius: 6).fill(ink.opacity(0.22)) } }
+                        .background { if selected { RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.22)) } }
                         .contentShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(wallpaper.title) preview background").accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(2).background(RoundedRectangle(cornerRadius: 8).fill(ink.opacity(0.12)))
+        .padding(2).background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.45)))
         .accessibilityElement(children: .contain).accessibilityLabel("Preview background")
         .accessibilityIdentifier("settings-preview-wallpaper")
     }

@@ -142,7 +142,8 @@ final class MouthtypeSmokeTests: XCTestCase {
             ("stats", nil, "stats-title"),
             ("dictionary", nil, "dictionary-title"),
             ("transforms", nil, "transforms-title"),
-            ("style", "Your words. Your way.", nil),
+            ("style", nil, "style-title"),
+            ("appearance", nil, "appearance-title"),
         ]
         // Reversed so the first click leaves Home and every later click really changes the page.
         var shown = 0

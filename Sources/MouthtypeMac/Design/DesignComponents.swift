@@ -332,6 +332,8 @@ struct DesignPopup<Value: Hashable>: View {
     let choices: [DesignChoice<Value>]
     /// A fixed width for the drawn control, with the value on the left and the chevron on the right.
     var width: CGFloat?
+    /// The 32 pt popups on the Style and Appearance pages.
+    var large = false
 
     private var current: String { choices.first { $0.value == selection }?.label ?? "" }
 
@@ -342,13 +344,14 @@ struct DesignPopup<Value: Hashable>: View {
             }.pickerStyle(.inline).labelsHidden()
         } label: {
             HStack(spacing: 8) {
-                Text(current).font(DesignFont.sans(reading.detail)).foregroundStyle(DesignPalette.ink)
+                Text(current).font(DesignFont.sans(large ? 13.5 : reading.detail)).foregroundStyle(DesignPalette.ink).lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 if width != nil { Spacer(minLength: 0) }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(reading.secondary)
             }
-            .padding(.leading, 10).padding(.trailing, 8).frame(width: width).frame(minHeight: reading.enlarged ? 32 : 28)
-            .background(RoundedRectangle(cornerRadius: 7).fill(DesignPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
+            .padding(.leading, 10).padding(.trailing, 8).frame(width: width).frame(minHeight: reading.enlarged || large ? 32 : 28)
+            .background(RoundedRectangle(cornerRadius: large ? 8 : 7).fill(DesignPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: large ? 8 : 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -362,6 +365,8 @@ struct DesignSegmented<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let choices: [DesignChoice<Value>]
+    /// 13.5 pt labels, as on the Appearance page.
+    var large = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -372,7 +377,7 @@ struct DesignSegmented<Value: Hashable>: View {
                 } label: {
                     HStack(spacing: 6) {
                         if let dot = choice.dot { Circle().fill(dot).frame(width: 9, height: 9) }
-                        Text(choice.label).font(DesignFont.sans(reading.detail, selected ? .medium : .regular))
+                        Text(choice.label).font(DesignFont.sans(large ? 13.5 : reading.detail, selected ? .medium : .regular))
                             .foregroundStyle(selected ? DesignPalette.ink : reading.secondary).fixedSize()
                     }
                     .padding(.horizontal, 12).frame(minHeight: 24)

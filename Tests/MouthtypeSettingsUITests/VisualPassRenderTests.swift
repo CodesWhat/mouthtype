@@ -290,9 +290,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
     // MARK: f, g. Style page
 
     private func stylePage(_ model: SettingsModel, _ tab: StyleTab) -> some View {
-        DesignPage(title: "Your words. Your way.", summary: "A tone for each kind of writing, and the apps that count as each kind.") {
-            StylePage(model: model, actions: SettingsActions(cleaner: VisualCleaner()), initialTab: tab)
-        }
+        StylePage(model: model, actions: SettingsActions(cleaner: VisualCleaner()), initialTab: tab)
     }
 
     @Test func cleanupInstructions() throws {

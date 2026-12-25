@@ -35,9 +35,7 @@ import MouthtypeCore
     private let size = NSSize(width: 900, height: 1500)
 
     private func page(_ model: SettingsModel, _ tab: StyleTab) -> some View {
-        DesignPage(title: "Your words. Your way.", summary: "A tone for each kind of writing, and the apps that count as each kind.") {
-            StylePage(model: model, actions: actions, initialTab: tab)
-        }
+        StylePage(model: model, actions: actions, initialTab: tab)
     }
 
     @Test(arguments: [false, true])
