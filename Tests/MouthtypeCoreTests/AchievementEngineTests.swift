@@ -100,17 +100,6 @@ import Testing
         #expect(fixture.status("night_owl").state == .earned(day: "2026-10-09"))
     }
 
-    @Test func tiersMatchTheDesign() {
-        let tiers = Dictionary(uniqueKeysWithValues: AchievementCatalog.all.map { ($0.id, $0.tier) })
-        let gold: Set = ["six_figures", "month", "century", "workday_back"]
-        let silver: Set = ["five_figures", "thousand_takes", "monologue", "no_days_off", "auctioneer", "triple_speed", "shortcut", "filibuster", "editor"]
-        for (id, tier) in tiers {
-            #expect(tier == (gold.contains(id) ? .gold : silver.contains(id) ? .silver : .bronze), "\(id)")
-        }
-        #expect(AchievementCatalog.all.count == 27)
-        #expect(Set(AchievementCatalog.all.map(\.id)).count == 27)
-    }
-
     @Test func hiddenOnesSayNothingUntilEarned() {
         let fixture = Fixture()
         for definition in AchievementCatalog.all where definition.isHidden {
@@ -136,12 +125,12 @@ import Testing
             if case .locked(let progress) = fixture.status(id).state { return progress.line }
             return nil
         }
-        #expect(line("five_figures") == "7,420 of 10,000 words")
-        #expect(line("thousand_takes") == "49 of 1,000 takes")
-        #expect(line("month") == "10 of 30 days")
-        #expect(line("workday_back") == "1 h 11 min of 8 h saved")
-        #expect(line("many_apps") == "2 of 3 apps")
-        #expect(line("shortcut") == "3 of 10 snippets")
+        #expect(line("five_figures") == "7,420 of 10,000\u{a0}words")
+        #expect(line("thousand_takes") == "49 of 1,000\u{a0}takes")
+        #expect(line("month") == "10 of 30\u{a0}days")
+        #expect(line("workday_back") == "1\u{a0}h\u{a0}11\u{a0}min of 8\u{a0}h saved")
+        #expect(line("many_apps") == "2 of 3\u{a0}apps")
+        #expect(line("shortcut") == "3 of 10\u{a0}snippets")
         #expect(line("proper_noun") == "No spellings saved yet")
         fixture.averageWPM = 84
         #expect(line("triple_speed") == "Average speed is 2.1x your typing")
@@ -162,9 +151,9 @@ import Testing
         #expect(
             earned == [
                 "first_words", "four_figures", "five_figures", "monologue", "three_row", "no_days_off", "fast_talker", "auctioneer",
-                "triple_speed", "hour_back",
+                "triple_speed", "hour_back", "long_story", "keynote",
             ])
-        if case .locked(let progress) = fixture.status("six_figures").state { #expect(progress.line == "11,296 of 100,000 words") }
+        if case .locked(let progress) = fixture.status("six_figures").state { #expect(progress.line == "11,296 of 100,000\u{a0}words") }
     }
 
     // MARK: Dates for a backfill

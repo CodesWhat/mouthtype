@@ -49,7 +49,7 @@ import Observation
         let toasted = store.toasted
         let pending = entries.compactMap { entry -> (AchievementToastEarn, String)? in
             guard entry.isNew, !toasted.contains(entry.id), case .earned(let day) = entry.state else { return nil }
-            return (AchievementToastEarn(id: entry.id, name: entry.name, copy: entry.copy, tier: entry.tier), day ?? "")
+            return (AchievementToastEarn(id: entry.id, name: entry.name, copy: entry.copy, tier: entry.tier, trophy: entry.trophy), day ?? "")
         }
         .enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }.map(\.element.0)
         scheduler.enqueue(pending)

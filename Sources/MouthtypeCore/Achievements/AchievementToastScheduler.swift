@@ -6,12 +6,17 @@ public struct AchievementToastEarn: Equatable, Sendable {
     public var name: String
     public var copy: String
     public var tier: AchievementTier
+    public var trophy: String
+    /// Lower levels of the same trophy that this one announces for.
+    public var covers: [String]
 
-    public init(id: String, name: String, copy: String, tier: AchievementTier) {
+    public init(id: String, name: String, copy: String, tier: AchievementTier, trophy: String? = nil) {
         self.id = id
         self.name = name
         self.copy = copy
         self.tier = tier
+        self.trophy = trophy ?? id
+        covers = []
     }
 }
 
@@ -99,10 +104,25 @@ public struct AchievementToastScheduler: Equatable, Sendable {
     public var hasQueued: Bool { !queue.isEmpty }
     public var isEmpty: Bool { queue.isEmpty && backfillCount == 0 }
 
-    /// Adds earns the queue does not hold yet. Order is oldest first; the last is the newest.
+    /// Adds earns the queue does not hold yet. Order is oldest first; the last is the newest. A trophy waits once, at its
+    /// highest level, and that toast stands for the levels under it.
     public mutating func enqueue(_ earns: [AchievementToastEarn]) {
-        let held = Set(queue.map(\.id))
-        queue += earns.filter { !held.contains($0.id) }
+        for earn in earns {
+            guard let index = queue.firstIndex(where: { $0.trophy == earn.trophy }) else {
+                queue.append(earn)
+                continue
+            }
+            let held = queue[index]
+            guard held.id != earn.id, !held.covers.contains(earn.id) else { continue }
+            if earn.tier > held.tier {
+                var higher = earn
+                higher.covers = held.covers + [held.id]
+                queue.remove(at: index)
+                queue.append(higher)
+            } else {
+                queue[index].covers.append(earn.id)
+            }
+        }
     }
 
     public mutating func queueBackfill(count: Int) { backfillCount = max(0, count) }
@@ -146,14 +166,15 @@ public struct AchievementToastScheduler: Equatable, Sendable {
         lastShown = context.now
         let others = earns.count - 1
         let title = others == 0 ? newest.name : "\(newest.name) and \(others) more"
-        let body = others == 0 ? newest.copy : "Open Stats to see them all."
+        let level = newest.tier.title.lowercased()
+        let body = others == 0 ? newest.copy : "\(newest.name) is \(level). Open Stats to see them all."
         let label =
             others == 0
-            ? "Trophy unlocked, \(newest.name), \(newest.tier.rawValue). \(newest.copy)"
+            ? "Trophy unlocked, \(newest.name), \(level). \(newest.copy)"
             : "Trophies unlocked, \(title). \(body)"
         return AchievementToast(
-            kind: .earned, ids: earns.map(\.id), tier: newest.tier, spriteID: newest.id,
-            kicker: others == 0 ? "Trophy unlocked" : "Trophies unlocked", title: title, body: body, accessibilityLabel: label,
+            kind: .earned, ids: earns.flatMap { $0.covers + [$0.id] }, tier: newest.tier, spriteID: newest.id,
+            kicker: others == 0 ? "\(newest.tier.title) unlocked" : "Trophies unlocked", title: title, body: body, accessibilityLabel: label,
             slides: slides, playsSound: context.soundsEnabled, shownAt: context.now)
     }
 }

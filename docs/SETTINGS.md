@@ -112,7 +112,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 | Streak | The last 30 days. A streak is consecutive days with at least one take; the current streak carries through today until you miss a full day |
 | Your day | Words by hour of the day over 30 days |
 | High scores | Your fastest speaking, biggest day, longest streak and longest take, each with the day it was set. Ties go to the earliest |
-| Trophies | Your three latest beside the high scores, and all of them at the bottom. Point at one, or Tab to it, to read what it's for |
+| Trophies | 18 trophies. Most level up from bronze to silver, gold and full color; a few go straight to full color. Your three latest levels sit beside the high scores, and every trophy is at the bottom with its highest level, the day, and how far the next one is. Point at one, or Tab to it, to read what it's for |
 | Your typing speed | The speed time saved is measured against, with **Calibrate** to measure it |
 
 ## General

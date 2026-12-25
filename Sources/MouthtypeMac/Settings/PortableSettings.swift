@@ -83,6 +83,7 @@ import MouthtypeCore
             AchievementStore.lastToastKey: "Achievement bookkeeping.",
             AchievementStore.backfillSummaryKey: "Achievement bookkeeping.",
             AchievementStore.catchUpKey: "Achievement bookkeeping.",
+            AchievementStore.levelsRecordedKey: "Achievement bookkeeping.",
             AchievementStore.counterDaysKey: "Achievement progress.",
             SettingsModel.sidebarHiddenKey: "This Mac's window layout.",
             "AppleActionOnDoubleClick": "A macOS setting the app only reads.",
