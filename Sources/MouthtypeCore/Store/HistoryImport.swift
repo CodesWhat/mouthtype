@@ -81,9 +81,13 @@ public enum HistoryImport {
     /// 2000-01-01 00:00 UTC.
     static let earliest = Date(timeIntervalSince1970: 946_684_800)
     static let maximumNameCharacters = 200
+    /// The most values a JSON file may hold, counting every object member and array item. The JSON parser indexes all of
+    /// them before the first take is read, so millions of tiny ones cost gigabytes. This leaves 50 for each of the most takes.
+    static let maximumValues = 5_000_000
 
     static let tooBig = HistoryImportRefusal("This file is over 100 MB, so it can't be imported.")
     static let tooMany = HistoryImportRefusal("This file has more than 100,000 takes, so it can't be imported.")
+    static let tooComplex = HistoryImportRefusal("This file holds too many separate items to be a history export, so it can't be imported.")
     static let notUTF8 = HistoryImportRefusal("This file isn't UTF-8 text, so it can't be read.")
 
     /// Reads and checks the file the person picked. Blocks, so call it off the main thread.
@@ -108,6 +112,7 @@ public enum HistoryImport {
         guard isUTF8(data) else { throw notUTF8 }
         let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
         if isCancelled() { throw CancellationError() }
+        if source != .voiceInk, hasTooManyValues(body) { throw tooComplex }
         var collector = Collector(source: source, now: now)
         switch source {
         case .voiceInk: try readVoiceInk(body, into: &collector, isCancelled: isCancelled)
@@ -120,6 +125,32 @@ public enum HistoryImport {
     private static func isUTF8(_ data: Data) -> Bool {
         // A UTF-16 file with no byte order mark is valid UTF-8 as bytes, with a zero in its first two.
         !data.prefix(2).contains(0) && String(data: data, encoding: .utf8) != nil
+    }
+
+    /// Counts the commas and opening brackets outside strings, one pass with nothing built.
+    private static func hasTooManyValues(_ data: Data) -> Bool {
+        data.withUnsafeBytes { bytes in
+            var values = 0
+            var inString = false
+            var escaped = false
+            for byte in bytes {
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if byte == UInt8(ascii: "\\") {
+                        escaped = true
+                    } else if byte == UInt8(ascii: "\"") {
+                        inString = false
+                    }
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = true
+                } else if byte == UInt8(ascii: ",") || byte == UInt8(ascii: "[") || byte == UInt8(ascii: "{") {
+                    values += 1
+                    if values > maximumValues { return true }
+                }
+            }
+            return false
+        }
     }
 
     /// Whether the text is one whole ISO 8601 date and time naming a real moment: `YYYY-MM-DDTHH:MM:SS`, an optional

@@ -317,7 +317,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 | FluidVoice backup (JSON)… | A FluidVoice settings backup | Its dictation history: the processed and raw text, the time and the app name |
 | TypeWhisper (JSON)… | A TypeWhisper history export, one record or several | The text, the raw text, the time, and the app's name and bundle ID |
 
-The preview shows how many takes would be added, their date range, how many are already imported, the first few takes, and how many were left out and why. A take is left out when it has no text, its time can't be read or is in the future or before 2000, it's longer than 100,000 characters, or it's older than **Keep text for**. A row that can't be read is left out too and doesn't stop the rest. Files over 100 MB or with more than 100,000 takes are refused. Files need to be UTF-8.
+The preview shows how many takes would be added, their date range, how many are already imported, the first few takes, and how many were left out and why. A take is left out when it has no text, its time can't be read or is in the future or before 2000, it's longer than 100,000 characters, or it's older than **Keep text for**. A row that can't be read is left out too and doesn't stop the rest. Files over 100 MB or with more than 100,000 takes are refused, and so is a JSON file with more than 5 million items in it, which no history export comes near. Files need to be UTF-8.
 
 Nothing is saved until you click **Import**, and a cancel or a failure leaves your history as it was. Importing the same file again adds nothing. **Pause history** doesn't stop an import.
 
@@ -409,7 +409,7 @@ It doesn't hold these, and importing a file that names them changes nothing:
 
 History, audio, transcripts, stats, device names and file paths are never in the file. Launch at login and update checks are macOS and updater settings, so they aren't in it either. The file does hold your instructions, app and website rules, dictionary and phrases as plain text, so treat it like any other document with that in it.
 
-**Import…** shows what will happen before anything changes: the settings that will change, new spellings and phrases, ones you already have, and anything skipped. Nothing is applied until you click **Import**. The list shows every value in full. For apps, websites, contexts and phrases it says what gets added, removed or changed.
+**Import…** shows what will happen before anything changes: the settings that will change, new spellings and phrases, ones you already have, and anything skipped. Nothing is applied until you click **Import**. The list shows every value in full, with invisible characters written out as `\u{...}` codes. A dictation shortcut on a letter or symbol key is named after what that key types on this Mac's keyboard layout, not by the name in the file. When the two differ, the preview shows the key code too. For apps, websites, contexts and phrases it says what gets added, removed or changed.
 
 - Spellings and phrases are only added. If you already have the same heard form or phrase, yours is kept.
 - A shortcut that clashes with another one is skipped and listed. So is a value that's the wrong type or out of range, including a dictation shortcut whose name doesn't match its key.
@@ -524,7 +524,7 @@ Switching to another page, or closing the window, with an unsaved spelling or ph
 > [!NOTE]
 > Import stays off, with the reason beside it, while any row is invalid. A conflicting alias or invalid row blocks the whole import until the CSV is fixed.
 
-The preview shows new rows, already-saved aliases, repeated rows and errors. Identical aliases are skipped. **Import** adds only the previewed new spellings and preserves existing entries, their order and metadata. **Cancel** changes nothing. Save or cancel a dirty spelling draft first. If another writer changes the library after preview, cancel and choose the file again to review the current state.
+The preview shows new rows, already-saved aliases, repeated rows and errors. Every error and every everyday-word warning is listed. Identical aliases are skipped. **Import** adds only the previewed new spellings and preserves existing entries, their order and metadata. **Cancel** changes nothing. Save or cancel a dirty spelling draft first. If another writer changes the library after preview, cancel and choose the file again to review the current state.
 
 ### Import from another app
 
@@ -540,7 +540,7 @@ The **More…** menu next to Import CSV reads word lists from other dictation ap
 
 Text and JSON files from FluidVoice, TypeWhisper, Aqua Voice and word lists must be UTF-8, with or without a byte order mark. Blank lines in text files are skipped.
 
-The preview, duplicate handling and limits are the same as Import CSV. Rows already saved are skipped. In every import on this list, a name that differs only in capitals from a saved spelling, or from an earlier name in the file, is skipped too, so the saved or earlier one stays. A heard phrase that is saved with a different spelling blocks the import until the file is fixed.
+The preview, duplicate handling and limits are the same as Import CSV. Rows already saved are skipped. In every import on this list, a name that differs only in capitals from a saved spelling, or from an earlier name in the file, is skipped too, so the saved or earlier one stays. If the file itself corrects a name's capitals, such as `kubernetes` to `Kubernetes`, the correction is imported in place of the name. A skipped name still counts, so a row that gives the same heard phrase a different spelling blocks the import. A heard phrase that is saved with a different spelling blocks the import until the file is fixed.
 
 ### Export
 

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 
 @testable import MouthtypeCore
@@ -331,6 +332,90 @@ import Testing
             try store.pruneText(olderThan: now.addingTimeInterval(-60))
             let again = try store.planHistoryImport(file, textCutoff: nil)
             #expect(again.alreadyImported == 0 && again.takes == file.takes)
+        }
+    }
+
+    private func seedOldImports(_ store: TranscriptStore, count: Int) throws {
+        let takes = (0..<count).map { take("an invented take about the garden number \($0)", ago: 10 * 86_400 + Double($0)) }
+        try store.importHistory(takes, source: .voiceInk)
+    }
+
+    @Test func aTakeStartedWhileTheTextLimitDeletesImportedTakesIsNotHeldUp() async throws {
+        let directory = try SavedData.newTemporaryDirectory("history-prune")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try store(in: directory)
+        try seedOldImports(store, count: HistoryImport.maximumTakes)
+        let cutoff = now.addingTimeInterval(-86_400)
+        let pruning = Task.detached { try store.pruneText(olderThan: cutoff) }
+        // Waits for the first batch to land. Deleting them all at once would leave none by then.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while try store.importedTakeCount() == HistoryImport.maximumTakes, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+
+        let started = ContinuousClock.now
+        try store.begin(DictationStart(id: "mine", startedAt: now))
+        let waited = ContinuousClock.now - started
+        let left = try store.importedTakeCount()
+        print("a take's write waited \(waited) with \(left) imported takes still to delete")
+
+        #expect(left > 0, "the write waited for the whole delete")
+        #expect(try await pruning.value == HistoryImport.maximumTakes)
+        #expect(try store.importedTakeCount() == 0)
+        #expect(try store.dictation(id: "mine") != nil)
+        try await store.pool.read { db in
+            try #expect(SavedData.indexedRowids(db) == SavedData.eligibleRowids(db))
+        }
+    }
+
+    /// A quit or a failure between two batches: your own text is already gone, the first batch stays deleted and the next
+    /// run finishes the job.
+    @Test func aPruneThatStopsBetweenBatchesIsFinishedByTheNextOne() throws {
+        try withDirectory { directory in
+            let url = directory.appendingPathComponent("mouthtype.sqlite")
+            let count = TranscriptStore.pruneBatch * 2 + 5
+            let cutoff = now.addingTimeInterval(-86_400)
+            do {
+                let store = try store(in: directory)
+                try seedOldImports(store, count: count)
+                try store.begin(DictationStart(id: "mine", startedAt: now.addingTimeInterval(-10 * 86_400)))
+                try store.recordInsertion("mine", InsertionRecord(finalText: "words of my own"))
+                try store.appendEdits("mine", [EditOp(stage: "snippet", kind: .replace, fromText: "a", toText: "b")])
+                let correction = try store.recordCorrectionOffer(dictationID: "mine", heard: "alfa", corrected: "alpha")
+                try store.recordCorrectionOutcome(correction, accepted: true)
+                try store.pool.write {
+                    try $0.execute(
+                        sql: """
+                            CREATE TRIGGER stop BEFORE DELETE ON dictation
+                            WHEN (SELECT COUNT(*) FROM dictation WHERE imported_from IS NOT NULL) <= \(TranscriptStore.pruneBatch + 5)
+                            BEGIN SELECT RAISE(ABORT, 'no'); END
+                            """)
+                }
+                let told = Mutex(0)
+                let observer = NotificationCenter.default.addObserver(
+                    forName: TranscriptStore.achievementInputsChanged, object: store, queue: nil
+                ) { _ in told.withLock { $0 += 1 } }
+                defer { NotificationCenter.default.removeObserver(observer) }
+                let revision = store.inputsRevision
+
+                #expect(try store.pruneText(olderThan: cutoff) == TranscriptStore.pruneBatch + 1)
+
+                #expect(told.withLock { $0 } == 1)
+                #expect(store.inputsRevision == revision + 1)
+                #expect(try store.dictation(id: "mine") != nil && store.dictation(id: "mine")?.finalText == nil)
+                #expect(try self.count(store, "SELECT COUNT(*) FROM edit_op WHERE from_text IS NOT NULL OR to_text IS NOT NULL") == 0)
+                #expect(try self.count(store, "SELECT COUNT(*) FROM correction WHERE heard != '' OR corrected != ''") == 0)
+                #expect(try store.importedTakeCount() == TranscriptStore.pruneBatch + 5)
+                // With nothing cleared, the failure is the caller's to report.
+                #expect(throws: DatabaseError.self) { try store.pruneText(olderThan: cutoff) }
+                try store.pool.write { try $0.execute(sql: "DROP TRIGGER stop") }
+            }
+            let store = try TranscriptStore(url: url)
+            #expect(try store.pruneText(olderThan: cutoff) == TranscriptStore.pruneBatch + 5)
+            #expect(try store.importedTakeCount() == 0)
+            try store.pool.read { db in
+                try #expect(SavedData.indexedRowids(db) == SavedData.eligibleRowids(db))
+            }
         }
     }
 

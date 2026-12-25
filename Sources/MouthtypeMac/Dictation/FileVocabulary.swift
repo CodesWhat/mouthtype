@@ -320,6 +320,17 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         let foldsNames = source != .mouthtype
         let savedSpellings = Dictionary(grouping: existing.values, by: { $0.lowercased() })
         var seenNames: [String: String] = [:]
+        // Names that were skipped still say what their heard phrase is written as, ignoring case.
+        var skippedNames: [String: String] = [:]
+        // A file's own correction of a name's capitals, such as kubernetes to Kubernetes, stands in for the name.
+        var recased: [String: String] = [:]
+        for case let .pair(_, heard, written) in candidates where foldsNames {
+            let key = Self.heardKey(heard)
+            let written = written.trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.heardKey(written) == key, heard.split(whereSeparator: \.isWhitespace).joined(separator: " ") != written {
+                recased[key] = written
+            }
+        }
         var skippedOff = 0
         var skippedRegularExpressions = 0
         var skippedNoText = 0
@@ -352,10 +363,19 @@ final class FileVocabulary: VocabularyProviding, Sendable {
             let isName = foldsNames && heard == written
             if let message = Self.validationMessage(heard: heard, written: written) {
                 status = .invalid(message)
+            } else if isName, seen[key].map({ $0.lowercased() != written.lowercased() }) == true {
+                status = .invalid("Conflicts with another row in this file.")
             } else if isName, savedSpellings[written.lowercased()]?.contains(where: { $0 != written }) == true {
+                skippedNames[key] = written.lowercased()
                 return .init(id: line, rule: rule, status: .existing)
             } else if isName, let earlier = seenNames[written.lowercased()], earlier != written {
+                skippedNames[key] = written.lowercased()
                 return .init(id: line, rule: rule, status: .duplicate)
+            } else if isName, let correction = recased[key], correction != written {
+                skippedNames[key] = written.lowercased()
+                return .init(id: line, rule: rule, status: .duplicate)
+            } else if let claimed = skippedNames[key], claimed != written.lowercased() {
+                status = .invalid("Conflicts with another row in this file.")
             } else if let saved = existing[key] {
                 status = saved == written ? .existing : .invalid("Conflicts with the saved spelling “\(saved)”.")
             } else if let earlier = seen[key] {

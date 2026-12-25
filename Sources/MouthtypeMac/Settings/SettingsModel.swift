@@ -39,6 +39,8 @@ import UniformTypeIdentifiers
     @ObservationIgnored var confirmDiscard: @MainActor (DraftExit, DraftKind) -> Bool = SettingsModel.askToDiscard
     /// Why a settings file can't be imported right now, or nil. Set by the app.
     @ObservationIgnored var importBlocker: @MainActor () -> String? = { nil }
+    /// What a key types on the current layout, to name an imported shortcut. Tests replace it.
+    @ObservationIgnored var keyCharacters: @MainActor (UInt16, Bool) -> String? = { SystemPasteKeyResolver.characters(for: $0, shifted: $1) }
     /// Saves an imported dictation shortcut and moves the input listener to it, returning why it couldn't. Set by the app.
     @ObservationIgnored lazy var applyImportedShortcut: @MainActor (DictationShortcut?) -> String? = { [unowned self] in
         ShortcutSettings.save($0, in: defaults) ? nil : "That shortcut is not valid."

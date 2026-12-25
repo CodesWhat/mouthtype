@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The spelling import preview on Mac lists every everyday-word warning, not just those in the first rows, and opens quickly for a file with thousands of errors.
 - Run your own script when a recording starts, stops and finishes on Mac. Choose it under Settings > Advanced > Automation. It gets the event as JSON, and your words only if you turn **Include the text** on. A password field never sends its text or app name.
 - Import past dictations on Mac from a VoiceInk CSV, a FluidVoice backup or a TypeWhisper export, under Settings > Advanced > History. You see a preview first and can remove imported history later. Audio isn't imported and imported takes don't count in Stats.
 - Import word lists from more apps on Mac. Dictionary > More… now reads FluidVoice and TypeWhisper dictionary exports, Aqua Voice files and plain word lists, with the same preview before anything is saved.

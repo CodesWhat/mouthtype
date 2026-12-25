@@ -356,6 +356,23 @@ enum HistoryImportSamples {
         #expect(refusal(data, source)?.contains("100,000 takes") == true)
     }
 
+    @Test(arguments: [HistoryImportSource.fluidVoice, .typeWhisper])
+    func aFileOfMillionsOfTinyValuesIsRefusedBeforeItIsParsed(_ source: HistoryImportSource) {
+        let message = "This file holds too many separate items to be a history export, so it can't be imported."
+        for unit in ["0", "{}", "[]", #""""#] {
+            let list = String(repeating: unit + ",", count: HistoryImport.maximumValues) + unit
+            let data = Data((#"{"transcriptionHistory":[],"other":["# + list + "]}").utf8)
+            #expect(refusal(data, source) == message, "\(unit)")
+        }
+    }
+
+    @Test func commasAndBracketsInsideTextDoNotCountTowardTheValueLimit() throws {
+        let filler = String(repeating: #",[{\"\\"#, count: HistoryImport.maximumValues / 2)
+        let data = Data(
+            (#"{"settings":""# + filler + #"","transcriptionHistory":[{"timestamp":"2025-06-01T10:00:00Z","rawText":"a, [b] {c}"}]}"#).utf8)
+        #expect(try parse(data, .fluidVoice).takes.map(\.text) == ["a, [b] {c}"])
+    }
+
     @Test func aFileOverTheSizeLimitIsRefusedWithoutBeingRead() throws {
         let directory = try SavedData.newTemporaryDirectory("import-size")
         defer { try? FileManager.default.removeItem(at: directory) }

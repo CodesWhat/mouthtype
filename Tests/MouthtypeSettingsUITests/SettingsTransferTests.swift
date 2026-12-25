@@ -530,6 +530,111 @@ import Testing
         #expect(ShownText.line("\u{1F3F4}\u{E0068}\u{E0069}\u{E007F}") == "\u{1F3F4}\\u{E0068}\\u{E0069}\\u{E007F}")
     }
 
+    @Test(arguments: [
+        "\u{34F}", "\u{115F}", "\u{1160}", "\u{17B4}", "\u{180B}", "\u{2065}", "\u{3164}", "\u{FE00}", "\u{FE0F}", "\u{FFA0}",
+        "\u{FFF0}", "\u{E0100}", "\u{E0FFF}", "\u{200C}", "\u{200D}",
+    ])
+    func everyInvisibleCharacterInPlainTextIsEscaped(_ invisible: String) throws {
+        let code = String(try #require(invisible.unicodeScalars.first).value, radix: 16, uppercase: true)
+        #expect(ShownText.line("a\(invisible)b") == "a\\u{\(code)}b")
+        #expect(ShownText.line("\(invisible)b") == "\\u{\(code)}b")
+    }
+
+    @Test func joinersAndSelectorsStayOnlyWhereTheyChangeACharacter() {
+        let kept = [
+            // Selectors on emoji, a keycap, a CJK ideograph, a math sign and a Mongolian letter.
+            "\u{2764}\u{FE0F}", "\u{A9}\u{FE0F}", "\u{203C}\u{FE0F}", "1\u{FE0F}\u{20E3}", "\u{8FBB}\u{E0100}", "\u{2205}\u{FE00}",
+            "\u{1820}\u{180B}",
+            // Joiners in emoji and in Persian, Devanagari, Malayalam and Sinhala.
+            "\u{1F468}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F468}", "\u{1F469}\u{1F3FD}\u{200D}\u{1F4BB}",
+            "\u{915}\u{94D}\u{200C}\u{937}", "\u{915}\u{94D}\u{200D}\u{937}", "\u{D28}\u{D4D}\u{200D}", "\u{DC1}\u{DCA}\u{200D}\u{DBB}",
+        ]
+        for text in kept { #expect(ShownText.line(text).unicodeScalars.elementsEqual(text.unicodeScalars), "\(text.debugDescription)") }
+        // A second one in a row is hidden text, whatever came before.
+        #expect(ShownText.line("\u{645}\u{200C}\u{200D}") == "\u{645}\u{200C}\\u{200D}")
+        #expect(ShownText.line("\u{2764}\u{FE0F}\u{FE0F}") == "\u{2764}\u{FE0F}\\u{FE0F}")
+        #expect(ShownText.line("1\u{FE0F}") == "1\\u{FE0F}")
+        #expect(ShownText.line("\u{201C}\u{200D}") == "\u{201C}\\u{200D}")
+    }
+
+    private func shortcutFile(_ code: Int, _ name: String, modifiers: UInt64 = 0) throws -> Data {
+        try Fixture.file(settings: ["shortcut.dictation": ["keyCode": code, "modifiers": modifiers, "keyName": name]])
+    }
+
+    @Test func anImportedShortcutIsNamedFromItsKeyCodeOnThisLayout() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        var saved: [DictationShortcut?] = []
+        fixture.model.applyImportedShortcut = {
+            saved.append($0)
+            ShortcutSettings.save($0, in: fixture.defaults)
+            return nil
+        }
+        // Key 12 is Q on a US keyboard, and the file calls it W.
+        let file = try shortcutFile(12, "W")
+        fixture.preview(file)
+        #expect(fixture.model.transfer.plan?.changes.map(\.new) == ["Q (key code 12)"])
+        fixture.model.transfer.confirmImport()
+        #expect(saved == [DictationShortcut(keyCode: 12, keyName: "Q")])
+        // The same file, and one with any other name for the same keys, has nothing left to change.
+        for again in [file, try shortcutFile(12, "Q"), try shortcutFile(12, "Key 12")] {
+            fixture.preview(again)
+            #expect(fixture.model.transfer.plan?.changes == [])
+            #expect(fixture.model.transfer.plan?.skipped == [])
+        }
+        // A saved name from another layout stays through a file for the same keys.
+        fixture.model.keyCharacters = { _, _ in "a" }
+        fixture.preview(try SettingsTransferEngine.export(from: fixture.model))
+        #expect(fixture.model.transfer.plan?.isEmpty == true)
+    }
+
+    @Test func aKeyTheLayoutCannotNameIsCalledByItsNumber() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.keyCharacters = { code, _ in code == 13 ? "\u{F700}" : nil }
+        for (code, name) in [(12, "Key 12"), (13, "Key 13")] {
+            fixture.preview(try shortcutFile(code, "W"))
+            #expect(fixture.model.transfer.plan?.changes.map(\.new) == ["\(name) (key code \(code))"])
+        }
+        // A key with a name of its own on every layout needs no key code.
+        fixture.preview(try shortcutFile(96, "F5"))
+        #expect(fixture.model.transfer.plan?.changes.map(\.new) == ["F5"])
+    }
+
+    @Test func theNameAsksForTheShiftedCharacterOnlyWithShift() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.keyCharacters = { _, shifted in shifted ? "!" : "1" }
+        fixture.preview(try shortcutFile(18, "1", modifiers: controlOption))
+        #expect(fixture.model.transfer.plan?.changes.map(\.new) == ["\u{2303}\u{2325}1"])
+        fixture.preview(try shortcutFile(18, "!", modifiers: CGEventFlags.maskShift.rawValue))
+        #expect(fixture.model.transfer.plan?.changes.map(\.new) == ["\u{21E7}!"])
+    }
+
+    @Test func aSkippedShortcutIsNamedFromItsKeyCodeToo() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.model.setToneShortcut(.controlOption, for: .formal)
+        fixture.preview(try shortcutFile(3, "J", modifiers: controlOption))
+        #expect(
+            fixture.model.transfer.plan?.skipped.map(\.reason) == ["\u{2303}\u{2325}F clashes with the Formal tone shortcut."])
+    }
+
+    @Test func theCurrentLayoutNamesALetterKey() {
+        #expect(SystemPasteKeyResolver.characters(for: 0, shifted: false)?.isEmpty == false)
+    }
+
+    @Test(arguments: ["", "  \n"])
+    func aContextAppWithNoNameIsRefused(_ name: String) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        fixture.preview(
+            try Fixture.file(settings: ["style.contexts": ["work": ["removed": [], "apps": [["bundleID": "test.chat", "appName": name]], "sites": []]]]))
+        let plan = try #require(fixture.model.transfer.plan)
+        #expect(plan.changes == [])
+        #expect(plan.skipped == [.init(label: "Style contexts", reason: "The value in the file isn't valid.")])
+    }
+
     @Test func thePreviewEscapesFileTextAndTheImportKeepsIt() throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
@@ -745,6 +850,7 @@ import Testing
         #expect(ShortcutSettings.load(fixture.defaults)?.keyName == "Z")
         let target = try Fixture()
         defer { target.tearDown() }
+        target.model.keyCharacters = { code, _ in code == 16 ? "z" : nil }
         target.preview(try SettingsTransferEngine.export(from: fixture.model))
         target.model.transfer.confirmImport()
         #expect(ShortcutSettings.load(target.defaults) == ShortcutSettings.load(fixture.defaults))

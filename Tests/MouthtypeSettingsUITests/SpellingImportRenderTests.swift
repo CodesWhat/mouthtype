@@ -82,6 +82,51 @@ import Testing
         try renderBoth(editor, name: "spelling-import-typewhisper-all-left-out")
     }
 
+    /// Every error and warning is in the table, and a long table builds only the rows in view.
+    @Test func thousandsOfBadRowsOpenWithoutBuildingEveryOneAndWarningsPastTheFirstRowsShow() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let editor = SpellingEditor(store: FileVocabulary(url: dir.appendingPathComponent("dictionary.json")))
+        FontRegistry.registerBundledFonts()
+        func open(_ csv: String, expecting rows: Int) async throws {
+            editor.previewImport(data: Data(csv.utf8), fileName: "many.csv")
+            var built = Set<Int>()
+            let started = ContinuousClock.now
+            let host = NSHostingView(rootView: SpellingImportView(editor: editor, onRowBuilt: { built.insert($0) }))
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = host
+            host.setFrameSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            print("\(rows) shown rows opened in \(ContinuousClock.now - started), \(built.count) built")
+            #expect(built.contains(0))
+            #expect(built.count < 200, "opening built \(built.count) rows")
+            let scroll = try #require(descendants(of: host).compactMap { $0 as? NSScrollView }.first)
+            let reachedEnd = await awaitCondition {
+                let document = scroll.documentView?.frame.height ?? 0
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document - scroll.contentView.bounds.height)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                host.layoutSubtreeIfNeeded()
+                return built.contains(rows - 1)
+            }
+            #expect(reachedEnd, "the last row was never built; the furthest was \(built.max() ?? -1)")
+            editor.cancelImport()
+        }
+        try await open("heard,written\n" + String(repeating: ",Missing\n", count: SpellingCSV.maximumRows), expecting: SpellingCSV.maximumRows)
+        // Six preview rows, then the two everyday words from far down the file.
+        let fine = (1...40).map { "heard \($0),Written\($0)" }.joined(separator: "\n")
+        let csv = "heard,written\n\(fine)\nwin,Winn\nwill,Wil\n"
+        editor.previewImport(data: Data(csv.utf8), fileName: "many.csv")
+        #expect(editor.importPreview?.rows.count { $0.everydayWarning != nil } == 2)
+        editor.cancelImport()
+        try await open(csv, expecting: 8)
+    }
+
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
     private func renderBoth(_ editor: SpellingEditor, name: String) throws {
         for dark in [false, true] {
             let host = NSHostingView(rootView: SpellingImportView(editor: editor).environment(\.colorScheme, dark ? .dark : .light))
