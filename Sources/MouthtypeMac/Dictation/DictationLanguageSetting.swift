@@ -92,7 +92,10 @@ enum DictationLanguageSetting: Equatable, Sendable {
     }
 
     /// Weaker Parakeet languages and the new Whisper languages that still need fluent-speaker acceptance.
-    static let betaLanguages: Set<DictationLanguage> = [.lithuanian, .maltese, .latvian, .slovenian, .greek, .japanese, .hindi, .tamil]
+    static let betaLanguages: Set<DictationLanguage> = [
+        .lithuanian, .maltese, .latvian, .slovenian, .greek, .japanese, .hindi, .tamil, .arabic, .catalan, .chinese, .hebrew,
+        .indonesian, .korean, .malay, .norwegian, .turkish, .vietnamese,
+    ]
 
     /// Auto-detect, English, then the remaining languages by English name, with Beta labels where validation is limited.
     static var pickerChoices: [DesignChoice<String>] {
@@ -125,8 +128,9 @@ enum DictationLanguageSetting: Equatable, Sendable {
         + "English runs every cleanup rule. Other languages get punctuation, capitalization, your dictionary and snippets. Thorough runs in supported languages. "
         + "Fast, spoken commands, number formatting and filler removal are English only for now.\n\n"
         + "Match keyboard uses the language of your current keyboard layout for each take, when Mouthtype supports it and its speech model is loaded. Otherwise this setting applies, and it is never changed.\n\n"
-        + "Japanese, Hindi and Tamil are in Beta. They use Whisper Turbo, a separate on-device speech model of about 1.6 GB. "
-        + "Live words aren’t available with this model. These three languages use Basic cleanup."
+        + "Some languages, such as Chinese, Japanese, Korean, Arabic and Hindi, use Whisper Turbo, a separate on-device speech model of about 1.6 GB. "
+        + "The line under Language says so when your choice needs it. Live words aren’t available with it, and these languages use Basic cleanup.\n\n"
+        + "(Beta) in the list marks a language with less testing."
 
     /// What the engine and pipeline are told for a take.
     func request(

@@ -242,4 +242,25 @@ private final class BudgetSpy: @unchecked Sendable {
     private var recorded: [Int] = []
     func record(_ value: Int) { lock.withLock { recorded.append(value) } }
     var values: [Int] { lock.withLock { recorded } }
+
+    /// Can't name Lithuanian, so held to [Lithuanian, English] it would answer English for anything.
+    private struct Unnaming: LanguageDetector {
+        var free: (language: DictationLanguage, confidence: Double)?
+        func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+            [(.english, 1)]
+        }
+        func bestGuess(for text: String) -> (language: DictationLanguage, confidence: Double)? { free }
+        func canName(_ language: DictationLanguage) -> Bool { language != .lithuanian }
+    }
+
+    @Test func aLanguageTheDetectorCantNameIsNotRejectedAsEnglish() {
+        let german = "Wir treffen uns morgen um neun Uhr im Büro und besprechen den Plan."
+        func change(_ free: (language: DictationLanguage, confidence: Double)?) -> String? {
+            SmartCleanupGuard.languageChange(output: german, language: .lithuanian, detector: Unnaming(free: free))
+        }
+        #expect(change(nil) == nil)
+        #expect(change((.croatian, 0.9)) == nil)
+        #expect(change((.english, 0.9)) == "output is in English, not Lithuanian")
+    }
+
 }

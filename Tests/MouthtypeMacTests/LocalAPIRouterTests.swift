@@ -1,5 +1,5 @@
 import Foundation
-import MouthtypeCore
+@testable import MouthtypeCore
 import Testing
 @testable import MouthtypeMac
 
@@ -116,6 +116,22 @@ import Testing
         #expect(standard.maximumFileBytes == 4 * 1024 * 1024 * 1024)
     }
 
+    @Test(arguments: [
+        ("Das ist ein ganz normaler deutscher Satz, nur länger.", DictationLanguage.english, "german"),
+        ("はい", DictationLanguage.japanese, "japanese"),
+    ])
+    func verboseJSONReadsTheTextBeforeTheEnginesLanguage(text: String, engine: DictationLanguage, expected: String) async throws {
+        let request = LocalAPITranscriptionRequest(file: URL(filePath: "/tmp/a.wav"), language: nil, format: .verboseJSON, words: false)
+        let response = await router().respond(to: request) { _, _ in
+            LocalAPITranscript(
+                result: AudioFileTranscript(
+                    transcription: Transcription(text: text, processingSeconds: 0, engineID: "test", language: engine), durationSeconds: 1),
+                language: .auto(candidates: [.english, .german, .japanese]))
+        }
+        #expect(response.status == 200)
+        #expect(String(decoding: response.body, as: UTF8.self).contains(#""language":"\#(expected)""#))
+    }
+
     private func form(_ fields: [(String, String)]) -> LocalAPIForm {
         LocalAPIForm(file: URL(filePath: "/tmp/a.wav"), fields: fields.map { (name: $0.0, value: $0.1) })
     }
@@ -134,6 +150,11 @@ import Testing
         for name in ["json", "text", "srt", "vtt"] {
             #expect(try router().request(from: form([("model", "m"), ("response_format", name)])).format.rawValue == name)
         }
+    }
+
+    @Test(arguments: [("zh", DictationLanguage.chinese), ("no", .norwegian), ("nb", .norwegian), ("iw", .hebrew), ("in", .indonesian)])
+    func takesALanguageCode(code: String, language: DictationLanguage) throws {
+        #expect(try router().request(from: form([("model", "m"), ("language", code)])).language == language)
     }
 
     @Test(arguments: [

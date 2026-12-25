@@ -62,14 +62,9 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             tokenizerFolder = try await Self.verifiedTokenizerFolder(variant: variant)
         }
         let loadStart = clock.now
-        let config = WhisperKitConfig(
-            modelFolder: folder.path,
-            tokenizerFolder: tokenizerFolder,
-            computeOptions: Self.computeOptions(variant: variant, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, chip: Self.chip),
-            verbose: false,
-            logLevel: .none,
-            load: true,
-            download: false
+        let config = Self.kitConfig(
+            folder: folder, tokenizerFolder: tokenizerFolder,
+            computeOptions: Self.computeOptions(variant: variant, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, chip: Self.chip)
         )
         kit = try await WhisperKit(config)
         let loadTime = clock.now - loadStart
@@ -77,6 +72,19 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             downloadSeconds: alreadyPresent ? 0 : downloadTime.seconds,
             loadSeconds: loadTime.seconds,
             downloaded: !alreadyPresent
+        )
+    }
+
+    static func kitConfig(folder: URL, tokenizerFolder: URL, computeOptions: ModelComputeOptions) -> WhisperKitConfig {
+        WhisperKitConfig(
+            modelFolder: folder.path,
+            tokenizerFolder: tokenizerFolder,
+            computeOptions: computeOptions,
+            textDecoder: CandidateTextDecoder(),
+            verbose: false,
+            logLevel: .none,
+            load: true,
+            download: false
         )
     }
 
@@ -136,6 +144,11 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
         variant.hasSuffix(".en") ? "en" : request.whisperLanguage
     }
 
+    /// The codes Whisper's detection may pick from for this take. Empty when the language is already decided.
+    static func detectionCandidates(variant: String, request: DictationLanguageRequest) -> [String] {
+        decodingLanguage(variant: variant, request: request) == nil ? request.possibleLanguages.map(\.code) : []
+    }
+
     public func transcribe(samples: [Float], language request: DictationLanguageRequest) async throws -> Transcription {
         guard let kit else { throw EngineError.notPrepared(id: id) }
         var tokens: [Int]?
@@ -147,7 +160,9 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
         let options = Self.decodingOptions(promptTokens: tokens, language: Self.decodingLanguage(variant: variant, request: request))
         let clock = ContinuousClock()
         let start = clock.now
-        let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
+        let results = try await CandidateTextDecoder.$candidates.withValue(Self.detectionCandidates(variant: variant, request: request)) {
+            try await kit.transcribe(audioArray: samples, decodeOptions: options)
+        }
         let elapsed = (clock.now - start).seconds
         let words = results.flatMap(\.segments).flatMap { $0.words ?? [] }.map {
             WordTiming(

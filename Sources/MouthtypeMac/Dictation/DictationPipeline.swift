@@ -425,7 +425,7 @@ struct DictationPipeline: Sendable {
         }
         takeSignposter.endInterval("engine", engineInterval)
         // Auto with several candidates is settled from the transcript, once per take. Live preview never detects.
-        let resolvedLanguage = transcription.language ?? languageResolver.resolve(language, text: transcription.text)
+        let resolvedLanguage = languageResolver.resolve(language, text: transcription.text, engine: transcription.language)
         transcription.language = resolvedLanguage
         // Editor names help this take and nothing else: they never reach the stored record.
         transcription.boostTermsApplied = VocabularyBoostSetting.withoutEditorTerms(

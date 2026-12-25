@@ -53,7 +53,7 @@ final class FileTranscriptionModel {
     private(set) var fileSize: Int64?
     private(set) var duration: Double?
     let filename: String
-    var wordCount: Int { TextMetrics.wordCount(plainText) }
+    var wordCount: Int { TextMetrics.spokenWordCount(plainText) }
     var isBusy: Bool {
         switch state {
         case .preparing, .downloadingSpeakerModel, .transcribing, .identifyingSpeakers, .cancelling: true

@@ -78,6 +78,16 @@ private final class CountingLanguageDetector: LanguageDetector {
     }
 }
 
+private final class CandidateDetector: LanguageDetector {
+    private let seen = Mutex<[DictationLanguage]>([])
+    var asked: [DictationLanguage] { seen.withLock { $0 } }
+
+    func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+        seen.withLock { $0 = candidates }
+        return [(.english, 0.9)]
+    }
+}
+
 @MainActor @Suite struct SelectionCleanupTests {
     private static let german = "Um das zu schaffen, muss er es versuchen"
 
@@ -118,6 +128,20 @@ private final class CountingLanguageDetector: LanguageDetector {
         await model.prepare()
         #expect(model.result.contains("new line"))
         #expect(!model.result.contains("\n"))
+    }
+
+    /// A language Apple can't name, listed as a candidate, would take every unclear selection.
+    @Test(arguments: [DictationLanguage.english, .lithuanian])
+    func onlyThePrimaryLanguageMayBeOneAppleCantName(primary: DictationLanguage) async {
+        let detector = CandidateDetector()
+        let editor = SelectionFixture()
+        editor.selected = SelectedText(pid: 123, element: nil, range: NSRange(location: 0, length: Self.german.utf16.count), text: Self.german)
+        let model = SelectionCleanupModel(
+            editor: editor, transformer: nil, languageResolver: LanguageResolver(detector: detector), primaryLanguage: { primary })
+        await model.prepare()
+        let asked = detector.asked
+        #expect(asked.first == primary)
+        #expect(asked.dropFirst().allSatisfy { NLLanguageDetector.nameable.contains($0) })
     }
 
     @Test func anEnglishSelectionStillLosesFillers() async {

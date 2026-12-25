@@ -38,7 +38,8 @@ import Testing
     @Test func routingPreservesParakeetAndUsesWhisperForExtendedRequests() throws {
         for language in DictationLanguage.allCases {
             let request = DictationLanguageRequest.explicit(language)
-            let expected = ["ja", "hi", "ta"].contains(language.code) ? WhisperEngine.turboID : ParakeetEngine.v3ID
+            let whisper = ["ar", "ca", "he", "hi", "id", "ja", "ko", "ms", "no", "ta", "tr", "vi", "zh"]
+            let expected = whisper.contains(language.code) ? WhisperEngine.turboID : ParakeetEngine.v3ID
             #expect(request.speechEngineID == expected)
         }
         #expect(DictationLanguageRequest.auto(candidates: []).speechEngineID == ParakeetEngine.v3ID)

@@ -203,7 +203,7 @@ struct LocalAPIRouter: Sendable {
         }
         var language: DictationLanguage?
         if let code = form.values("language").first {
-            guard let chosen = DictationLanguage(rawValue: code) else {
+            guard let chosen = DictationLanguage(bareCode: code) else {
                 throw LocalAPIResponse.error(400, "Mouthtype doesn't support that language.", param: "language")
             }
             language = chosen
@@ -252,8 +252,8 @@ struct LocalAPIRouter: Sendable {
         case .vtt:
             return .text(try FileTranscriptionCommand.render(result, format: .vtt))
         case .verboseJSON:
-            let spoken =
-                result.transcription.language ?? LanguageResolver(detector: NLLanguageDetector()).resolve(transcript.language, text: text)
+            let spoken = LanguageResolver(detector: NLLanguageDetector()).resolve(
+                transcript.language, text: text, engine: result.transcription.language)
             let segments = SubtitleFormatter.cues(from: result.transcription.words).enumerated().map { index, cue in
                 VerboseTranscript.Segment(id: index, start: cue.start, end: cue.end, text: cue.text)
             }

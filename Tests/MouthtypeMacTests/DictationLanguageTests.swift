@@ -17,10 +17,14 @@ private struct FixedDetector: LanguageDetector {
 @MainActor
 private final class TextEngine: DictationEngine {
     let text: String
-    init(text: String) { self.text = text }
+    let language: DictationLanguage?
+    init(text: String, language: DictationLanguage? = nil) {
+        self.text = text
+        self.language = language
+    }
     var readiness: EngineReadiness { .ready }
     func transcribe(samples: [Float]) async throws -> Transcription {
-        Transcription(text: text, processingSeconds: 0, engineID: "text")
+        Transcription(text: text, processingSeconds: 0, engineID: "text", language: language)
     }
 }
 
@@ -67,9 +71,10 @@ private final class TextEngine: DictationEngine {
     }
 
     private func transcribe(
-        _ text: String, request: DictationLanguageRequest, detector: (any LanguageDetector)?
+        _ text: String, request: DictationLanguageRequest, detector: (any LanguageDetector)?, engineLanguage: DictationLanguage? = nil
     ) async throws -> TranscribedDictation? {
-        var pipeline = DictationPipeline(store: nil, archive: nil, engine: TextEngine(text: text), clock: SystemDictationClock())
+        var pipeline = DictationPipeline(
+            store: nil, archive: nil, engine: TextEngine(text: text, language: engineLanguage), clock: SystemDictationClock())
         pipeline.languageRequest = { request }
         pipeline.languageResolver = LanguageResolver(detector: detector)
         let clock = SystemDictationClock()
@@ -105,6 +110,19 @@ private final class TextEngine: DictationEngine {
     @Test func autoWithSeveralCandidatesCarriesTheDetectedLanguage() async throws {
         let taken = try await transcribe(german, request: .auto(candidates: [.english, .german]), detector: FixedDetector(answer: .german))
         #expect(taken?.language == .german)
+    }
+
+    @Test func theTextOverrulesAWrongEngineAnswer() async throws {
+        let taken = try await transcribe(
+            german + " Er ist nur etwas länger.", request: .auto(candidates: [.english, .german]),
+            detector: FixedDetector(answer: .german), engineLanguage: .english)
+        #expect(taken?.language == .german)
+    }
+
+    @Test func aShortTakeKeepsTheEngineAnswer() async throws {
+        let taken = try await transcribe(
+            "はい", request: .auto(candidates: [.english, .japanese]), detector: FixedDetector(answer: .english), engineLanguage: .japanese)
+        #expect(taken?.language == .japanese)
     }
 
     @Test func autoFallsBackToTheFirstCandidateUnderTheThreshold() async throws {

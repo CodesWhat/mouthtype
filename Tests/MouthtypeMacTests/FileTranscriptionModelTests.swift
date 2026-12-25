@@ -157,7 +157,7 @@ private struct ImportEngine: Transcriber {
         let second = try await run(queue, bad)
         #expect(second.state == .failed && second.filename == "bad.wav" && second.errorMessage == AudioFileError.invalidAudio.errorDescription)
         #expect(second.fileSize == 10 && second.duration == nil && !second.hasResult)
-        #expect(first.state == .finished && first.text == kept && first.fileSize == 2048 && first.wordCount == TextMetrics.wordCount(kept))
+        #expect(first.state == .finished && first.text == kept && first.fileSize == 2048 && first.wordCount == TextMetrics.spokenWordCount(kept))
     }
 }
 
