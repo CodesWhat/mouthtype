@@ -111,6 +111,8 @@ protocol DictationStoring: Sendable {
     func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     /// Records a secure-field take's outcome and scrubs it in one transaction.
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws
+    /// Marks a row still under way as a password field's and drops any text it holds.
+    func markSecure(_ id: String) async throws
 }
 
 extension DictationStoring {
@@ -118,6 +120,7 @@ extension DictationStoring {
         try await finish(id, status: status, errorMessage: errorMessage)
     }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {}
+    func markSecure(_ id: String) async throws {}
 }
 
 protocol DictationArchiving: Sendable {
@@ -146,7 +149,8 @@ enum LockScreenRule: Sendable {
     case whenAway
     /// No answer: the lock itself ended the recording, whatever the system says yet. The take's later reads keep this.
     case away
-    /// A password field like any other: the take started with the screen already away.
+    /// A password field like any other, and the take is discarded: it was pressed with the screen away and its start field
+    /// wasn't confirmed as ordinary text.
     case counts
 }
 
@@ -170,6 +174,11 @@ protocol DictationInserting: AnyObject {
     /// `snapshotIdentity()` and `secureDestination()` for a take with its own `LockScreenRule`.
     func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot
     func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot?
+    /// Whether a start read is positively an ordinary text field, and not one on the lock screen.
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool
+    /// Whether a start read is of the lock screen's password field with the screen away. `awaySince` is a lock or sleep seen
+    /// since the press.
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool
     /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
     /// differs from `releaseFocus`, what had focus when the key came up.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
@@ -229,6 +238,8 @@ extension DictationInserting {
     func secureDestination() -> FocusSnapshot? { nil }
     func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot { snapshotIdentity() }
     func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? { secureDestination() }
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool { read.isConfirmedNormalField }
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool { false }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
@@ -512,6 +523,7 @@ struct TranscriptStoreWriter: DictationStoring {
         try store.finishSecure(id, status: status, errorMessage: errorMessage)
     }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws { try store.finishSecureTake(id, record) }
+    func markSecure(_ id: String) async throws { try store.scrubSecureTake(id) }
 }
 
 extension AudioArchive: DictationArchiving {

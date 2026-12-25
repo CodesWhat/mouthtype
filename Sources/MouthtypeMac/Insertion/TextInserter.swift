@@ -311,6 +311,13 @@ final class TextInserter {
         return now.isSecure ? now : nil
     }
 
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool {
+        guard read.isConfirmedNormalField, let element = read.element else { return false }
+        return !focus.isLockScreenField(element)
+    }
+
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool { isLockScreenRead(read, awayBefore: awaySince) }
+
     /// The app and focused element only, for the key-up note of where the take was meant to go.
     func snapshotIdentity() -> FocusSnapshot { snapshotIdentity(lockScreen: .whenAway) }
 
@@ -448,7 +455,8 @@ final class TextInserter {
         // Before delivery starts: a screen that is away, or went away since the take was released, gets nothing.
         if screenAway() || hold?() == true {
             // A password field outranks the hold: nothing of the take is remembered for it.
-            if let secure = meantSecure ? (startFocus ?? releaseFocus) : secureDestination() {
+            let lockScreen: LockScreenRule = hold?() == true ? .away : .whenAway
+            if let secure = meantSecure ? (startFocus ?? releaseFocus) : secureDestination(lockScreen: lockScreen) {
                 return DeliveryResult(
                     method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
             }
@@ -459,7 +467,7 @@ final class TextInserter {
         let typingEpochAtStart = typingEpoch
         var now = focus.snapshot()
         // The lock can land inside that read, which then answers for the lock screen. The take is held, as above.
-        if sawOnlyLockScreen([now]) {
+        if sawOnlyLockScreen([now], awayBefore: hold?() == true) {
             return heldResult(text, take: take, moved: false, target: nil, meantSecure: meantSecure)
         }
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
@@ -530,7 +538,7 @@ final class TextInserter {
             let awayBefore = screenAway()
             let checked = focus.snapshot()
             let checkedSecureInput = focus.isSecureInputEnabled
-            if sawOnlyLockScreen([checked], awayBefore: awayBefore) {
+            if sawOnlyLockScreen([checked], awayBefore: awayBefore || activeHold?() == true) {
                 return heldResult(text, take: take, moved: moved, target: now, meantSecure: meantSecure)
             }
             // The lookup that found no element has answered by now: the key-up field it finds is the one to hold to.
@@ -801,7 +809,7 @@ final class TextInserter {
                 checked.focusedApplicationPID = light.focusedApplicationPID
             }
         }
-        if sawOnlyLockScreen(reads, awayBefore: awayBefore) {
+        if sawOnlyLockScreen(reads, awayBefore: awayBefore || activeHold?() == true) {
             return heldResult(text, take: take, moved: moved, target: now, meantSecure: meantSecure)
         }
         if DeliveryDecision.decide(now: checked, secureInput: secureInput) == .discardSecure {
@@ -998,7 +1006,7 @@ final class TextInserter {
         guard typingEpoch == epoch else { return ("Typing was canceled", false) }
         let fresh = focus.prePaste { focus.recheck() }
         // The lock screen's field is the screen going away, unless the take was meant for a password field already.
-        if !meantSecure, sawOnlyLockScreen([fresh]) { return (DeliveryResult.screenAwayReason, false) }
+        if !meantSecure, sawOnlyLockScreen([fresh], awayBefore: activeHold?() == true) { return (DeliveryResult.screenAwayReason, false) }
         guard !fresh.isSecure else { return (Self.secureStopReason, true) }
         guard !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {

@@ -5049,6 +5049,34 @@ extension TextInserterTests {
         #expect(rig.inserter.lastDelivered == nil && rig.poster.posts == 0)
     }
 
+    /// The take's hold has seen the lock while the screen state still reads as present.
+    @Test(arguments: ["before delivery", "first read", "recheck before paste", "read after the last paste"])
+    func aLockTheHoldHasSeenCountsAsAwayForTheTake(at moment: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        var held = false
+        let lock = {
+            held = true
+            rig.focus.current = Self.lockScreen
+        }
+        switch moment {
+        case "before delivery": lock()
+        case "first read": rig.focus.onSnapshot = lock
+        case "recheck before paste": rig.focus.onRecheck = lock
+        default:
+            _ = await rig.inserter.deliver("earlier", startFocus: Self.field)
+            var reads = 0
+            rig.focus.onSnapshot = {
+                reads += 1
+                if reads == 2 { lock() }
+            }
+        }
+        let posts = rig.poster.posts
+        let result = await rig.inserter.deliver("world", startFocus: Self.field, releaseFocus: nil, take: nil, hold: { held })
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == "world")
+        #expect(rig.poster.posts == posts)
+    }
+
     /// The last check reads the system, for a lock whose notification is still queued.
     @Test(arguments: [false, true])
     func theLockScreensFieldIsNoAnswerOnlyWithTheScreenAway(onlyTheSystemSays: Bool) {
