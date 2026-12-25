@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A dictation started without Accessibility access on Mac now stays on the clipboard, with a note to press Cmd+V, instead of disappearing.
 - Whisper Turbo on Mac now drops many of the lines it makes up over silent parts of a recording, such as "thanks for watching" after the speech in a transcribed file. Background noise can still cause some.
 - Stats on Mac count a translated dictation by the words you said, not the words in the translation, so words per minute and time saved are right for new takes. Earlier takes keep their counts.
 - Dictate in Arabic, Catalan, Chinese, Hebrew, Indonesian, Korean, Malay, Norwegian, Turkish and Vietnamese on Mac, all in Beta through Whisper Turbo. They get Basic cleanup, and nobody fluent has checked them yet.

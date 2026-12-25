@@ -111,6 +111,14 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         classic.finish()
     }
 
+    @Test func theHiFiSkinCanDrawTheNoAccessibilityCard() throws {
+        #expect(HiFiCardView.canRender(.needsAccessibility("Send the notes."), assets: try #require(HiFiCardAssets.shared)))
+        let rig = HiFiRig()
+        rig.presenter.present(.needsAccessibility("Send the notes."))
+        #expect(rig.cards.view.showsHiFi)
+        rig.finish()
+    }
+
     @Test func theCardKnowsTheReadoutColourFromTheSetting() throws {
         for colour in PillReadoutColour.allCases {
             let rig = HiFiRig(readout: colour)

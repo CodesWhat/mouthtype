@@ -322,7 +322,13 @@ private struct Rig {
     let pending = Pending()
     let pauses = BatchPauses()
     let gate = VerifyGate()
+    let trust = Trust()
     let inserter: TextInserter
+
+    /// The Accessibility grant, granted unless a test takes it away, so no test reads this Mac's own.
+    final class Trust {
+        var granted = true
+    }
 
     final class Pending {
         /// Every delay ever scheduled, in order.
@@ -374,6 +380,7 @@ private struct Rig {
         let pending = pending
         let clock = clock
         let input = input
+        let trust = trust
         inserter = TextInserter(
             focus: reader ?? focus, pasteboard: pasteboard, poster: poster, keys: keys,
             schedule: { delay, work in
@@ -385,7 +392,7 @@ private struct Rig {
                 if advancesSleepClock { await clock.advance(delay) }
             }, now: { clock.instant }, inputGeneration: { input.value },
             restrictedToPID: restrictedToPID, chunkedPaste: { _ in chunks }, sendsReturn: sendsReturn, sendChord: sendChord, observeBoundary: observeBoundary,
-            snapshotLimits: snapshotLimits)
+            snapshotLimits: snapshotLimits, isTrusted: { trust.granted })
     }
 }
 
@@ -5253,5 +5260,294 @@ extension TextInserterTests {
         await rig.inserter.waitForVerification()
         #expect(seen.map(\.verdict) == [.notLanded])
         #expect(rig.inserter.lastDelivered == (secure ? nil : "hunter2"))
+    }
+}
+
+/// A take can start without the Accessibility grant, and macOS drops every key posted without it.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct UntrustedDeliveryTests {
+    private static let field = FocusSnapshot(pid: 100, bundleID: "com.example.app", element: element(100))
+    private static let password = FocusSnapshot(pid: 100, isSecure: true, element: element(100))
+
+    /// A rig with no grant and the user's own clipboard in place.
+    private func untrusted() -> Rig {
+        let rig = Rig()
+        rig.trust.granted = false
+        rig.focus.current = Self.field
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("theirs")]])
+        return rig
+    }
+
+    private func expectCopied(_ result: DeliveryResult, _ words: String, _ rig: Rig, posts: Int = 0) {
+        rig.pending.runAll()
+        #expect(result.method == .clipboardOnly && result.outcome == .unknown && result.needsAccessibility)
+        #expect(result.finalText == words && !result.wentIn)
+        #expect(rig.pasteboard.publishedText == words && !rig.inserter.isRestorePending)
+        #expect(rig.poster.posts == posts && rig.poster.returns.isEmpty)
+        #expect(rig.inserter.lastDelivered == words)
+        #expect(DeliveryCard.forDelivery(result, transcript: words) == DeliveryCard.needsAccessibility(words))
+    }
+
+    @Test func theTextStaysOnTheClipboardAndNothingIsPosted() async {
+        let rig = untrusted()
+        let result = await rig.inserter.deliver("keep this", startFocus: Self.field)
+        expectCopied(result, "keep this", rig)
+        #expect(rig.pasteboard.writes.map(\.text) == ["keep this"])
+        #expect(result.storeMethod == "clipboard only" && TakeEvent.Outcome(result) == .kept)
+    }
+
+    @Test func aPendingEarlierPasteNeverRestoresOverIt() async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        _ = await rig.inserter.deliver("earlier", startFocus: nil)
+        #expect(rig.inserter.isRestorePending && rig.poster.posts == 1)
+        rig.trust.granted = false
+        rig.pasteboard.read()
+        let result = await rig.inserter.deliver("later", startFocus: nil)
+        rig.pending.runAll()
+        #expect(result.needsAccessibility && rig.poster.posts == 1)
+        #expect(rig.pasteboard.publishedText == "later" && !rig.inserter.isRestorePending)
+    }
+
+    @Test func anAppChangedSinceTheReleaseStillGetsTheCopy() async {
+        let rig = untrusted()
+        let released = Self.field
+        rig.focus.current = FocusSnapshot(pid: 200, bundleID: "com.example.other", element: element(200))
+        let result = await rig.inserter.deliver("moved on", startFocus: released, releaseFocus: released)
+        expectCopied(result, "moved on", rig)
+    }
+
+    @Test func aTypeInsteadAppGetsTheCopyToo() async {
+        let pasteboard = FakePasteboard()
+        let poster = FakePoster()
+        let focus = FakeFocus()
+        focus.current = Self.field
+        let inserter = TextInserter(
+            focus: focus, pasteboard: pasteboard, poster: poster, keys: FakeKeys(), schedule: { _, _ in },
+            typesInsteadOfPaste: { _ in true }, isTrusted: { false })
+        let result = await inserter.deliver("typed app", startFocus: nil)
+        #expect(result.method == .clipboardOnly && result.needsAccessibility)
+        #expect(pasteboard.publishedText == "typed app" && poster.posts == 0)
+    }
+
+    private func expectUntouched(_ rig: Rig, _ result: DeliveryResult) {
+        #expect(rig.pasteboard.writes.isEmpty && rig.pasteboard.publishedText == "theirs")
+        #expect(rig.poster.posts == 0 && !result.needsAccessibility && !result.wentIn)
+    }
+
+    @Test func aScreenThatIsAwayStillHoldsTheTake() async {
+        let rig = untrusted()
+        rig.inserter.screenAway = { true }
+        let result = await rig.inserter.deliver("held", startFocus: Self.field)
+        expectUntouched(rig, result)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason))
+    }
+
+    @Test(arguments: ["meant secure", "released secure", "secure input", "secure field"])
+    func aTakeForAPasswordFieldReachesNothing(how: String) async {
+        let rig = untrusted()
+        var start: FocusSnapshot? = Self.field
+        var released: FocusSnapshot?
+        switch how {
+        case "meant secure": start = Self.password
+        case "released secure": released = Self.password
+        case "secure input": rig.focus.isSecureInputEnabled = true
+        default: rig.focus.current = Self.password
+        }
+        let result = await rig.inserter.deliver("hunter2", startFocus: start, releaseFocus: released)
+        expectUntouched(rig, result)
+        #expect(result.outcome == .secureDiscard && rig.inserter.lastDelivered != "hunter2")
+        #expect(DeliveryCard.forDelivery(result, transcript: "hunter2")?.kind == .secure)
+    }
+
+    @Test func pasteLastCopiesToo() async {
+        let rig = untrusted()
+        rig.inserter.remember("said before")
+        let pasted = await rig.inserter.pasteLastCapturingTake()
+        guard let pasted else { Issue.record("nothing was re-delivered"); return }
+        expectCopied(pasted.result, "said before", rig)
+    }
+
+    @Test func theGrantIsAskedForEveryDelivery() async {
+        let rig = untrusted()
+        let first = await rig.inserter.deliver("first", startFocus: Self.field)
+        #expect(first.needsAccessibility && rig.poster.posts == 0)
+        rig.trust.granted = true
+        let second = await rig.inserter.deliver("second", startFocus: Self.field)
+        rig.inserter.cancelVerification()
+        #expect(second.method == .paste && !second.needsAccessibility && rig.poster.posts == 1)
+    }
+
+    private static let blocked = DeliveryResult(
+        method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "", secureInputBlocked: true)
+
+    private func expectRefused(_ result: DeliveryResult) {
+        #expect(result.outcome == Self.blocked.outcome && result.secureInputBlocked && !result.needsAccessibility && !result.wentIn)
+        #expect(!result.withholdsTranscript)
+    }
+
+    /// A rig whose first paste still holds the clipboard, so the next delivery has to wait on it.
+    private func pastedOnce() async -> Rig {
+        let rig = untrusted()
+        rig.trust.granted = true
+        _ = await rig.inserter.deliver("earlier", startFocus: nil)
+        #expect(rig.inserter.isRestorePending && rig.poster.posts == 1)
+        return rig
+    }
+
+    @Test func secureInputSeenAtTheStartOrReleaseKeepsTheTakeOffTheClipboard() async {
+        let rig = untrusted()
+        let result = await rig.inserter.deliver(
+            "hunter2", startFocus: Self.field, releaseFocus: Self.field, take: nil, sawSecureInput: true, hold: nil)
+        expectRefused(result)
+        expectUntouched(rig, result)
+        #expect(rig.inserter.lastDelivered == nil)
+    }
+
+    @Test func secureInputSeenChangesNothingWithTheGrant() async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        let result = await rig.inserter.deliver(
+            "fine", startFocus: Self.field, releaseFocus: nil, take: nil, sawSecureInput: true, hold: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && rig.poster.posts == 1)
+    }
+
+    @Test(arguments: [false, true]) func trustLostWhileWaitingOnAnEarlierPaste(sawSecureInput: Bool) async {
+        let rig = await pastedOnce()
+        rig.gate.onSleep = { _ in
+            rig.trust.granted = false
+            rig.pasteboard.read()
+        }
+        let result = await rig.inserter.deliver(
+            "later", startFocus: nil, releaseFocus: nil, take: nil, sawSecureInput: sawSecureInput, hold: nil)
+        #expect(rig.poster.posts == 1)
+        if sawSecureInput {
+            expectRefused(result)
+            #expect(rig.inserter.lastDelivered == "earlier")
+            #expect(rig.pasteboard.writes.map(\.text).contains("later") == false)
+        } else {
+            expectCopied(result, "later", rig, posts: 1)
+        }
+    }
+
+    @Test(arguments: [false, true]) func trustLostWhileTheClipboardIsSaved(sawSecureInput: Bool) async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let delivery = Task {
+            await rig.inserter.deliver(
+                "words", startFocus: nil, releaseFocus: nil, take: nil, sawSecureInput: sawSecureInput, hold: nil)
+        }
+        await pollUntil { gate.parked }
+        rig.trust.granted = false
+        gate.open()
+        let result = await delivery.value
+        #expect(rig.poster.posts == 0)
+        if sawSecureInput {
+            expectRefused(result)
+            #expect(rig.pasteboard.publishedText == "theirs" && rig.inserter.lastDelivered == nil)
+        } else {
+            expectCopied(result, "words", rig)
+        }
+    }
+
+    @Test func aTakeCanceledWhileTheClipboardIsSavedIsNeverCopied() async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let delivery = Task { await rig.inserter.deliver("words", startFocus: nil) }
+        await pollUntil { gate.parked }
+        delivery.cancel()
+        rig.trust.granted = false
+        gate.open()
+        let result = await delivery.value
+        #expect(result.outcome == .failed("Paste canceled") && !result.needsAccessibility)
+        #expect(rig.pasteboard.writes.isEmpty && rig.pasteboard.publishedText == "theirs" && rig.poster.posts == 0)
+    }
+
+    @Test func pasteLastKeepsItsTakeWhenSecureInputArrivesWithTheGrantGone() async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        rig.inserter.remember("said before")
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let delivery = Task { await rig.inserter.pasteLast() }
+        await pollUntil { gate.parked }
+        rig.focus.isSecureInputEnabled = true
+        rig.trust.granted = false
+        gate.open()
+        let result = await delivery.value
+        #expect(result?.outcome == .secureDiscard && result?.secureInputBlocked == true)
+        #expect(rig.inserter.lastDelivered == "said before")
+        #expect(rig.pasteboard.writes.isEmpty && rig.poster.posts == 0)
+    }
+
+    @Test func trustLostBeforeTheFirstTypedKeyCopiesInstead() async {
+        let rig = untrusted()
+        var granted = true
+        rig.focus.onRecheck = { granted = false }
+        let inserter = TextInserter(
+            focus: rig.focus, pasteboard: rig.pasteboard, poster: rig.poster, keys: rig.keys, schedule: { _, _ in },
+            typesInsteadOfPaste: { _ in true }, isTrusted: { granted })
+        let result = await inserter.deliver("typed app", startFocus: nil)
+        #expect(result.method == .clipboardOnly && result.needsAccessibility)
+        #expect(rig.pasteboard.publishedText == "typed app" && rig.poster.posts == 0)
+    }
+
+    @Test func trustLostBetweenPartsStopsThePaste() async {
+        let rig = Rig(chunks: true)
+        let long = String(repeating: "word ", count: 600)
+        #expect((PasteChunks.parts(long)?.count ?? 0) > 1)
+        rig.poster.onPost = {
+            Task { @MainActor in rig.pasteboard.read() }
+            rig.trust.granted = false
+        }
+        let result = await rig.inserter.deliver(long, startFocus: nil)
+        rig.inserter.cancelVerification()
+        #expect(result.outcome == .partialPaste && rig.poster.posts == 1)
+    }
+
+    @Test func anUnsettledEarlierPasteDoesNotBlockTheCopy() async {
+        let rig = await pastedOnce()
+        rig.trust.granted = false
+        rig.gate.onSleep = { _ in rig.clock.advance(PasteboardSession.receiptCap + 1) }
+        let result = await rig.inserter.deliver("later", startFocus: nil)
+        expectCopied(result, "later", rig, posts: 1)
+    }
+
+    @Test(arguments: ["lock", "hold"]) func theScreenGoingDuringTheWaitHoldsTheTake(how: String) async {
+        let rig = await pastedOnce()
+        rig.trust.granted = false
+        var away = false
+        if how == "lock" { rig.inserter.liveScreenAway = { away } }
+        rig.gate.onSleep = { _ in
+            away = true
+            rig.pasteboard.read()
+        }
+        var hold: (@MainActor () -> Bool)?
+        if how == "hold" { hold = { away } }
+        let result = await rig.inserter.deliver("later", startFocus: nil, releaseFocus: nil, take: nil, hold: hold)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && !result.needsAccessibility)
+        #expect(!rig.pasteboard.writes.map(\.text).contains("later"))
+    }
+
+    @Test func aPasswordStartTakeThroughTheWaitReachesNothing() async {
+        let rig = await pastedOnce()
+        rig.trust.granted = false
+        rig.gate.onSleep = { _ in rig.pasteboard.read() }
+        let result = await rig.inserter.deliver("hunter2", startFocus: Self.password)
+        #expect(result.outcome == .secureDiscard && result.withholdsTranscript && rig.poster.posts == 1)
+        #expect(!rig.pasteboard.writes.map(\.text).contains("hunter2"))
+        #expect(rig.inserter.lastDelivered != "hunter2")
+    }
+
+    @Test func theCopyKeepsItsConcealedMarker() async {
+        let rig = untrusted()
+        _ = await rig.inserter.deliver("private words", startFocus: Self.field)
+        #expect(rig.pasteboard.writes.map(\.text) == ["private words"])
+        #expect(rig.pasteboard.writes.last?.markers == PasteboardSession.concealedMarkers)
     }
 }

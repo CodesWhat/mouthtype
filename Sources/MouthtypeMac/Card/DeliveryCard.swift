@@ -30,7 +30,7 @@ struct SpellingPair: Equatable, Sendable {
 struct DeliveryCard: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case secure, nowhere, pasteFailed, cancelled, recovered, rememberSpelling, forgetSpelling
-        case recoverOffer, micDisconnected, limitWarning, silentMic
+        case recoverOffer, micDisconnected, limitWarning, silentMic, needsAccessibility
 
         /// A question about the dictionary rather than a report on a delivery.
         var isOffer: Bool { self == .rememberSpelling || self == .forgetSpelling }
@@ -39,7 +39,10 @@ struct DeliveryCard: Equatable, Sendable {
         var isQuestion: Bool { isOffer || self == .recoverOffer }
 
         /// A card that asks or reports something good rather than a failure, so it wears the quiet ink, not the error red.
-        var isQuiet: Bool { isOffer || self == .recoverOffer || self == .recovered }
+        var isQuiet: Bool { isOffer || self == .recoverOffer || self == .recovered || self == .needsAccessibility }
+
+        /// A card the presenter takes down when its countdown runs out.
+        var leavesByItself: Bool { isOffer || self == .needsAccessibility }
     }
 
     /// How long Undo stays offered after a cancel.
@@ -92,6 +95,14 @@ struct DeliveryCard: Equatable, Sendable {
 
     static func nowhere(_ text: String) -> DeliveryCard {
         DeliveryCard(kind: .nowhere, header: "Nothing to paste into", transcript: text, actions: [.copy], countdown: nil)
+    }
+
+    /// The text is on the clipboard because Mouthtype can't press Command-V without Accessibility access.
+    static func needsAccessibility(_ text: String) -> DeliveryCard {
+        DeliveryCard(
+            kind: .needsAccessibility,
+            header: "Copied. Press Cmd+V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you",
+            transcript: text, actions: [.copy], countdown: offerWindow)
     }
 
     static func pasteFailed(_ text: String) -> DeliveryCard {
@@ -224,7 +235,7 @@ struct DeliveryCard: Equatable, Sendable {
             return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? transcript, partial: result.untypedText != nil)
         case (_, .failed(let reason)):
             return TakeTranslationError.allCases.first { $0.reason == reason }.map { .notTranslated(text, $0) } ?? .pasteFailed(text)
-        case (.clipboardOnly, _): return .nowhere(text)
+        case (.clipboardOnly, _): return result.needsAccessibility ? .needsAccessibility(text) : .nowhere(text)
         default: return nil
         }
     }
