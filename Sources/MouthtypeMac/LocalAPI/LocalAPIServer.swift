@@ -14,8 +14,9 @@ actor LocalAPIServer {
         var send = Duration.seconds(30)
         /// Requests that have shown the key, open at once.
         var connections = 8
-        /// Connections that haven't shown it, or are being turned away. A full set drops one to take the next.
-        var strangers = 64
+        /// Connections that haven't shown it, or are being turned away. A full set drops one to take the next, so it
+        /// is large: a web page can open a few thousand a second, and a real client needs a moment to send its headers.
+        var strangers = 1_024
         /// How long a connection may send nothing before it's dropped ahead of older ones. A real client sends at once.
         var silence = Duration.milliseconds(250)
     }
@@ -38,7 +39,7 @@ actor LocalAPIServer {
     private let router: LocalAPIRouter
     private let transcribe: LocalAPITranscriber
     private let folder: URL
-    private let limits: Limits
+    nonisolated let limits: Limits
     private var listener: NWListener?
     /// Finishes once the listening socket is closed.
     private var closed: AsyncStream<Void>?
@@ -47,6 +48,12 @@ actor LocalAPIServer {
     /// Keyed by order of arrival.
     private var clients: [Int: Client] = [:]
     private var arrivals = 0
+    /// How many of them are `admitted`. The rest are strangers.
+    private var admitted = 0
+    /// Strangers in the orders they'd be dropped in: those answered, those yet to send anything, and all not yet answered.
+    private var answered = LocalAPILine()
+    private var silent = LocalAPILine()
+    private var unproven = LocalAPILine()
     /// The end of the transcription queue.
     private var last: Task<Void, Never>?
 
@@ -59,7 +66,8 @@ actor LocalAPIServer {
     }
 
     var openConnections: Int { clients.count }
-    var admittedConnections: Int { clients.values.filter { $0.standing == .admitted }.count }
+    var admittedConnections: Int { admitted }
+    var queuedNumbers: Int { answered.stored + silent.stored + unproven.stored }
     var heardConnections: Int { clients.values.filter(\.connection.hasSentSomething).count }
 
     /// Anything but `ready` means nothing is listening.
@@ -126,32 +134,51 @@ actor LocalAPIServer {
     private func accept(_ incoming: NWConnection) {
         guard !stopped else { return incoming.cancel() }
         makeRoom()
+        sweepLines()
         let connection = LocalAPIConnection(incoming)
         arrivals += 1
         let id = arrivals
         let task = Task {
             await handle(id, connection)
             connection.close()
-            clients[id] = nil
+            forget(id)
         }
         clients[id] = Client(connection: connection, task: task)
+        silent.add(id)
+        unproven.add(id)
+    }
+
+    @discardableResult
+    private func forget(_ id: Int) -> Client? {
+        let client = clients.removeValue(forKey: id)
+        if client?.standing == .admitted { admitted -= 1 }
+        return client
     }
 
     /// A new connection is never turned away before it can show the key, so something opening sockets non-stop can't
     /// keep a real client out. The one dropped is, in order: one already answered, the oldest that has sent nothing for
-    /// a while, then the oldest. It's forgotten here and now, so a flood can't make this list, or the cost of this, grow.
+    /// a while, then the oldest. It's forgotten here and now, so a flood can't make anything here grow.
     private func makeRoom() {
-        let stale = ContinuousClock.now - limits.silence
-        var strangers = 0
-        var next: (rank: Int, id: Int)?
-        for (id, client) in clients where client.standing != .admitted {
-            strangers += 1
-            let rank =
-                if client.standing == .turnedAway { 0 } else if client.since <= stale && !client.connection.hasSentSomething { 1 } else { 2 }
-            if next.map({ (rank, id) < $0 }) ?? true { next = (rank, id) }
+        guard clients.count - admitted >= limits.strangers else { return }
+        var next = answered.first { clients[$0]?.standing == .turnedAway }
+        if next == nil, let quiet = silent.first(where: isSilent), let since = clients[quiet]?.since, since <= .now - limits.silence {
+            next = quiet
         }
-        guard strangers >= limits.strangers, let next else { return }
-        clients.removeValue(forKey: next.id)?.connection.close()
+        guard let next = next ?? unproven.first(where: { clients[$0]?.standing == .unproven }) else { return }
+        forget(next)?.connection.close()
+    }
+
+    private func isSilent(_ id: Int) -> Bool {
+        guard let client = clients[id], client.standing == .unproven else { return false }
+        return !client.connection.hasSentSomething
+    }
+
+    /// A number whose connection has gone stays until it reaches the front, which it only does once the places are full.
+    private func sweepLines() {
+        let most = 2 * clients.count + 128
+        if answered.stored > most { answered.sweep { clients[$0]?.standing == .turnedAway } }
+        if silent.stored > most { silent.sweep(keeping: isSilent) }
+        if unproven.stored > most { unproven.sweep { clients[$0]?.standing == .unproven } }
     }
 
     private func handle(_ id: Int, _ connection: LocalAPIConnection) async {
@@ -191,6 +218,7 @@ actor LocalAPIServer {
             return await turnAway(id, connection, .error(503, "Too many connections. Try again."), includingBody: includingBody, unread: unread)
         }
         clients[id]?.standing = .admitted
+        admitted += 1
         switch router.admit(head, port: port) {
         case .respond(let response):
             await answer(connection, response, includingBody: includingBody, unread: unread)
@@ -205,6 +233,7 @@ actor LocalAPIServer {
     ) async {
         guard clients[id]?.standing == .unproven else { return }
         clients[id]?.standing = .turnedAway
+        answered.add(id)
         await answer(connection, response, includingBody: includingBody, unread: unread)
     }
 

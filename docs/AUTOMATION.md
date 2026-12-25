@@ -109,8 +109,8 @@ Errors use OpenAI's shape, `{"error":{"message","type","param","code"}}`.
 - The automation switch is read on every request. With it off, requests are refused and results already being worked on are withheld.
 - An upload is written to a private temporary folder as it arrives and deleted when the request ends, also after an error, a disconnect, Ctrl-C or SIGTERM. Anything a crash left behind is removed at the next start, unless the old run's process ID is in use again by then. Each upload can be as large as the file limit, so 8 at once can use up to 8 times that on disk.
 - Nothing goes in History, and no text, file name or audio is logged.
-- Up to 8 requests with the key can be open at once, `GET /v1/models` included, and the next one gets `503`. Each connection closes after its answer.
-- Connections that haven't shown the key don't count toward those 8. Up to 64 of them are held, and a full set drops one to take the next. Headers have 5 seconds to arrive, and an upload that stops moving for 30 seconds is dropped.
+- Up to 8 requests with the key can be open at once, `GET /v1/models` included. The next one gets `503`, or is dropped if many connections are waiting. Each connection closes after its answer.
+- Connections that haven't shown the key don't count toward those 8. Up to 1,024 of them are held, and a full set drops one to take the next. `serve` raises its open file limit to fit them, and holds fewer if macOS won't allow it. Headers have 5 seconds to arrive, and an upload that stops moving for 30 seconds is dropped.
 - Uploads need a `Content-Length`. Chunked uploads get `411`.
 - Requests with an `Origin` header, or with a `Host` other than `127.0.0.1` or `localhost` with this port, are refused. Web pages can't use this API.
 - If the port is taken, it says so and exits with 1. It does the same if it stops listening later.

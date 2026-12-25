@@ -114,7 +114,8 @@ public enum LocalAPICommand {
         port requested: UInt16, environment: [String: String], stop: AsyncStream<Void>,
         folderParent: URL = FileManager.default.temporaryDirectory,
         enabled: @escaping @Sendable () -> Bool, model: @escaping @Sendable () -> String,
-        transcribe: @escaping LocalAPITranscriber, listening: (LocalAPIServer, UInt16) async -> Void = { _, _ in },
+        transcribe: @escaping LocalAPITranscriber, openFiles: (Int) -> Int = { LocalAPIOpenFiles.raise(to: $0) },
+        listening: (LocalAPIServer, UInt16) async -> Void = { _, _ in },
         report: (String) -> Void
     ) async -> Int32 {
         let key: (value: String, generated: Bool)
@@ -133,7 +134,10 @@ public enum LocalAPICommand {
         }
         defer { folder.remove() }
         let router = LocalAPIRouter(key: key.value, enabled: enabled, model: model)
-        let server = LocalAPIServer(router: router, folder: folder.url, transcribe: transcribe)
+        var limits = LocalAPIServer.Limits()
+        let allowed = openFiles(LocalAPIOpenFiles.needed(strangers: limits.strangers, connections: limits.connections))
+        limits.strangers = LocalAPIOpenFiles.strangers(openFiles: allowed, wanted: limits.strangers, connections: limits.connections)
+        let server = LocalAPIServer(router: router, folder: folder.url, limits: limits, transcribe: transcribe)
         let bound: UInt16
         do {
             bound = try await server.start(port: requested)

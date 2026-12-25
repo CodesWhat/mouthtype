@@ -86,7 +86,9 @@ run_target() {
     echo "== fuzzing $target"
     swiftc -swift-version 6 -warnings-as-errors -parse-as-library -sanitize=fuzzer,address -g -O \
         "${files[@]}" -o "$output/bin/$target"
-    "$output/bin/$target" "$output/corpus/$target" \
+    # AddressSanitizer holds freed memory back to catch late uses, 256 MB of it by default, which with a target that
+    # allocates a lot reaches the memory limit below. Anything already in ASAN_OPTIONS comes after, so it wins.
+    ASAN_OPTIONS="quarantine_size_mb=16${ASAN_OPTIONS:+:$ASAN_OPTIONS}" "$output/bin/$target" "$output/corpus/$target" \
         -max_total_time=30 -max_len=4096 -timeout=5 -rss_limit_mb=512 \
         "-artifact_prefix=$output/artifacts/$target/" "$@"
 }

@@ -128,7 +128,10 @@ struct MultipartParser {
                 }
             case .headers:
                 let end = Self.find([0x0D, 0x0A, 0x0D, 0x0A], in: buffer)
-                guard (end ?? buffer.count) <= Self.maximumHeaderBytes else { throw Failure(message: "A form field's headers are too large.") }
+                // Without an end yet, up to three of the last bytes may be the blank line arriving, which doesn't count.
+                guard (end ?? buffer.count - 3) <= Self.maximumHeaderBytes else {
+                    throw Failure(message: "A form field's headers are too large.")
+                }
                 guard let end else { return }
                 try emit(.begin(Self.part(Array(buffer[0..<end]))))
                 buffer.removeFirst(end + 4)

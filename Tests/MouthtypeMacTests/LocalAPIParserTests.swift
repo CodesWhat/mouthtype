@@ -228,6 +228,21 @@ private func status(_ text: String) -> Int? {
         }
     }
 
+    /// A blank line that has only partly arrived mustn't count, or the answer would depend on how the bytes were cut.
+    @Test(arguments: [-2, -1, 0, 1])
+    func limitsPartHeadersTheSameHoweverTheyArrive(_ over: Int) throws {
+        let start = "Content-Disposition: form-data; name=\"a\"\r\nX: "
+        let headers = start + String(repeating: "a", count: MultipartParser.maximumHeaderBytes + over - start.utf8.count)
+        let body = Data("--XyZ\r\n\(headers)\r\n\r\nv\r\n--XyZ--".utf8)
+        for chunks in [[body], body.map { Data([$0]) }] {
+            if over > 0 {
+                #expect(throws: MultipartParser.Failure(message: "A form field's headers are too large.")) { _ = try parts(chunks) }
+            } else {
+                #expect(try parts(chunks).map(\.part.name) == ["a"])
+            }
+        }
+    }
+
     @Test func takesOnlyAProperBoundary() {
         #expect(MultipartParser.boundary(contentType: "multipart/form-data; boundary=abc123") == "abc123")
         #expect(MultipartParser.boundary(contentType: "Multipart/Form-Data; charset=utf-8; boundary=\"a b'()+_,-./:=?\"") == "a b'()+_,-./:=?")

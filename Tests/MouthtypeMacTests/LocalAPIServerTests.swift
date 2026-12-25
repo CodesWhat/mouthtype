@@ -270,8 +270,8 @@ private final class Flood: @unchecked Sendable {
                     lock.withLock { _opened = count }
                 }
                 if held.count > holding { held.removeFirst().close() }
-                // A few hundred a second, far past what a web page manages, without starving the rest of the test run.
-                usleep(2_000)
+                // Under a thousand a second, so a debug server sharing a busy machine with the flood still keeps up.
+                usleep(1_000)
             }
             held.forEach { $0.close() }
             done.signal()
@@ -715,32 +715,117 @@ private func eventually(_ condition: () async -> Bool, sourceLocation: SourceLoc
         }
     }
 
-    @Test(arguments: [[Nuisance.idle], Nuisance.allCases])
+    @Test(.serialized, arguments: [[Nuisance.idle], Nuisance.allCases])
     fileprivate func theKeyHolderGetsInWhileOtherSocketsKeepArriving(_ kinds: [Nuisance]) async throws {
-        // Fewer places than the default, so the test needs fewer sockets.
-        var limits = LocalAPIServer.Limits()
-        limits.strangers = 48
-        try await withServer(limits: limits) { running in
+        // Both ends of more connections than there are places, which is more files than a command gets unasked.
+        #expect(LocalAPIOpenFiles.raise(to: 8_192) >= 8_192)
+        try await withServer { running in
+            let places = LocalAPIServer.Limits().strangers
             // More than the places for strangers, and the oldest replaced as long as the flood runs.
-            let flood = Flood(port: running.port, kinds: kinds, holding: 64)
+            let flood = Flood(port: running.port, kinds: kinds, holding: places + 100)
             defer { flood.stop() }
-            await eventually { flood.opened > 100 }
+            await eventually { flood.opened > places + 200 }
             let before = flood.opened
             for _ in 0..<20 {
                 #expect(try await running.post(form()).reply().status == 200)
                 #expect(try await models(port: running.port, key: key) == 200)
             }
-            // And while its own upload is part way, long enough for every other place to turn over.
+            // And while its own upload is part way, long enough for every place for a stranger to turn over.
             let body = form(file: Data(repeating: 1, count: 10_000))
             let slow = try running.client()
             slow.send(running.head(length: body.count) + body.prefix(5_000))
             let during = flood.opened
-            await eventually { flood.opened > during + 100 }
+            await eventually { flood.opened > during + places + 100 }
             slow.send(body.dropFirst(5_000))
             #expect(try await slow.reply().status == 200)
             #expect(flood.opened > before)
             // Dropped ones are forgotten at once, however fast they come.
-            #expect(await running.server.openConnections <= limits.strangers + limits.connections)
+            #expect(await running.server.openConnections <= places + LocalAPIServer.Limits().connections)
+        }
+    }
+
+    /// The default places let a client be slow with its headers while a great many connections arrive after it.
+    @Test func aLateSenderOutlastsAThousandNewerConnections() async throws {
+        #expect(LocalAPIOpenFiles.raise(to: 8_192) >= 8_192)
+        try await withServer { running in
+            let late = try running.client()
+            await eventually { await running.server.openConnections == 1 }
+            var newer: [Client] = []
+            for count in 1...1_000 {
+                newer.append(try Client(port: running.port, abortive: true))
+                // The listener's backlog is short, so let the server take each few before sending more.
+                if count % 50 == 0 { await eventually { await running.server.openConnections >= min(count + 1, running.server.limits.strangers) } }
+            }
+            let body = form()
+            late.send(running.head(length: body.count) + body)
+            #expect(try await late.reply().status == 200)
+        }
+    }
+
+    @Test(arguments: [
+        (10_000, 1_024), (1_296, 1_024), (1_295, 1_023), (400, 128), (300, 64), (256, 64), (100, 50),
+    ])
+    func sizesThePlacesForStrangersToTheFilesItMayOpen(_ openFiles: Int, _ strangers: Int) {
+        #expect(LocalAPIOpenFiles.needed(strangers: 1_024, connections: 8) == 1_296)
+        #expect(LocalAPIOpenFiles.strangers(openFiles: openFiles, wanted: 1_024, connections: 8) == strangers)
+        // Asking for fewer than 64 gets what was asked.
+        #expect(LocalAPIOpenFiles.strangers(openFiles: openFiles, wanted: 3, connections: 8) == 3)
+    }
+
+    /// The soft limit afterwards, when the system accepts no more than `most`, and every value it was asked for.
+    private func raised(from soft: rlim_t, hard: rlim_t, most: rlim_t, needed: Int) -> (limit: Int, asked: [rlim_t]) {
+        var asked: [rlim_t] = []
+        let limit = LocalAPIOpenFiles.raise(
+            to: needed, read: { rlimit(rlim_cur: soft, rlim_max: hard) },
+            write: {
+                asked.append($0.rlim_cur)
+                #expect($0.rlim_max == hard)
+                return $0.rlim_cur <= most
+            })
+        return (limit, asked)
+    }
+
+    @Test func raisesTheLimitOnlyAsFarAsNeededAndNeverLowersIt() {
+        let unlimited = rlim_t(Int64.max)
+        #expect(raised(from: 256, hard: unlimited, most: unlimited, needed: 1_296) == (1_296, [1_296]))
+        #expect(raised(from: 4_000, hard: unlimited, most: unlimited, needed: 1_296) == (4_000, []))
+        #expect(raised(from: 256, hard: 600, most: unlimited, needed: 1_296) == (600, [600]))
+        // Refused under the hard limit, as macOS can be: it settles for less, and for what it had if need be.
+        #expect(raised(from: 256, hard: unlimited, most: 1_000, needed: 1_296) == (776, [1_296, 776]))
+        let refused = raised(from: 256, hard: unlimited, most: 0, needed: 1_296)
+        #expect(refused.limit == 256 && refused.asked.allSatisfy { $0 > 256 } && refused.asked.count < 20)
+        #expect(LocalAPIOpenFiles.raise(to: 1_296, read: { nil }, write: { _ in true }) == 256)
+    }
+
+    @Test func serveAsksForTheFilesItNeedsAndSizesToWhatItGets() async {
+        var asked: [Int] = []
+        let (stop, stopped) = AsyncStream.makeStream(of: Void.self)
+        var strangers = 0
+        _ = await LocalAPICommand.serve(
+            port: 0, environment: [:], stop: stop, folderParent: directory, enabled: { true }, model: { "m" },
+            transcribe: { _, _ in throw CancellationError() },
+            openFiles: {
+                asked.append($0)
+                return 500
+            },
+            listening: { server, _ in
+                strangers = server.limits.strangers
+                stopped.yield()
+            }, report: { _ in })
+        #expect(asked == [1_296])
+        #expect(strangers == 228)
+    }
+
+    @Test func keepsTheDropOrderNoLongerThanWhatIsOpen() async throws {
+        try await withServer { running in
+            for _ in 0..<40 {
+                var batch: [Client] = try (0..<20).map { _ in try Client(port: running.port, abortive: true) }
+                await eventually { await running.server.openConnections == 20 }
+                batch.removeAll()
+                await eventually { await running.server.openConnections == 0 }
+            }
+            // 800 came and went. Without sweeping, both orders would still hold all of them.
+            #expect(await running.server.queuedNumbers < 600)
         }
     }
 

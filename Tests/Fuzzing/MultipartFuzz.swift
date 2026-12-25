@@ -20,8 +20,8 @@ private func read(_ bytes: [UInt8], in step: Int) -> Outcome {
                     outcome.events.append(event)
                 }
             }
-            // A part's headers are the most that is ever kept back.
-            precondition(parser.heldBytes <= MultipartParser.maximumHeaderBytes)
+            // A part's headers, and a blank line part way in, are the most that is ever kept back.
+            precondition(parser.heldBytes <= MultipartParser.maximumHeaderBytes + 3)
             start = end
         }
         try parser.finish()
