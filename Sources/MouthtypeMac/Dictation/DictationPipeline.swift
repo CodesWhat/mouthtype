@@ -113,6 +113,8 @@ struct CleanedDictation: Sendable {
     /// The deterministic pass's output, when the model pass changed it. Otherwise `text` is that output. For a translated
     /// take, the cleaned text that was translated.
     var deterministicText: String?
+    /// BCP 47 code `text` was translated into. Nil when it wasn't translated.
+    var translatedTo: String?
 }
 
 /// How many takes are between "audio in hand" and "engine done". The engine holds one bias for all takes, so a key-down
@@ -712,7 +714,8 @@ struct DictationPipeline: Sendable {
                     outcome: result.storeOutcome, focusMoved: result.focusMoved, pasteReceiptMs: result.pasteReceiptMs,
                     insertDoneMs: insertDoneMs,
                     target: result.target.map { session.storedTarget($0.target) },
-                    keepsText: !session.scrubsText
+                    keepsText: !session.scrubsText,
+                    translatedTo: cleaned?.translatedTo
                 ))
         }
         if let edits = cleaned?.edits, !edits.isEmpty {

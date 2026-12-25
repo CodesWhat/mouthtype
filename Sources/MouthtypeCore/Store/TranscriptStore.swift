@@ -264,6 +264,10 @@ public final class TranscriptStore: Sendable {
             // Takes dictated here, newest first, so a large import newer than them isn't walked to reach one.
             try db.execute(sql: "CREATE INDEX dictation_dictated ON dictation(started_at) WHERE imported_from IS NULL")
         }
+        migrator.registerMigration("v10-translated-takes") { db in
+            // The language final_text was translated into. NULL when it wasn't, and for every take saved before this.
+            try db.execute(sql: "ALTER TABLE dictation ADD COLUMN translated_to TEXT")
+        }
         return migrator
     }
 
@@ -346,6 +350,8 @@ public final class TranscriptStore: Sendable {
             ("status", DictationStatus.inserted),
             ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
             ("words_final", TextMetrics.wordCount(record.finalText)), ("chars_final", record.finalText.count),
+            // Written with final_text, so it only ever describes the text kept there.
+            ("translated_to", record.keepsText && !record.finalText.isEmpty ? record.translatedTo : nil),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),
             ("cleanup_level", cleanup?.level), ("style", cleanup?.style), ("cleanup_ms", cleanup?.ms),
             ("cleanup_outcome", cleanup?.outcome), ("prompt_sha", cleanup?.promptSha),

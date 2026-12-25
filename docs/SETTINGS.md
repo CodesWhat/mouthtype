@@ -550,7 +550,7 @@ Phrases has **Export CSV…**, which saves `trigger,expansion` with multiline ex
 
 ### Suggestions
 
-**Suggestions** sits at the top of Saved spellings. Mouthtype looks at your last 1,000 takes (secure-field and imported takes are never read) and your saved spellings, and offers:
+**Suggestions** sits at the top of Saved spellings. Mouthtype looks at your last 1,000 takes (secure-field, imported and translated takes are left out) and your saved spellings, and offers:
 
 - Names it keeps mishearing.
 - Lowercase names and brands.

@@ -1220,6 +1220,7 @@ final class DictationController {
                         // The text that was translated, after any model cleanup.
                         cleaned.deterministicText = cleaned.text
                         cleaned.text = translation
+                        cleaned.translatedTo = target.minimalIdentifier
                     }
                 } catch {
                     // Only the take's own cancellation cancels it. Anything else keeps the words for a Copy card.

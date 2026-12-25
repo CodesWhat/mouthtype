@@ -6805,7 +6805,43 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.inserter.delivered == ["Bonjour le monde."])
         #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
         #expect(rig.store.insertion?.detText == "Hello world.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
         #expect(rig.controller.pendingTranslationTarget == nil)
+    }
+
+    /// A translator that hands the words back, and a take no translation was asked for, leave History unmarked.
+    @Test func aSkippedTranslationIsNotMarked() async {
+        let rig = Rig()
+        rig.translator.result = .success("Hello world.")
+        await translatedTake(rig)
+        #expect(rig.translator.calls.count == 1)
+        #expect(rig.store.insertion?.finalText.isEmpty == false)
+        #expect(rig.store.insertion?.translatedTo == nil)
+        await rig.dictate()
+        #expect(rig.translator.calls.count == 1)
+        #expect(rig.store.insertion?.translatedTo == nil)
+    }
+
+    @Test func anUndoneTranslatedTakeIsMarkedWhenItRuns() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await start(rig)
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await rig.controller.undoCancel()
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
+    }
+
+    @Test func anInterruptedTranslatedTakeIsMarkedWhenItIsInserted() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await start(rig)
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.insertInterrupted()
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
     }
 
     @Test func ordinaryAndToneTakesNeverTouchTheTranslator() async {
@@ -6844,6 +6880,7 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.store.insertion?.finalText == original)
         #expect(rig.store.insertion?.method == "none")
         #expect(rig.store.insertion?.outcome == "not landed")
+        #expect(rig.store.insertion?.translatedTo == nil)
     }
 
     @Test func anyOtherErrorIsAFailureEvenACancellationThatIsNotTheTakes() async {
@@ -6935,6 +6972,7 @@ private struct RewritingSmart: SmartCleaning {
         #expect(original.hasPrefix("See you at six"))
         #expect(original.lowercased().contains("send it"))
         expectKept(rig, original, .pasteFailed(original))
+        #expect(rig.store.insertion?.translatedTo == nil)
     }
 
     @Test func aPasswordFieldFocusedDuringAFailedTranslationKeepsTheOriginalOnACard() async {
