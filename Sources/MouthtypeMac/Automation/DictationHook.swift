@@ -39,6 +39,9 @@ import Observation
         includesText = defaults.bool(forKey: Self.includeTextKey)
     }
 
+    /// Whether events have anywhere to go, by the same reading `send` makes.
+    var isChosen: Bool { defaults.string(forKey: Self.pathKey)?.isEmpty == false }
+
     /// Whether an answer about the file is still on its way.
     var isLooking: Bool { looking != nil }
 

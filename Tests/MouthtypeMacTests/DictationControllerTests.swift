@@ -2140,7 +2140,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(
             tail == [
                 "store.reopen", "pill.processing", "archive.write", "store.recordCapture", "engine.transcribe",
-                "store.recordTranscription", "inserter.identity", "inserter.deliver", "store.recordInsertion", "pill.hide",
+                "store.recordTranscription", "inserter.deliver", "store.recordInsertion", "pill.hide",
             ])
         #expect(rig.controller.phase == .idle && rig.clock.sleeperCount == 0)
 
@@ -6549,6 +6549,121 @@ private struct RewritingSmart: SmartCleaning {
         #expect(events.all.last?.outcome == (place == "password field" ? .empty : .inserted))
     }
 
+    // MARK: Reads only the events need
+
+    @Test(arguments: ["undo", "insert"])
+    func withNoScriptChosenCancelUndoAndInsertReadNoFocus(path: String) async {
+        let rig = Rig()
+        _ = watch(rig)
+        rig.controller.wantsTakeEvents = { false }
+        await endForLater(rig, path)
+        await runAgain(rig, path)
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(!rig.log.contains("inserter.identity"))
+    }
+
+    @Test(arguments: ["undo", "insert"])
+    func aScriptChosenAfterTheTakeEndedGetsNoAppOrText(path: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        var chosen = false
+        rig.controller.wantsTakeEvents = { chosen }
+        await endForLater(rig, path)
+        chosen = true
+        await runAgain(rig, path)
+        #expect(events.all.last?.outcome == .inserted)
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The stop leaves the main actor, as the microphone's does, so it gets there while a read blocks the main actor.
+    @Test func cancelStopsTheMicrophoneBeforeWaitingOnASlowRead() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let stopped = DispatchSemaphore(value: 0)
+        var promptly = false
+        rig.capture.duringStop = { await Task.detached { _ = stopped.signal() }.value }
+        rig.inserter.duringSnapshotIdentity = { promptly = stopped.wait(timeout: .now() + 5) == .success }
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(promptly)
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    // MARK: Reads with the screen away
+
+    private func lock(_ rig: Rig) {
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+    }
+
+    @Test func aTakeStartedWithTheScreenAwayNamesNoApp() async {
+        let rig = Rig()
+        let events = watch(rig)
+        lock(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    /// A password field read as the screen locks still discards the take, so `empty` is what happened to it.
+    @Test(arguments: ["ordinary", "password"])
+    func aScreenLockAtReleaseNamesNoApp(found: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        keyUpRead(rig, finds: found == "password" ? found : nil)
+        lock(rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape(found == "password" ? "empty" : "kept"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// The system says locked before the notification arrives.
+    @Test func aMicrophoneLostWithTheScreenLockedKeepsItsOutcome() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, "insert") {
+            rig.screenState.locked = true
+            keyUpRead(rig, finds: "password")
+        }
+        #expect(events.shape == shape("failed"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+    }
+
+    @Test(arguments: ["undo", "insert"], ["ordinary", "password"])
+    func aTakeRunAgainWithTheScreenLockedKeepsItsOutcome(path: String, endedAt: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        let password = endedAt == "password"
+        await endForLater(rig, path) { keyUpRead(rig, finds: password ? endedAt : nil) }
+        rig.engine.holds = 1
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        lock(rig)
+        keyUpRead(rig, finds: "password")
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(events.all.last?.outcome == (password ? .empty : .kept))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The lock arrives during the delivery, whose last read was of the lock screen.
+    @Test func aLockDuringDeliveryKeepsTheTakeKept() async {
+        let rig = Rig()
+        let events = watch(rig)
+        var lockScreen = rig.inserter.focus
+        lockScreen.isSecure = true
+        rig.inserter.result = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: lockScreen,
+            finalText: "Hello world.")
+        rig.inserter.afterDeliver = { lock(rig) }
+        await rig.dictate()
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
     /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or
     /// cancelling, ends the take before delivery would have looked.
     @Test(arguments: ["start", "release"], ["focus moved", "cancelled"])
@@ -6738,7 +6853,9 @@ private struct RewritingSmart: SmartCleaning {
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         await rig.until { rig.controller.phase == .idle }
         #expect(events.shape == shape("kept"))
-        #expect(events.all.last?.text == "Hello world.")
+        // The read at the lock may have been of the lock screen.
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.last?.text == nil)
     }
 
     /// The standard limits, on the fake clock: 60 minutes, or 20 for a take Whisper reads.

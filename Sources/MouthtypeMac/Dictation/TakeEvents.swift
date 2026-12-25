@@ -51,10 +51,15 @@ extension TakeEvent.Outcome {
     /// The start field, when it read as ordinary text. The key-up read has no role, so this is what can vouch for it.
     private var confirmedField: FocusedElement?
 
-    /// `focusRead` is whether the detailed read of the start field came back for the app the take started in.
-    init(take: String, startFocus: FocusSnapshot?, focusRead: Bool, secureInput: Bool) {
+    /// `focusRead` is whether the detailed read of the start field came back for the app the take started in. With
+    /// `screenAway` that read may be of the lock screen, so nothing in it counts.
+    init(take: String, startFocus: FocusSnapshot?, focusRead: Bool, secureInput: Bool, screenAway: Bool = false) {
         self.take = take
         bundleID = startFocus?.bundleID
+        guard !screenAway else {
+            field = .unknown
+            return
+        }
         if !focusRead { field = .unknown }
         if startFocus?.isConfirmedNormalField == true { confirmedField = startFocus?.element }
         note(startFocus, secureInput: secureInput)
@@ -76,10 +81,18 @@ extension TakeEvent.Outcome {
         focus.isConfirmedNormalField || (focus.element != nil && focus.element == confirmedField)
     }
 
-    func note(_ result: DeliveryResult) {
+    /// With `screenAway` what delivery read may be the lock screen.
+    func note(_ result: DeliveryResult, screenAway: Bool = false) {
         if result.outcome == .secureDiscard { field = max(field, result.secureInputBlocked ? .unknown : .password) }
-        note(result.target)
+        if !screenAway {
+            note(result.target)
+        } else if result.target != nil {
+            noteUnread()
+        }
     }
+
+    /// A read that should have been made, or counted, and wasn't: a password field can no longer be ruled out.
+    func noteUnread() { field = max(field, .unknown) }
 
     func event(_ name: TakeEvent.Name, at time: Date) -> TakeEvent {
         TakeEvent(name: name, take: take, time: time, app: field == .ordinary ? bundleID : nil)

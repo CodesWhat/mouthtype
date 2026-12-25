@@ -442,7 +442,9 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         hook.setIncludesText(true)
         #expect(!hook.includesText && store.defaults.object(forKey: DictationHook.includeTextKey) == nil)
 
+        #expect(!hook.isChosen)
         hook.choose(URL(fileURLWithPath: plain))
+        #expect(hook.isChosen)
         await pollUntil { !hook.isLooking }
         #expect(hook.scriptName == "plain.sh" && hook.cantRun)
         hook.choose(URL(fileURLWithPath: good))
@@ -454,7 +456,7 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         #expect(reopened.scriptPath == good && reopened.includesText)
 
         hook.remove()
-        #expect(hook.scriptPath == nil && !hook.includesText && !hook.cantRun)
+        #expect(hook.scriptPath == nil && !hook.includesText && !hook.cantRun && !hook.isChosen)
         #expect(store.defaults.object(forKey: DictationHook.pathKey) == nil)
         #expect(store.defaults.object(forKey: DictationHook.includeTextKey) == nil)
     }
