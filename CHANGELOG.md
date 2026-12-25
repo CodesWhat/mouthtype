@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A take on Mac could be thrown away when the screen locked during it. It should now be saved to History and wait on a Copy card.
 - A take on Mac meant for a password field could leave text or a recording behind when it never went into a field: it failed, was cancelled, lost its microphone, had its paste refused or was cut off by a crash. Its text and recording are now removed and the History row stays without text; after a crash or quit, that can wait until the next launch. One released in a password field isn't pasted if the field can't be read at delivery. One that started in a password field and was pasted into an ordinary one is kept as before.
 
+### Fixed
+
+- Hi-Fi cards on Mac no longer drop accents. A card with a letter the pixel font can't draw, such as the é in "café", now shows in the Classic design.
+
 ## [0.13.8] - 2026-12-20
 
 ### Changed

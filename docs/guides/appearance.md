@@ -55,6 +55,6 @@ Hi-Fi's bitmap readouts keep their own artwork.
 ## Known quirks
 
 - Glass picks clear or smoked from the wallpaper behind it, so a dark window over a bright wallpaper can lower contrast. Try switching styles.
-- The Hi-Fi card falls back to the Classic card for text its pixel font can't draw.
+- The Hi-Fi card falls back to the Classic card for text its pixel font can't draw, including any accented letter.
 
 See the [known limits](../KNOWN-LIMITS.md).
