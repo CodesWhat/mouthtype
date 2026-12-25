@@ -2,9 +2,6 @@ import AppKit
 import SwiftUI
 
 @MainActor final class SettingsWindow: NSWindowController, NSWindowDelegate {
-    static let contentSize = SettingsTheme.windowSize
-    static let minimumContentSize = SettingsTheme.minimumSize
-
     let model: SettingsModel
     private let refreshDiagnostics: () -> Void
     private var actions: SettingsActions
@@ -12,6 +9,7 @@ import SwiftUI
     private let fullKeyboardAccess: @MainActor () -> Bool
     private let favicons: SiteFaviconStore
     private let notifications: NotificationCenter
+    private let visibleFrame: @MainActor (NSWindow?) -> NSRect?
     private nonisolated(unsafe) var transparencyObserver: NSObjectProtocol?
     private var presentedThisTurn = false
     var isObservingTransparency: Bool { transparencyObserver != nil }
@@ -21,7 +19,8 @@ import SwiftUI
         reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency },
         fullKeyboardAccess: @escaping @MainActor () -> Bool = SettingsView.systemFullKeyboardAccess,
         notifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        favicons: SiteFaviconStore = .shared
+        favicons: SiteFaviconStore = .shared,
+        visibleFrame: @escaping @MainActor (NSWindow?) -> NSRect? = { ($0?.screen ?? NSScreen.main)?.visibleFrame }
     ) {
         self.model = model
         self.fullKeyboardAccess = fullKeyboardAccess
@@ -29,23 +28,44 @@ import SwiftUI
         self.actions = actions
         self.reduceTransparency = reduceTransparency
         self.notifications = notifications
+        self.visibleFrame = visibleFrame
         refreshDiagnostics = actions.refreshDiagnostics
+        let fit = SettingsWindowFit(visible: visibleFrame(nil)?.size)
         let window = SettingsNSWindow(
-            contentRect: NSRect(origin: .zero, size: Self.contentSize),
+            contentRect: NSRect(origin: .zero, size: fit.content),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Mouthtype Settings"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.contentMinSize = Self.minimumContentSize
+        window.contentMinSize = fit.minimum
         window.isReleasedWhenClosed = false
+        window.model = model
         super.init(window: window)
         applyContent()
-        window.setContentSize(Self.contentSize)
+        window.setContentSize(fit.content)
+        window.placeTrafficLights()
+        window.observeTrafficLights()
         window.delegate = self
         window.center()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// Keeps the window no larger than its screen, and the resize limit reachable on it.
+    func fitToScreen() {
+        guard let window, !window.styleMask.contains(.fullScreen), let visible = visibleFrame(window) else { return }
+        window.contentMinSize = SettingsWindowFit(visible: visible.size).minimum
+        guard window.frame.width > visible.width || window.frame.height > visible.height else { return }
+        window.setFrame(SettingsWindowFit.frame(window.frame, within: visible), display: true)
+    }
+
+    func windowDidResize(_ notification: Notification) { (window as? SettingsNSWindow)?.placeTrafficLights() }
+    func windowDidResignKey(_ notification: Notification) { (window as? SettingsNSWindow)?.placeTrafficLights() }
+    func windowDidChangeScreen(_ notification: Notification) { fitToScreen() }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        (window as? SettingsNSWindow)?.placeTrafficLights()
+        fitToScreen()
+    }
 
     deinit {
         if let transparencyObserver { notifications.removeObserver(transparencyObserver) }
@@ -98,6 +118,7 @@ import SwiftUI
         // The window becoming key a moment later would repeat all three; skip it within this run-loop turn.
         presentedThisTurn = true
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.presentedThisTurn = false } }
+        fitToScreen()
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -121,6 +142,7 @@ import SwiftUI
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        (window as? SettingsNSWindow)?.placeTrafficLights()
         startObservingTransparency()
         guard !presentedThisTurn else { return }
         refreshDiagnostics()
@@ -181,6 +203,75 @@ import SwiftUI
 
 /// The Settings window. The app runs without a main menu, so nothing supplies Cmd-W; handle it here.
 final class SettingsNSWindow: NSWindow {
+    weak var model: SettingsModel?
+
+    /// Traffic light centres from the window's top left, as drawn.
+    static let trafficLightCentres: [(button: NSWindow.ButtonType, centre: CGPoint)] = [
+        (.closeButton, CGPoint(x: 26, y: 23)), (.miniaturizeButton, CGPoint(x: 46, y: 23)), (.zoomButton, CGPoint(x: 66, y: 23)),
+    ]
+
+    /// AppKit lays the titlebar out again on resize and on key changes, so put the buttons back whenever one moves.
+    func observeTrafficLights() {
+        for light in Self.trafficLightCentres {
+            guard let button = standardWindowButton(light.button) else { continue }
+            button.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(trafficLightMoved), name: NSView.frameDidChangeNotification, object: button)
+        }
+    }
+
+    @objc private func trafficLightMoved() { placeTrafficLights() }
+
+    func placeTrafficLights() {
+        guard !styleMask.contains(.fullScreen) else { return }
+        for light in Self.trafficLightCentres {
+            guard let button = standardWindowButton(light.button), let bar = button.superview else { continue }
+            let size = button.frame.size
+            let y = bar.isFlipped ? light.centre.y - size.height / 2 : bar.bounds.height - light.centre.y - size.height / 2
+            let origin = CGPoint(x: light.centre.x - size.width / 2, y: y)
+            if button.frame.origin != origin { button.setFrameOrigin(origin) }
+        }
+    }
+
+    /// The sidebar toggle button, a button, key command and View menu item all end here.
+    @objc func toggleMouthtypeSidebar(_ sender: Any?) {
+        guard let model, attachedSheet == nil else { return }
+        let hiding = !model.sidebarHidden
+        let moveFocus = hiding && sidebarHoldsFocus
+        model.setSidebarHidden(hiding)
+        guard moveFocus else { return }
+        focusSidebarToggle()
+        // Removing the sidebar can drop first responder a turn later.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.model?.sidebarHidden == true, self.firstResponder === self else { return }
+                self.focusSidebarToggle()
+            }
+        }
+    }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(toggleMouthtypeSidebar(_:)) else { return super.validateMenuItem(menuItem) }
+        menuItem.title = SidebarToggle.label(hidden: model?.sidebarHidden == true)
+        return attachedSheet == nil
+    }
+
+    private var sidebarHoldsFocus: Bool {
+        guard let view = firstResponder as? NSView, !(view is NSText), view !== contentView, let content = contentView else { return false }
+        let frame = view.convert(view.bounds, to: nil)
+        return frame.minX < SettingsTheme.sidebarWidth && frame.maxY <= content.frame.height - SettingsTheme.headerHeight + 1
+    }
+
+    var sidebarToggle: SidebarToggleButton? {
+        func find(_ view: NSView) -> SidebarToggleButton? {
+            (view as? SidebarToggleButton) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return contentView.flatMap(find)
+    }
+
+    private func focusSidebarToggle() {
+        if let sidebarToggle { _ = makeFirstResponder(sidebarToggle) }
+    }
+
     /// The Mouthtype settings window, whichever window happens to be key. Sheets that belong to a page attach here.
     @MainActor static var existing: SettingsNSWindow? {
         let all = NSApp.windows.compactMap { $0 as? SettingsNSWindow }
@@ -191,6 +282,10 @@ final class SettingsNSWindow: NSWindow {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.type == .keyDown, flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
             performClose(nil)
+            return true
+        }
+        if event.type == .keyDown, flags == [.command, .control], event.charactersIgnoringModifiers?.lowercased() == "s" {
+            toggleMouthtypeSidebar(nil)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -235,7 +330,7 @@ final class SettingsNSWindow: NSWindow {
         var target = responder as? NSView
         if let editor = responder as? NSText, editor.isFieldEditor, let owner = editor.delegate as? NSView { target = owner }
         guard let view = target, view.enclosingScrollView != nil,
-            view.convert(view.bounds, to: nil).minX >= SettingsTheme.sidebarWidth
+            view.convert(view.bounds, to: nil).minX >= SettingsView.sidebarEdge(in: self)
         else { return }
         view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -12))
     }

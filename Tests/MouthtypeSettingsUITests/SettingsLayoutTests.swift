@@ -24,16 +24,18 @@ import MouthtypeCore
 
     // MARK: Window
 
-    @Test func windowIs900By620WithMinimum860By600() throws {
+    @Test func windowIs1350By850WithMinimum900By620() throws {
         let model = try makeModel()
-        let controller = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
+        let controller = SettingsWindow(
+            model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons,
+            visibleFrame: { _ in NSRect(x: 0, y: 0, width: 1920, height: 1050) })
         let window = try #require(controller.window)
-        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 900, height: 620))
-        #expect(window.contentMinSize == NSSize(width: 860, height: 600))
+        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 1350, height: 850))
+        #expect(window.contentMinSize == NSSize(width: 900, height: 620))
         #expect(window.styleMask.contains(.fullSizeContentView) && window.styleMask.contains(.resizable))
         #expect(window.titlebarAppearsTransparent && window.titleVisibility == .hidden)
         #expect(window.title == "Mouthtype Settings" && !window.isVisible)
-        #expect(SettingsTheme.sidebarWidth == 212)
+        #expect(SettingsTheme.sidebarWidth == 216)
     }
 
     @Test func sidebarIsGlassUnlessReduceTransparencyIsOn() throws {

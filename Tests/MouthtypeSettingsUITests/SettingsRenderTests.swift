@@ -21,7 +21,7 @@ import MouthtypeCore
             for page in SettingsPage.allCases {
                 model.page = page
                 let bitmap = try SettingsRender.render(model: model, actions: actions, dark: appearance == "dark")
-                #expect(bitmap.pixelsWide >= 900 && bitmap.pixelsHigh >= 620)
+                #expect(bitmap.pixelsWide >= 1350 && bitmap.pixelsHigh >= 850)
                 try SettingsRender.save(bitmap, name: "settings-\(page.rawValue)-\(appearance)")
             }
             model.setAdvancedOptions(true)
@@ -60,7 +60,7 @@ import MouthtypeCore
             let bitmap = try SettingsRender.render(
                 model: model, actions: actions, dark: false,
                 size: SettingsTheme.minimumSize)
-            #expect(bitmap.pixelsWide >= 860 && bitmap.pixelsHigh >= 600)
+            #expect(bitmap.pixelsWide >= 900 && bitmap.pixelsHigh >= 620)
             try SettingsRender.save(bitmap, name: "settings-\(page.rawValue)-minimum")
         }
         #expect(controller.window?.isVisible == false)

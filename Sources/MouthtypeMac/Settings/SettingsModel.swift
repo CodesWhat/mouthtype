@@ -87,6 +87,8 @@ import UniformTypeIdentifiers
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
     private(set) var easyReader = false
     private(set) var advancedOptions = false
+    /// Whether the main window's sidebar is hidden.
+    private(set) var sidebarHidden = false
     private(set) var sounds: Bool
     private(set) var quietAudioMode = QuietAudioMode.mute
     private(set) var matchKeyboardLanguage = false
@@ -282,6 +284,13 @@ import UniformTypeIdentifiers
     func setEasyReader(_ enabled: Bool) {
         defaults.set(enabled, forKey: Self.easyReaderKey)
         easyReader = enabled
+    }
+
+    static let sidebarHiddenKey = "settingsSidebarHidden"
+
+    func setSidebarHidden(_ hidden: Bool) {
+        sidebarHidden = hidden
+        defaults.set(hidden, forKey: Self.sidebarHiddenKey)
     }
 
     static let advancedOptionsKey = "settingsAdvancedOptions"
@@ -501,6 +510,7 @@ import UniformTypeIdentifiers
         dictationHook.recheck()
         easyReader = defaults.bool(forKey: Self.easyReaderKey)
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
+        sidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
         audioRetention = AudioRetentionPreference.load(defaults)
         textRetention = TextRetentionPreference.load(defaults)
         livePreview = LivePreviewPreference.isEnabled(defaults)

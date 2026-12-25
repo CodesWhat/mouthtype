@@ -131,7 +131,7 @@ import Testing
         window.contentView = host
         let size = host.fittingSize
         #expect(size.width == width)
-        #expect(size.height <= SettingsTheme.windowSize.height, "\(name) is \(size.height) tall")
+        #expect(size.height <= SettingsTheme.minimumSize.height, "\(name) is \(size.height) tall")
         host.setFrameSize(size)
         host.layoutSubtreeIfNeeded()
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))

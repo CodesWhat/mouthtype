@@ -170,7 +170,7 @@ import Testing
         let size = host.fittingSize
         #expect(size.width == width)
         // The Settings window can't be shorter than this, so a sheet that fits it fits the screen.
-        #expect(size.height <= SettingsTheme.windowSize.height, "\(name) is \(size.height) tall")
+        #expect(size.height <= SettingsTheme.minimumSize.height, "\(name) is \(size.height) tall")
         host.setFrameSize(size)
         host.layoutSubtreeIfNeeded()
         if atEnd {

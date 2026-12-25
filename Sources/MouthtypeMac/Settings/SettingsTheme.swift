@@ -7,9 +7,15 @@ enum SettingsTheme {
     static let controlNS = DesignPalette.NS.accentMark
     static let control = Color(nsColor: controlNS)
 
-    static let windowSize = NSSize(width: 900, height: 620)
-    static let minimumSize = NSSize(width: 860, height: 600)
-    static let sidebarWidth: CGFloat = 212
+    /// The content size the window opens at, and the smallest it resizes to. Both shrink to a screen that is smaller.
+    static let windowSize = NSSize(width: 1350, height: 850)
+    static let minimumSize = NSSize(width: 900, height: 620)
+    static let sidebarWidth: CGFloat = 216
+    /// The tinted strip above the sidebar and page: traffic lights, sidebar toggle, window drag.
+    static let headerHeight: CGFloat = 48
+    /// The page panel's gap from the window edges, and its corner radius.
+    static let panelInset: CGFloat = 8
+    static let panelRadius: CGFloat = 12
 }
 
 /// Every point size the Settings window uses. Nothing may go below `minimum`.
