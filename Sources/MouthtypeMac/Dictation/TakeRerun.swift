@@ -73,7 +73,7 @@ extension DictationPipeline {
         try Task.checkCancellation()
         var transcription = try await selected.transcribe(samples: trimmed.samples, language: options.language)
         try Task.checkCancellation()
-        let language = transcription.language ?? languageResolver.resolve(options.language, text: transcription.text)
+        let language = languageResolver.resolve(options.language, text: transcription.text, engine: transcription.language)
         let head = trimmed.headTrimmedMs / 1_000
         for index in transcription.words.indices {
             transcription.words[index].start += head

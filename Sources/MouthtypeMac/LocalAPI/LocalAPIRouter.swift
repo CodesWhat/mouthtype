@@ -252,8 +252,8 @@ struct LocalAPIRouter: Sendable {
         case .vtt:
             return .text(try FileTranscriptionCommand.render(result, format: .vtt))
         case .verboseJSON:
-            let spoken =
-                result.transcription.language ?? LanguageResolver(detector: NLLanguageDetector()).resolve(transcript.language, text: text)
+            let spoken = LanguageResolver(detector: NLLanguageDetector()).resolve(
+                transcript.language, text: text, engine: result.transcription.language)
             let segments = SubtitleFormatter.cues(from: result.transcription.words).enumerated().map { index, cue in
                 VerboseTranscript.Segment(id: index, start: cue.start, end: cue.end, text: cue.text)
             }

@@ -56,6 +56,28 @@ import Testing
         #expect(resolver([(.german, 0.99)]).detect(sentence, candidates: []) == .english)
     }
 
+    @Test func confidentTextBeatsTheEnginesAnswer() {
+        let auto = DictationLanguageRequest.auto(candidates: [.english, .german])
+        #expect(resolver([(.german, 0.9)]).resolve(auto, text: sentence, engine: .english) == .german)
+    }
+
+    @Test func aShortTakeKeepsTheEnginesAnswer() {
+        let auto = DictationLanguageRequest.auto(candidates: [.english, .japanese])
+        #expect(resolver([(.english, 0.99)]).resolve(auto, text: "はい", engine: .japanese) == .japanese)
+    }
+
+    @Test func unsureTextTakesTheEnginesAnswerThenThePrimaryLanguage() {
+        let auto = DictationLanguageRequest.auto(candidates: [.english, .german])
+        #expect(resolver([(.english, 0.3)]).resolve(auto, text: sentence, engine: .german) == .german)
+        #expect(resolver([(.german, 0.3)]).resolve(auto, text: sentence, engine: nil) == .english)
+        #expect(resolver([(.german, 0.9)]).resolve(auto, text: sentence, engine: nil) == .german)
+    }
+
+    @Test func anExplicitLanguageIgnoresTheText() {
+        #expect(resolver([(.german, 0.99)]).resolve(.explicit(.polish), text: sentence, engine: .polish) == .polish)
+        #expect(resolver([(.german, 0.99)]).resolve(.explicit(.polish), text: sentence, engine: nil) == .polish)
+    }
+
     @Test func noDetectorMeansTheFirstCandidate() {
         #expect(LanguageResolver(detector: nil).detect(sentence, candidates: [.german, .english]) == .german)
     }

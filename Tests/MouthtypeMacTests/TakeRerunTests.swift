@@ -64,6 +64,37 @@ import Testing
         #expect(try Data(contentsOf: audio.url) == original)
     }
 
+    @Test func aRerunReadsTheLanguageFromTheTextBeforeTheEngine() async throws {
+        actor MislabelingEngine: Transcriber {
+            let id = "test-model"
+            let displayName = "Test model"
+            func prepare() async throws {}
+            func transcribe(samples: [Float]) async throws -> Transcription {
+                Transcription(text: "um drei Uhr bin ich da", processingSeconds: 0, engineID: id, language: .english)
+            }
+            func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
+                try await transcribe(samples: samples)
+            }
+        }
+        struct German: LanguageDetector {
+            func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+                [(.german, 0.95)]
+            }
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let audio = try AudioArchive(supportDirectory: directory).write(samples: Array(repeating: 0.1, count: 16_000), id: "original")
+        var pipeline = pipeline()
+        pipeline.languageResolver = LanguageResolver(detector: German())
+        var options = options
+        options.level = .basic
+        options.language = .auto(candidates: [.english, .german])
+
+        let revised = try await pipeline.rerun(item(audio.url), options: options) { _ in MislabelingEngine() }
+        // Read as English, the take would lose "um" as a filler.
+        #expect(revised.lowercased().hasPrefix("um drei uhr"))
+    }
+
     @Test func missingAudioNeverCreatesAnEngine() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         await #expect(throws: TakeRerunError.missingAudio) {
