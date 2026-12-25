@@ -179,7 +179,9 @@ import Testing
         let m = MatrixPillLayout.Metrics(scale)
         skin.showRecording(locked: false)
         // As wide as "PAUSED" needs in each skin's face, so it isn't the Large size's exact double in Minimal.
-        let held: CGFloat = kind == .matrix ? 124 * scale.factor : scale == .large ? 257 : 131
+        // It's rounded up to an even number of pixels, so Minimal is a point wider on a 1x display.
+        let needed: CGFloat = kind == .matrix ? 124 * scale.factor : scale == .large ? 257 : 131
+        let held = ClassicPillLayout.evenCeil(needed, scale: NSScreen.main?.backingScaleFactor ?? 2)
         #expect(skin.capsuleRect.size == CGSize(width: held, height: 30 * scale.factor))
         #expect(skin.controlFrames.isEmpty)
         skin.showRecording(locked: true)
