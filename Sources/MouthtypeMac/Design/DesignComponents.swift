@@ -137,6 +137,12 @@ struct DesignInfoButton: View {
     }
 }
 
+/// The titles of the page headers on screen, so a test can read what a page calls itself.
+struct DesignPageTitles: PreferenceKey {
+    static let defaultValue: [String] = []
+    static func reduce(value: inout [String], nextValue: () -> [String]) { value += nextValue() }
+}
+
 struct DesignPageHeader<Trailing: View>: View {
     @Environment(\.designReading) private var reading
     let title: String
@@ -151,6 +157,7 @@ struct DesignPageHeader<Trailing: View>: View {
         Text(title).font(DesignFont.serif(titleSize)).foregroundStyle(DesignPalette.ink)
             .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier(titleIdentifier ?? "")
+            .preference(key: DesignPageTitles.self, value: [title])
     }
 
     @ViewBuilder private var subheading: some View {
@@ -323,6 +330,8 @@ struct DesignPopup<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let choices: [DesignChoice<Value>]
+    /// A fixed width for the drawn control, with the value on the left and the chevron on the right.
+    var width: CGFloat?
 
     private var current: String { choices.first { $0.value == selection }?.label ?? "" }
 
@@ -334,9 +343,10 @@ struct DesignPopup<Value: Hashable>: View {
         } label: {
             HStack(spacing: 8) {
                 Text(current).font(DesignFont.sans(reading.detail)).foregroundStyle(DesignPalette.ink)
+                if width != nil { Spacer(minLength: 0) }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(reading.secondary)
             }
-            .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: reading.enlarged ? 32 : 28)
+            .padding(.leading, 10).padding(.trailing, 8).frame(width: width).frame(minHeight: reading.enlarged ? 32 : 28)
             .background(RoundedRectangle(cornerRadius: 7).fill(DesignPalette.surface))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 7))
@@ -412,6 +422,8 @@ struct DesignButtonStyle: ButtonStyle {
     @Environment(\.designReading) private var reading
     enum Kind { case primary, secondary }
     var kind: Kind = .secondary
+    /// The 32 pt buttons in a page's title row and a sheet's footer.
+    var large = false
     @Environment(\.isEnabled) private var isEnabled
 
     private func labelColour(_ role: ButtonRole?) -> Color {
@@ -420,11 +432,11 @@ struct DesignButtonStyle: ButtonStyle {
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7)
+        let shape = RoundedRectangle(cornerRadius: large ? 8 : 7)
         configuration.label
-            .font(DesignFont.sans(reading.detail, .medium))
+            .font(DesignFont.sans(large ? 13.5 : reading.detail, .medium))
             .foregroundStyle(labelColour(configuration.role))
-            .padding(.horizontal, 10).frame(minHeight: reading.enlarged ? 32 : 28)
+            .padding(.horizontal, large ? 13 : 10).frame(minHeight: reading.enlarged || large ? 32 : 28)
             .background(shape.fill(kind == .primary ? DesignPalette.accent : DesignPalette.surface))
             .overlay { shape.strokeBorder(kind == .secondary ? DesignPalette.hair : DesignPalette.accentMark, lineWidth: 1) }
             .overlay { if configuration.isPressed { shape.fill(Color.black.opacity(0.1)) } }
@@ -436,6 +448,8 @@ struct DesignButtonStyle: ButtonStyle {
 extension ButtonStyle where Self == DesignButtonStyle {
     static var designPrimary: DesignButtonStyle { DesignButtonStyle(kind: .primary) }
     static var designSecondary: DesignButtonStyle { DesignButtonStyle(kind: .secondary) }
+    static var designPrimaryLarge: DesignButtonStyle { DesignButtonStyle(kind: .primary, large: true) }
+    static var designSecondaryLarge: DesignButtonStyle { DesignButtonStyle(kind: .secondary, large: true) }
 }
 
 // MARK: Navigation

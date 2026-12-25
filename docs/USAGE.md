@@ -84,8 +84,8 @@ Open **Dictionary** in the Mouthtype window sidebar to add, edit or delete words
 Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on one line (long text fades out at the edge), and a tag: TEXT, n LINES, CLIPBOARD or DATE.
 
 - **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
-- Below the phrases, **On selected text** lists the menu bar transforms and whether the Thorough model they need is ready.
-- **Your transforms** saves your own instructions for Transform Selection. The same page has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
+- The **On selected text** tab lists the menu bar transforms and whether the Thorough model they need is ready.
+- The **Your transforms** tab saves your own instructions for Transform Selection. **On selected text** has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
 - To revise your last take, leave the cursor at its end and choose **Edit Last Take by Voice**. To start from an empty field, choose **Draft by Voice**. Both menu commands show a preview. Only **Accept** changes the field.
 - For example, set “my work email” to your email address, then say it alone or inside a sentence. Matching ignores capitalization, uses whole phrases, and picks the longest match.
 - The library starts empty and is stored locally in `~/Library/Application Support/Mouthtype/phrases.json`.

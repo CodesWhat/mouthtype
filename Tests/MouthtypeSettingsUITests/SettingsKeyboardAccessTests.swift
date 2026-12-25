@@ -8,9 +8,12 @@ import Testing
 
 /// Builds the real Settings window offscreen and checks the keyboard path from the sidebar into each page.
 @MainActor @Suite(.serialized) struct SettingsKeyboardAccessTests {
-    private func makeWindow(page: SettingsPage, fullKeyboardAccess: Bool = false, home: HomeLogModel = HomeLogModel()) -> SettingsWindow {
+    private func makeWindow(
+        page: SettingsPage, fullKeyboardAccess: Bool = false, home: HomeLogModel = HomeLogModel(), spellings: SpellingEditor? = nil,
+        suggestions: SpellingSuggestionsModel? = nil
+    ) -> SettingsWindow {
         let defaults = TestDefaults.make("SettingsKeyboardTests")
-        let model = SettingsModel(defaults: defaults, home: home)
+        let model = SettingsModel(defaults: defaults, home: home, spellings: spellings, spellingSuggestions: suggestions)
         model.page = page
         // Uninstalled built-in apps are hidden from the Style lists, so pad every list with sites to keep the page taller than the fold on any machine.
         if page == .style {
@@ -36,11 +39,15 @@ import Testing
     /// lets a test process become the active app depends on the desktop session, so the window is only required to be key when `requireKey`
     /// is set (tests that send real key events). Gaining key status is quick when it is possible at all, so the wait is short and a
     /// headless or unfocused run fails fast with a clear message instead of running on with no key window.
-    private func keyWindow(page: SettingsPage, fullKeyboardAccess: Bool, requireKey: Bool = false, home: HomeLogModel = HomeLogModel()) async throws -> (SettingsWindow, SettingsNSWindow) {
+    private func keyWindow(
+        page: SettingsPage, fullKeyboardAccess: Bool, requireKey: Bool = false, home: HomeLogModel = HomeLogModel(),
+        spellings: SpellingEditor? = nil, suggestions: SpellingSuggestionsModel? = nil
+    ) async throws -> (SettingsWindow, SettingsNSWindow) {
         _ = NSApplication.shared
         Self.installSystemFullKeyboardAccessOverride
         Self.forcedSystemFullKeyboardAccess = fullKeyboardAccess
-        let controller = makeWindow(page: page, fullKeyboardAccess: fullKeyboardAccess, home: home)
+        let controller = makeWindow(
+            page: page, fullKeyboardAccess: fullKeyboardAccess, home: home, spellings: spellings, suggestions: suggestions)
         let window = try #require(controller.window as? SettingsNSWindow)
         NSApp.setActivationPolicy(.regular)
         NSApp.finishLaunching()
@@ -230,6 +237,52 @@ import Testing
     }
 
     /// Every view `nextKeyView` links from the first proxy, in order, until the loop closes.
+    /// A word row draws its star and trash only on hover or while it holds focus. Focusing the word from the keyboard must draw
+    /// the trash, without moving anything.
+    @Test func keyboardFocusInAWordRowDrawsItsHiddenActions() async throws {
+        let dir = TestScratch.folder("mouthtype-word-focus")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FileVocabulary(url: dir.appendingPathComponent("dictionary.json"))
+        try store.save(heard: "tahoe", written: "Tahoe")
+        let (controller, window) = try await keyWindow(
+            page: .dictionary, fullKeyboardAccess: true, spellings: SpellingEditor(store: store),
+            suggestions: SpellingSuggestionsModel(vocabulary: store, dismissedURL: dir.appendingPathComponent("dismissed.json")))
+        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        let content = try #require(window.contentView)
+        func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+        let proxies = try keyViewChain(window).filter {
+            String(describing: type(of: $0)) == "KeyViewProxy" && frame($0).minX >= SettingsTheme.sidebarWidth
+        }
+        // The word is the one tall wide stop, and the trash the small stop furthest right on its line.
+        let word = try #require(proxies.first { frame($0).height >= 50 && frame($0).width > 200 }, "\(proxies.map(frame))")
+        let line = proxies.filter { $0 !== word && abs(frame($0).midY - frame(word).midY) < 4 }
+        #expect(line.count == 2, "star and trash: \(line.map(frame))")
+        let trash = try #require(line.max { frame($0).minX < frame($1).minX })
+        func inked() throws -> Bool {
+            content.layoutSubtreeIfNeeded()
+            let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+            let rect = trash.convert(trash.bounds, to: content).insetBy(dx: 5, dy: 5)
+            let top = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
+            var shades: Set<Int> = []
+            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                for y in Int(top * scale)..<Int((top + rect.height) * scale) {
+                    if let colour = bitmap.colorAt(x: x, y: y) { shades.insert(Int((colour.redComponent * 40).rounded())) }
+                }
+            }
+            return shades.count > 1
+        }
+        _ = window.makeFirstResponder(nil)
+        try await Task.sleep(for: .milliseconds(150))
+        let before = frame(word)
+        #expect(try !inked(), "the trash is not drawn without hover or focus")
+        #expect(window.makeFirstResponder(word))
+        #expect(await awaitCondition(timeout: .seconds(3)) { (try? inked()) == true }, "focusing the word draws the trash")
+        #expect(frame(word) == before)
+    }
+
     private func keyViewChain(_ window: NSWindow) throws -> [NSView] {
         var proxies: [NSView] = []
         func collect(_ view: NSView) {

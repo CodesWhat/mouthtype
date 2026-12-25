@@ -518,7 +518,7 @@ These entries support a future coordinated paste investigation. They do not prov
 
 ## Dictionary
 
-**Dictionary** (saved spellings) is a page in this window, with the same save, cancel and draft protection as before. A word groups every rule with the same written spelling, and New word and Edit word open as a sheet. Settings changes save immediately. <kbd>Command</kbd>+<kbd>W</kbd> closes the window.
+**Dictionary** (saved spellings) is a page in this window, with the same save, cancel and draft protection as before. A word groups every rule with the same written spelling, and New word and Edit word open as a sheet. The magnifier above the list opens search. Point at a row, or Tab to it, for its star, pencil and trash; the trash asks first. Settings changes save immediately. <kbd>Command</kbd>+<kbd>W</kbd> closes the window.
 
 Switching to another page, or closing the window, with an unsaved spelling or phrase asks first: **Keep Editing** stays on the page with your draft, **Discard** drops it. Suggestions are only looked up while Dictionary is showing.
 
@@ -561,14 +561,14 @@ Phrases has **Export CSV…**, which saves `trigger,expansion` with multiline ex
 
 ### Suggestions
 
-**Suggestions** sits at the top of Saved spellings. Mouthtype looks at your last 1,000 takes (secure-field, imported and translated takes are left out) and your saved spellings, and offers:
+**Suggestions** sits at the top of Dictionary. Mouthtype looks at your last 1,000 takes (secure-field, imported and translated takes are left out) and your saved spellings, and offers:
 
 - Names it keeps mishearing.
 - Lowercase names and brands.
 - Split compounds like "dry doc" for Drydock.
 - Saved spellings that backfire: an everyday word like "win" that rewrites to a name, or a rule that has matched nothing in a long history.
 
-With nothing to offer it shows one line saying so. Each suggestion shows what it would save, how many times it was heard, and **Examples** with short fragments of the takes.
+With nothing to offer it shows one line saying so. Each suggestion shows what it would save, and **Examples** with how many times it was heard and short fragments of the takes.
 
 - **Add** saves it through the same path as New Spelling (a hazard shows **Remove** instead and deletes the rule), and a brief **Undo** appears under the list.
 - **Dismiss** is remembered in `dismissed-suggestions.json` next to `dictionary.json`, and the suggestion only comes back if its count doubles.
@@ -578,11 +578,11 @@ With nothing to offer it shows one line saying so. Each suggestion shows what it
 
 ## Transforms
 
-**Transforms** (phrases) is a page in this window, with the same save, cancel and draft protection as Dictionary. See the Dictionary section for the unsaved-draft prompt. For the Transform Selection panel, see [writing tools](WRITING-TOOLS.md).
+**Transforms** (phrases) is a page in this window with three tabs, **When you say**, **On selected text** and **Your transforms**, and the same save, cancel and draft protection as Dictionary. See the Dictionary section for the unsaved-draft prompt. For the Transform Selection panel, see [writing tools](WRITING-TOOLS.md).
 
-**Edit by voice shortcut** on the Transforms page sets an optional global shortcut for Edit Selection by Voice: Off (the default), ⌃⌥E or ⌃⌥⌘E. The same command is in the menu. It records an instruction up to 20 seconds, works on up to 8,000 selected characters and uses the Thorough model. See [transforms](guides/transforms.md#edit-selection-by-voice).
+**Edit by voice shortcut** on the **On selected text** tab sets an optional global shortcut for Edit Selection by Voice: Off (the default), ⌃⌥E or ⌃⌥⌘E. The same command is in the menu. It records an instruction up to 20 seconds, works on up to 8,000 selected characters and uses the Thorough model. See [transforms](guides/transforms.md#edit-selection-by-voice).
 
-**Your transforms** is a card on the Transforms page for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the card and never overwritten. The four built-in transforms can't be edited or removed.
+**Your transforms** is the tab for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the tab and never overwritten. The four built-in transforms can't be edited or removed.
 
 ## First-run setup
 

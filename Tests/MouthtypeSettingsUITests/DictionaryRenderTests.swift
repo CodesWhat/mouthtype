@@ -48,11 +48,32 @@ import MouthtypeCore
         }
     }
 
+    @Test(arguments: [false, true])
+    func theSmallestWindowHoldsTheDictionary(dark: Bool) throws {
+        let f = try fixture(words: sample)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let bitmap = try SettingsRender.render(model: f.model, actions: SettingsActions(), dark: dark, size: NSSize(width: 900, height: 620))
+        #expect(bitmap.pixelsWide >= 900)
+        try SettingsRender.save(bitmap, name: "dictionary-small-\(dark ? "dark" : "light")")
+    }
+
+    @Test(arguments: [false, true])
+    func searchingWithNoMatchRendersItsNote(dark: Bool) throws {
+        let f = try fixture(words: sample)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let view = SpellingEditorView(editor: f.editor, suggestions: f.suggestions, startQuery: "zebra")
+        let size = NSSize(width: 676, height: 564)
+        let bitmap = try SettingsRender.render(view, dark: dark, size: size)
+        #expect(bitmap.pixelsWide >= Int(size.width))
+        try SettingsRender.save(bitmap, name: "dictionary-search-empty-\(dark ? "dark" : "light")")
+    }
+
     @Test func emptyLibraryRendersItsNote() throws {
         let f = try fixture(words: [])
         defer { try? FileManager.default.removeItem(at: f.dir) }
         let bitmap = try SettingsRender.render(model: f.model, actions: SettingsActions(), dark: false)
         try SettingsRender.save(bitmap, name: "dictionary-empty")
+        #expect(f.editor.words.isEmpty)
     }
 
     @Test func newWordSheetRendersInLightAndDark() throws {
