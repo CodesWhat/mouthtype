@@ -122,7 +122,7 @@ Normally every paste is plain text, so a phrase or cleanup instruction that writ
 
 It reads bold, italic, inline code, web and mail links, headings, bulleted and numbered lists with one nested level, and line breaks. Everything else stays as you said it. Markdown you typed into a phrase works too, so a phrase can paste a formatted signature or checklist.
 
-In apps that take rich text, the paste uses the font and size at the cursor when the field reports them. An empty field usually doesn't. Text colour isn't copied.
+In apps that take rich text, the paste uses the font and size of the text by the cursor when the field reports them. An empty field usually doesn't, and an empty line after large text (over 18 points) gets Helvetica 12. Text colour isn't copied.
 
 It's careful, because dictated text is full of symbols. `2 * 3 * 4`, `snake_case_name`, `*.swift`, `#1` and file paths stay as they are. A list needs at least two lines, so one line starting with "- " or "1. " isn't one.
 

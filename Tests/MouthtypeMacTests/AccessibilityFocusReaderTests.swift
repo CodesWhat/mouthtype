@@ -81,7 +81,9 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
         }
         if failing { return (.illegalArgument, nil) }
         if attribute == kAXAttributedStringForRangeParameterizedAttribute, let text = attributed[key(element, attribute)] {
-            return (.success, text)
+            // As a text view does, a range past the end is refused.
+            guard range.location >= 0, range.location + range.length <= text.length else { return (.illegalArgument, nil) }
+            return (.success, text.attributedSubstring(from: NSRange(location: range.location, length: range.length)))
         }
         guard let text = ranged[key(element, attribute)] else { return (.attributeUnsupported, nil) }
         return (.success, text as CFString)
@@ -625,49 +627,117 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
 
     // MARK: The font at the insertion point
 
-    private static func font(_ name: String, _ family: String, _ size: Double) -> NSAttributedString {
-        NSAttributedString(
-            string: "x",
-            attributes: [.init("AXFont"): ["AXFontName": name, "AXFontFamily": family, "AXFontSize": size] as [String: Any]])
+    /// Each run is its words and the family and size they are in.
+    private static func document(_ runs: [(String, String, Double)]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (words, family, size) in runs {
+            let font: [String: Any] = ["AXFontName": family, "AXFontFamily": family, "AXFontSize": size]
+            out.append(NSAttributedString(string: words, attributes: [.init("AXFont"): font]))
+        }
+        return out
     }
 
-    @Test(arguments: [(7, 0, 6), (0, 0, 0), (7, 3, 7), (0, 5, 0)])
-    func theFontIsReadBeforeTheCaretOrAtTheStartOfTheSelection(location: Int, length: Int, read: Int) throws {
+    private func style(
+        _ runs: [(String, String, Double)], at location: Int, selected: Int = 0, length: Int? = nil, knowsLength: Bool = true,
+        latin: Bool = true
+    ) -> (PasteStyle?, [CFRange]) {
         let (fake, reader) = make()
-        fake.set(field, kAXSelectedTextRangeAttribute, axRange(location, length))
-        fake.attributed[.init(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)] =
-            Self.font("Menlo-Regular", "Menlo", 15)
-        let style = reader.pasteStyle(of: FocusedElement(FakeAccessibility.element(field)))
-        #expect(style == PasteStyle(name: "Menlo-Regular", family: "Menlo", size: 15))
-        #expect(fake.ranges.map(\.location) == [read] && fake.ranges.map(\.length) == [1])
+        let text = Self.document(runs)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(location, selected))
+        fake.attributed[.init(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)] = text
+        let style = reader.pasteStyle(
+            of: FocusedElement(FakeAccessibility.element(field)), length: knowsLength ? (length ?? text.length) : nil, latin: latin)
+        return (style, fake.ranges)
+    }
+
+    private static func expected(_ family: String, _ size: Double) -> PasteStyle? {
+        PasteStyle(name: family, family: family, size: size)
+    }
+
+    @Test func aSelectionGivesItsFirstCharactersFont() {
+        let (style, ranges) = style([("ab", "Menlo", 15), ("cd", "Georgia", 13)], at: 2, selected: 2)
+        #expect(style == Self.expected("Georgia", 13))
+        #expect(ranges.map(\.location) == [2] && ranges.map(\.length) == [1])
+    }
+
+    @Test(arguments: [("世界", "STSongti-SC-Regular"), ("✓", "ZapfDingbatsITC"), (" 한", "AppleMyungjo"), (", ", "Georgia")])
+    func midLineTheLastLatinLetterOrDigitGivesTheFont(tail: String, family: String) {
+        let runs = [("Room 4", "Menlo", 15.0), (tail, family, 15.0)]
+        let end = 6 + (tail as NSString).length
+        #expect(style(runs, at: end).0 == Self.expected("Menlo", 15))
+        // Text that is mostly not Latin takes the character before the caret.
+        #expect(style(runs, at: end, latin: false).0 == Self.expected(family, 15))
+    }
+
+    @Test func theLookBackStaysOnTheCurrentLineAndInTheWindow() {
+        #expect(style([("abc\n", "Menlo", 15), ("✓", "Georgia", 14)], at: 5).0 == Self.expected("Georgia", 14))
+        let (far, ranges) = style([("a", "Menlo", 15), (String(repeating: "·", count: 40), "Georgia", 14)], at: 41)
+        #expect(far == Self.expected("Georgia", 14))
+        #expect(ranges.map(\.location) == [9] && ranges.map(\.length) == [32])
+    }
+
+    @Test(arguments: [0, 6]) func atTheStartOfALineTheNextCharacterGivesTheFont(location: Int) {
+        let runs = location == 0 ? [("body", "Georgia", 14.0)] : [("Title\n", "Menlo", 28.0), ("body", "Georgia", 14.0)]
+        let (style, ranges) = style(runs, at: location)
+        #expect(style == Self.expected("Georgia", 14))
+        #expect(ranges.map { $0.location + $0.length } == [location + 1])
+    }
+
+    /// A 28 point title, Return, then a paste.
+    @Test func anEmptyLineAfterAHeadingHasNoStyle() {
+        #expect(style([("Title\n", "Menlo", 28)], at: 6).0 == nil)
+        // In the middle of the note, the empty line has its own newline after the caret.
+        #expect(style([("Title\n", "Menlo", 28), ("\n", "Menlo", 28), ("body", "Georgia", 14)], at: 6).0 == nil)
+    }
+
+    @Test func anEmptyLineTakesItsNewlinesFont() {
+        #expect(style([("body\n", "Georgia", 18)], at: 5).0 == Self.expected("Georgia", 18))
+        #expect(style([("Title\n", "Menlo", 28), ("\n", "Georgia", 14), ("x", "Menlo", 12)], at: 6).0 == Self.expected("Georgia", 14))
+    }
+
+    /// Nothing past the caret is asked for without a length that shows it is there, so the end of the text is never refused.
+    @Test func withoutALengthNothingPastTheCaretIsAsked() {
+        let runs = [("one\n", "Menlo", 15.0), ("two", "Georgia", 14.0)]
+        for location in [4, 7] {
+            let (_, ranges) = style(runs, at: location, knowsLength: false)
+            #expect(ranges.map { $0.location + $0.length } == [location])
+        }
+        #expect(style(runs, at: 4, knowsLength: false).0 == Self.expected("Menlo", 15))
+    }
+
+    /// An app whose count runs past what it will read gets one refused call and no second try.
+    @Test func aRefusedRangeIsNoStyleAndIsNotRetried() {
+        let (style, ranges) = style([("abc", "Menlo", 15)], at: 3, length: 4)
+        #expect(style == nil && ranges.count == 1)
     }
 
     @Test func noRangeNoAttributedStringOrNoFontIsNoStyle() {
         let element = FocusedElement(FakeAccessibility.element(field))
         let key = FakeAccessibility.Key(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)
         let (fake, reader) = make()
-        fake.attributed[key] = Self.font("Menlo-Regular", "Menlo", 15)
-        #expect(reader.pasteStyle(of: element) == nil)
+        fake.attributed[key] = Self.document([("x", "Menlo", 15)])
+        #expect(reader.pasteStyle(of: element, length: 1, latin: true) == nil)
         #expect(fake.ranges.isEmpty)
         fake.set(field, kAXSelectedTextRangeAttribute, axRange(0))
         fake.attributed[key] = nil
-        #expect(reader.pasteStyle(of: element) == nil)
+        #expect(reader.pasteStyle(of: element, length: 0, latin: true) == nil)
         fake.attributed[key] = NSAttributedString()
-        #expect(reader.pasteStyle(of: element) == nil)
+        #expect(reader.pasteStyle(of: element, length: 0, latin: true) == nil)
         fake.attributed[key] = NSAttributedString(string: "x")
-        #expect(reader.pasteStyle(of: element) == nil)
+        #expect(reader.pasteStyle(of: element, length: 1, latin: true) == nil)
     }
 
     @Test func aSlowFieldGetsNoFurtherCallOnceTheBudgetHasPassed() {
         let (fake, reader) = make()
-        fake.set(field, kAXSelectedTextRangeAttribute, axRange(3))
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(1))
         fake.attributed[.init(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)] =
-            Self.font("Menlo-Regular", "Menlo", 15)
+            Self.document([("x", "Menlo", 15)])
         fake.delays[kAXSelectedTextRangeAttribute] = AccessibilityFocusReader.prePasteBudget + 0.05
         let element = FocusedElement(FakeAccessibility.element(field))
-        #expect(reader.prePaste { reader.pasteStyle(of: element) } == nil)
+        #expect(reader.prePaste { reader.pasteStyle(of: element, length: 1, latin: true) } == nil)
         #expect(fake.ranges.isEmpty)
-        #expect((fake.timeout(of: "\(field):\(kAXSelectedTextRangeAttribute)") ?? .infinity) <= AccessibilityFocusReader.prePasteTimeout)
+        #expect(
+            (fake.timeout(of: "\(field):\(kAXSelectedTextRangeAttribute)") ?? .infinity) <= AccessibilityFocusReader.prePasteTimeout)
         #expect(AccessibilityFocusReader.deadline == nil)
     }
 }

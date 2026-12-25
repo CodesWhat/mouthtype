@@ -139,7 +139,9 @@ protocol FocusReading: AnyObject {
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)?
     func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor
     /// The font at the insertion point, for a formatted paste. Nil when the app doesn't say. Never call on a secure field.
-    func pasteStyle(of element: FocusedElement) -> PasteStyle?
+    /// `length` is the field's UTF-16 length when a read already made gave it. With `latin`, the text being pasted is mostly
+    /// Latin, so a Latin letter's font is preferred.
+    func pasteStyle(of element: FocusedElement, length: Int?, latin: Bool) -> PasteStyle?
     /// A bounded window of text around the cursor, for the cleanup pass. Nil when the app doesn't say.
     func insertionContext(of element: FocusedElement) -> InsertionContext?
     /// The value, length and selection a paste is verified against. Never call on a secure field.
@@ -174,7 +176,7 @@ extension FocusReading {
     func selectionSnapshot() -> FocusSnapshot { snapshot() }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func insertionContext(of element: FocusedElement) -> InsertionContext? { nil }
-    func pasteStyle(of element: FocusedElement) -> PasteStyle? { nil }
+    func pasteStyle(of element: FocusedElement, length: Int?, latin: Bool) -> PasteStyle? { nil }
     func readField(of element: FocusedElement) -> FieldReading { FieldReading() }
     func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading { readField(of: element) }
     func identitySnapshot() -> FocusSnapshot { snapshot() }
@@ -516,24 +518,52 @@ final class AccessibilityFocusReader: FocusReading {
         return String(units[start..<end]).flatMap { $0.last }.map(TextBeforeCursor.character) ?? .unknown
     }
 
-    /// The font of the selection's first character, else of the one before the caret, else of the one after it. An empty field
-    /// has none. The string read holds a character of the user's text: only its font leaves here.
-    func pasteStyle(of element: FocusedElement) -> PasteStyle? {
+    /// How far before the caret the font read looks.
+    static let styleWindow = 32
+    /// An empty line in a larger size than this is taken for one after a heading, which apps follow with body text.
+    static let largestEmptyLineSize = 18.0
+
+    /// A selection gives its first character's font. A caret gives that of the last ASCII letter or digit before it on its
+    /// line (else the character before it), so a substitute font for one symbol doesn't take over. At the start of a line it
+    /// gives the next character's, and on an empty line the newline's. One ranged read, and none past the caret unless
+    /// `length` shows a character there, since an app refuses a range past its end. A few characters of the user's text are
+    /// held for this call only, never logged or kept: only the font leaves here.
+    func pasteStyle(of element: FocusedElement, length: Int?, latin: Bool) -> PasteStyle? {
         let previous = Self.deadline
         let end = Date().addingTimeInterval(Self.prePasteBudget)
         Self.deadline = previous.map { min($0, end) } ?? end
         defer { Self.deadline = previous }
         guard let selection = Self.selectedRange(bounded(element.ref), backend: backend), !timeouts.expired() else { return nil }
-        let at = selection.length > 0 || selection.location == 0 ? selection.location : selection.location - 1
-        var range = CFRange(location: at, length: 1)
+        let start = selection.length > 0 ? selection.location : max(0, selection.location - Self.styleWindow)
+        let caret = selection.location - start
+        let after = selection.length == 0 && (length.map { selection.location < $0 } ?? false)
+        var range = CFRange(location: start, length: caret + (after || selection.length > 0 || selection.location == 0 ? 1 : 0))
         guard let query = AXValueCreate(.cfRange, &range),
             case let (status, value) = backend.copyParameterized(
                 bounded(element.ref), kAXAttributedStringForRangeParameterizedAttribute, query),
-            status == .success, let text = value as? NSAttributedString, text.length > 0,
-            let font = text.attribute(NSAttributedString.Key("AXFont"), at: 0, effectiveRange: nil) as? [String: Any],
-            let size = font["AXFontSize"] as? NSNumber
+            status == .success, let text = value as? NSAttributedString, text.length == range.length, text.length > 0
         else { return nil }
-        return PasteStyle(name: font["AXFontName"] as? String, family: font["AXFontFamily"] as? String, size: size.doubleValue)
+        let (index, emptyLine) = selection.length > 0 ? (0, false) : Self.styleSource(text.string as NSString, caret: caret, latin: latin)
+        guard let font = text.attribute(NSAttributedString.Key("AXFont"), at: index, effectiveRange: nil) as? [String: Any],
+            let size = (font["AXFontSize"] as? NSNumber)?.doubleValue, !(emptyLine && size > Self.largestEmptyLineSize)
+        else { return nil }
+        return PasteStyle(name: font["AXFontName"] as? String, family: font["AXFontFamily"] as? String, size: size)
+    }
+
+    /// Which character of `text`, read around a caret at `caret`, the paste takes its font from.
+    nonisolated private static func styleSource(_ text: NSString, caret: Int, latin: Bool) -> (index: Int, emptyLine: Bool) {
+        func scalar(_ index: Int) -> Unicode.Scalar? { Unicode.Scalar(text.character(at: index)) }
+        func isNewline(_ index: Int) -> Bool { scalar(index).map(CharacterSet.newlines.contains) ?? false }
+        if caret > 0, !isNewline(caret - 1) {
+            var index = caret - 1
+            while latin, index >= 0, !isNewline(index) {
+                if let found = scalar(index), found.isASCII, CharacterSet.alphanumerics.contains(found) { return (index, false) }
+                index -= 1
+            }
+            return (caret - 1, false)
+        }
+        if caret < text.length { return (caret, isNewline(caret)) }
+        return (caret - 1, true)
     }
 
     /// Characters read before and after the cursor. Held only for the one cleanup run; never stored or logged.

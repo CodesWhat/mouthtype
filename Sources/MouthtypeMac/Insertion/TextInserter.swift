@@ -646,12 +646,9 @@ final class TextInserter {
                     before: before, continuation: continuation, original: text, spaced: spaced, target: now
                 ))
             // Terminals stay plain: they would show the text either way, and a Return after one rests on the clipboard read.
-            let formatted: FormattedPaste? = now.bundleID.flatMap { bundleID in
+            var formatted: FormattedPaste? = now.bundleID.flatMap { bundleID in
                 formatsPaste(bundleID) && !PasteTargetPolicy.unconfirmedSendBundleIDs.contains(bundleID)
-                    ? FormattedPaste.make(original: text, before: before) {
-                        // A split paste stays plain, so it needs no font.
-                        chunkedPaste(bundleID) && spaced.utf8.count > PasteChunks.byteLimit ? nil : pasteStyle(for: now, secure: meantSecure)
-                    } : nil
+                    ? FormattedPaste.make(original: text, before: before) : nil
             }
             let keyCode = keys.pasteKeyCode()
             // Accessibility reads can wait on another app. Recheck before borrowing the clipboard or posting keys.
@@ -667,6 +664,10 @@ final class TextInserter {
             // With the field's text in hand the read-back can tell when the target has taken the paste, so the
             // clipboard waits for that instead of trusting the first read of the promise, which may be a sync's.
             let holdForField = fieldBefore?.value != nil
+            // After the baseline, whose length says whether there is text past the caret. A split paste stays plain.
+            if let words = formatted?.plain, !(chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit) {
+                formatted?.style = pasteStyle(for: now, secure: meantSecure, pasting: words, length: fieldBefore?.length)
+            }
             if let failed = recheckAdopting() { return failed }
             // Before any clipboard write: the no-paste-key fallback below puts the transcript on the clipboard.
             if keyCode == nil, screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
@@ -778,11 +779,13 @@ final class TextInserter {
 
     /// The font a formatted paste takes on. Read only from a field whose security is known and ordinary, and before the
     /// rechecks, so nothing comes between the last of them and the key press.
-    private func pasteStyle(for target: FocusSnapshot, secure: Bool) -> PasteStyle? {
+    private func pasteStyle(for target: FocusSnapshot, secure: Bool, pasting words: String, length: Int?) -> PasteStyle? {
         guard !secure, !target.isSecure, !target.secureUnread, !focus.isSecureInputEnabled, let element = target.element else {
             return nil
         }
-        return focus.prePaste { focus.pasteStyle(of: element) }
+        let letters = words.unicodeScalars.filter(\.properties.isAlphabetic)
+        let latin = letters.filter { $0.value < 0x250 }.count * 2 >= letters.count
+        return focus.prePaste { focus.pasteStyle(of: element, length: length, latin: latin) }
     }
 
     /// The focused-field, secure-field and Secure Input checks that run right before the chord, and again after a second

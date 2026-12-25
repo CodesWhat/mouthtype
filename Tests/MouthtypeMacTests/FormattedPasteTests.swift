@@ -48,7 +48,11 @@ private final class Field: FocusReading {
     var style: PasteStyle?
     var styleReads = 0
     var onStyleRead: (() -> Void)?
-    func pasteStyle(of element: FocusedElement) -> PasteStyle? {
+    var styleLength: Int?
+    var styleLatin: Bool?
+    func pasteStyle(of element: FocusedElement, length: Int?, latin: Bool) -> PasteStyle? {
+        styleLength = length
+        styleLatin = latin
         styleReads += 1
         onStyleRead?()
         return style
@@ -238,7 +242,8 @@ private final class Rig {
 
     private func styled(_ text: String, name: String?, family: String?, size: Double = 15) throws -> (FormattedPaste, NSAttributedString) {
         let style = try #require(PasteStyle(name: name, family: family, size: size))
-        let paste = try #require(FormattedPaste.make(original: text, before: .unknown) { style })
+        var paste = try #require(FormattedPaste.make(original: text, before: .unknown))
+        paste.style = style
         return (paste, try imported(paste))
     }
 
@@ -319,22 +324,27 @@ private final class Rig {
         #expect(PasteStyle(name: "Menlo-Regular", family: "Menlo", size: size) == nil)
     }
 
-    @Test func theStyleIsAskedOnlyWhenThereIsFormatting() {
-        var asked = 0
-        let style: () -> PasteStyle? = {
-            asked += 1
-            return nil
-        }
-        #expect(FormattedPaste.make(original: "2 * 3", before: .unknown, style: style) == nil)
-        #expect(asked == 0)
-        #expect(FormattedPaste.make(original: "**a**", before: .unknown, style: style) != nil)
-        #expect(asked == 1)
+    /// A regular face goes by its family name where that reads back as the same face.
+    @Test(arguments: [
+        ("Menlo-Regular", "Menlo", "Menlo"), ("Menlo-Bold", "Menlo", "Menlo"), ("HelveticaNeue", "Helvetica Neue", "Helvetica Neue"),
+        ("TimesNewRomanPSMT", "Times New Roman", "Times New Roman"), ("HelveticaNeue-Light", "Helvetica Neue", "HelveticaNeue-Light"),
+        ("HiraginoSans-W3", "Hiragino Sans", "HiraginoSans-W3"), ("HiraginoSans-W7", "Hiragino Sans", "HiraginoSans-W4"),
+        (".AppleSystemUIFontBold", ".AppleSystemUIFont", ".AppleSystemUIFont"),
+    ])
+    func theFontTableNamesTheFamilyOnlyForTheSameFace(name: String, family: String, written: String) throws {
+        let style = try #require(PasteStyle(name: name, family: family, size: 15))
+        #expect(style.font == written)
+        let (_, text) = try styled("plain **bold**", name: name, family: family)
+        // The system font answers to a different name by each route.
+        let face = written.hasPrefix(".") ? ".SFNS-Regular" : try #require(NSFont(name: written, size: 15)).fontName
+        #expect(fonts(text)[0].fontName == face)
     }
 
     /// The space or new line from spacing is kept in front of the styled text.
     @Test(arguments: ["**a**", "- a\n- b"]) func theLeadSurvivesAStyle(text: String) throws {
         let style = PasteStyle(name: "Menlo-Regular", family: "Menlo", size: 15)
-        let paste = try #require(FormattedPaste.make(original: text, before: .character("o")) { style })
+        var paste = try #require(FormattedPaste.make(original: text, before: .character("o")))
+        paste.style = style
         #expect(try imported(paste).string == (paste.unmarked ?? paste.plain))
     }
 
@@ -351,7 +361,8 @@ private final class Rig {
         rig.field.onStyleRead = { postedAtRead = rig.poster.posts }
         _ = await rig.inserter.deliver(markdown, startFocus: nil)
         #expect(rig.field.styleReads == 1 && postedAtRead == 0)
-        let expected = try #require(FormattedPaste.make(original: markdown, before: .unknown) { Self.menlo })
+        var expected = try #require(FormattedPaste.make(original: markdown, before: .unknown))
+        expected.style = Self.menlo
         #expect(try pastedRTF(rig) == expected.rtf)
         #expect(rig.board.string(forType: .string) == rendered)
         #expect(rig.board.data(forType: .html) == Data(expected.html.utf8))
@@ -377,15 +388,34 @@ private final class Rig {
         secure.field.current.isSecure = true
         let unread = Rig()
         unread.field.current.secureUnread = true
-        let secureInput = Rig()
-        secureInput.field.isSecureInputEnabled = true
         let blind = Rig()
         blind.field.current.element = nil
-        for rig in [secure, unread, secureInput, blind] {
+        for rig in [secure, unread, blind] {
             rig.field.style = Self.menlo
             _ = await rig.inserter.deliver(markdown, startFocus: nil)
             #expect(rig.field.styleReads == 0)
         }
+    }
+
+    /// Secure Input elsewhere leaves a confirmed ordinary field pasteable, so only the read's own guard holds it back.
+    @Test func underSecureInputAPasteThatGoesOutReadsNoFont() async throws {
+        let rig = Rig()
+        rig.field.isSecureInputEnabled = true
+        rig.field.style = Self.menlo
+        let result = await rig.inserter.deliver(markdown, startFocus: nil)
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(try pastedRTF(rig) == formats(markdown).rtf)
+        #expect(rig.field.styleReads == 0)
+    }
+
+    @Test(arguments: [(markdown, true), ("**こんにちは** ok", false), ("**Grüße** 世界", true)])
+    func theReadIsToldTheLengthAndWhetherTheTextIsLatin(text: String, latin: Bool) async {
+        let rig = Rig()
+        rig.field.before = .character(" ")
+        rig.field.read = { Field.holding("Hello ") }
+        rig.inserter.observeVerification { _ in }
+        _ = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(rig.field.styleLength == 6 && rig.field.styleLatin == latin)
     }
 
     /// A read that fails, or runs out of its budget, answers nil.
