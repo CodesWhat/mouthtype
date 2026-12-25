@@ -82,6 +82,36 @@ import Testing
         #expect(audio.samples.count > 10_000 && dictation.holder == nil)
     }
 
+    /// The claim outlives the input's stop until the stop is settled on the main actor. A start arriving meanwhile is refused,
+    /// a cancel finds nothing to discard, and a late cancel from the stopped handle leaves the next recording alone.
+    @Test func aCancelAndAStartDuringAStopUnderWayLeaveTheClaimToTheStop() async throws {
+        let (driver, dictation) = shared()
+        let setup = dictation.owned(by: .setupTest)
+        try await dictation.start(keyDownAtNanos: HostClock.now())
+        try driver.deliver()
+        let gate = DispatchSemaphore(value: 0)
+        driver.hold.withLock { $0 = gate }
+        let stop = dictation.beginStopSalvaging()
+        await wait { driver.counts.withLock { $0.stops } == 1 }
+        var refusal: (any Error)?
+        do { try await setup.start(keyDownAtNanos: HostClock.now()) } catch { refusal = error }
+        #expect(isBusy(refusal, heldBy: .dictation))
+        let cancel = Task { await dictation.cancel() }
+        await Task.yield()
+        gate.signal()
+        let audio = try await stop.value
+        await cancel.value
+        #expect(audio.samples.count > 10_000)
+        #expect(dictation.holder == nil && driver.counts.withLock { $0.stops } == 1)
+
+        try await setup.start(keyDownAtNanos: HostClock.now())
+        await dictation.cancel()
+        #expect(dictation.holder == .setupTest && driver.counts.withLock { $0.stops } == 1)
+        try driver.deliver()
+        let next = try await setup.stop()
+        #expect(next.samples.count > 10_000)
+    }
+
     @Test func dictationDuringASetupTestTakeIsRefusedAndTheTakeKeepsItsAudio() async throws {
         let (driver, dictation) = shared()
         let take = setupTake(dictation.owned(by: .setupTest))
@@ -217,6 +247,8 @@ private final class OwnershipInputDriver: CaptureInputDriving {
     }
     let counts = Mutex(Counts())
     let fails = Mutex(false)
+    /// Holds the next stop inside the input, with the capture's actor in the middle of it.
+    let hold = Mutex<DispatchSemaphore?>(nil)
     private let sink = Mutex<InputSink?>(nil)
 
     func prepare(device: InputDevice, followsDefault: Bool) throws {}
@@ -229,6 +261,11 @@ private final class OwnershipInputDriver: CaptureInputDriving {
     func stop() {
         counts.withLock { $0.stops += 1 }
         sink.withLock { $0 = nil }
+        let gate = hold.withLock { held in
+            defer { held = nil }
+            return held
+        }
+        _ = gate?.wait(timeout: .now() + 10)
     }
 
     /// One second of a 440 Hz tone at the device's rate.

@@ -7059,6 +7059,35 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.store.insertion?.detText?.lowercased().contains("send it") == true)
     }
 
+    /// Both holds keep the translation: the Copy card has it, and so does the History row.
+    @Test(arguments: ["focus moved", "screen locked"])
+    func aHeldTranslatedTakeKeepsTheTranslationAndItsLanguageInHistory(why: String) async throws {
+        let dir = TestScratch.folder("mouthtype-held-translation")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let rig = Rig(storeWriter: TranscriptStoreWriter(store: store))
+        rig.inserter.focus.element = releaseField
+        var elsewhere = rig.inserter.focus
+        elsewhere.element = FocusedElement(AXUIElementCreateApplication(102))
+        let inserter = rig.inserter
+        let center = rig.distributedCenter
+        rig.translator.during = { [elsewhere] in
+            if why == "focus moved" {
+                inserter.focus = elsewhere
+            } else {
+                center.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            }
+        }
+        await translatedTake(rig)
+
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
+        let id = try #require(try store.recentTakes(limit: 1).first?.id)
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.finalText == "Bonjour le monde." && row.translatedTo == "fr")
+        #expect(row.insertOutcome == "not landed")
+    }
+
     @Test(arguments: ["escape", "pillClick"])
     func escapeAndAPillClickStopATranslationInProgress(way: String) async {
         let rig = Rig()
@@ -7981,12 +8010,14 @@ private final class StoppingInputDriver: CaptureInputDriving {
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct MicrophoneStopTests {
     /// The real capture path over a fake input, under the controller's fakes.
-    private func make() -> (Rig, StoppingInputDriver, MicCapture) {
+    private func make(
+        archive: (any DictationArchiving)? = nil, storeWriter: (any DictationStoring)? = nil
+    ) -> (Rig, StoppingInputDriver, MicCapture) {
         let driver = StoppingInputDriver()
         let microphone = MicCapture(
             capture: AudioCapture(
                 input: driver, resolveInput: { .init(device: .init(sampleRate: 48_000, channels: 1, id: 99), followsDefault: false) }))
-        return (Rig(microphone: microphone), driver, microphone)
+        return (Rig(archive: archive, storeWriter: storeWriter, microphone: microphone), driver, microphone)
     }
 
     /// The front app can hold the focus read for a while, and the microphone must not stay open through it. The read here
@@ -8016,6 +8047,30 @@ private final class StoppingInputDriver: CaptureInputDriving {
         if ending == "release" {
             #expect(rig.inserter.releaseFocuses.count == 1 && rig.inserter.releaseFocuses.first??.pid == 7)
             #expect(rig.inserter.delivered == ["Hello world."])
+        }
+    }
+
+    /// The route change goes through the real capture, so only a salvaging stop has any audio to archive.
+    @Test(arguments: ["ordinary", "started in a password field"])
+    func aLostMicrophoneArchivesWhatItSalvagedUnlessTheTakeWasForAPasswordField(field: String) async throws {
+        let dir = TestScratch.folder("mouthtype-lost-microphone")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let (rig, driver, _) = make(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        rig.inserter.focus.isSecure = field != "ordinary"
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        try driver.deliver()
+        driver.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+
+        if field == "ordinary" {
+            #expect(try archive.read(id: id).count > 10_000)
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+            #expect(try store.dictation(id: id)?.isSecure == true)
         }
     }
 
