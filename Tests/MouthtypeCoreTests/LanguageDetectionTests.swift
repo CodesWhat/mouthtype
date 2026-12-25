@@ -73,6 +73,27 @@ import Testing
         #expect(resolver([(.german, 0.9)]).resolve(auto, text: sentence, engine: nil) == .german)
     }
 
+    private struct UnnamedStub: LanguageDetector {
+        var read: DictationLanguage
+        func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+            [(read, 1)]
+        }
+        func canName(_ language: DictationLanguage) -> Bool { language != .lithuanian && language != .latvian }
+    }
+
+    @Test func theEngineChoosesBetweenLanguagesTheTextCantTellApart() {
+        let auto = DictationLanguageRequest.auto(candidates: [.english, .lithuanian, .latvian])
+        let unnamed = LanguageResolver(detector: UnnamedStub(read: .lithuanian))
+        #expect(unnamed.resolve(auto, text: sentence, engine: .latvian) == .latvian)
+        // Its other answers don't override the text, and nor does a language that isn't listed.
+        #expect(unnamed.resolve(auto, text: sentence, engine: .english) == .lithuanian)
+        #expect(unnamed.resolve(auto, text: sentence, engine: nil) == .lithuanian)
+        #expect(
+            unnamed.resolve(.auto(candidates: [.english, .lithuanian]), text: sentence, engine: .latvian) == .lithuanian)
+        // A text read as a language the recognizer can name stands.
+        #expect(LanguageResolver(detector: UnnamedStub(read: .english)).resolve(auto, text: sentence, engine: .latvian) == .english)
+    }
+
     @Test func anExplicitLanguageIgnoresTheText() {
         #expect(resolver([(.german, 0.99)]).resolve(.explicit(.polish), text: sentence, engine: .polish) == .polish)
         #expect(resolver([(.german, 0.99)]).resolve(.explicit(.polish), text: sentence, engine: nil) == .polish)

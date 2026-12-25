@@ -5,6 +5,13 @@ import Foundation
 public protocol LanguageDetector: Sendable {
     /// Hypotheses restricted to `candidates`, most likely first, each with a confidence from 0 to 1.
     func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)]
+
+    /// Whether the recognizer has a model for `language`. One it has none for is only ever picked by elimination.
+    func canName(_ language: DictationLanguage) -> Bool
+}
+
+extension LanguageDetector {
+    public func canName(_ language: DictationLanguage) -> Bool { true }
 }
 
 /// Settles an Auto take's language from its transcript. Falls back to the first candidate, the primary language, when
@@ -47,10 +54,14 @@ public struct LanguageResolver: Sendable {
 
     /// The language of a finished take, where `engine` is what the speech model reported, if anything. With several
     /// candidates a confident reading of the text comes first: Whisper reports the language of the last audio it heard,
-    /// which a short tail can get wrong. Then the engine's answer, then the primary language.
+    /// which a short tail can get wrong. Then the engine's answer, then the primary language. The one exception is a text
+    /// reading that can't tell two languages apart: the recognizer can name neither, so the engine's choice between them
+    /// is taken.
     public func resolve(_ request: DictationLanguageRequest, text: String, engine: DictationLanguage?) -> DictationLanguage {
         if let settled = request.resolved { return engine ?? settled }
         let candidates = request.possibleLanguages
-        return confidentDetection(text, candidates: candidates) ?? engine ?? candidates.first ?? .english
+        guard let read = confidentDetection(text, candidates: candidates) else { return engine ?? candidates.first ?? .english }
+        if let detector, let engine, candidates.contains(engine), !detector.canName(read), !detector.canName(engine) { return engine }
+        return read
     }
 }

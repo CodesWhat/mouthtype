@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Auto-detect on Mac no longer reads Estonian, Latvian, Lithuanian, Slovenian or Maltese as English. Apple's language recognizer can't name them, so a take in one got English cleanup.
 - Auto-detect with Japanese, Hindi or Tamil on Mac now only decodes in the languages on your Auto-detect list. A take's language comes from its text first, so a quiet or short ending no longer turns German text into an English take with English cleanup.
 - The spelling import preview on Mac lists every everyday-word warning, not just those in the first rows, and opens quickly for a file with thousands of errors.
 - Run your own script when a recording starts, stops and finishes on Mac. Choose it under Settings > Advanced > Automation. It gets the event as JSON, and your words only if you turn **Include the text** on. A password field never sends its text or app name.
