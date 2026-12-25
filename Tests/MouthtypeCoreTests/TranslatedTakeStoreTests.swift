@@ -72,6 +72,11 @@ import Testing
             let id = try begin(store)
             try store.finishSecureTake(id, translated(keepsText: false))
             #expect(try column(store, id) == nil)
+            // One found out after its text was saved.
+            let late = try begin(store)
+            try store.recordInsertion(late, translated())
+            try store.scrubSecureTake(late)
+            #expect(try column(store, late) == nil)
         }
     }
 

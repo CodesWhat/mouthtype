@@ -516,7 +516,7 @@ public final class TranscriptStore: Sendable {
         try db.execute(
             sql: """
                 UPDATE dictation SET raw_text = NULL, det_text = NULL, final_text = NULL, word_timings_json = NULL, boost_terms_applied_json = NULL,
-                    words_raw = NULL, words_final = 0, chars_final = 0, is_secure = 1
+                    words_raw = NULL, words_final = 0, chars_final = 0, translated_to = NULL, is_secure = 1
                 WHERE id = ?
                 """, arguments: [id])
         if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
