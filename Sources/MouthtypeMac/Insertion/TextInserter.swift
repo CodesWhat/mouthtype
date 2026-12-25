@@ -656,9 +656,10 @@ final class TextInserter {
             // Saving the user's clipboard can wait on the app that copied it, so it is read off the main actor, under a time and
             // size budget, before anything below. Nothing has been written yet: a clipboard that can't be saved in time or
             // whole is left exactly as it is, and the transcript goes to the Copy card.
-            /// The copy path, when the grant went while the clipboard was read. A password field's discard stands.
+            /// The copy path, when the grant went while the clipboard was read. A password field's discard stands,
+            /// and a canceled or quitting delivery writes nothing over the clipboard.
             func copiedIfTrustLost(_ failed: DeliveryResult?) -> DeliveryResult? {
-                guard !isTrusted(), failed?.outcome != .secureDiscard else { return failed }
+                guard !isTrusted(), failed?.outcome != .secureDiscard, !Task.isCancelled, !closing else { return failed }
                 return leaveForCommandV(
                     text, take: take, moved: moved, now: now, meantSecure: meantSecure, sawSecureInput: sawSecureInput,
                     forgetEpochToHonor: forgetEpochToHonor)
@@ -1100,6 +1101,8 @@ final class TextInserter {
         guard now() <= deadline else { return ("Typing took too long", false) }
         guard let input = inputGeneration() else { return ("Mouthtype can't watch for your typing here", false) }
         guard input == startInput else { return ("You typed or clicked while Mouthtype was typing", true) }
+        // With the grant gone macOS drops the rest of the keys without a word.
+        guard isTrusted() else { return ("Accessibility access was turned off", false) }
         // After the last Accessibility read, immediately before the event.
         guard !screenHeldLive() else { return (DeliveryResult.screenAwayReason, false) }
         return nil
@@ -1181,8 +1184,8 @@ final class TextInserter {
         }
         let secureInput = focus.isSecureInputEnabled
         if sawSecureInput || DeliveryDecision.decide(now: now, secureInput: secureInput) == .discardSecure {
-            // A step before this one may have remembered the take.
-            discardRemembered(text, take: take)
+            // A step before this one may have remembered the take. Paste Last keeps the take it is re-delivering.
+            if forgetEpochToHonor == nil { discardRemembered(text, take: take) }
             return DeliveryResult(
                 method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "",
                 secureInputBlocked: !now.isSecure)

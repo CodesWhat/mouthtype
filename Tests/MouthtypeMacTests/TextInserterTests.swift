@@ -5453,6 +5453,38 @@ extension TextInserterTests {
         }
     }
 
+    @Test func aTakeCanceledWhileTheClipboardIsSavedIsNeverCopied() async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let delivery = Task { await rig.inserter.deliver("words", startFocus: nil) }
+        await pollUntil { gate.parked }
+        delivery.cancel()
+        rig.trust.granted = false
+        gate.open()
+        let result = await delivery.value
+        #expect(result.outcome == .failed("Paste canceled") && !result.needsAccessibility)
+        #expect(rig.pasteboard.writes.isEmpty && rig.pasteboard.publishedText == "theirs" && rig.poster.posts == 0)
+    }
+
+    @Test func pasteLastKeepsItsTakeWhenSecureInputArrivesWithTheGrantGone() async {
+        let rig = untrusted()
+        rig.trust.granted = true
+        rig.inserter.remember("said before")
+        let gate = SnapshotGate()
+        rig.pasteboard.snapshotGate = gate
+        let delivery = Task { await rig.inserter.pasteLast() }
+        await pollUntil { gate.parked }
+        rig.focus.isSecureInputEnabled = true
+        rig.trust.granted = false
+        gate.open()
+        let result = await delivery.value
+        #expect(result?.outcome == .secureDiscard && result?.secureInputBlocked == true)
+        #expect(rig.inserter.lastDelivered == "said before")
+        #expect(rig.pasteboard.writes.isEmpty && rig.poster.posts == 0)
+    }
+
     @Test func trustLostBeforeTheFirstTypedKeyCopiesInstead() async {
         let rig = untrusted()
         var granted = true
