@@ -20,6 +20,10 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
     var ranged: [Key: String] = [:]
     var settable: [Key: Bool] = [:]
     var ownerPids: [pid_t: pid_t] = [:]
+    /// Elements whose process can't be read.
+    var unreadableOwners: Set<pid_t> = []
+    var executablePaths: [pid_t: String] = [:]
+    func executablePath(of pid: pid_t) -> String? { executablePaths[pid] }
     /// Every attribute asked for, as `pid:attribute`, and every range asked for by `AXStringForRange`.
     private let lock = NSLock()
     private var asked: [String] = []
@@ -82,6 +86,7 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
     func pid(of element: AXUIElement) -> (AXError, pid_t) {
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
+        if unreadableOwners.contains(pid) { return (.cannotComplete, 0) }
         return (.success, ownerPids[pid] ?? pid)
     }
 
@@ -612,5 +617,44 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         snapshot.bundleID = "com.apple.Safari"
         fake.isSecureInputEnabled = true
         #expect(reader.websiteHostReader(for: snapshot) == nil)
+    }
+}
+
+@MainActor @Suite struct LockScreenFieldTests {
+    private static let element: pid_t = 42
+    private static let owner: pid_t = 77
+
+    private func answer(_ fake: FakeAccessibility) -> Bool {
+        AccessibilityFocusReader(backend: fake).isLockScreenField(FocusedElement(FakeAccessibility.element(Self.element)))
+    }
+
+    /// The element's own process decides, whatever is frontmost, and by where it runs from, not by its bundle ID.
+    @Test(
+        arguments: [
+            ("/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow", true),
+            ("/Applications/loginwindow.app/Contents/MacOS/loginwindow", false),
+            ("/Users/x/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow", false),
+            ("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent", false),
+            (nil, false),
+        ] as [(String?, Bool)])
+    func onlyTheLockScreensOwnExecutableCounts(path: String?, isLockScreen: Bool) {
+        let fake = FakeAccessibility()
+        fake.ownerPids[Self.element] = Self.owner
+        fake.executablePaths[Self.owner] = path
+        #expect(answer(fake) == isLockScreen)
+    }
+
+    @Test func anElementWhoseOwnerCantBeReadIsNotTheLockScreens() {
+        let fake = FakeAccessibility()
+        fake.executablePaths[Self.element] = AccessibilityFocusReader.lockScreenExecutable
+        fake.unreadableOwners = [Self.element]
+        #expect(!answer(fake))
+    }
+
+    @Test func theSystemReadsAProcessesExecutable() throws {
+        let backend = LiveAccessibilityBackend()
+        let own = try #require(backend.executablePath(of: getpid()))
+        #expect(own.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: own))
+        #expect(backend.executablePath(of: -1) == nil)
     }
 }

@@ -185,6 +185,9 @@ private final class FakeFocus: FocusReading {
     var contexts = 0
     var context: InsertionContext? = InsertionContext(before: "Hello", after: "")
 
+    var lockScreenElements: [FocusedElement] = []
+    func isLockScreenField(_ element: FocusedElement) -> Bool { lockScreenElements.contains(element) }
+
     var onSnapshot: (() -> Void)?
     func snapshot() -> FocusSnapshot {
         snapshots += 1
@@ -4920,5 +4923,95 @@ extension TextInserterTests {
         let result = await delivery.value
         #expect(result.outcome == .failed("Paste canceled"))
         #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
+    }
+}
+
+// MARK: - The lock screen's password field
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct LockScreenDeliveryTests {
+    private static let field = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextArea", element: element(100))
+    private static let lockScreen = FocusSnapshot(
+        pid: 88, bundleID: "com.apple.loginwindow", role: "AXTextField", subrole: kAXSecureTextFieldSubrole as String, isSecure: true,
+        element: element(88))
+    private static let ownPassword = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextField", subrole: kAXSecureTextFieldSubrole as String,
+        isSecure: true, element: element(101))
+
+    private final class Screen {
+        var away = false
+    }
+
+    private func rig(_ screen: Screen) -> Rig {
+        let rig = Rig()
+        rig.focus.current = Self.field
+        rig.focus.lockScreenElements = [element(88)]
+        rig.inserter.screenAway = { screen.away }
+        return rig
+    }
+
+    @Test(arguments: ["first read", "recheck before paste", "read after the last paste"], ["lock screen", "own password field"])
+    func aLockInsideADeliveryRead(at moment: String, found: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        let lock = {
+            screen.away = true
+            rig.focus.current = found == "lock screen" ? Self.lockScreen : Self.ownPassword
+        }
+        switch moment {
+        case "first read": rig.focus.onSnapshot = lock
+        case "recheck before paste": rig.focus.onRecheck = lock
+        default:
+            // The last paste is still unread, so this delivery waits for it and then reads the focus again.
+            _ = await rig.inserter.deliver("earlier", startFocus: Self.field)
+            var reads = 0
+            rig.focus.onSnapshot = {
+                reads += 1
+                if reads == 2 { lock() }
+            }
+        }
+        let posts = rig.poster.posts, writes = rig.pasteboard.writes.count
+        let result = await rig.inserter.deliver("world", startFocus: Self.field)
+        #expect(screen.away)
+        if found == "lock screen" {
+            #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == "world")
+            #expect(rig.inserter.lastDelivered == "world")
+        } else {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+            #expect(rig.inserter.lastDelivered != "world")
+        }
+        #expect(rig.poster.posts == posts && rig.pasteboard.writes.count == writes)
+    }
+
+    @Test(arguments: ["first read", "recheck before paste"])
+    func aTakeStartedInAPasswordFieldIsStillDiscarded(at moment: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        let lock = {
+            screen.away = true
+            rig.focus.current = Self.lockScreen
+        }
+        if moment == "first read" { rig.focus.onSnapshot = lock } else { rig.focus.onRecheck = lock }
+        let result = await rig.inserter.deliver("world", startFocus: Self.ownPassword)
+        #expect(result.outcome == .secureDiscard && result.withholdsTranscript && result.finalText.isEmpty)
+        #expect(rig.inserter.lastDelivered == nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    /// The last check reads the system, for a lock whose notification is still queued.
+    @Test(arguments: [false, true])
+    func theLockScreensFieldIsNoAnswerOnlyWithTheScreenAway(onlyTheSystemSays: Bool) {
+        let screen = Screen()
+        let rig = rig(screen)
+        rig.focus.current = Self.lockScreen
+        #expect(rig.inserter.snapshotIdentity().isSecure)
+        #expect(rig.inserter.secureDestination() != nil)
+        if onlyTheSystemSays { rig.inserter.liveScreenAway = { true } } else { screen.away = true }
+        let read = rig.inserter.snapshotIdentity()
+        #expect(!read.isSecure && read.element == nil && read.elementLookup == .unknown && read.pid == 88)
+        #expect(rig.inserter.secureDestination() == nil)
+        rig.focus.current = Self.ownPassword
+        #expect(rig.inserter.snapshotIdentity().isSecure)
     }
 }

@@ -275,6 +275,10 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
         try run("finishSecure") { storedSecureFinishes.append(status) }
     }
+    private(set) var scrubbed: [String] = []
+    func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {
+        try run("finishSecureTake") { scrubbed.append(id) }
+    }
 }
 
 private struct FakeArchive: DictationArchiving {
@@ -288,6 +292,7 @@ private struct FakeArchive: DictationArchiving {
 
     func appendPartial(samples: [Float], id: String) throws { log.add("archive.partial:\(samples.count)") }
     func discardPartial(id: String) { log.add("archive.discardPartial") }
+    func remove(id: String) { log.add("archive.remove") }
 }
 
 private final class RetryArchive: DictationArchiving, @unchecked Sendable {
@@ -335,13 +340,19 @@ private final class FakeInserter: DictationInserting {
         self.log = log
     }
 
+    /// When set, the focus reads and delivery are a real inserter's, over a fake desktop.
+    var desktop: TextInserter?
+    func discountingLockScreen(_ read: FocusSnapshot) -> FocusSnapshot { desktop?.discountingLockScreen(read) ?? read }
+
     func snapshotApplication() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotApplication() }
         log.add("inserter.application")
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotIdentity() }
         log.add("inserter.identity")
         defer { duringSnapshotIdentity?() }
         var read = FocusSnapshot(
@@ -403,6 +414,7 @@ private final class FakeInserter: DictationInserting {
     /// Runs inside the detailed focus read, to stand in for something that changes while it stalls.
     var duringSnapshotFocus: (@MainActor () -> Void)?
     func snapshotFocus() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotFocus() }
         log.add("inserter.snapshot")
         duringSnapshotFocus?()
         return focus
@@ -420,7 +432,10 @@ private final class FakeInserter: DictationInserting {
     var afterDeliver: (@MainActor () -> Void)?
     /// What the focus is when a held take asks whether it is back at a password field.
     var secureNow: FocusSnapshot?
-    func secureDestination() -> FocusSnapshot? { secureNow }
+    func secureDestination() -> FocusSnapshot? {
+        if let desktop { return desktop.secureDestination() }
+        return secureNow
+    }
     /// The hold check the controller handed the last delivery.
     private(set) var holdCheck: (@MainActor () -> Bool)?
     func deliver(
@@ -428,6 +443,9 @@ private final class FakeInserter: DictationInserting {
         hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
         holdCheck = hold
+        if let desktop {
+            return await desktop.deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, hold: hold)
+        }
         return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
@@ -773,6 +791,61 @@ final class FakeScreenState: ScreenStateReading {
     var asleep = false
     func sessionIsLocked() -> Bool? { locked }
     func displayIsAsleep() -> Bool { asleep }
+}
+
+/// What Accessibility shows: one focused field in one process. Elements are application refs for made-up pids.
+private final class FakeDesktop: AccessibilityBackend, @unchecked Sendable {
+    private static let app: (pid: pid_t, bundleID: String?, name: String?) = (500, "com.apple.Notes", "Notes")
+    private static let appPath = "/System/Applications/Notes.app/Contents/MacOS/Notes"
+    var frontmostApplication: (pid: pid_t, bundleID: String?, name: String?)? = app
+    var isSecureInputEnabled = false
+    private var field: pid_t = 501
+    private var secure = false
+    var path = appPath
+    var ownerUnreadable = false
+    /// Runs once, inside the next focused-element lookup.
+    var onFocusLookup: (@MainActor () -> Void)?
+
+    func showOrdinaryField() {
+        (frontmostApplication, field, secure, path) = (Self.app, 501, false, Self.appPath)
+    }
+    func showPasswordField() {
+        (frontmostApplication, field, secure, path) = (Self.app, 502, true, Self.appPath)
+    }
+    func showLockScreen() {
+        frontmostApplication = (88, "com.apple.loginwindow", "loginwindow")
+        (field, secure, path) = (88, true, AccessibilityFocusReader.lockScreenExecutable)
+    }
+
+    private func pidOf(_ element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid
+    }
+    func systemWide() -> AXUIElement { AXUIElementCreateApplication(1) }
+    func application(pid: pid_t) -> AXUIElement { AXUIElementCreateApplication(pid) }
+    func setTimeout(_ element: AXUIElement, _ seconds: Float) {}
+    func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
+        if attribute == kAXFocusedUIElementAttribute {
+            if let hook = onFocusLookup {
+                onFocusLookup = nil
+                MainActor.assumeIsolated { hook() }
+            }
+            return (.success, AXUIElementCreateApplication(field))
+        }
+        guard pidOf(element) == field else { return (.noValue, nil) }
+        if attribute == kAXRoleAttribute { return (.success, "AXTextField" as CFString) }
+        if attribute == kAXSubroleAttribute, secure { return (.success, kAXSecureTextFieldSubrole as CFString) }
+        return (.noValue, nil)
+    }
+    func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?) {
+        (.noValue, nil)
+    }
+    func pid(of element: AXUIElement) -> (AXError, pid_t) {
+        ownerUnreadable && pidOf(element) == field ? (.cannotComplete, 0) : (.success, pidOf(element))
+    }
+    func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool) { (.success, false) }
+    func executablePath(of pid: pid_t) -> String? { pid == field ? path : nil }
 }
 
 @MainActor
@@ -5469,6 +5542,93 @@ private final class SlowCapture: DictationCapturing {
         case "screensDidSleep": rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         default: rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         }
+    }
+
+    // MARK: The lock screen's password field
+
+    private func desktop(_ rig: Rig) -> FakeDesktop {
+        let desktop = FakeDesktop()
+        // The restricted pid matches nothing here, so a take that got as far as pasting would touch no clipboard.
+        let inserter = TextInserter(
+            syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop))
+        let state = rig.screenState
+        inserter.screenAway = { state.locked == true }
+        inserter.liveScreenAway = { state.locked == true }
+        rig.inserter.desktop = inserter
+        return desktop
+    }
+
+    /// Posting the notification releases a recording at once, so whatever the release should read is set first.
+    private func lock(_ rig: Rig, _ desktop: FakeDesktop, then change: () -> Void = {}) {
+        desktop.showLockScreen()
+        change()
+        rig.screenState.locked = true
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+    }
+
+    private func finishLockedTake(_ rig: Rig) async {
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test(arguments: ["release", "start", "start, unlocked before release", "during delivery"])
+    func theLockScreensFieldKeepsTheTake(at moment: String) async throws {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        switch moment {
+        case "release":
+            await rig.controller.handle(.pressed(at: keyDown))
+            lock(rig, desktop)
+        case "start":
+            lock(rig, desktop)
+            await rig.dictate()
+        case "start, unlocked before release":
+            lock(rig, desktop)
+            await rig.controller.handle(.pressed(at: keyDown))
+            desktop.showOrdinaryField()
+            rig.screenState.locked = false
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+            await rig.controller.handle(.released(at: keyDown + 2_000_000_000))
+        default:
+            rig.engine.holds = 1
+            await rig.controller.handle(.pressed(at: keyDown))
+            let release = Task { await rig.controller.handle(.released(at: keyDown + 2_000_000_000)) }
+            await rig.engine.waitForHeld()
+            desktop.onFocusLookup = { lock(rig, desktop) }
+            rig.engine.releaseHeld()
+            await release.value
+        }
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+        #expect(rig.log.contains("archive.write") && !rig.log.contains("archive.remove"))
+        let card = try #require(rig.cards.presented.last)
+        #expect(card.kind == .pasteFailed && card.transcript == "Hello world." && card.actions == [.copy])
+        #expect(card.header == DeliveryCard.screenAway("Hello world.").header)
+    }
+
+    @Test(arguments: ["own password field", "owner unreadable", "same bundle ID elsewhere", "started in a password field"])
+    func anyOtherPasswordFieldAtALockStillDiscardsTheTake(field: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        if field == "started in a password field" { desktop.showPasswordField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        lock(rig, desktop) {
+            switch field {
+            case "own password field": desktop.showPasswordField()
+            case "owner unreadable": desktop.ownerUnreadable = true
+            case "same bundle ID elsewhere": desktop.path = "/Applications/loginwindow.app/Contents/MacOS/loginwindow"
+            default: break
+            }
+        }
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.count == 1)
+        #expect(rig.store.insertion == nil)
+        #expect(rig.log.contains("archive.remove"))
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
     }
 
     @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])

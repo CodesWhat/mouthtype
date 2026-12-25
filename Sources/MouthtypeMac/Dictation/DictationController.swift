@@ -496,6 +496,12 @@ final class DictationController {
             } else {
                 detailedFocus = inserter.snapshotFocus()
             }
+            // The lock screen's own password field isn't where the take is headed, so it must not discard the take.
+            if let seen = detailedFocus {
+                let counted = inserter.discountingLockScreen(seen)
+                current.startedAtLockScreen = seen.isSecure && !counted.isSecure
+                detailedFocus = counted
+            }
             if let detailedFocus, detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
                 startFocusRead = true
@@ -931,6 +937,8 @@ final class DictationController {
         // Before `stopped`, so a take released in a password field names no app there.
         let releaseFocus = readFocus(noting: current.report)
         reportStopped()
+        // Unlocking before the key comes up doesn't turn a take started at the lock screen into one to paste.
+        let holdDelivery = holdDelivery || current.startedAtLockScreen
         enqueue { [self] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }
             await process(

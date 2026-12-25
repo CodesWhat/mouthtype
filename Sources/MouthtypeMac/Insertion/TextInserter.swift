@@ -305,13 +305,32 @@ final class TextInserter {
     /// Nil while the screen is away: the read would be of the lock screen, not of a field.
     func secureDestination() -> FocusSnapshot? {
         guard !screenAway() else { return nil }
-        let now = focus.recheck()
+        let now = discountingLockScreen(focus.recheck())
         return now.isSecure ? now : nil
     }
 
     /// The app and focused element only, for the key-up note of where the take was meant to go.
     func snapshotIdentity() -> FocusSnapshot {
-        focus.identitySnapshot()
+        discountingLockScreen(focus.identitySnapshot())
+    }
+
+    /// `read` as it counts for a take. With the screen away, the lock screen's own password field says nothing about where
+    /// the take was meant to go, so a read of it is no answer at all. Any other secure field, or one whose owner can't be
+    /// read, stays secure.
+    func discountingLockScreen(_ read: FocusSnapshot) -> FocusSnapshot {
+        isLockScreenRead(read) ? read.unread : read
+    }
+
+    /// Nothing more is asked about a field that isn't secure.
+    private func isLockScreenRead(_ read: FocusSnapshot) -> Bool {
+        guard read.isSecure, let element = read.element, screenAway() || liveScreenAway() else { return false }
+        return focus.isLockScreenField(element)
+    }
+
+    /// Whether the lock landed in these reads: they saw the lock screen's field and no other secure one.
+    private func sawOnlyLockScreen(_ reads: [FocusSnapshot]) -> Bool {
+        let secure = reads.filter(\.isSecure)
+        return !secure.isEmpty && secure.allSatisfy(isLockScreenRead)
     }
 
     var isSecureInputEnabled: Bool { focus.isSecureInputEnabled }
@@ -432,6 +451,10 @@ final class TextInserter {
         let inputAtStart = inputGeneration()
         let typingEpochAtStart = typingEpoch
         var now = focus.snapshot()
+        // The lock can land inside that read, which then answers for the lock screen. The take is held, as above.
+        if sawOnlyLockScreen([now]) {
+            return heldResult(text, take: take, moved: false, target: nil, meantSecure: meantSecure)
+        }
         if let releaseFocus, releaseFocus.hasChanged(to: now) {
             // A take meant for a password field keeps nothing, wherever focus went.
             if meantSecure {
@@ -499,6 +522,9 @@ final class TextInserter {
             }
             let checked = focus.snapshot()
             let checkedSecureInput = focus.isSecureInputEnabled
+            if sawOnlyLockScreen([checked]) {
+                return heldResult(text, take: take, moved: moved, target: now, meantSecure: meantSecure)
+            }
             // The lookup that found no element has answered by now: the key-up field it finds is the one to hold to.
             if now.element == nil, let keyUpElement, checked.element == keyUpElement {
                 now.element = keyUpElement
@@ -546,7 +572,7 @@ final class TextInserter {
             // A listed app gets key events and never the clipboard, so every refusal below is a Copy card, not a clipboard write.
             if let bundleID = now.bundleID, typesInsteadOfPaste(bundleID) {
                 return await typeDelivery(
-                    text, take: take, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart,
+                    text, take: take, meantSecure: meantSecure, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart,
                     forgetEpochToHonor: forgetEpochToHonor, keyUpElement: keyUpElement, movedOnceAdopted: movedOnceAdopted)
             }
             if now.focusOwnerDiffersFromFrontmost {
@@ -562,7 +588,8 @@ final class TextInserter {
             /// keeps Return from firing into a field the take didn't start in.
             func recheckAdopting() -> DeliveryResult? {
                 let blind = now.element == nil
-                let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &now, keyUpElement: keyUpElement)
+                let failed = recheckBeforePaste(
+                    text: text, take: take, meantSecure: meantSecure, moved: moved, now: &now, keyUpElement: keyUpElement)
                 if blind, now.element != nil { moved = moved || movedOnceAdopted }
                 return failed
             }
@@ -723,7 +750,7 @@ final class TextInserter {
     /// A start with no element that a read then finds in the key-up field takes that element on as its own, so every
     /// later guard compares against the field and not against the lookup that timed out.
     private func recheckBeforePaste(
-        text: String, take: LastTranscriptTake?, moved: Bool, now: inout FocusSnapshot, typed: Bool = false,
+        text: String, take: LastTranscriptTake?, meantSecure: Bool, moved: Bool, now: inout FocusSnapshot, typed: Bool = false,
         keyUpElement: FocusedElement? = nil
     ) -> DeliveryResult? {
         var checked = now
@@ -743,6 +770,7 @@ final class TextInserter {
         if light.elementLookup != .unknown { anchor = light }
         // Any read that found an element without finishing its secure-status reads can't rule out a password field.
         var secureUnknown = light.secureUnknown
+        var reads = [light]
         let steady =
             !transitioned && !secureUnknown && (now.elementLookup != .element || light.element == now.element)
             && !light.isSecure && !light.focusOwnerDiffersFromFrontmost && !secureInput
@@ -750,6 +778,7 @@ final class TextInserter {
         // one aggregate budget, so an app that exposes an element and then stalls on its attributes can't hold the main actor.
         if !steady {
             checked = focus.boundedSnapshot(budget: AccessibilityFocusReader.prePasteBudget)
+            reads.append(checked)
             secureInput = focus.isSecureInputEnabled
             transitioned =
                 transitioned || Self.focusTransition(from: now, to: checked) || Self.focusTransition(from: anchor, to: checked)
@@ -762,6 +791,9 @@ final class TextInserter {
                 checked.focusedOwnerPID = light.focusedOwnerPID
                 checked.focusedApplicationPID = light.focusedApplicationPID
             }
+        }
+        if sawOnlyLockScreen(reads) {
+            return heldResult(text, take: take, moved: moved, target: now, meantSecure: meantSecure)
         }
         if DeliveryDecision.decide(now: checked, secureInput: secureInput) == .discardSecure {
             let blockedBySecureInput = secureInput && !checked.isSecure
@@ -820,7 +852,7 @@ final class TextInserter {
     /// The read-back verdict is built on a paste's clipboard lease and receipt, so it does not apply here. A typed delivery
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
     private func typeDelivery(
-        _ text: String, take: LastTranscriptTake?, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int,
+        _ text: String, take: LastTranscriptTake?, meantSecure: Bool, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int,
         forgetEpochToHonor: Int? = nil, keyUpElement: FocusedElement? = nil, movedOnceAdopted: Bool = false
     ) async -> DeliveryResult {
         var target = target
@@ -851,7 +883,9 @@ final class TextInserter {
         // The text-before read can wait on another app, so the guards run after it.
         typedPreflightElement = nil
         let blind = target.element == nil
-        if let failed = recheckBeforePaste(text: text, take: take, moved: moved, now: &target, typed: true, keyUpElement: keyUpElement) {
+        if let failed = recheckBeforePaste(
+            text: text, take: take, meantSecure: meantSecure, moved: moved, now: &target, typed: true, keyUpElement: keyUpElement)
+        {
             return failed
         }
         if blind, target.element != nil { moved = moved || movedOnceAdopted }
@@ -876,7 +910,8 @@ final class TextInserter {
                 return DeliveryResult(method: typed > 0 ? .typed : .none, outcome: .unknown, focusMoved: moved, target: target, finalText: "")
             }
             if let blocked = typingBlocker(
-                target, pinned: &pinned, keyUpElement: keyUpElement, startInput: startInput, batch: batch, epoch: epoch, deadline: deadline
+                target, meantSecure: meantSecure, pinned: &pinned, keyUpElement: keyUpElement, startInput: startInput, batch: batch,
+                epoch: epoch, deadline: deadline
             ) {
                 stop = blocked
                 break
@@ -942,8 +977,8 @@ final class TextInserter {
     /// the Accessibility reads, then the deadline and the input count, so time spent in a read counts. Run before every
     /// chunk, the first included.
     private func typingBlocker(
-        _ target: FocusSnapshot, pinned: inout FocusedElement?, keyUpElement: FocusedElement?, startInput: UInt64, batch: Int, epoch: Int,
-        deadline: ContinuousClock.Instant
+        _ target: FocusSnapshot, meantSecure: Bool, pinned: inout FocusedElement?, keyUpElement: FocusedElement?, startInput: UInt64,
+        batch: Int, epoch: Int, deadline: ContinuousClock.Instant
     ) -> (reason: String, focusMoved: Bool)? {
         // `batchGeneration` is what Quit and a new recording invalidate (`cancelVerification`, `prepareForTermination`).
         guard !closing else { return ("Mouthtype is quitting", false) }
@@ -953,6 +988,8 @@ final class TextInserter {
         guard !screenHeld() else { return (DeliveryResult.screenAwayReason, false) }
         guard typingEpoch == epoch else { return ("Typing was canceled", false) }
         let fresh = focus.prePaste { focus.recheck() }
+        // The lock screen's field is the screen going away, unless the take was meant for a password field already.
+        if !meantSecure, sawOnlyLockScreen([fresh]) { return (DeliveryResult.screenAwayReason, false) }
         guard !fresh.isSecure else { return (Self.secureStopReason, true) }
         guard !focus.isSecureInputEnabled else { return ("A secure field took focus", true) }
         guard !Self.focusTransition(from: target, to: fresh), !fresh.focusOwnerDiffersFromFrontmost else {
