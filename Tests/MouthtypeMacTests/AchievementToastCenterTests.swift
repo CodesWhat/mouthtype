@@ -27,7 +27,7 @@ import MouthtypeCore
     private func entry(_ id: String, isNew: Bool = true, day: String = "2026-11-02") -> AchievementShelfEntry {
         let definition = AchievementCatalog.definition(id: id)!
         return AchievementShelfEntry(
-            id: id, group: definition.group, tier: definition.tier, name: definition.name, copy: definition.copy,
+            id: id, tier: definition.tier, name: definition.name, copy: definition.copy,
             state: .earned(day: day), isApproximate: false, isNew: isNew)
     }
 
