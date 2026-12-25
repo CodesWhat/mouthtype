@@ -57,14 +57,14 @@ import struct WhisperKit.WordTiming
 
     @Test func slowlyDriftingHissIsSilent() {
         let drift = hiss(6, level: 0.001).enumerated().map { $0.element * (1 + Float($0.offset) / 96_000) }
-        #expect(silent((3, 7), in: speech(2, level: 0.3) + drift) == [true])
+        #expect(silent((0, 2), (3, 7), in: speech(2, level: 0.3) + drift) == [false, true])
     }
 
     @Test func aClickOrACoughInQuietAudioKeepsTheSpan() {
         let click = hiss(2, level: 0.0003) + hiss(0.01, level: 0.003) + hiss(2, level: 0.0003)
         let cough = hiss(2, level: 0.0003) + hiss(0.3, level: 0.003) + hiss(2, level: 0.0003)
-        #expect(silent((3, 5), in: speech(2, level: 0.3) + click) == [false])
-        #expect(silent((3, 5), in: speech(2, level: 0.3) + cough) == [false])
+        #expect(silent((0, 2), (3, 5), in: speech(2, level: 0.3) + click) == [false, false])
+        #expect(silent((0, 2), (3, 5), in: speech(2, level: 0.3) + cough) == [false, false])
     }
 
     @Test func aSpanWithTooFewFramesIsKept() {
@@ -98,10 +98,86 @@ import struct WhisperKit.WordTiming
 
     @Test func aSpanStartingAMarginPastTheEndIsSilent() {
         // Times Whisper gave on real recordings of these lengths.
-        #expect(silent((66.36, 66.38), in: speech(50.4, level: 0.3)) == [true])
-        #expect(silent((17.3, 26.1), in: speech(8.3, level: 0.3)) == [true])
+        #expect(silent((0, 50.4), (66.36, 66.38), in: speech(50.4, level: 0.3)) == [false, true])
+        #expect(silent((0, 8.3), (17.3, 26.1), in: speech(8.3, level: 0.3)) == [false, true])
         let audio = speech(2, level: 0.3) + quiet(2)
-        #expect(silent((4.49, 6), (4.5, 6), (1e30, 2e30), in: audio) == [false, true, true])
+        #expect(silent((0, 2), (4.49, 6), (4.5, 6), (1e30, 2e30), in: audio) == [false, false, true, true])
+    }
+
+    /// Speech-like bursts with energy up where speech has it, not only at its pitch.
+    private func voice(_ seconds: Double, level: Float) -> [Float] {
+        (0..<Int(seconds * 16_000)).map { i in
+            let t = Float(i) * 2 * .pi / 16_000
+            let value = level * (sin(220 * t) + sin(700 * t) + sin(2_200 * t))
+            return i % 4_000 < 2_400 ? value : value / 50
+        }
+    }
+
+    private func hum(_ frequency: Float, _ seconds: Double, level: Float) -> [Float] {
+        (0..<Int(seconds * 16_000)).map { level * sin(Float($0) * 2 * .pi * frequency / 16_000) }
+    }
+
+    /// White noise through Paul Kellet's three-pole pinking filter.
+    private func pink(_ seconds: Double, level: Float) -> [Float] {
+        var state: (Float, Float, Float) = (0, 0, 0)
+        return hiss(seconds, level: level).map { white in
+            state.0 = 0.99765 * state.0 + white * 0.0990460
+            state.1 = 0.96300 * state.1 + white * 0.2965164
+            state.2 = 0.57000 * state.2 + white * 1.0526913
+            return (state.0 + state.1 + state.2 + white * 0.1848) / 3
+        }
+    }
+
+    /// Loud speech, then quiet speech from 6 to 9 s, all of it over `bed`.
+    private func quietSpeech(over bed: [Float]) -> [Float] {
+        zip(speech(2, level: 0.3) + quiet(4) + voice(3, level: 0.0012) + quiet(2), bed).map(+)
+    }
+
+    @Test func quietSpeechOverAnOffsetOrAHumIsKept() {
+        let offset = [Float](repeating: 0.002, count: 11 * 16_000)
+        for bed in [offset, hum(50, 11, level: 0.0021), hum(60, 11, level: 0.0021), hum(120, 11, level: 0.0021)] {
+            #expect(silent((0, 2), (6, 9), in: quietSpeech(over: bed)) == [false, false])
+        }
+    }
+
+    @Test func noiseHumOrAnOffsetAloneIsSilent() {
+        let beds = [
+            hiss(6, level: 0.002), pink(6, level: 0.002), [Float](repeating: 0.002, count: 6 * 16_000),
+            hum(50, 6, level: 0.002), hum(60, 6, level: 0.002), hum(120, 6, level: 0.002),
+        ]
+        for bed in beds {
+            #expect(silent((0, 2), (3, 7), in: speech(2, level: 0.3) + bed) == [false, true])
+        }
+    }
+
+    @Test(arguments: [-3.0, -2, -1, 1, 2, 3])
+    func aShortWordTimedWronglyIsKept(error: Double) {
+        let audio = speech(2, level: 0.3) + quiet(8) + speech(0.4, level: 0.05) + quiet(11.6) + speech(2, level: 0.3)
+        #expect(silent((0, 2), (10 + error, 10.4 + error), (22, 24), in: audio) == [false, false, false])
+    }
+
+    @Test func aLastWordTimedPastTheEndIsKept() {
+        let audio = speech(2, level: 0.3) + quiet(2) + speech(0.4, level: 0.05)
+        #expect(silent((0, 2), (5, 5.4), in: audio) == [false, false])
+    }
+
+    @Test func twoInventedLinesInOnePauseAreDropped() {
+        let audio = speech(2, level: 0.3) + quiet(20) + speech(2, level: 0.3)
+        #expect(silent((0, 2), (6, 8), (12, 14), (22, 24), in: audio) == [false, true, true, false])
+    }
+
+    @Test func soundThePreviousSpanClaimsDoesNotKeepALineAfterIt() {
+        let audio = speech(8.3, level: 0.3)
+        #expect(silent((0, 8.3), (17.3, 26.1), in: audio) == [false, true])
+        #expect(silent((17.3, 26.1), in: audio) == [false])
+    }
+
+    @Test func spansOutOfOrderOrOverlappingDropNoMore() {
+        let audio = speech(2, level: 0.3) + quiet(20) + speech(2, level: 0.3)
+        #expect(silent((22, 24), (12, 14), (0, 2), (6, 8), in: audio) == [false, true, false, true])
+        // A span with invalid times claims nothing.
+        #expect(silent((0, .nan), (6, 8), in: audio) == [false, false])
+        #expect(silent((6, 14), (7, 8), (0, 2), (22, 24), in: audio) == [true, true, false, false])
     }
 
     private func segment(_ start: Float, _ end: Float, _ word: String, token: Int) -> TranscriptionSegment {
@@ -110,8 +186,8 @@ import struct WhisperKit.WordTiming
             words: [WordTiming(word: " \(word)", tokens: [token], start: start, end: end, probability: 1)])
     }
 
-    private func heard(_ results: [TranscriptionResult], samples: [Float]) -> (text: String, segments: [TranscriptionSegment]) {
-        let vocabulary = [1: " hello", 2: " thanks", 3: " again"]
+    private func heard(_ results: [TranscriptionResult], samples: [Float]) -> (text: String, words: [MouthtypeCore.WordTiming]) {
+        let vocabulary = [1: " hello", 2: " thanks", 3: " again", 4: " (", 5: "."]
         return WhisperEngine.heard(results, samples: samples, firstSpecialToken: 100) { $0.compactMap { vocabulary[$0] }.joined() }
     }
 
@@ -124,19 +200,19 @@ import struct WhisperKit.WordTiming
         let segments = [segment(0, 2, "hello", token: 1), segment(3, 5, "thanks", token: 2), segment(6, 8, "again", token: 3)]
         let output = heard([result("hello thanks again", segments)], samples: audio)
         #expect(output.text == "hello again")
-        #expect(output.segments.flatMap { $0.words ?? [] }.map(\.word) == [" hello", " again"])
+        #expect(output.words.map(\.word) == ["hello", "again"])
     }
 
     @Test func textIsUntouchedWhenNothingIsDropped() {
         let output = heard([result("Hello,  as decoded", [segment(0, 2, "hello", token: 1)])], samples: speech(2, level: 0.3))
         #expect(output.text == "Hello,  as decoded")
-        #expect(output.segments.count == 1)
+        #expect(output.words.map(\.word) == ["hello"])
     }
 
     @Test func everythingDroppedLeavesNoText() {
         let output = heard([result("thanks", [segment(0, 2, "thanks", token: 2)])], samples: quiet(4))
         #expect(output.text == "")
-        #expect(output.segments.isEmpty)
+        #expect(output.words.isEmpty)
     }
 
     @Test func aResultLeftWithNothingAddsNoSpace() {
@@ -145,5 +221,39 @@ import struct WhisperKit.WordTiming
             result("again", [segment(6, 8, "again", token: 3)]),
         ]
         #expect(heard(results, samples: speech(2, level: 0.3) + quiet(4) + speech(2, level: 0.3)).text == "hello again")
+    }
+
+    private func word(_ text: String, _ tokens: [Int]) -> WordTiming {
+        WordTiming(word: text, tokens: tokens, start: 0, end: 1, probability: 1)
+    }
+
+    private func segment(_ start: Float, tokens: [Int], words: [WordTiming]) -> TranscriptionSegment {
+        TranscriptionSegment(start: start, end: start + 2, text: "", tokens: tokens, words: words)
+    }
+
+    @Test(arguments: [false, true])
+    func wordsDealtToTheNeighboringSegmentFollowTheirTokens(droppedFirst: Bool) {
+        // WhisperKit can deal a segment the next one's first word. Either side of the boundary may be the one dropped.
+        let speechFirst = speech(2, level: 0.3) + quiet(6)
+        let samples = droppedFirst ? Array(speechFirst.reversed()) : speechFirst
+        let first = droppedFirst ? 2 : 1
+        let second = droppedFirst ? 1 : 2
+        let segments = [
+            segment(0, tokens: [first], words: [word("first", [first]), word("second", [second])]),
+            segment(5, tokens: [second], words: []),
+        ]
+        let output = heard([result("unused", segments)], samples: samples)
+        #expect(output.text == "hello")
+        #expect(output.words.map(\.word) == [droppedFirst ? "second" : "first"])
+    }
+
+    @Test func aWordMergedAcrossSegmentsIsCutToTheKeptTokens() {
+        let segments = [
+            segment(0, tokens: [1, 4], words: [word(" hello", [1]), word(" ( thanks", [4, 2])]),
+            segment(5, tokens: [2, 5], words: [word(".", [5])]),
+        ]
+        let output = heard([result("unused", segments)], samples: speech(2, level: 0.3) + quiet(6))
+        #expect(output.text == "hello (")
+        #expect(output.words.map(\.word) == ["hello", "("])
     }
 }
