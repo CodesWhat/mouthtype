@@ -220,6 +220,25 @@ import Testing
     }
 
     @Test(arguments: [PillScale.small, .standard, .large])
+    func theHiFiClockIsBackAfterReducedMotionProcessing(scale: PillScale) throws {
+        _ = NSApplication.shared
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .hifi, scale: scale))
+        let skin = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+        skin.reduceMotionOverride = true
+        skin.appear(reduceMotion: true)
+        skin.showRecording(locked: true)
+        skin.setElapsed(5)
+        skin.beginProcessing()
+        #expect(skin.windowWord == "WORKING")
+        skin.showRecording(locked: true)
+        skin.setElapsed(1)
+        // Before any level has arrived.
+        #expect(skin.windowWord == nil)
+        #expect(skin.clockFit != nil)
+        #expect(skin.controlFrames.count == 2)
+    }
+
+    @Test(arguments: [PillScale.small, .standard, .large])
     func theHiFiPadlockIsBackInItsPlaceOnTheNextTake(scale: PillScale) throws {
         _ = NSApplication.shared
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .hifi, scale: scale))
