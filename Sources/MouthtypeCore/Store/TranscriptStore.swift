@@ -683,19 +683,26 @@ public final class TranscriptStore: Sendable {
                 usable = "(\(usable) OR (status = ? AND audio_path IS NOT NULL))"
                 arguments += [DictationStatus.inserted]
             }
-        } else if trimmed.contains(where: TextScript.isSpaceless) {
+        } else {
             // The index splits words at spaces and punctuation, so it can't find a word inside Chinese, Japanese or Thai.
-            for term in trimmed.split(whereSeparator: \.isWhitespace).map(String.init) {
+            // Those words are looked for in the text itself, and every other word stays with the index, which folds case
+            // and accents beyond ASCII.
+            let terms = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            let unspaced = terms.filter { $0.contains(where: TextScript.isSpaceless) }
+            let indexed = terms.filter { !$0.contains(where: TextScript.isSpaceless) }.joined(separator: " ")
+            if let pattern = FTS5Pattern(matchingAllPrefixesIn: indexed) {
+                search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
+                arguments += [pattern.rawPattern]
+            } else if unspaced.isEmpty {
+                return []
+            }
+            for term in unspaced {
                 search += """
                      AND (instr(lower(final_text), lower(?)) > 0 OR instr(lower(raw_text), lower(?)) > 0
                         OR instr(lower(app_name), lower(?)) > 0)
                     """
                 arguments += [term, term, term]
             }
-        } else {
-            guard let pattern = FTS5Pattern(matchingAllPrefixesIn: trimmed) else { return [] }
-            search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
-            arguments += [pattern.rawPattern]
         }
         arguments += [limit]
         return try TakeRecord.fetchAll(

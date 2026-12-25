@@ -49,24 +49,51 @@ import Testing
         #expect(detect(german, [.english, .lithuanian, .german]) == .german)
     }
 
-    @Test func anAnswerThatIsNoCandidateGoesToTheFirstUnnamed() {
+    @Test func ownLettersPickBetweenUnnamedCandidates() {
         // Unconstrained, this Latvian text reads as Croatian.
         let latvian = Self.unnamed[1].1
         #expect(detect(latvian, [.english, .latvian, .lithuanian]) == .latvian)
-        #expect(detect(latvian, [.english, .lithuanian, .latvian]) == .lithuanian)
+        #expect(detect(latvian, [.english, .lithuanian, .latvian]) == .latvian)
     }
 
-    @Test func theEnginesUnnamedAnswerPicksBetweenUnnamedCandidates() {
-        let resolver = LanguageResolver(detector: NLLanguageDetector())
-        let auto = DictationLanguageRequest.auto(candidates: [.english, .lithuanian, .latvian])
-        #expect(resolver.resolve(auto, text: Self.unnamed[1].1, engine: .latvian) == .latvian)
-        #expect(resolver.resolve(auto, text: Self.unnamed[1].1, engine: .english) == .lithuanian)
+    private func take(_ text: String, _ candidates: [DictationLanguage], engine: DictationLanguage?) -> DictationLanguage {
+        LanguageResolver(detector: NLLanguageDetector()).resolve(.auto(candidates: candidates), text: text, engine: engine)
     }
 
-    @Test func anUnsureCandidateGoesToTheFirstUnnamed() {
-        // Unconstrained, this reads as French at about 0.13, under the threshold.
-        #expect(detect("53 m. Cuomo", [.english, .french, .lithuanian]) == .lithuanian)
-        #expect(detect("53 m. Cuomo", [.french, .english, .lithuanian]) == .lithuanian)
+    @Test(arguments: [
+        (DictationLanguage.japanese, "今日の standup meeting は skip します"), (.korean, "Datadog APM trace 확인해 주세요"),
+        (.chinese, "我们明天 review 一下 design doc"), (.hindi, "इस pull request को merge कर दो"),
+        (.arabic, "ابعت لي الـ GitHub Actions workflow log"), (.hebrew, "תעשה merge ל-pull request ותעשה deploy"),
+        (.tamil, "இந்த pull request merge பண்ணுங்க"), (.russian, "Задеплой pull request на staging"),
+        (.greek, "Κάνε merge το pull request και μετά deploy"),
+    ])
+    func mixedTextIsNotReadAsEnglish(language: DictationLanguage, text: String) {
+        for candidates in [[.english, language], [language, .english]] {
+            #expect(take(text, candidates, engine: language) == language)
+            #expect(take(text, candidates, engine: .english) == language)
+        }
+    }
+
+    /// One Korean word in four is the same share as one name in four, so only the engine's answer settles it.
+    @Test func oneWordInAnotherScriptNeedsTheEngine() {
+        let text = "Kubernetes pod restart 해주세요"
+        #expect(take(text, [.english, .korean], engine: .korean) == .korean)
+        #expect(take(text, [.english, .korean], engine: .english) == .english)
+    }
+
+    @Test(arguments: ["Restart the Kubernetes pod", "Check Datadog APM traces"])
+    func shortEnglishIsNotUnnamedByElimination(text: String) {
+        for other in [DictationLanguage.lithuanian, .malay] {
+            #expect(take(text, [.english, other], engine: .english) == .english)
+            #expect(take(text, [other, .english], engine: .english) == .english)
+            #expect(take(text, [.english, other], engine: nil) == .english)
+        }
+    }
+
+    @Test func aLookalikeDoesNotBeatTheEnginesUnnamedAnswer() {
+        #expect(take(Self.unnamed[5].1, [.english, .malay, .indonesian], engine: .malay) == .malay)
+        #expect(take(Self.unnamed[0].1, [.english, .estonian, .finnish, .japanese], engine: .estonian) == .estonian)
+        #expect(take(Self.unnamed[3].1, [.english, .slovenian, .croatian, .japanese], engine: .slovenian) == .slovenian)
     }
 
     @Test func nameableCandidatesAreHeldToTheList() {

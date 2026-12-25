@@ -73,25 +73,88 @@ import Testing
         #expect(resolver([(.german, 0.9)]).resolve(auto, text: sentence, engine: nil) == .german)
     }
 
+    /// Can't name Lithuanian, Latvian or Malay. Held to a list it answers `read`, and without one `free`.
     private struct UnnamedStub: LanguageDetector {
-        var read: DictationLanguage
+        var read: DictationLanguage = .english
+        var free: (language: DictationLanguage, confidence: Double)?
         func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
-            [(read, 1)]
+            candidates.contains(read) ? [(read, 1)] : []
         }
-        func canName(_ language: DictationLanguage) -> Bool { language != .lithuanian && language != .latvian }
+        func bestGuess(for text: String) -> (language: DictationLanguage, confidence: Double)? { free }
+        func canName(_ language: DictationLanguage) -> Bool { ![.lithuanian, .latvian, .malay].contains(language) }
     }
 
-    @Test func theEngineChoosesBetweenLanguagesTheTextCantTellApart() {
-        let auto = DictationLanguageRequest.auto(candidates: [.english, .lithuanian, .latvian])
-        let unnamed = LanguageResolver(detector: UnnamedStub(read: .lithuanian))
-        #expect(unnamed.resolve(auto, text: sentence, engine: .latvian) == .latvian)
-        // Its other answers don't override the text, and nor does a language that isn't listed.
-        #expect(unnamed.resolve(auto, text: sentence, engine: .english) == .lithuanian)
-        #expect(unnamed.resolve(auto, text: sentence, engine: nil) == .lithuanian)
-        #expect(
-            unnamed.resolve(.auto(candidates: [.english, .lithuanian]), text: sentence, engine: .latvian) == .lithuanian)
-        // A text read as a language the recognizer can name stands.
-        #expect(LanguageResolver(detector: UnnamedStub(read: .english)).resolve(auto, text: sentence, engine: .latvian) == .english)
+    private func settle(
+        _ text: String, _ candidates: [DictationLanguage], engine: DictationLanguage?, _ detector: UnnamedStub = UnnamedStub()
+    ) -> DictationLanguage {
+        LanguageResolver(detector: detector).resolve(.auto(candidates: candidates), text: text, engine: engine)
+    }
+
+    @Test func theScriptBeatsTheRecognizer() {
+        let mixed = "इस pull request को merge कर दो"
+        #expect(settle(mixed, [.english, .hindi], engine: .hindi) == .hindi)
+        #expect(settle(mixed, [.english, .hindi], engine: .english) == .hindi)
+        #expect(settle(mixed, [.english, .hindi], engine: nil) == .hindi)
+        // Too short for the recognizer, but the letters are enough.
+        #expect(settle("Да", [.english, .russian], engine: nil) == .russian)
+    }
+
+    @Test func numbersDontOutvoteTheScript() {
+        #expect(settle("11:35 बजे", [.english, .hindi], engine: nil) == .hindi)
+        #expect(settle("15 августа 1940", [.english, .russian], engine: nil) == .russian)
+    }
+
+    @Test func kanaMeansJapaneseAndHanAloneAsksTheRecognizer() {
+        let chinese = UnnamedStub(read: .chinese)
+        #expect(settle("この設定を review して", [.chinese, .english, .japanese], engine: nil, chinese) == .japanese)
+        #expect(settle("我们明天 review 一下", [.japanese, .english, .chinese], engine: nil, chinese) == .chinese)
+    }
+
+    @Test(arguments: [
+        ("Meeting with 田中 tomorrow", DictationLanguage.japanese), ("Ask 佐藤さん about the deploy", .japanese),
+        ("Call Дмитрий after lunch", .russian),
+    ])
+    func aForeignNameLeavesAnEnglishSentenceEnglish(text: String, other: DictationLanguage) {
+        for candidates in [[.english, other], [other, .english]] {
+            #expect(settle(text, candidates, engine: .english) == .english)
+            #expect(settle(text, candidates, engine: nil) == .english)
+        }
+    }
+
+    @Test func anEngineAnswerTheRecognizerCantNameIsKeptUnlessTheTextIsPlainlyEnglish() {
+        let lookalike = UnnamedStub(read: .indonesian, free: (.indonesian, 1))
+        #expect(settle(sentence, [.english, .malay, .indonesian], engine: .malay, lookalike) == .malay)
+        #expect(settle(sentence, [.english, .malay], engine: .malay, UnnamedStub(free: (.english, 0.4))) == .malay)
+        #expect(settle(sentence, [.english, .malay], engine: .malay, UnnamedStub(free: (.english, 0.9))) == .english)
+    }
+
+    @Test func aConfidentNameableCandidateBeatsTheUnnamed() {
+        let german = UnnamedStub(free: (.german, 0.3))
+        #expect(settle(sentence, [.english, .german, .lithuanian], engine: .english, german) == .german)
+    }
+
+    @Test func aShortTextNeedsTheEngineOrALetterToBeUnnamed() {
+        let auto: [DictationLanguage] = [.english, .lithuanian]
+        #expect(settle("Restart the Kubernetes pod", auto, engine: .english) == .english)
+        #expect(settle("Restart the Kubernetes pod", auto, engine: nil) == .english)
+        #expect(settle("Restart the Kubernetes pod", [.lithuanian, .english], engine: nil) == .lithuanian)
+        #expect(settle("eisiu į turgų rytoj", auto, engine: nil) == .lithuanian)
+        #expect(settle("eisiu į turgų rytoj", auto, engine: .english) == .english)
+        #expect(settle("eisiu į turgų rytoj", auto, engine: .lithuanian) == .lithuanian)
+    }
+
+    @Test func eightWordsAreEnoughToBeUnnamed() {
+        let seven = "one two three four five six seven"
+        #expect(settle(seven, [.english, .lithuanian], engine: .english) == .english)
+        #expect(settle(seven + " eight", [.english, .lithuanian], engine: .english) == .lithuanian)
+    }
+
+    @Test func aLetterPicksBetweenUnnamedCandidates() {
+        let auto: [DictationLanguage] = [.english, .lithuanian, .latvian]
+        let latvian = "rīt es došos uz tirgu"
+        #expect(settle(latvian, auto, engine: nil) == .latvian)
+        #expect(settle(latvian + " un nopirkšu maizi", auto, engine: .english) == .latvian)
+        #expect(settle("one two three four five six seven eight", auto, engine: nil) == .lithuanian)
     }
 
     @Test func anExplicitLanguageIgnoresTheText() {

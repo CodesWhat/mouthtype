@@ -156,6 +156,18 @@ import Testing
         #expect(try store.recentTakes(limit: 5, query: "市场 牛奶").isEmpty)
     }
 
+    @Test func historySearchStillFoldsOtherWordsBesideOneWithoutSpaces() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try start(store)
+        try store.recordInsertion(id, InsertionRecord(finalText: "Über den 会議"))
+        #expect(try store.recentTakes(limit: 5, query: "über 会議").map(\.id) == [id])
+        #expect(try store.recentTakes(limit: 5, query: "uber 会議").map(\.id) == [id])
+        #expect(try store.recentTakes(limit: 5, query: "unter 会議").isEmpty)
+        // A term the index can't take, punctuation alone, leaves the other one to match.
+        #expect(try store.recentTakes(limit: 5, query: "- 会議").map(\.id) == [id])
+    }
+
     @Test func historySearchTracksEditsSecureRowsAndDeletion() throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
