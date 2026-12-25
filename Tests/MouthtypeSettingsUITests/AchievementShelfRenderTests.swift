@@ -51,7 +51,7 @@ import MouthtypeCore
 
     private func render(_ snapshot: StatsSnapshot, model: AchievementModel, dark: Bool, width: CGFloat = 800, height: CGFloat = 2_700, name: String?) throws {
         FontRegistry.registerBundledFonts()
-        let page = DesignPage(title: SettingsPage.stats.headline, summary: SettingsPage.stats.summary) {
+        let page = DesignPage(title: SettingsPage.stats.headline) {
             StatsPage(snapshot: snapshot, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone, achievements: model)
         }
         let bitmap = try SettingsRender.render(page, dark: dark, size: NSSize(width: width, height: height))

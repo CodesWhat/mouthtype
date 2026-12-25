@@ -74,7 +74,7 @@ To take an import back out, choose **Remove imported history…** in the same pl
 
 ## Deleting a take
 
-To remove several takes from Home, click **Select takes**, check the ones you want to remove, then click **Delete selected** and confirm. Changing the search clears your selection. Takes being recovered or inserted stay in your history.
+To remove several takes from Home, choose **Manage takes > Select takes**, check the ones you want to remove, then click **Delete selected** and confirm. Changing the search clears your selection. Takes being recovered or inserted stay in your history.
 
 On Home, right-click the take, choose **Delete this take** and confirm on the row within three seconds. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
 

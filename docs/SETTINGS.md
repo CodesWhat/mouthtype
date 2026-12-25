@@ -82,17 +82,19 @@ See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation beha
 
 ## Home
 
-Home lists your recent dictations grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off). It shows the newest 50 takes, and **Show older takes** at the bottom adds 50 more each time. The page goes back to 50 when you close the window. **Search saved takes** filters across your whole retained history by words in the text or the app name.
+Home shows how to start a take with your own shortcut, then lists your recent dictations in one list grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off). It shows the newest 50 takes, and **Show older takes** at the bottom adds 50 more each time. The page goes back to 50 when you close the window. **Search saved takes** filters across your whole retained history by words in the text or the app name. **Transcribe a file…** is at the top.
+
+Beside the list are your words this week and today, your streak and the time saved, the same numbers as Stats. In a narrow window they're one line under the heading. A number with nothing behind it isn't shown.
 
 When something needs repair, a line at the top says what, with a **Fix** button that opens Settings on Health. The reasons are the same ones Health shows: microphone or Accessibility access, the speech or cleanup model, the dictation input, saved spellings or phrases, and history that can't be opened, isn't saving or was reset after damage.
 
-- Click the copy icon below a transcript to put the text on the clipboard. A checkmark confirms the copy.
+- Click the copy icon at the right of a take to put the text on the clipboard. A checkmark confirms the copy.
 - To copy what the speech model heard, right-click the take and choose **Copy before cleanup**. This option appears only when the original text is available.
 - Right-click a take with saved audio and choose **Run again…** to try another tone, cleanup level, language or model. New models download on first use. Your defaults stay the same and nothing gets pasted. You can copy the original and the latest rerun separately, even after the audio expires. Running again replaces only the latest rerun.
-- If the audio is still saved, click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
-- To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds. To delete several, click **Select takes**, check the takes, then click **Delete selected** and confirm.
-- **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
-- **Export all history…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. An imported take names the app it came from. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
+- If the audio is still saved, point at the take, or Tab to it, and click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
+- To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds. To delete several, choose **Manage takes > Select takes**, check the takes, then click **Delete selected** and confirm.
+- **Recover** shows the same way on takes whose audio is still saved (and stays in view on one with no transcript) and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
+- **Manage takes > Export all history…** saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. An imported take names the app it came from. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
 
@@ -102,12 +104,14 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 | Panel | What it shows |
 | --- | --- |
-| Top counter | All-time words, with words today, this week (the last seven days) and the hours you didn't have to type (the time to type the same words at 40 WPM minus your speaking time) |
+| Top | The time you didn't have to type (the time to type the same words at your typing speed minus your speaking time), your talking time, and words today, this week (the last seven days) and all time, with the number of takes |
 | Today's tape | Every take as a needle at its time of day, taller for more words, with a hollow needle for a take whose audio is saved but has no transcript |
-| Speed meter | Average speaking speed in WPM, counted only for takes of at least 5 words and 3 seconds, with the peak and a 40 WPM typist marked |
+| Speaking speed | Average speed in WPM, counted only for takes of at least 5 words and 3 seconds, with the peak and your typing speed |
 | Streak | The last 30 days. A streak is consecutive days with at least one take; the current streak carries through today until you miss a full day |
 | Your day | Words by hour of the day over 30 days |
 | High scores | Your fastest speaking, biggest day, longest streak and longest take, each with the day it was set. Ties go to the earliest |
+| Trophies | Your three latest beside the high scores, and all of them at the bottom. Point at one, or Tab to it, to read what it's for |
+| Your typing speed | The speed time saved is measured against, with **Calibrate** to measure it |
 
 ## General
 

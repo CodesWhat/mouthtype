@@ -34,7 +34,7 @@ struct HomeDayGroup: Identifiable, Equatable {
     }
 }
 
-/// One lazily built element of the Home list: a day's heading, or one take with its place in that day's card.
+/// One lazily built element of the Home list: a day's heading, or one take with its place in that day.
 enum HomeListItem: Identifiable, Equatable {
     case header(String)
     case take(HomeTake, isFirst: Bool, isLast: Bool)
@@ -56,70 +56,145 @@ enum HomeListItem: Identifiable, Equatable {
     }
 }
 
-/// The Home page: recent takes grouped by day, one card per day. Full text wraps, never truncates. Every take is its own
-/// element of the lazy stack, so a day with hundreds of takes only builds the rows on screen.
+/// The Home heading: how to start a take with the user's own shortcut.
+struct HomeTitle: Equatable {
+    var verb: String
+    var key: String
+    var rest: String
+
+    /// Hold-to-talk says Hold. A toggle, and Caps Lock which is always one, says Press.
+    init(shortcut: String = "Fn", toggles: Bool = false) {
+        if shortcut.isEmpty {
+            (verb, key, rest) = ("Dictate from anywhere", "", "")
+        } else {
+            (verb, key, rest) = (toggles ? "Press" : "Hold", shortcut, "and speak")
+        }
+    }
+
+    var spoken: String { [verb, key, rest].filter { !$0.isEmpty }.joined(separator: " ") }
+}
+
+/// The numbers beside the Home list, from the same snapshot as the Stats page. A number with nothing behind it is left out.
+struct HomeStats: Equatable {
+    struct Figure: Equatable {
+        var value: String
+        var label: String
+        /// The same figure in the one line a narrow window shows.
+        var short: String
+    }
+    var figures: [Figure] = []
+    var saved: String?
+    /// Nothing has ever been dictated.
+    var isEmpty = false
+
+    init?(snapshot: StatsSnapshot?) {
+        guard let snapshot else { return nil }
+        guard snapshot.hasHistory else {
+            isEmpty = true
+            return
+        }
+        let report = snapshot.report
+        if report.wordsThisWeek > 0 {
+            let value = StatsFormat.number(report.wordsThisWeek)
+            let label = report.wordsThisWeek == 1 ? "word this week" : "words this week"
+            figures.append(Figure(value: value, label: label, short: "\(value) \(label)"))
+        }
+        if report.wordsToday > 0 {
+            let value = StatsFormat.number(report.wordsToday)
+            figures.append(Figure(value: value, label: report.wordsToday == 1 ? "word today" : "words today", short: "\(value) today"))
+        }
+        if report.currentStreakDays > 0 {
+            let value = StatsFormat.number(report.currentStreakDays)
+            figures.append(Figure(value: value, label: "day streak", short: "\(value) day streak"))
+        }
+        if report.minutesSaved.rounded() >= 1 { saved = StatsFormat.savedHeadline(minutes: report.minutesSaved) }
+        if figures.isEmpty, saved == nil { return nil }
+    }
+
+    /// "5,539 words this week · 534 today · 10 day streak".
+    var line: String? {
+        figures.isEmpty ? nil : figures.map(\.short).joined(separator: " · ")
+    }
+
+    static let emptyText = "No stats yet. Dictate something and your numbers show up here."
+}
+
+/// The Home page scrolling in the window: the list, with the stats beside it when there is room.
+struct HomeScreen: View {
+    /// The narrowest panel that has room for the stats column.
+    static let wideWidth: CGFloat = 860
+    var page: HomePage
+
+    static func isWide(panelWidth: CGFloat) -> Bool { panelWidth >= wideWidth }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let wide = Self.isWide(panelWidth: proxy.size.width)
+            ScrollView {
+                page.wide(wide)
+                    .frame(maxWidth: DesignFrame.homeWidth, alignment: .leading)
+                    .padding(.horizontal, DesignFrame.margin).padding(.top, DesignFrame.top).padding(.bottom, DesignFrame.bottom)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .background(DesignPalette.panel)
+    }
+}
+
+/// The Home page: how to dictate, search, and recent takes in one bordered list under day headings. Full text wraps, never
+/// truncates. Every take is its own element of the lazy stack, so a day with hundreds of takes only builds the rows on screen.
 struct HomePage: View {
+    static let sideWidth: CGFloat = 249
+    static let sideGap: CGFloat = 25
+
     var model: HomeLogModel
     /// Why dictation needs attention, the same line the menu shows. Nil hides the banner.
     var attention: String?
     var fix: () -> Void = {}
     var resumeHistory: (() -> Void)?
+    var title = HomeTitle()
+    var transcribe: () -> Void = {}
+    /// Where the numbers come from. Nil shows none.
+    var stats: StatsModel?
+    var isWide = false
+    /// Renders set this to draw selection mode, which otherwise starts from the menu.
+    var startsSelecting = false
+
     private struct RerunSelection: Identifiable { let id: String }
     @State private var selection: RerunSelection?
     @State private var isSelectingTakes = false
     @State private var selectedTakeIDs: Set<String> = []
     @State private var confirmingSelectionDelete = false
 
+    func wide(_ value: Bool) -> HomePage {
+        var page = self
+        page.isWide = value
+        return page
+    }
+
+    private var numbers: HomeStats? { HomeStats(snapshot: stats?.snapshot) }
+    /// The room kept for the stats column, so the list doesn't change width when the numbers arrive.
+    private var sideSpace: CGFloat { isWide && stats != nil ? Self.sideWidth + Self.sideGap : 0 }
+
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            @Bindable var model = model
-            VStack(alignment: .leading, spacing: 20) {
-                if let attention {
-                    HomeAttentionBanner(text: attention, fix: fix)
-                }
-                if let resumeHistory {
-                    HStack {
-                        Text("History is paused. New takes won’t save text or audio.")
-                        Spacer()
-                        Button("Resume history", action: resumeHistory).buttonStyle(.designSecondary)
-                            .accessibilityIdentifier("home-resume-history")
-                    }
-                }
-                HStack(spacing: 12) {
-                    TextField("Search saved takes", text: $model.searchText)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityLabel("Search saved takes")
-                        .accessibilityIdentifier("home-search")
-                    if isSelectingTakes || !model.takes.isEmpty {
-                        takeSelectionControls.fixedSize()
-                    }
-                    if !isSelectingTakes {
-                        Button("Export all history\u{2026}") { Self.chooseExport(model) }
-                            .buttonStyle(.designSecondary).fixedSize()
-                            .disabled(model.isExporting)
-                            .accessibilityLabel("Export all history as Markdown")
-                            .accessibilityIdentifier("home-export")
-                    }
-                }
-                if let error = model.exportError {
-                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let error = model.playbackError {
-                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let error = model.deleteError {
-                    Text(error).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            top.padding(.trailing, sideSpace)
             content
+                .frame(minHeight: sideSpace > 0 && numbers != nil ? 220 : nil, alignment: .top)
+                .padding(.trailing, sideSpace)
+                .overlay(alignment: .topTrailing) {
+                    if sideSpace > 0, let numbers {
+                        HomeStatsPanel(numbers: numbers)
+                    }
+                }
         }
         .sheet(item: $selection) { item in
             TakeRerunSheet(id: item.id, home: model)
         }
-        .onAppear { model.activate() }
+        .onAppear {
+            model.activate()
+            if startsSelecting { isSelectingTakes = true }
+        }
         .onDisappear {
             finishSelectingTakes()
             model.deactivate()
@@ -134,35 +209,110 @@ struct HomePage: View {
         }
     }
 
-    private var takeSelectionControls: some View {
-        HStack(spacing: 12) {
-            if isSelectingTakes {
-                Button("Done", action: finishSelectingTakes)
-                    .buttonStyle(.designSecondary)
-                Button("Delete selected (\(selectedTakeIDs.count))", role: .destructive) {
-                    confirmingSelectionDelete = true
+    // MARK: Above the list
+
+    private var top: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            @Bindable var model = model
+            HStack(alignment: .center, spacing: 8) {
+                HomeHeading(title: title).frame(maxWidth: .infinity, alignment: .leading)
+                Button("Transcribe a file…", action: transcribe)
+                    .buttonStyle(HomeQuietButtonStyle()).fixedSize()
+                    .accessibilityIdentifier("home-transcribe")
+                    .padding(.trailing, -9)
+            }
+            .frame(minHeight: DesignFrame.titleRow)
+            if !isWide, let line = numbers?.line {
+                Text(line).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+                    .accessibilityIdentifier("home-stats-line")
+            }
+            if let attention {
+                HomeAttentionBanner(text: attention, fix: fix).padding(.top, 20)
+            }
+            if let resumeHistory {
+                HomeNotice {
+                    Text("History is paused. New takes won’t save text or audio.")
+                        .font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Resume history", action: resumeHistory).buttonStyle(.designSecondary).fixedSize()
+                        .accessibilityIdentifier("home-resume-history")
                 }
-                .buttonStyle(.designSecondary)
-                .disabled(selectedTakeIDs.isEmpty)
-                .accessibilityIdentifier("home-delete-selected")
-                .confirmationDialog("Delete selected takes?", isPresented: $confirmingSelectionDelete, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) {
-                        let ids = selectedTakeIDs
-                        Task { @MainActor in
-                            let removed = await model.deleteSelected(ids)
-                            selectedTakeIDs.subtract(removed)
-                            if selectedTakeIDs.isEmpty { finishSelectingTakes() }
-                        }
-                    }
-                } message: {
-                    Text("This permanently deletes the selected transcripts and any saved audio.")
+                .padding(.top, 20)
+            }
+            HStack(spacing: 12) {
+                HomeSearchField(text: $model.searchText)
+                Spacer(minLength: 0)
+                if isSelectingTakes {
+                    selectionControls
+                } else {
+                    manageMenu
                 }
-            } else {
-                Button("Select takes") { isSelectingTakes = true }
-                    .buttonStyle(.designSecondary)
-                    .accessibilityIdentifier("home-select-takes")
+            }
+            .padding(.top, DesignFrame.headerGap).padding(.bottom, 14)
+            ForEach([model.exportError, model.playbackError, model.deleteError].compactMap { $0 }, id: \.self) { error in
+                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
             }
         }
+    }
+
+    private var manageMenu: some View {
+        Menu {
+            manageActions
+        } label: {
+            HStack(spacing: 7) {
+                Text("Manage takes")
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
+            }
+            .font(DesignFont.sans(13.5, .medium)).foregroundStyle(DesignPalette.sideGlyph)
+            .padding(.horizontal, 9).frame(minHeight: 32)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .padding(.trailing, -9)
+        .disabled(model.isDeletingSelection || model.isClearing)
+        .accessibilityLabel("Manage takes")
+        .accessibilityIdentifier("home-manage-takes")
+    }
+
+    /// What the Manage takes menu holds.
+    @ViewBuilder var manageActions: some View {
+        if !model.takes.isEmpty {
+            Button("Select takes") { isSelectingTakes = true }
+                .accessibilityIdentifier("home-select-takes")
+        }
+        Button("Export all history\u{2026}") { Self.chooseExport(model) }
+            .disabled(model.isExporting)
+            .accessibilityLabel("Export all history as Markdown")
+            .accessibilityIdentifier("home-export")
+    }
+
+    private var selectionControls: some View {
+        HStack(spacing: 12) {
+            Button("Done", action: finishSelectingTakes)
+                .buttonStyle(.designSecondary)
+            Button("Delete selected (\(selectedTakeIDs.count))", role: .destructive) {
+                confirmingSelectionDelete = true
+            }
+            .buttonStyle(.designSecondary)
+            .disabled(selectedTakeIDs.isEmpty)
+            .accessibilityIdentifier("home-delete-selected")
+            .confirmationDialog("Delete selected takes?", isPresented: $confirmingSelectionDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    let ids = selectedTakeIDs
+                    Task { @MainActor in
+                        let removed = await model.deleteSelected(ids)
+                        selectedTakeIDs.subtract(removed)
+                        if selectedTakeIDs.isEmpty { finishSelectingTakes() }
+                    }
+                }
+            } message: {
+                Text("This permanently deletes the selected transcripts and any saved audio.")
+            }
+        }
+        .fixedSize()
         .disabled(model.isDeletingSelection || model.isClearing)
     }
 
@@ -189,39 +339,48 @@ struct HomePage: View {
         }
     }
 
+    // MARK: The list
+
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            DesignSection(eyebrow: "Recent takes") {
-                Text(model.emptyMessage)
-                    .font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            }
-            .padding(.top, 20)
+            Text(model.emptyMessage)
+                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 56)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
         } else {
-            ForEach(HomeListItem.items(HomeDayGroup.group(model.takes))) { item in
-                switch item {
-                case .header(let title):
-                    DesignEyebrow(title).padding(.top, 20).padding(.bottom, 6)
-                case .take(let take, let isFirst, let isLast):
-                    takeRow(take, isFirst: isFirst, isLast: isLast)
+            let items = HomeListItem.items(HomeDayGroup.group(model.takes))
+            VStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(items) { item in
+                        Group {
+                            switch item {
+                            case .header(let title):
+                                HomeDayHeading(text: title, follows: item.id != items.first?.id)
+                            case .take(let take, let isFirst, _):
+                                takeRow(take, separated: !isFirst)
+                            }
+                        }
+                        .modifier(HomeListSegment(isFirst: item.id == items.first?.id, isLast: item.id == items.last?.id))
+                    }
                 }
-            }
-            if model.hasMore {
-                Button("Show older takes") { model.loadOlder() }
-                    .buttonStyle(.designSecondary)
-                    .accessibilityIdentifier("home-show-older")
-                    .padding(.top, 20)
+                if model.hasMore {
+                    Button("Show older takes") { model.loadOlder() }
+                        .buttonStyle(.designSecondary)
+                        .accessibilityIdentifier("home-show-older")
+                }
             }
         }
     }
 
-    @ViewBuilder private func takeRow(_ take: HomeTake, isFirst: Bool, isLast: Bool) -> some View {
-        let row = HomeTakeRow(take: take, model: model, isFirst: isFirst, isLast: isLast) {
+    @ViewBuilder private func takeRow(_ take: HomeTake, separated: Bool) -> some View {
+        // In selection mode the line runs above the checkbox too, so the outer stack draws it.
+        let row = HomeTakeRow(take: take, model: model, separated: separated && !isSelectingTakes) {
             selection = RerunSelection(id: take.id)
         }
         if isSelectingTakes {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 0) {
                 Toggle(
                     "Select take at \(take.startedAt.formatted(date: .abbreviated, time: .shortened))",
                     isOn: Binding(
@@ -233,14 +392,139 @@ struct HomePage: View {
                 )
                 .toggleStyle(.checkbox)
                 .labelsHidden()
-                .padding(.top, 12)
+                .padding(.leading, 12).padding(.top, 16)
                 .accessibilityIdentifier("home-select-" + take.id)
                 .disabled(model.isDeletingSelection)
                 row.disabled(true)
             }
+            .overlay(alignment: .top) { if separated { DesignHairline() } }
         } else {
             row
         }
+    }
+}
+
+private struct HomeHeading: View {
+    let title: HomeTitle
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) { words }
+            VStack(alignment: .leading, spacing: 4) { words }
+        }
+        .accessibilityRepresentation {
+            Text(title.spoken).accessibilityAddTraits(.isHeader).accessibilityIdentifier("home-title")
+        }
+    }
+
+    @ViewBuilder private var words: some View {
+        text(title.verb)
+        if !title.key.isEmpty {
+            Text(title.key).font(DesignFont.mono(19)).foregroundStyle(DesignPalette.ink).fixedSize()
+                .padding(.horizontal, 11).padding(.vertical, 2)
+                .background {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.hair).offset(y: 1)
+                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.key)
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DesignPalette.hair, lineWidth: 1))
+        }
+        if !title.rest.isEmpty { text(title.rest) }
+    }
+
+    private func text(_ value: String) -> some View {
+        Text(value).font(DesignFont.serif(DesignFont.headline)).foregroundStyle(DesignPalette.ink).fixedSize()
+    }
+}
+
+private struct HomeSearchField: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(DesignPalette.sideGlyph).accessibilityHidden(true)
+            TextField("Search saved takes", text: $text, prompt: Text("Search saved takes").foregroundStyle(DesignPalette.sideGlyph))
+                .textFieldStyle(.plain).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
+                .accessibilityLabel("Search saved takes")
+                .accessibilityIdentifier("home-search")
+        }
+        .padding(.horizontal, 11).frame(minHeight: 34)
+        .frame(maxWidth: 320)
+        .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
+    }
+}
+
+/// Text with no border or fill until it is pressed. `shown` false keeps its place, its focus and its accessibility, and only
+/// stops drawing it.
+struct HomeQuietButtonStyle: ButtonStyle {
+    var shown = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        QuietBody(configuration: configuration, shown: shown)
+    }
+
+    private struct QuietBody: View {
+        let configuration: Configuration
+        let shown: Bool
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(DesignFont.sans(13.5, .medium))
+                .foregroundStyle(shown ? DesignPalette.sideGlyph.opacity(isEnabled ? 1 : 0.45) : Color.clear)
+                .padding(.horizontal, 9).frame(minHeight: 30)
+                .background(RoundedRectangle(cornerRadius: 8).fill(configuration.isPressed ? DesignPalette.sel : Color.clear))
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// The stats column beside the list.
+struct HomeStatsPanel: View {
+    let numbers: HomeStats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if numbers.isEmpty {
+                note(HomeStats.emptyText)
+            } else {
+                ForEach(numbers.figures, id: \.label) { figure in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(figure.value).font(DesignFont.serif(30)).foregroundStyle(DesignPalette.ink)
+                        Text(figure.label).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let saved = numbers.saved {
+                    if !numbers.figures.isEmpty { DesignHairline().padding(.vertical, 6) }
+                    note(saved)
+                }
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 20)
+        .frame(width: HomePage.sideWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.soft))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home-stats")
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A line above the list with its button on the right.
+struct HomeNotice<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 12) { content() }
+            .padding(.init(top: 10, leading: 16, bottom: 10, trailing: 10))
+            .background(RoundedRectangle(cornerRadius: 10).fill(DesignPalette.soft))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DesignPalette.hair, lineWidth: 1))
     }
 }
 
@@ -250,8 +534,8 @@ struct HomeAttentionBanner: View {
     let fix: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(text).font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink)
+        HomeNotice {
+            Text(text).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Fix", action: fix)
@@ -259,53 +543,106 @@ struct HomeAttentionBanner: View {
                 .accessibilityLabel("Fix: open Health in Settings")
                 .accessibilityIdentifier("home-attention-fix")
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.hair2))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home-attention")
     }
 }
 
-struct HomeTakeRow: View {
-    let take: HomeTake
-    var model: HomeLogModel
-    /// Where the row sits in its day's card, which decides its corners, borders and the line above it.
-    var isFirst = true
-    var isLast = true
-    var showRerun: () -> Void = {}
-    @State private var hovering = false
+private struct HomeDayHeading: View {
+    let text: String
+    /// A line above, for every day but the first.
+    let follows: Bool
 
-    private var playing: Bool { model.playingID == take.id }
-    private var copied: Bool { model.lastCopiedID == take.id }
-    private var confirmingDelete: Bool { model.confirmingDeleteID == take.id }
-    private var cardShape: UnevenRoundedRectangle {
+    var body: some View {
+        Text(text).font(DesignFont.sans(13, .semibold)).foregroundStyle(DesignPalette.sideGlyph)
+            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            .padding(.init(top: 14, leading: 16, bottom: 6, trailing: 16))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { if follows { DesignHairline() } }
+    }
+}
+
+/// One lazy element's share of the list's single outline: the outline reaches past it on the sides that join a neighbour, so
+/// only the list's outer edge shows.
+private struct HomeListSegment: ViewModifier {
+    let isFirst: Bool
+    let isLast: Bool
+
+    private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
             topLeadingRadius: isFirst ? 12 : 0, bottomLeadingRadius: isLast ? 12 : 0,
             bottomTrailingRadius: isLast ? 12 : 0, topTrailingRadius: isFirst ? 12 : 0, style: .continuous)
     }
 
+    func body(content: Content) -> some View {
+        content
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(DesignPalette.hair2, lineWidth: 1)
+                    .padding(.top, isFirst ? 0 : -16).padding(.bottom, isLast ? 0 : -16)
+            }
+            .clipped()
+    }
+}
+
+/// One take: time and app, the transcript, then Play or Stop, Recover and Copy. Copy always shows. Play and Recover show on
+/// hover and while anything in the row has keyboard focus, and keep their place when they don't, so the text never moves.
+struct HomeTakeRow: View {
+    static let whenWidth: CGFloat = 72
+    static let actionsWidth: CGFloat = 170
+
+    enum Action: Hashable { case play, recover, copy }
+
+    let take: HomeTake
+    var model: HomeLogModel
+    var separated = false
+    var showRerun: () -> Void = {}
+    /// Tests set these to stand in for the pointer and keyboard focus.
+    var forcedHover: Bool?
+    var forcedFocus: Action?
+    /// Reports where the transcript sits in the row.
+    var textFrame: ((CGRect) -> Void)?
+    @State private var hovering = false
+    @FocusState private var focused: Action?
+
+    private var playing: Bool { model.playingID == take.id }
+    private var copied: Bool { model.lastCopiedID == take.id }
+    private var confirmingDelete: Bool { model.confirmingDeleteID == take.id }
+
+    static func revealsActions(hovering: Bool, focused: Action?, playing: Bool) -> Bool { hovering || focused != nil || playing }
+
+    var revealed: Bool { Self.revealsActions(hovering: forcedHover ?? hovering, focused: forcedFocus ?? focused, playing: playing) }
+
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Self.time(take)).font(DesignFont.mono(11)).foregroundStyle(DesignPalette.ink2)
-                if let app = take.appName, !app.isEmpty {
-                    Text(app).font(DesignFont.sans(11)).foregroundStyle(DesignPalette.ink3).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(Self.time(take))
+                if playing {
+                    Text("Playing").fontWeight(.semibold).foregroundStyle(DesignPalette.accentText)
+                } else if let app = take.appName, !app.isEmpty {
+                    Text(app).fixedSize(horizontal: false, vertical: true)
                 }
-            }.frame(width: 72, alignment: .leading).padding(.top, 2)
+            }
+            .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+            .frame(width: Self.whenWidth, alignment: .leading).padding(.top, 1)
             VStack(alignment: .leading, spacing: 6) {
                 Text(take.text ?? "No transcript. The audio is saved.")
-                    .font(DesignFont.sans(DesignFont.body))
-                    .foregroundStyle(take.text == nil ? DesignPalette.ink3 : DesignPalette.ink)
+                    .font(DesignFont.sans(15))
+                    .foregroundStyle(take.text == nil ? DesignPalette.sideGlyph : DesignPalette.ink)
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named("home-row"))
+                    } action: {
+                        textFrame?($0)
+                    }
                 if let source = take.importedFrom {
                     Text(HistoryImportSource.takeLabel(source))
-                        .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink3)
+                        .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.sideGlyph)
                         .accessibilityIdentifier("home-imported-" + take.id)
                 }
-                takeActions
                 if confirmingDelete {
                     Button("Click again to delete") { model.requestDelete(take) }
                         .buttonStyle(.designSecondary)
@@ -313,67 +650,72 @@ struct HomeTakeRow: View {
                         .accessibilityIdentifier("home-delete-" + take.id)
                 }
             }
+            .padding(.top, 6)
+            takeActions
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(hovering ? DesignPalette.hair2 : Color.clear)
-        .background(DesignPalette.surface)
-        .overlay(alignment: .top) { if !isFirst { DesignHairline() } }
-        .clipShape(cardShape)
-        .overlay {
-            // The outline reaches past the row on the sides that join a neighbour, so only the card's outer edge shows.
-            cardShape.strokeBorder(DesignPalette.hair2, lineWidth: 1)
-                .padding(.top, isFirst ? 0 : -16).padding(.bottom, isLast ? 0 : -16)
-        }
-        .clipped()
+        .padding(.init(top: 8, leading: 16, bottom: 8, trailing: 10))
+        .frame(minHeight: 53, alignment: .top)
+        .coordinateSpace(.named("home-row"))
+        .background((forcedHover ?? hovering) ? DesignPalette.soft : Color.clear)
+        .overlay(alignment: .top) { if separated { DesignHairline() } }
         .contentShape(Rectangle())
-        .contextMenu {
-            if take.text != nil { Button("Copy") { model.copy(take) } }
-            secondaryActions
-        }
+        .contextMenu { menuActions }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityActions { secondaryActions }
     }
 
     private var takeActions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
+            if take.recoverable != nil {
+                Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }
+                    .buttonStyle(HomeQuietButtonStyle(shown: revealed))
+                    .focused($focused, equals: .play)
+                    .disabled(!model.playbackEnabled)
+                    .help(playing ? "Stop this recording" : "Play this recording")
+                    .accessibilityLabel(playing ? "Stop this recording" : "Play this recording")
+                    .accessibilityIdentifier("home-play-" + take.id)
+                Button("Recover") { model.recover(take) }
+                    .buttonStyle(HomeQuietButtonStyle(shown: revealed || take.text == nil))
+                    .focused($focused, equals: .recover)
+                    .disabled(!model.recoverEnabled)
+                    .help("Recover this take from its saved audio")
+                    .accessibilityLabel("Recover this take from its saved audio")
+                    .accessibilityIdentifier("home-recover-" + take.id)
+            }
             if take.text != nil {
                 Button {
                     model.copy(take)
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "square.on.square")
-                        .frame(width: 12)
+                    Image(systemName: copied ? "checkmark" : "square.on.square").font(.system(size: 14))
+                        .frame(width: 12, height: 16)
                 }
-                .buttonStyle(.designSecondary)
+                .buttonStyle(HomeQuietButtonStyle())
+                .focused($focused, equals: .copy)
                 .help(copied ? "Copied" : "Copy this take")
                 .accessibilityLabel(copied ? "Copied" : "Copy this take")
                 .accessibilityIdentifier("home-copy-" + take.id)
-            }
-            if take.recoverable != nil {
-                Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }
-                    .buttonStyle(.designSecondary)
-                    .disabled(!model.playbackEnabled)
-                    .accessibilityLabel(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityIdentifier("home-play-" + take.id)
-                Button("Recover") { model.recover(take) }
-                    .buttonStyle(.designSecondary)
-                    .disabled(!model.recoverEnabled)
-                    .accessibilityLabel("Recover this take from its saved audio")
-                    .accessibilityIdentifier("home-recover-" + take.id)
-                if playing {
-                    HStack(spacing: 4) {
-                        Circle().fill(DesignPalette.accentMark).frame(width: 4, height: 4)
-                            .accessibilityHidden(true)
-                        Text("Playing audio").font(DesignFont.sans(DesignFont.detail))
-                            .foregroundStyle(DesignPalette.accentText)
-                    }
-                }
+            } else {
+                Color.clear.frame(width: 30, height: 1).accessibilityHidden(true)
             }
         }
+        .fixedSize()
+        .frame(minWidth: Self.actionsWidth, alignment: .trailing)
+        .padding(.top, 3)
+    }
+
+    /// The right-click menu: every action on the take.
+    @ViewBuilder var menuActions: some View {
+        if take.text != nil { Button("Copy") { model.copy(take) } }
+        if take.recoverable != nil {
+            Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }.disabled(!model.playbackEnabled)
+            Button("Recover") { model.recover(take) }.disabled(!model.recoverEnabled)
+        }
+        secondaryActions
     }
 
     @ViewBuilder private var secondaryActions: some View {
-        if take.text != nil && (take.recoverable?.isCompleted == true || take.rerunText != nil) {
+        if canRerun {
             Button("Run again…", action: showRerun)
                 .accessibilityIdentifier("home-rerun-" + take.id)
         }
@@ -382,6 +724,9 @@ struct HomeTakeRow: View {
             model.requestDelete(take)
         }
     }
+
+    /// Run again, where the earlier result is compared with the new one, needs finished audio or an earlier run.
+    var canRerun: Bool { take.text != nil && (take.recoverable?.isCompleted == true || take.rerunText != nil) }
 
     static func time(_ take: HomeTake) -> String {
         take.startedAt.formatted(date: .omitted, time: .shortened)

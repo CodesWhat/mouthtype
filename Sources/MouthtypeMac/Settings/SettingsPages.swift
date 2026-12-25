@@ -32,8 +32,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
     var headline: String {
         switch self {
-        case .home: "Your recent takes."
-        case .stats: "Your numbers."
+        case .home: "Home"
+        case .stats: "Stats"
         case .dictionary: "Names, spelled your way."
         case .transforms: "Say this, get that."
         case .style: "Your words. Your way."

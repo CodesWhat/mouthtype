@@ -144,11 +144,13 @@ struct DesignPageHeader<Trailing: View>: View {
     var titleSize: CGFloat = DesignFont.headline
     /// When set, the actions centre on a title row at least this tall and the summary runs under both.
     var titleRowHeight: CGFloat?
+    var titleIdentifier: String?
     @ViewBuilder var trailing: () -> Trailing
 
     private var heading: some View {
         Text(title).font(DesignFont.serif(titleSize)).foregroundStyle(DesignPalette.ink)
             .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(titleIdentifier ?? "")
     }
 
     @ViewBuilder private var subheading: some View {
@@ -206,13 +208,15 @@ struct DesignPage<Trailing: View, Content: View>: View {
     let title: String
     var summary: String?
     var maxWidth: CGFloat = DesignFrame.columnWidth
+    var titleIdentifier: String?
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DesignFrame.headerGap) {
-                DesignPageHeader(title: title, summary: summary, titleRowHeight: DesignFrame.titleRow, trailing: trailing)
+                DesignPageHeader(
+                    title: title, summary: summary, titleRowHeight: DesignFrame.titleRow, titleIdentifier: titleIdentifier, trailing: trailing)
                 VStack(alignment: .leading, spacing: DesignFrame.sectionGap) { content() }
             }
             .frame(maxWidth: maxWidth, alignment: .leading)
@@ -224,8 +228,8 @@ struct DesignPage<Trailing: View, Content: View>: View {
 }
 
 extension DesignPage where Trailing == EmptyView {
-    init(title: String, summary: String? = nil, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: title, summary: summary, trailing: { EmptyView() }, content: content)
+    init(title: String, summary: String? = nil, titleIdentifier: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, summary: summary, titleIdentifier: titleIdentifier, trailing: { EmptyView() }, content: content)
     }
 }
 
@@ -441,6 +445,8 @@ struct DesignNavRow: View {
     @Environment(\.designReading) private var reading
     let title: String
     let symbol: String
+    /// Drawn in place of `symbol` where SF Symbols has no match for the design.
+    var glyph: SidebarGlyph?
     var selected = false
     var height: CGFloat = 34
     /// A small accent dot at the trailing edge: something new is waiting on this page.
@@ -454,8 +460,7 @@ struct DesignNavRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: symbolSize, weight: .regular))
-                    .foregroundStyle(selected ? DesignPalette.ink : symbolColour ?? reading.secondary).frame(width: 20).accessibilityHidden(true)
+                icon.foregroundStyle(selected ? DesignPalette.ink : symbolColour ?? reading.secondary).frame(width: 20).accessibilityHidden(true)
                 Text(title).font(DesignFont.sans(titleSize ?? reading.body, .medium)).foregroundStyle(DesignPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -467,6 +472,15 @@ struct DesignNavRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(badge.map { "\(title), \($0)" } ?? title).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let glyph {
+            SidebarGlyphShape(glyph: glyph).stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                .frame(width: symbolSize + 3, height: symbolSize + 3)
+        } else {
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: symbolSize, weight: .regular))
+        }
     }
 }
 

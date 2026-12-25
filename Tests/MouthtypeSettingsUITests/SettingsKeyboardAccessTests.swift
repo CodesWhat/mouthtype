@@ -132,12 +132,54 @@ import Testing
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
         let pageStops = stops.dropFirst(sidebar.count).filter { $0.isProxy && $0.x >= SettingsTheme.sidebarWidth }
         #expect(
-            pageStops.count == 7,
-            "Home: \(pageStops.count) button stops, expected Transcribe a file, Select takes, Export, Copy, Play, Recover, Copy")
+            pageStops.count == 6,
+            "Home: \(pageStops.count) button stops, expected Transcribe a file, Manage takes, Play, Recover, Copy, Copy")
         let chain = try keyViewChain(window)
         for (current, next) in zip(chain, chain.dropFirst()) {
             #expect(next.previousKeyView === current, "previousKeyView of \(type(of: next)) does not mirror nextKeyView")
         }
+    }
+
+    /// Play and Recover are only drawn on hover or while the row holds focus. Focusing Play from the keyboard must draw Recover,
+    /// which a focus ring on Play can't account for.
+    @Test func keyboardFocusInARowDrawsItsHiddenActions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-home-focus-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("mouthtype.sqlite"))
+        let id = try store.begin(DictationStart(startedAt: Date(), target: DictationTarget()))
+        try store.recordInsertion(id, InsertionRecord(finalText: "one take"))
+        let home = HomeLogModel(store: store, canRecover: { true })
+        await home.loadText()
+        home.attach([RecoverableDictation(id: id, startedAt: Date(), audioURL: URL(fileURLWithPath: "/tmp/a.wav"), seconds: 3, isPartial: false)])
+        let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true, home: home)
+        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        let content = try #require(window.contentView)
+        // Transcribe a file, Manage takes, then the row's Play, Recover and Copy.
+        let proxies = try keyViewChain(window).filter {
+            String(describing: type(of: $0)) == "KeyViewProxy" && $0.convert($0.bounds, to: nil).minX >= SettingsTheme.sidebarWidth
+        }
+        try #require(proxies.count == 5)
+        let play = proxies[2], recover = proxies[3]
+        func inked() throws -> Bool {
+            content.layoutSubtreeIfNeeded()
+            let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+            let rect = recover.convert(recover.bounds, to: content).insetBy(dx: 4, dy: 4)
+            let top = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
+            var shades: Set<Int> = []
+            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                for y in Int(top * scale)..<Int((top + rect.height) * scale) {
+                    if let colour = bitmap.colorAt(x: x, y: y) { shades.insert(Int((colour.redComponent * 40).rounded())) }
+                }
+            }
+            return shades.count > 1
+        }
+        _ = window.makeFirstResponder(nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try !inked(), "Recover is not drawn without hover or focus")
+        #expect(window.makeFirstResponder(play))
+        #expect(await awaitCondition(timeout: .seconds(3)) { (try? inked()) == true }, "focusing Play draws Recover")
     }
 
     @Test func shiftTabSelectsTheHostedWebsiteDomain() async throws {

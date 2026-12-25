@@ -230,12 +230,7 @@ import SwiftUI
         } else {
             home.deactivate()
         }
-        let stats = model.stats
-        if model.page == .stats {
-            stats.activate()
-        } else {
-            stats.deactivate()
-        }
+        model.stats.follow(model.page)
         model.syncWords()
     }
 }

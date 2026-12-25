@@ -57,6 +57,8 @@ enum DesignPalette {
         /// Small secondary text on the sidebar wash. `ink2` light is 4.48:1 at the gradient's top end, so this steps just darker to hold 4.5:1.
         static let sideInk = pair(light: 0x58585C, dark: 0xB0B0B5, contrastLight: 0x3A3A3E, contrastDark: 0xD8D8DC)
         static let sideDanger = pair(light: 0xA90017, dark: 0xFF9A92)
+        /// The quiet fill on Home and Stats: a hovered row, the stats panel and the attention line.
+        static let soft = pair(light: 0xF3F3F5, dark: 0x2A2A2C)
     }
 
     static let bg = Color(nsColor: NS.bg)
@@ -66,6 +68,7 @@ enum DesignPalette {
     static let ink3 = Color(nsColor: NS.ink3)
     static let sideInk = Color(nsColor: NS.sideInk)
     static let sideDanger = Color(nsColor: NS.sideDanger)
+    static let soft = Color(nsColor: NS.soft)
     static let panel = Color(nsColor: NS.panel)
     static let panelEdge = Color(nsColor: NS.panelEdge)
     static let sideGlyph = Color(nsColor: NS.sideGlyph)

@@ -507,7 +507,7 @@ struct HomeTake: Identifiable, Equatable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "No takes yet. Hold your shortcut and talk, and they land here." }
         if !isResolved { return "Searching…" }
-        return "No takes match \"\(trimmed)\"."
+        return "No takes match \u{201C}\(trimmed)\u{201D}."
     }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.

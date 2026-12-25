@@ -52,7 +52,7 @@ struct SettingsView: View {
         }
         .onChange(of: model.page) { _, page in
             // The stats are watched only on their own page.
-            if page == .stats { model.stats.activate() } else { model.stats.deactivate() }
+            model.stats.follow(page)
             model.stats.achievements.toasts.statsOpen = page == .stats
             model.syncWords()
             // A page change from outside the sidebar (URL route, menu) shows no ring: SettingsWindow.present clears sidebar focus.
@@ -152,7 +152,7 @@ struct SettingsView: View {
 
     private func sidebarPageRow(_ page: SettingsPage) -> some View {
         DesignNavRow(
-            title: page.title, symbol: page.symbol, selected: model.page == page,
+            title: page.title, symbol: page.symbol, glyph: SidebarGlyph.forPage(page), selected: model.page == page,
             height: 36, badge: page == .stats && model.stats.achievements.toasts.hasQueued ? "new trophy" : nil,
             titleSize: 14.5, symbolSize: 15, symbolColour: DesignPalette.sideGlyph
         ) {
