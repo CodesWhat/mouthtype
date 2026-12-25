@@ -8,6 +8,13 @@ import OSLog
 extension Bundle { static var module: Bundle { .main } }
 enum Log { static let app = Logger(subsystem: "com.codeswhat.mouthtype.website", category: "assets") }
 
+// The pill's views name the delivery card's readout, which lives beside the card view and its whole dependency chain.
+struct CardReadout: Equatable, Sendable {
+    enum Tone: Equatable, Sendable { case alert, quiet, question }
+    var label: String
+    var tone: Tone
+}
+
 @main
 struct RenderPills {
     @MainActor
