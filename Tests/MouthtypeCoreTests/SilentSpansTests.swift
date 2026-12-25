@@ -80,7 +80,8 @@ import struct WhisperKit.WordTiming
 
     @Test func aSpanOverlappingSpeechOrNearItIsKept() {
         let audio = speech(2, level: 0.3) + quiet(4) + speech(2, level: 0.3)
-        #expect(silent((1.9, 4), (2.4, 4), (4, 5.6), (2.6, 5.4), in: audio) == [false, false, false, true])
+        // The first and last spans claim the rest of the speech.
+        #expect(silent((0, 2), (1.9, 4), (2.4, 4), (4, 5.6), (2.6, 5.4), (6, 8), in: audio) == [false, false, false, false, true, false])
     }
 
     @Test func speechInTheLastPartialFrameCounts() {
@@ -229,7 +230,7 @@ import struct WhisperKit.WordTiming
     }
 
     private func heard(_ results: [TranscriptionResult], samples: [Float]) -> (text: String, words: [MouthtypeCore.WordTiming]) {
-        let vocabulary = [1: " hello", 2: " thanks", 3: " again", 4: " (", 5: "."]
+        let vocabulary = [1: " hello", 2: " thanks", 3: " again", 4: " (", 5: ".", 6: " ", 8: "\u{FFFD}", 9: "\u{FFFD}"]
         return WhisperEngine.heard(results, samples: samples, firstSpecialToken: 100) { $0.compactMap { vocabulary[$0] }.joined() }
     }
 
@@ -265,6 +266,39 @@ import struct WhisperKit.WordTiming
         #expect(heard(results, samples: speech(2, level: 0.3) + quiet(4) + speech(2, level: 0.3)).text == "hello again")
     }
 
+    /// A short word at 10 s in a 20 s pause between two stretches of loud speech.
+    private func wordInAPause(level: Float, noise: Float = 0) -> [Float] {
+        let audio = speech(2, level: 0.3) + quiet(8) + voice(0.4, level: level) + quiet(11.6) + speech(2, level: 0.3)
+        return zip(audio, hiss(24, level: noise)).map(+)
+    }
+
+    @Test(arguments: [(11.3, 11.8, 12.5, 12.9), (8.2, 8.7, 7.1, 7.5), (11.2, 17, 12.5, 12.9)])
+    func anInventedLineClaimsNoWordsAudio(times: (Double, Double, Double, Double)) {
+        let flags = silent((0, 2), (times.0, times.1), (times.2, times.3), (22, 24), in: wordInAPause(level: 0.05))
+        #expect(flags[2] == false)
+    }
+
+    // A voice peaks at about 2.5 times its level: -52 and -56 dBFS.
+    @Test(arguments: [Float(0.001), 0.00063], [-3.0, -2, -1, 1, 2, 3])
+    func aQuietWordWithLooseTimingIsKept(level: Float, error: Double) {
+        for noise in [Float(0), 0.0001] {
+            let audio = wordInAPause(level: level, noise: noise)
+            #expect(silent((0, 2), (10 + error, 10.4 + error), (22, 24), in: audio) == [false, false, false])
+        }
+    }
+
+    @Test func unclaimedPiecesAreEachTestedAlone() {
+        // Two noise levels with a line's claim between them: together they would look like speech.
+        let audio = speech(2, level: 0.3) + hiss(4, level: 0.0005) + speech(2, level: 0.3) + hiss(4, level: 0.002)
+        #expect(silent((0, 2), (3.5, 4.5), (6, 8), (9, 10), in: audio) == [false, true, false, true])
+    }
+
+    @Test func quietSpeechOverAnOffsetAndHissIsKept() {
+        // Speech peaking at -56.5 dBFS, hiss 14 dB under that peak.
+        let bed = hiss(11, level: 0.0003).map { $0 + 0.002 }
+        #expect(silent((0, 2), (6, 9), in: quietSpeech(level: 0.00052, over: bed)) == [false, false])
+    }
+
     private func word(_ text: String, _ tokens: [Int]) -> WordTiming {
         WordTiming(word: text, tokens: tokens, start: 0, end: 1, probability: 1)
     }
@@ -297,5 +331,32 @@ import struct WhisperKit.WordTiming
         let output = heard([result("unused", segments)], samples: speech(2, level: 0.3) + quiet(6))
         #expect(output.text == "hello (")
         #expect(output.words.map(\.word) == ["hello", "("])
+    }
+
+    private func heardAfterADrop(_ tokens: [Int], _ words: [WordTiming]) -> (text: String, words: [MouthtypeCore.WordTiming]) {
+        let segments = [segment(0, tokens: tokens, words: words), segment(5, tokens: [2], words: [word(" thanks", [2])])]
+        return heard([result("unused", segments)], samples: speech(2, level: 0.3) + quiet(6))
+    }
+
+    @Test func anEmptyWordIsSkippedAndLeavesNoDoubleSpace() {
+        let output = heardAfterADrop([1, 6, 3], [word(" hello", [1]), word(" ", [6]), word(" again", [3])])
+        #expect(output.text == "hello again")
+        #expect(output.words.map(\.word) == ["hello", "again"])
+    }
+
+    @Test func aCharacterSplitByADropIsRemoved() {
+        // Tokens 8 and 9 are the two halves of one character, and only the first half's segment is kept.
+        let segments = [
+            segment(0, tokens: [1, 8], words: [word(" hello", [1]), word("\u{5B57}", [8, 9])]),
+            segment(5, tokens: [9], words: []),
+        ]
+        let output = heard([result("unused", segments)], samples: speech(2, level: 0.3) + quiet(6))
+        #expect(output.text == "hello")
+        #expect(output.words.map(\.word) == ["hello"])
+    }
+
+    @Test func aWordWithNoTokensIsNotKeptAfterADrop() {
+        let output = heardAfterADrop([1], [word(" hello", [1]), word(" ghost", [])])
+        #expect(output.words.map(\.word) == ["hello"])
     }
 }

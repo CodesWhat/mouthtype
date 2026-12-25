@@ -179,10 +179,18 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
                 segment.tokens.filter { $0 < firstSpecialToken }.map { (id: $0, kept: !dropped) }
             }
             let kept = tokens.filter(\.kept).map(\.id)
-            if !kept.isEmpty { texts.append(decode(kept).trimmingCharacters(in: .whitespaces)) }
+            let text = cleaned(decode(kept))
+            if !text.isEmpty { texts.append(text) }
             words += keptWords(spoken, tokens: tokens, decode: decode)
         }
         return (texts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines), words)
+    }
+
+    /// Text decoded from only some of a result's tokens: without the U+FFFD left by a character split at a dropped boundary,
+    /// and without the double space a removed piece can leave.
+    private static func cleaned(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{FFFD}", with: "").split(separator: " ").joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
     }
 
     private typealias SpokenWord = (timing: WordTiming, tokens: [Int])
@@ -211,11 +219,10 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
         return words.compactMap { word in
             let own = zip(word.tokens, kept[offset..<offset + word.tokens.count]).filter(\.1).map(\.0)
             offset += word.tokens.count
-            if own.count == word.tokens.count { return word.timing }
             guard !own.isEmpty else { return nil }
-            var cut = word.timing
-            cut.word = decode(own).trimmingCharacters(in: .whitespaces)
-            return cut
+            var timing = word.timing
+            timing.word = cleaned(own.count == word.tokens.count ? timing.word : decode(own))
+            return timing.word.isEmpty ? nil : timing
         }
     }
 
