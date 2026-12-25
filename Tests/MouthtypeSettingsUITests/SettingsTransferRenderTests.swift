@@ -12,7 +12,7 @@ import Testing
         FontRegistry.registerBundledFonts()
         #expect(AdvancedSection.allCases.last == .settingsFile)
         for dark in [false, true] {
-            let row = SettingsFileSection(transfer: fixture.model.transfer)
+            let row = SettingsFileSection(transfer: fixture.model.transfer).panelRows(fixture.model)
                 .environment(\.designReading, DesignReading(enlarged: enlarged))
                 .padding(16).frame(width: 540).background(DesignPalette.bg)
             try render(row, width: 540, name: "settings-file-row\(enlarged ? "-easy" : "")", dark: dark)

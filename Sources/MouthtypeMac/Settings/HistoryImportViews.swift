@@ -9,25 +9,19 @@ struct HistoryImportRows: View {
     @State private var confirmRemove = false
 
     var body: some View {
-        DesignRow(title: "Import history", detail: "Bring in past takes from another app. Audio isn\u{2019}t imported.") {
-            Menu {
+        SettingsRow(.importHistory) {
+            SettingsMenu(title: "Import from\u{2026}") {
                 Button("VoiceInk (CSV)\u{2026}") { chooseFile(.voiceInk) }
                 Button("FluidVoice backup (JSON)\u{2026}") { chooseFile(.fluidVoice) }
                 Button("TypeWhisper (JSON)\u{2026}") { chooseFile(.typeWhisper) }
-            } label: {
-                Text("Import from\u{2026}")
             }
-            .fixedSize()
             .disabled(importer.historyBusyReason != nil)
             .accessibilityLabel("Import history from another app").accessibilityIdentifier("settings-import-history")
         }
         if importer.importedCount > 0 {
-            DesignRow(
-                title: "Imported history",
-                detail: importer.writeBlockReason ?? "\(Self.takes(importer.importedCount)) from other apps."
-            ) {
+            SettingsRow(.importedHistory) {
                 Button("Remove imported history\u{2026}", role: .destructive) { confirmRemove = true }
-                    .buttonStyle(.designSecondary).fixedSize()
+                    .buttonStyle(.settings).fixedSize()
                     .disabled(importer.writeBlockReason != nil)
                     .accessibilityIdentifier("settings-remove-imported")
             }

@@ -19,7 +19,7 @@ import Testing
             if state == "damaged" { defaults.set(Data("bad".utf8), forKey: PreferredMicrophone.defaultsKey) }
             let model = MicrophoneSettingsModel(defaults: defaults, devices: { state == "missing" ? [] : [device] }, defaultInput: { 42 })
             let view = NSHostingView(
-                rootView: MicrophoneSettingsSection(model: model).padding()
+                rootView: MicrophoneSettingsSection(model: model).panelRows(SettingsModel(defaults: defaults, microphone: model)).padding()
                     .frame(width: 590, height: 180).background(Color(nsColor: .textBackgroundColor)))
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 590, height: 180),
@@ -66,7 +66,11 @@ import Testing
         let defaults = try #require(TestDefaults.suite(suite))
         let device = MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [device] }, defaultInput: { 42 })
-        func height() -> CGFloat { NSHostingView(rootView: MicrophoneSettingsSection(model: model).frame(width: 590)).fittingSize.height }
+        let settings = SettingsModel(defaults: defaults, microphone: model)
+        func height() -> CGFloat {
+            let section = MicrophoneSettingsSection(model: model).panelRows(settings)
+            return NSHostingView(rootView: section.frame(width: 590)).fittingSize.height
+        }
         let without = height()
         model.testTake = SetupTestTake(capture: RenderCapture(), engine: RenderEngine(), readLevel: { -40 })
         #expect(height() > without, "the Test microphone row is added when a test take is wired")

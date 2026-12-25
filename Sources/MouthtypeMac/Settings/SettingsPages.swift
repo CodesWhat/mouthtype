@@ -63,7 +63,7 @@ enum SettingsModalPage: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .microphone: "mic"
         case .mac: "laptopcomputer"
-        case .health: "heart.text.square"
+        case .health: "heart"
         case .advanced: "slider.horizontal.3"
         }
     }

@@ -101,14 +101,14 @@ import Testing
         try throwaway { defaults in
             let empty = SettingsModel(defaults: defaults)
             let emptyBitmaps = try [false, true].map {
-                try SettingsRender.render(SendAfterInsertSection(model: empty).padding(20), dark: $0, size: NSSize(width: 720, height: 350))
+                try SettingsRender.render(SendAfterInsertSection(model: empty).panelRows(empty).padding(20), dark: $0, size: NSSize(width: 720, height: 350))
             }
             SendAfterInsertSettings(defaults: defaults).add("com.apple.finder")
             SendAfterInsertSettings(defaults: defaults).add("test.not.installed")
             let filled = SettingsModel(defaults: defaults)
             #expect(filled.sendAfterInsertBundleIDs.count == 2)
             let filledBitmaps = try [false, true].map {
-                try SettingsRender.render(SendAfterInsertSection(model: filled).padding(20), dark: $0, size: NSSize(width: 720, height: 420))
+                try SettingsRender.render(SendAfterInsertSection(model: filled).panelRows(filled).padding(20), dark: $0, size: NSSize(width: 720, height: 420))
             }
             for bitmap in emptyBitmaps + filledBitmaps { #expect(bitmap.pixelsWide > 0 && bitmap.pixelsHigh > 0) }
             #expect(emptyBitmaps[0].tiffRepresentation != filledBitmaps[0].tiffRepresentation)
@@ -118,7 +118,7 @@ import Testing
             model.addSendAfterInsert(bundleID: "test.bad")
             model.addSendAfterInsertApplication(at: URL(fileURLWithPath: "/tmp/nothing.txt"))
             #expect(model.sendAfterInsertError != nil)
-            _ = try SettingsRender.render(SendAfterInsertSection(model: model).padding(20), dark: false, size: NSSize(width: 720, height: 420))
+            _ = try SettingsRender.render(SendAfterInsertSection(model: model).panelRows(model).padding(20), dark: false, size: NSSize(width: 720, height: 420))
         }
     }
 }

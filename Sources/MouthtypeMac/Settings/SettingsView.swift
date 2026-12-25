@@ -17,6 +17,7 @@ struct SettingsView: View {
     @FocusState private var sidebarFocus: SettingsPage?
     @State private var seededSidebarFocus = false
     @State private var arrowMovedPage = false
+    @State private var contentSize = SettingsTheme.windowSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -45,10 +46,17 @@ struct SettingsView: View {
                 center: model.stats.achievements.toasts, skin: model.skin, readout: model.readoutColour,
                 scale: model.pillSize.resolved(visibleWidth: 0))
         }
+        // Measured before the safe area is ignored, so this is the whole window, titlebar included.
+        .onGeometryChange(for: CGSize.self) {
+            $0.size
+        } action: {
+            contentSize = $0
+        }
         .ignoresSafeArea()
         .onChange(of: model.sidebarHidden) { _, hidden in if hidden { sidebarFocus = nil } }
         .sheet(isPresented: $model.settingsOpen) {
-            SettingsModalView(model: model, actions: actions, fullKeyboardAccess: fullKeyboardAccess)
+            SettingsModalView(
+                model: model, actions: actions, fullKeyboardAccess: fullKeyboardAccess, panelSize: SettingsModalView.size(in: contentSize))
         }
         .onChange(of: model.page) { _, page in
             // The stats are watched only on their own page.

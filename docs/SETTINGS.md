@@ -9,6 +9,8 @@ The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictio
 
 The window opens at 1350 by 850, or smaller if your screen is, and resizes down to 900 by 620. To hide the sidebar, use the button beside the window's close, minimize and zoom buttons, press <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>S</kbd> or choose **View > Hide sidebar**. Mouthtype remembers the choice on this Mac.
 
+**Search settings** at the top of the modal's sidebar finds any setting by its name or description, whichever page it's on. Arrow keys move through the matches and <kbd>Return</kbd>, or a click, opens the page at that row. Choosing an Advanced setting turns Advanced options on. A search with no matches says so. <kbd>Escape</kbd> clears the search first, then closes Settings.
+
 Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, more space between rows and stronger contrast. Mouthtype remembers the choice on this Mac. It only changes the Settings sheet.
 
 **Open Mouthtype** in the menu opens Home. **Settings…** (<kbd>Command</kbd>+<kbd>,</kbd>) opens the modal on General.
@@ -315,7 +317,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 
 ### Import history
 
-**Settings > Advanced > History > Import history** reads one file that you pick:
+**Settings > Advanced > History and storage > Import history** reads one file that you pick:
 
 | Choose | File | What it brings |
 | --- | --- | --- |

@@ -62,6 +62,12 @@ import UniformTypeIdentifiers
     /// The Settings modal over the window: whether it is up, and which of its pages shows.
     var settingsOpen = false
     var modalPage = SettingsModalPage.general
+    /// What's typed in the panel's search field. While it isn't empty the panel lists matches in place of the page.
+    var settingsQuery = "" { didSet { if settingsQuery != oldValue { settingsHighlight = 0 } } }
+    /// The match Return opens.
+    private(set) var settingsHighlight = 0
+    /// The row search last took the user to.
+    private(set) var settingsRevealed: SettingID?
     var previewWallpaper = PreviewWallpaper.dark
     var previewStatus: PreviewStatus?
     var websiteDomain = ""
@@ -257,6 +263,8 @@ import UniformTypeIdentifiers
     /// Opens the Settings modal on `target`. Advanced falls back to General while the switch is off.
     func openSettings(_ target: SettingsModalPage = .general) {
         modalPage = target == .advanced && !advancedOptions ? .general : target
+        settingsQuery = ""
+        settingsRevealed = nil
         settingsOpen = true
     }
 
@@ -266,11 +274,34 @@ import UniformTypeIdentifiers
         openSettings(.advanced)
     }
 
-    func closeSettings() { settingsOpen = false }
+    func closeSettings() {
+        settingsOpen = false
+        settingsQuery = ""
+        settingsRevealed = nil
+    }
+
+    /// Escape: an unfinished search goes first, then the panel.
+    func escapeSettings() {
+        if settingsQuery.isEmpty { closeSettings() } else { settingsQuery = "" }
+    }
+
+    func moveSettingsHighlight(by offset: Int, count: Int) {
+        settingsHighlight = min(max(settingsHighlight + offset, 0), max(count - 1, 0))
+    }
+
+    /// Opens the page a search result is on and shows its row, turning Advanced on for a result that lives there.
+    func chooseSetting(_ entry: SettingEntry) {
+        settingsQuery = ""
+        if entry.page == .advanced, !advancedOptions { setAdvancedOptions(true) }
+        if let page = entry.page { modalPage = page }
+        settingsRevealed = entry.anchor
+    }
 
     func selectModal(_ target: SettingsModalPage) {
         guard target != .advanced || advancedOptions else { return }
         modalPage = target
+        settingsQuery = ""
+        settingsRevealed = nil
     }
 
     func setAdvancedOptions(_ enabled: Bool) {

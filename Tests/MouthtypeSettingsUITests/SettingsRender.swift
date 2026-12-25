@@ -89,3 +89,10 @@ import Testing
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: url.appendingPathComponent(name + ".png"))
     }
 }
+
+extension View {
+    /// A panel section hosted on its own still needs the words its rows are drawn from.
+    @MainActor func panelRows(_ model: SettingsModel, actions: SettingsActions = SettingsActions()) -> some View {
+        environment(\.settingsCatalog, SettingsCatalog(model: model, actions: actions))
+    }
+}
