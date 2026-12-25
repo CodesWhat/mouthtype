@@ -26,7 +26,7 @@ private final class ReleaseSpy: CaptureInputDriving {
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct MicReadyWiringTests {
     private func delegate() -> (AppDelegate, ReleaseSpy) {
         let spy = ReleaseSpy()
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.micCapture = MicCapture(
             capture: AudioCapture(
                 input: spy,

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import MouthtypeCore
 
@@ -138,7 +139,7 @@ struct SettingsImportResult: Equatable {
 
     static func plan(_ file: SettingsFile, for model: SettingsModel) -> SettingsImportPlan {
         var plan = SettingsImportPlan()
-        planSettings(file, defaults: model.defaults, into: &plan)
+        planSettings(file, defaults: model.defaults, keyCharacters: model.keyCharacters, into: &plan)
         do {
             try planSpellings(file.dictionary, store: model.spellings?.store, into: &plan)
             try planPhrases(file.phrases, store: model.phrases?.store, into: &plan)
@@ -197,11 +198,13 @@ struct SettingsImportResult: Equatable {
         }
     }
 
-    private static func planSettings(_ file: SettingsFile, defaults: UserDefaults, into plan: inout SettingsImportPlan) {
+    private static func planSettings(
+        _ file: SettingsFile, defaults: UserDefaults, keyCharacters: (UInt16, Bool) -> String?, into plan: inout SettingsImportPlan
+    ) {
         for name in file.settings.keys where PortableSettings.named(name) == nil { plan.unknown += 1 }
         for setting in PortableSettings.all {
             guard let given = file.settings[setting.name] else { continue }
-            guard let value = setting.validate(given) else {
+            guard var value = setting.validate(given) else {
                 plan.skipped.append(.init(label: setting.label, reason: "The value in the file isn't valid."))
                 continue
             }
@@ -209,12 +212,28 @@ struct SettingsImportResult: Equatable {
                 plan.skipped.append(.init(label: setting.label, reason: "The saved value couldn't be read, so it's left alone."))
                 continue
             }
+            // The dictation shortcut is the one setting whose file value names a key. The name comes from the key code on
+            // this Mac's layout instead, and the same keys as the saved shortcut are no change whatever either calls them.
+            var codeNote = ""
+            if setting.name == PortableSettings.dictationShortcutName, var shortcut = value.decoded(as: DictationShortcut.self) {
+                if let saved = current.decoded(as: DictationShortcut.self),
+                    saved.keyCode == shortcut.keyCode, saved.modifiers == shortcut.modifiers
+                {
+                    continue
+                }
+                let inFile = shortcut.keyName
+                let shifted = shortcut.modifiers & CGEventFlags.maskShift.rawValue != 0
+                shortcut.keyName = ShortcutKeyNames.name(for: shortcut.keyCode, characters: keyCharacters(shortcut.keyCode, shifted))
+                if shortcut.keyName != inFile { codeNote = " (key code \(shortcut.keyCode))" }
+                value = SettingsValue.encoding(shortcut) ?? value
+            }
             guard value != current else { continue }
             let details = setting.differences(current, value)
             var was = setting.describe(current)
             var new = setting.describe(value)
             // Two values that read the same are shown as they are written in the file.
             if details.isEmpty, new == was { (was, new) = (current.json, value.json) }
+            new += codeNote
             plan.changes.append(
                 .init(name: setting.name, label: setting.label, current: was, new: new, details: details, currentValue: current, value: value))
         }

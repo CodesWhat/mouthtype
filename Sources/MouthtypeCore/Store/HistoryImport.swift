@@ -81,9 +81,15 @@ public enum HistoryImport {
     /// 2000-01-01 00:00 UTC.
     static let earliest = Date(timeIntervalSince1970: 946_684_800)
     static let maximumNameCharacters = 200
+    /// The most a JSON file may hold, counting 1 for an array item and `memberWeight` for an object member. The JSON
+    /// parser indexes all of them before the first take is read, so millions of tiny ones cost gigabytes, and a member
+    /// costs several times what an item does. A backup can carry long lists of numbers beside its history.
+    static let maximumWeight = 15_000_000
+    static let memberWeight = 3
 
     static let tooBig = HistoryImportRefusal("This file is over 100 MB, so it can't be imported.")
     static let tooMany = HistoryImportRefusal("This file has more than 100,000 takes, so it can't be imported.")
+    static let tooComplex = HistoryImportRefusal("This file holds too many separate items to be a history export, so it can't be imported.")
     static let notUTF8 = HistoryImportRefusal("This file isn't UTF-8 text, so it can't be read.")
 
     /// Reads and checks the file the person picked. Blocks, so call it off the main thread.
@@ -108,6 +114,7 @@ public enum HistoryImport {
         guard isUTF8(data) else { throw notUTF8 }
         let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
         if isCancelled() { throw CancellationError() }
+        if source != .voiceInk, holdsTooMuch(body) { throw tooComplex }
         var collector = Collector(source: source, now: now)
         switch source {
         case .voiceInk: try readVoiceInk(body, into: &collector, isCancelled: isCancelled)
@@ -120,6 +127,36 @@ public enum HistoryImport {
     private static func isUTF8(_ data: Data) -> Bool {
         // A UTF-16 file with no byte order mark is valid UTF-8 as bytes, with a zero in its first two.
         !data.prefix(2).contains(0) && String(data: data, encoding: .utf8) != nil
+    }
+
+    /// Weighs the commas, opening brackets and colons outside strings, one pass with nothing built.
+    private static func holdsTooMuch(_ data: Data) -> Bool {
+        data.withUnsafeBytes { bytes in
+            var weight = 0
+            var inString = false
+            var escaped = false
+            for byte in bytes {
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if byte == UInt8(ascii: "\\") {
+                        escaped = true
+                    } else if byte == UInt8(ascii: "\"") {
+                        inString = false
+                    }
+                    continue
+                }
+                switch byte {
+                case UInt8(ascii: "\""): inString = true
+                case UInt8(ascii: ","), UInt8(ascii: "["), UInt8(ascii: "{"): weight += 1
+                // The comma or bracket before a member has counted 1 of its weight.
+                case UInt8(ascii: ":"): weight += memberWeight - 1
+                default: continue
+                }
+                if weight > maximumWeight { return true }
+            }
+            return false
+        }
     }
 
     /// Whether the text is one whole ISO 8601 date and time naming a real moment: `YYYY-MM-DDTHH:MM:SS`, an optional

@@ -1009,6 +1009,97 @@ private struct Rig {
     }
 }
 
+/// What the app hands the settings window for a settings file import.
+@MainActor
+@Suite(.serialized) struct SettingsImportWiringTests {
+    private func restoring(_ key: String, _ body: () throws -> Void) rethrows {
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        try body()
+    }
+
+    @Test func theImportBlockerReadsTheRunningDictationAndTheShortcutEditor() async {
+        let delegate = AppDelegate.forTesting()
+        let model = delegate.settingsWindow.model
+        #expect(model.importBlocker() == nil)
+
+        let rig = Rig()
+        delegate.dictation = rig.controller
+        #expect(model.importBlocker() == nil)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(model.importBlocker() == "Finish or cancel the current dictation first.")
+        delegate.dictation = nil
+
+        delegate.shortcutSheet = ShortcutRecorderSheet(saved: nil, apply: { _ in nil }, onClose: {})
+        #expect(model.importBlocker() == "Finish changing the shortcut first.")
+        delegate.shortcutSheet = nil
+        #expect(model.importBlocker() == nil)
+    }
+
+    @Test func theImportBlockerSaysTheAppIsClosing() {
+        let delegate = AppDelegate.forTesting()
+        let model = delegate.settingsWindow.model
+        delegate.preserveForQuit = { true }
+        delegate.replyToTermination = { _, _ in }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        #expect(model.importBlocker() == "Mouthtype is closing.")
+    }
+
+    @Test func anImportedShortcutIsSavedAndThenInputIsAskedToResume() {
+        restoring(ShortcutSettings.preferenceKey) {
+            let delegate = AppDelegate.forTesting()
+            var resumed: [DictationShortcut?] = []
+            delegate.resumeAfterImportedShortcut = { resumed.append(ShortcutSettings.load()) }
+            let model = delegate.settingsWindow.model
+            let shortcut = DictationShortcut(keyCode: 96, modifiers: 0, keyName: "F5")
+
+            #expect(model.applyImportedShortcut(shortcut) == nil)
+            #expect(ShortcutSettings.load() == shortcut)
+            // The listener is resumed once, after the save.
+            #expect(resumed == [shortcut])
+
+            delegate.shortcutSheet = ShortcutRecorderSheet(saved: nil, apply: { _ in nil }, onClose: {})
+            #expect(model.applyImportedShortcut(nil) == "Finish changing the shortcut first.")
+            #expect(ShortcutSettings.load() == shortcut)
+            #expect(resumed.count == 1)
+        }
+    }
+
+    @Test func importedSpeakersReachTheFileQueueUnlessItIsRunning() async throws {
+        let delegate = AppDelegate.forTesting()
+        let defaults = TestDefaults.make("SettingsImportWiring")
+        let gate = HeldDecoder()
+        delegate.fileTranscriptionQueue = FileTranscriptionQueue(
+            makeJob: { AudioFileTranscription(decoder: gate, engine: UnusedEngine()) }, defaults: defaults, copy: { _ in })
+        let model = delegate.settingsWindow.model
+
+        #expect(model.applyImportedSpeakers(true) == nil)
+        #expect(delegate.fileTranscriptionQueue.identifySpeakers)
+        #expect(defaults.bool(forKey: FileTranscriptionQueue.identifySpeakersKey))
+
+        delegate.fileTranscriptionQueue.add([URL(fileURLWithPath: "/audio.wav")])
+        #expect(delegate.fileTranscriptionQueue.isBusy)
+        #expect(model.applyImportedSpeakers(false) == "Finish the file transcription first.")
+        #expect(delegate.fileTranscriptionQueue.identifySpeakers)
+        delegate.fileTranscriptionQueue.cancel()
+    }
+}
+
+/// Never reached: the decode before it is still running.
+private struct UnusedEngine: Transcriber {
+    let id = "unused", displayName = "Unused"
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription { throw CancellationError() }
+}
+
+/// A decode that lasts until it's cancelled.
+private struct HeldDecoder: AudioFileDecoding {
+    func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {
+        try await Task.sleep(for: .seconds(60))
+        throw CancellationError()
+    }
+}
+
 /// The app's own flags, the history import model and the controller together: a take doesn't start while history is being
 /// written, and Import and Remove don't start while a take is in flight.
 @MainActor
@@ -1036,7 +1127,7 @@ private struct Rig {
     func aTakeWaitsForAnImportAndStartsAfterIt(_ ending: String) async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let (importer, database) = try await makeImporter(in: directory, delegate: delegate)
         if ending == "failure" {
             try await DatabaseQueue(path: database.path).write {
@@ -1080,7 +1171,7 @@ private struct Rig {
     @Test func importAndRemoveWaitForARecordingAndItsDelivery() async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let (importer, _) = try await makeImporter(in: directory, delegate: delegate)
         let rig = Rig()
         delegate.dictation = rig.controller

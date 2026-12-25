@@ -9,9 +9,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         level: { SmartTestOptions.modelLevel(in: CommandLine.arguments, saved: CleanupSettings.load().level) },
         budget: SmartTestOptions.budget(in: CommandLine.arguments)
     )
-    private let dictionary = FileVocabulary()
-    private let phrases = FilePhrases()
-    private let customTransformStore = CustomTransformStore()
+    /// Variables so tests can point them at their own files before first use.
+    lazy var dictionary = FileVocabulary()
+    lazy var phrases = FilePhrases()
+    lazy var customTransformStore = CustomTransformStore()
     private let diagnostics = SettingsDiagnostics()
     /// One for the app: the controller sends it take events and Settings chooses its script.
     private lazy var dictationHook = DictationHook()
@@ -389,7 +390,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
     private var historySection: HistoryMenuSection?
     private var hotkeyService: HotkeyService?
-    private var shortcutSheet: ShortcutRecorderSheet?
+    var shortcutSheet: ShortcutRecorderSheet?
     private var hotkeyLogTask: Task<Void, Never>?
     private var pill: PillController?
     private var cardController: DeliveryCardController?
@@ -1422,9 +1423,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyImportedShortcut(_ shortcut: DictationShortcut?) -> String? {
         guard shortcutSheet == nil else { return "Finish changing the shortcut first." }
         let error = ShortcutSettings.apply(shortcut, activate: activateShortcut)
-        resumeShortcutInput()
+        resumeAfterImportedShortcut()
         return error
     }
+
+    /// Tests replace it, as the real one installs an event tap and global shortcuts.
+    lazy var resumeAfterImportedShortcut: @MainActor () -> Void = { [weak self] in self?.resumeShortcutInput() }
 
     /// Puts the input listener and the global shortcuts back on the saved dictation shortcut.
     private func resumeShortcutInput() {

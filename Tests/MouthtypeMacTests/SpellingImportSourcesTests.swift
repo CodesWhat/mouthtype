@@ -381,4 +381,39 @@ import MouthtypeCore
         #expect(editor.canImport && editor.importPreview?.additions == [rule("zib zab", "ZibZab")])
         #expect(!FileManager.default.fileExists(atPath: store.url.path))
     }
+
+    @Test(arguments: [
+        // Skipped for a saved spelling in other capitals, then contradicted.
+        ("kubernetes\nkubernetes\tK8s\n", "Kubernetes"),
+        ("kubernetes\tK8s\nkubernetes\n", "Kubernetes"),
+        // Skipped for an earlier name in the file, then contradicted.
+        ("Zib Zab\nzib zab\nzib zab\tOther\n", nil),
+    ])
+    func aSkippedNameStillConflictsWithAPairThatContradictsIt(text: String, saved: String?) throws {
+        let result = try preview(text, .aqua, fileName: "a.txt", saved: saved.map { [rule("cube", $0)] } ?? [])
+        #expect(!result.canImport)
+        #expect(result.rows.contains { $0.status == .invalid("Conflicts with another row in this file.") })
+    }
+
+    @Test func aPairThatAgreesWithASkippedNameButForCapitalsStillImports() throws {
+        let result = try preview("kubernetes\nkubernetes\tKubernetes\n", .aqua, fileName: "a.txt", saved: [rule("cube", "Kubernetes")])
+        #expect(result.canImport && result.additions == [rule("kubernetes", "Kubernetes")])
+    }
+
+    @Test(arguments: [
+        #"{"customWords":["kubernetes"],"replacements":[{"from":["kubernetes"],"to":"Kubernetes"}]}"#,
+        #"{"customWords":["KUBERNETES"],"replacements":[{"from":["kubernetes","cube ernetes"],"to":"Kubernetes"}]}"#,
+    ])
+    func aFluidVoiceWordAndItsOwnCapitalsCorrectionImportTheCorrection(json: String) throws {
+        let result = try preview(json, .fluidVoice)
+        #expect(result.canImport)
+        #expect(result.rows.first?.status == .duplicate)
+        #expect(result.additions.first == rule("kubernetes", "Kubernetes"))
+        #expect(result.additions.allSatisfy { $0.written == "Kubernetes" })
+    }
+
+    @Test func twoCorrectionsThatDisagreeOnCapitalsStillConflict() throws {
+        let json = #"{"customWords":["kubernetes"],"replacements":[{"from":["kubernetes"],"to":"Kubernetes"},{"from":["kubernetes"],"to":"KUBERNETES"}]}"#
+        #expect(!(try preview(json, .fluidVoice)).canImport)
+    }
 }

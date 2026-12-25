@@ -35,12 +35,24 @@ final class SystemPasteKeyResolver: PasteKeyResolving {
     func pasteKeyCode() -> CGKeyCode? {
         PasteKeyLookup.keyCode(
             for: "v",
-            current: Self.translate(TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()),
-            asciiCapable: { Self.translate(TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()) }
+            current: Self.translate(TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), Self.commandModifierState),
+            asciiCapable: {
+                Self.translate(TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(), Self.commandModifierState)
+            }
         )
     }
 
-    private static func translate(_ source: TISInputSource?) -> PasteKeyLookup.Translate? {
+    /// What a key types under the layout in use with no modifier but Shift, which is what a key event's
+    /// `charactersIgnoringModifiers` holds when a shortcut is recorded.
+    static func characters(for keyCode: UInt16, shifted: Bool) -> String? {
+        let state = shifted ? UInt32(shiftKey) >> 8 : 0
+        let translate =
+            translate(TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), state)
+            ?? translate(TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(), state)
+        return translate?(keyCode)
+    }
+
+    private static func translate(_ source: TISInputSource?, _ modifierState: UInt32) -> PasteKeyLookup.Translate? {
         guard let source, let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
         let keyboardType = UInt32(LMGetKbdType())
@@ -52,7 +64,7 @@ final class SystemPasteKeyResolver: PasteKeyResolving {
                 var length = 0
                 var characters = [UniChar](repeating: 0, count: 4)
                 let status = UCKeyTranslate(
-                    layout, keyCode, UInt16(kUCKeyActionDisplay), commandModifierState, keyboardType,
+                    layout, keyCode, UInt16(kUCKeyActionDisplay), modifierState, keyboardType,
                     OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeys, characters.count, &length, &characters
                 )
                 guard status == noErr else { return nil }

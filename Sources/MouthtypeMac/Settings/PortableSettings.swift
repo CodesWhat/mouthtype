@@ -516,7 +516,10 @@ import MouthtypeCore
             if let tone = config.tone, !id.hasList || StylePreset(rawValue: tone) == nil { return nil }
             if !id.hasList, !config.removed.isEmpty || !config.apps.isEmpty || !config.sites.isEmpty { return nil }
             for app in config.apps {
-                guard isAppID(app.bundleID), apps.insert(app.bundleID).inserted else { return nil }
+                // An app rule with no name is refused too.
+                guard isAppID(app.bundleID), apps.insert(app.bundleID).inserted,
+                    !app.appName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                else { return nil }
             }
             for site in config.sites {
                 guard AppCleanupStyles.normalizedDomain(site) == site, sites.insert(site).inserted else { return nil }

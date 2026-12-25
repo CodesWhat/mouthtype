@@ -73,7 +73,11 @@ private final class OffLoginService: LoginItemService {
             onTranslateShortcutChanged: { [calls] in calls.translate += 1 },
             stats: StatsModel(observing: false, defaults: defaults), spellings: SpellingEditor(store: vocabulary),
             phrases: PhraseEditor(store: phraseStore))
+        model.keyCharacters = { code, _ in SettingsTransferFixture.usKeys[code] }
     }
+
+    /// The keys these tests use, as a US layout types them, so no test depends on the Mac's own.
+    static let usKeys: [UInt16: String] = [3: "f", 12: "q", 13: "w", 16: "y"]
 
     func tearDown() {
         for folder in [dictionaryFolder, phrasesFolder] { setWritable(true, folder) }

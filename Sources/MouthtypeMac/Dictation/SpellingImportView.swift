@@ -1,9 +1,12 @@
 import SwiftUI
 
 /// The Import CSV sheet over the Dictionary page: a summary line, a short row table and the Import button. The table shows the
-/// first few rows plus every invalid row, then counts the rest, so an error is never hidden behind "and n more rows".
+/// first few rows plus every invalid row and every everyday-word warning, then counts the rest, so neither an error nor a
+/// warning is ever hidden behind "and n more rows".
 struct SpellingImportView: View {
     @Bindable var editor: SpellingEditor
+    /// Told which row of the table is being built. A test counts them.
+    var onRowBuilt: (Int) -> Void = { _ in }
     static let width: CGFloat = 620
     static let previewRows = 6
 
@@ -76,7 +79,9 @@ struct SpellingImportView: View {
     // MARK: Table
 
     private func visibleRows(_ preview: SpellingImportPreview) -> [SpellingImportPreview.Row] {
-        preview.rows.enumerated().filter { $0.offset < Self.previewRows || isInvalid($0.element.status) }.map(\.element)
+        preview.rows.enumerated().filter {
+            $0.offset < Self.previewRows || isInvalid($0.element.status) || $0.element.everydayWarning != nil
+        }.map(\.element)
     }
 
     private func table(_ preview: SpellingImportPreview) -> some View {
@@ -84,23 +89,46 @@ struct SpellingImportView: View {
         let hidden = preview.rows.count - shown.count
         return DesignCard {
             columns(row: "Row", heard: "Heard as", written: "Write as", result: "Result", header: true)
+            list(shown, hidden: hidden)
+        }
+    }
+
+    /// A few rows take their own height, up to the list's. A long list scrolls in a fixed height, which is what keeps its
+    /// rows lazy: asking a scroll view how tall it would like to be builds every row.
+    @ViewBuilder private func list(_ shown: [SpellingImportPreview.Row], hidden: Int) -> some View {
+        if shown.count > Self.previewRows * 2 {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { DesignHairline() }
-                        columns(
-                            row: String(row.id), heard: row.rule.heard, written: row.rule.written,
-                            result: resultLabel(row.status), invalid: isInvalid(row.status), warning: row.everydayWarning)
-                    }
-                    if hidden > 0 {
-                        DesignHairline()
-                        Text("… and \(hidden) more row\(hidden == 1 ? "" : "s")").font(DesignFont.sans(DesignFont.caption))
-                            .foregroundStyle(DesignPalette.ink3).padding(.horizontal, 14).padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
+                LazyVStack(alignment: .leading, spacing: 0) { entries(shown, hidden: hidden) }
             }
-            .frame(maxHeight: 300).fixedSize(horizontal: false, vertical: true)
+            .frame(height: 300)
+        } else {
+            HeightCap(height: 300) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { entries(shown, hidden: hidden) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+    }
+
+    @ViewBuilder private func entries(_ shown: [SpellingImportPreview.Row], hidden: Int) -> some View {
+        ForEach(shown.indices, id: \.self) { built(shown, $0) }
+        if hidden > 0 {
+            DesignHairline()
+            Text("… and \(hidden) more row\(hidden == 1 ? "" : "s")").font(DesignFont.sans(DesignFont.caption))
+                .foregroundStyle(DesignPalette.ink3).padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func built(_ shown: [SpellingImportPreview.Row], _ index: Int) -> some View {
+        onRowBuilt(index)
+        let row = shown[index]
+        return VStack(alignment: .leading, spacing: 0) {
+            if index > 0 { DesignHairline() }
+            columns(
+                row: String(row.id), heard: row.rule.heard, written: row.rule.written,
+                result: resultLabel(row.status), invalid: isInvalid(row.status), warning: row.everydayWarning)
         }
     }
 
