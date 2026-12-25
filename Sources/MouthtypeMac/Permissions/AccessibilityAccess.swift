@@ -68,6 +68,8 @@ final class AccessibilityAccess {
         let granted = probe()
         if granted != isGranted {
             isGranted = granted
+            // Polling stopped at the grant, so it starts again to see it come back.
+            if !granted { poll() }
             onChange?(granted)
         }
         return granted

@@ -59,6 +59,8 @@ final class DictationController {
     @ObservationIgnored var onHandsFreeChanged: (@MainActor (Bool) -> Void)?
     /// Fired when a lock ends or is refused, so the hotkey side can drop its own lock state.
     @ObservationIgnored var onLockEnded: (@MainActor () -> Void)?
+    /// Fired when a take ends, however it ends, or a press never becomes one, with the press's time.
+    @ObservationIgnored var onTakeEnded: (@MainActor (UInt64) -> Void)?
 
     @ObservationIgnored private let preview: LivePreviewSession
     @ObservationIgnored private let previewEnabled: @MainActor () -> Bool
@@ -87,7 +89,10 @@ final class DictationController {
     @ObservationIgnored private var deliveringOwnCard = false
     /// Told when a paste lands and when the next dictation starts, so edits to the pasted text can be learned from.
     @ObservationIgnored weak var corrections: (any CorrectionObserving)?
-    @ObservationIgnored private var session: DictationSession?
+    /// Every way a take ends drops the session, so the end is reported from here.
+    @ObservationIgnored private var session: DictationSession? {
+        didSet { if let oldValue, session == nil { onTakeEnded?(oldValue.keyDownAt) } }
+    }
     @ObservationIgnored private var captureStarting = false
     /// True once the capture is running and the recording pill is up, while the startup still waits on history. A notice
     /// in that window meets a live recording, not a startup with nothing on screen.
@@ -364,6 +369,8 @@ final class DictationController {
 
     private func pressed(at nanos: UInt64) async {
         guard !startReserved else { return }
+        // A refused press or a failed start never gets a session, so the hotkey side is told here.
+        defer { if phase != .recording { onTakeEnded?(nanos) } }
         guard terminationCapture == nil else {
             pill.showMessage(PillMessage("Recording not saved", detail: "Retry Quit to save the kept audio", isError: true), duration: 3)
             return

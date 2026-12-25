@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 /// What holds a system-wide key: `GlobalShortcuts` in the app, a fake in tests.
 @MainActor
 protocol HotKeyRegistering: AnyObject {
-    /// False when the system refused the combination (another app holds it).
+    /// False when macOS refused the registration.
     func register(_ shortcut: GlobalShortcuts.Shortcut, action: @escaping @MainActor () -> Void, release: (@MainActor () -> Void)?) -> Bool
     func unregisterAll()
 }
@@ -50,7 +50,7 @@ final class GlobalShortcuts: HotKeyRegistering {
         unregisterKey = unregister
     }
 
-    /// False when the system refused the combination (another app holds it).
+    /// False when macOS refused the registration.
     @discardableResult
     func register(
         _ shortcut: Shortcut, action: @escaping @MainActor () -> Void, release: (@MainActor () -> Void)? = nil

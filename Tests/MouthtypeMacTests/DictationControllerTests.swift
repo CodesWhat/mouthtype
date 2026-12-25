@@ -3836,6 +3836,60 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.store.finishes.isEmpty)
     }
 
+    /// A held hot key, without Accessibility, wired to the controller as the app wires it. Its release never arrives.
+    private func holdingAHotKey(_ rig: Rig) throws -> (HotkeyService, FakeHotKeys, FakeHotKeys, Task<Void, Never>) {
+        let keys = FakeHotKeys(), escape = FakeHotKeys()
+        let shortcut = DictationShortcut(keyCode: 2, modifiers: CGEventFlags.maskCommand.rawValue, keyName: "D")
+        let service = HotkeyService(
+            options: .init(source: .shortcut(shortcut)), otherKeysHeld: { _ in false }, system: UntrustedSystem(), keys: keys,
+            escapeKeys: escape, now: { keyDown })
+        try service.start()
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = { service.releaseLock() }
+        return (service, keys, escape, Task { @MainActor in await rig.controller.consume(service.events) })
+    }
+
+    @Test func aLostMicrophoneLetsGoOfEscapeAtOnce() async throws {
+        let rig = Rig()
+        let (service, keys, escape, consumer) = try holdingAHotKey(rig)
+        defer { service.stop(); consumer.cancel() }
+        keys.press()
+        await rig.until { rig.controller.phase == .recording && rig.log.contains("capture.start") }
+        await rig.settle()
+        #expect(!escape.shortcuts.isEmpty)
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(escape.shortcuts.isEmpty)
+    }
+
+    @Test func aTakeAtItsLimitLetsGoOfEscape() async throws {
+        let rig = Rig(
+            limits: DictationController.Limits(warningAfter: 8, stopAfter: 12, partialFlushEvery: 2),
+            hostFollowsSleepClock: true)
+        let (service, keys, escape, consumer) = try holdingAHotKey(rig)
+        defer { service.stop(); consumer.cancel() }
+        keys.press()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 8)
+        await rig.until { rig.cards.presented.contains(.limitWarning(stopsAfter: 12)) }
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 4)
+        await rig.until { rig.controller.phase != .recording }
+        #expect(escape.shortcuts.isEmpty)
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test func aPressThatNeverBecomesATakeLetsGoOfEscape() async throws {
+        let rig = Rig()
+        rig.controller.canStartRecording = { false }
+        let (service, keys, escape, consumer) = try holdingAHotKey(rig)
+        defer { service.stop(); consumer.cancel() }
+        keys.press()
+        await rig.until { !rig.pill.messages.isEmpty }
+        await rig.settle()
+        #expect(escape.shortcuts.isEmpty)
+    }
+
     @Test func anAutomationStartTellsTheHotkeySideButAKeyLockDoesNot() async {
         let rig = Rig()
         let told = Rig.Counter()

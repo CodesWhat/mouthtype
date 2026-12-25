@@ -2,6 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -46,6 +47,7 @@ final class UntrustedSystem: HotkeySystem {
     var isSecureInputEnabled = false
     private(set) var tapRoles: [TapRole] = []
     private(set) var keyStateReads = 0
+    var refusesTaps = false
     var currentFlags: UInt64 {
         keyStateReads += 1
         return 0
@@ -57,6 +59,7 @@ final class UntrustedSystem: HotkeySystem {
     }
 
     func makeTap(role: TapRole, context: TapContext, runLoop: CFRunLoop, countsInput: Bool) -> (any TapHandle)? {
+        guard !refusesTaps else { return nil }
         tapRoles.append(role)
         return UnusedTap()
     }
@@ -73,7 +76,8 @@ final class UntrustedSystem: HotkeySystem {
         var time: UInt64 = 1_000_000_000
         var probes = 0
         private(set) var service: HotkeyService!
-        private var iterator: AsyncStream<HotkeyEvent>.AsyncIterator!
+        private var seen: [HotkeyEvent] = []
+        private var reader: Task<Void, Never>?
 
         @MainActor init(_ source: HotkeySource, mode: RecordingMode = .hold, mouse: MouseTrigger = .none) {
             service = HotkeyService(
@@ -83,7 +87,9 @@ final class UntrustedSystem: HotkeySystem {
                     return false
                 },
                 system: system, keys: keys, escapeKeys: escape, now: { [unowned self] in time })
-            iterator = service.events.makeAsyncIterator()
+            reader = Task { [weak self, events = service.events] in
+                for await event in events { self?.seen.append(event) }
+            }
         }
 
         @MainActor func press() { keys.press() }
@@ -93,10 +99,11 @@ final class UntrustedSystem: HotkeySystem {
             keys.release()
         }
 
-        /// The next event's name. Only call for events already sent.
+        /// The next event's name.
         @MainActor func next() async -> String {
-            guard let event = await iterator.next(isolation: #isolation) else { return "finished" }
-            return switch event {
+            await pollUntil(deadline: .seconds(2)) { !seen.isEmpty }
+            guard !seen.isEmpty else { return "nothing" }
+            return switch seen.removeFirst() {
             case .pressed: "pressed"
             case .released: "released"
             case .locked: "locked"
@@ -219,6 +226,86 @@ final class UntrustedSystem: HotkeySystem {
     ])
     func carbonCanHold(shortcut: DictationShortcut) {
         #expect(shortcut.worksWithoutAccessibility)
+    }
+
+    @Test func aPressAfterALostReleaseIsAReleaseThenAPress() async throws {
+        let rig = try started()
+        rig.press()
+        rig.time += 1_000_000_000
+        rig.press()
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "released")
+        #expect(await rig.next() == "pressed")
+    }
+
+    @Test func aTogglePressStopsALockedTakeAfterALostRelease() async throws {
+        let rig = try started(.toggle)
+        rig.press()
+        rig.time += 1_000_000_000
+        rig.press()
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "locked")
+        #expect(await rig.next() == "released")
+    }
+
+    @Test(arguments: [RecordingMode.hold, .toggle])
+    func aTakeEndedElsewhereLetsGoOfEscapeAndTheNextPressStarts(mode: RecordingMode) async throws {
+        let rig = try started(mode)
+        let pressedAt = rig.time
+        rig.press()
+        rig.service.takeEnded(startedAt: pressedAt)
+        #expect(rig.escape.shortcuts.isEmpty)
+        // A release that turns up late does nothing.
+        rig.release()
+        rig.press()
+        #expect(await rig.next() == "pressed")
+        if mode == .toggle { #expect(await rig.next() == "locked") }
+        #expect(await rig.next() == "pressed")
+    }
+
+    @Test func theEndOfAnEarlierTakeLeavesANewOneAlone() async throws {
+        let rig = try started()
+        let first = rig.time
+        rig.press()
+        rig.release()
+        rig.time += 1_000_000_000
+        rig.press()
+        rig.service.takeEnded(startedAt: first)
+        #expect(!rig.escape.shortcuts.isEmpty)
+        rig.release()
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "released")
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "released")
+    }
+
+    @Test func aFailedMoveToTheTapsIsTriedAgainWhenTheNextTakeEnds() throws {
+        let rig = try started()
+        rig.system.isProcessTrusted = true
+        rig.system.refusesTaps = true
+        rig.service.accessibilityChanged(true)
+        #expect(!rig.keys.shortcuts.isEmpty)
+        rig.system.refusesTaps = false
+        rig.press()
+        #expect(!rig.keys.shortcuts.isEmpty)
+        rig.release()
+        defer { rig.service.stop() }
+        #expect(rig.keys.shortcuts.isEmpty)
+        #expect(rig.system.tapRoles == [.flags, .keys])
+    }
+
+    @Test func theMonitorReportsALostGrantOnlyWhenItIsGone() throws {
+        let rig = try started()
+        rig.system.isProcessTrusted = true
+        rig.service.accessibilityChanged(true)
+        defer { rig.service.stop() }
+        var lost = 0
+        rig.service.onAccessibilityLost = { lost += 1 }
+        rig.service.monitorTick(runWatchdog: false)
+        #expect(lost == 0)
+        rig.system.isProcessTrusted = false
+        rig.service.monitorTick(runWatchdog: false)
+        #expect(lost == 1)
     }
 
     @Test func theGrantArrivingIdleMovesToTheTaps() throws {
@@ -447,6 +534,95 @@ final class UntrustedSystem: HotkeySystem {
             rig.grant(false)
             #expect(rig.services.first?.isRunning == false)
             #expect(rig.keys.shortcuts.isEmpty)
+        }
+    }
+
+    /// Runs with no saved shortcut, the default Fn key, and puts back what was there.
+    private func onDefaultFn(_ body: () async throws -> Void) async rethrows {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: ShortcutSettings.preferenceKey)
+        defer { defaults.set(saved, forKey: ShortcutSettings.preferenceKey) }
+        defaults.removeObject(forKey: ShortcutSettings.preferenceKey)
+        try await body()
+    }
+
+    @Test func theGrantArrivingOnTheDefaultFnKeyStartsTheRemappedListener() async {
+        await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            #expect(!rig.delegate.remapCoordinator.isActive)
+            rig.grant(true)
+            #expect(rig.delegate.remapCoordinator.isActive)
+            #expect(rig.services.first?.source == .remapped(keyCode: 80))
+            #expect(rig.services.first?.isRunning == true)
+        }
+    }
+
+    @Test func theGrantArrivingDuringAStartedTakeKeepsIt() async throws {
+        try await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            let service = try #require(rig.services.first)
+            var events = service.events.makeAsyncIterator()
+            // Start Dictation, or a tone shortcut.
+            service.adoptLockedRecording()
+            rig.grant(true)
+            #expect(service.isRunning)
+            #expect(service.keyTapInstalled)
+            // The remapped key ends the take, so nothing was cancelled ahead of it.
+            service.process(TapSample(kind: .keyDown, keyCode: 80, flags: 0, timestamp: 1_000_000_000))
+            let first = await events.next(isolation: #isolation)
+            #expect(first == .released(at: 1_000_000_000))
+        }
+    }
+
+    @Test func changingHoldOrToggleWithoutTheGrantLeavesFnAlone() async {
+        await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            #expect(rig.delegate.activateRecordingMode(.toggle) == nil)
+            #expect(!rig.delegate.remapCoordinator.isActive)
+        }
+    }
+
+    @Test func turningTheRemapOnWithNothingListeningDoesNotApplyIt() async {
+        await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.system.isProcessTrusted = true
+            rig.system.refusesTaps = true
+            rig.delegate.accessibilityChanged(true)
+            #expect(!rig.delegate.remapCoordinator.isActive)
+            rig.delegate.toggleRemap()
+            #expect(!rig.delegate.remapCoordinator.isActive)
+        }
+    }
+
+    @Test func accessTurnedOffAndOnAgainEndsWithTheTapsUp() async throws {
+        try await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.system.isProcessTrusted = true
+            let access = AccessibilityAccess(
+                defaults: TestDefaults.make("input-wiring-access"), probe: { rig.system.isProcessTrusted })
+            defer { access.stop() }
+            rig.delegate.accessibility = access
+            access.onChange = { [unowned delegate = rig.delegate] in delegate.accessibilityChanged($0) }
+            access.start(prompt: false)
+            let service = try #require(rig.services.first)
+            #expect(service.isRunning)
+
+            rig.system.isProcessTrusted = false
+            service.monitorTick(runWatchdog: false)
+            #expect(!access.isGranted)
+            #expect(!service.isRunning)
+
+            rig.system.isProcessTrusted = true
+            await pollUntil { service.isRunning }
+            #expect(rig.delegate.remapCoordinator.isActive)
         }
     }
 
