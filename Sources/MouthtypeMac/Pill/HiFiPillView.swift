@@ -61,7 +61,6 @@ final class HiFiPillView: NSView, PillSkinView {
     private var processing = false
     var showsLED: Bool { ledOn }
     var isTalkDown: Bool { talkDown }
-    /// How strong the timer's ink is, for tests.
     /// The edge the pill hangs from; a change moves it to the other side of the panel.
     var anchor: PillAnchor = .bottom {
         didSet {
@@ -71,6 +70,8 @@ final class HiFiPillView: NSView, PillSkinView {
     }
     /// How far the current message has to scroll, 0 when it sits centred.
     private(set) var messageScrollDistance = 0
+    /// Quicker than the other skins' because the faces are wider, and quickest at Large, whose face is wider still.
+    var messageScrollSpeed: Double { layout.size.h >= 2 * Int(Self.smallSize.height) ? 65 : 46 }
 
     init(frame: NSRect, assets: PillAssets, readout: PillReadoutColour = .default) {
         self.readout = readout
@@ -519,11 +520,21 @@ final class HiFiPillView: NSView, PillSkinView {
         let palette = readout.palette(base: layout.colors)
         let color = PillLayout.color(hex: isError ? palette.error : palette.text)
         messageColor = color
-        let image = font.image(for: text, color: color)
+        var image = font.image(for: text, color: color)
+        // A word too wide for the pill's face but not for the medium one ("Cancelled" at Small) is drawn whole in that.
+        if !isError, let wide = image?.width, wide > slot.maxWidth,
+            let medium = assets.fonts["fm"]?.image(for: text, color: color), medium.width <= slot.maxWidth
+        {
+            image = medium
+        }
         messageWidth = image?.width ?? 0
         let sign = isError ? assets.sprites["warn"].flatMap { HiFiCanvas.tinted($0, color) } : nil
         signWidth = sign.map { $0.width + layout.warnGap } ?? 0
+        let rows = font.metrics.cellHeight
+        let height = image?.height ?? rows
         withoutActions {
+            messageClip.frame = layerFrame(
+                of: PillLayout.Rect(x: slot.x, y: slot.y - (height - rows) / 2, w: slot.maxWidth, h: height))
             messageText.contents = image
             warnSign.contents = sign
             warnSign.isHidden = sign == nil

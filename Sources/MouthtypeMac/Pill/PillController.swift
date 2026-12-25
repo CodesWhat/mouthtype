@@ -402,6 +402,11 @@ final class PillController {
         skin.setElapsed(max(0, (pausedAt ?? now) - start))
     }
 
+    /// How long a message stays up: `duration`, or longer when scrolling through it takes longer.
+    static func shownFor(_ duration: TimeInterval, distance: Int, speed: Double, reduceMotion: Bool) -> TimeInterval {
+        distance > 0 ? max(duration, Marquee.duration(distance: distance, speed: speed, reduceMotion: reduceMotion) + 0.3) : duration
+    }
+
     /// Shows `message`, and runs `after` once it has been up for `duration`, or for as long as it takes to scroll through.
     private func presentMessage(
         _ message: PillMessage, overRecording: Bool, duration: TimeInterval?,
@@ -414,7 +419,7 @@ final class PillController {
         if distance > 0 || recordingStart != nil || isGrown { startLink() } else { stopLink() }
         guard let duration else { return }
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let shownFor = distance > 0 ? max(duration, Marquee.duration(distance: distance, reduceMotion: reduce) + 0.3) : duration
+        let shownFor = Self.shownFor(duration, distance: distance, speed: skin.messageScrollSpeed, reduceMotion: reduce)
         let shown = generation
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(shownFor))
@@ -486,11 +491,11 @@ final class PillController {
         // A pill that is up stays on the display it began on, whatever the pointer does.
         let preferred = keeping ?? (isShown ? placedScreenID : nil)
         guard let screen = PillPlacement.screen(pointer: pointer, screens: placements, preferring: preferred) else { return nil }
-        // A pill that is down shows at the size this screen resolves to, which is what the card has to clear. One that
-        // is up, or holds a card, keeps the scale its skin was built at.
+        // A pill that is up, or holds a card, keeps the scale its skin was built at, on its own display. Anywhere else it
+        // would show at the size that screen resolves to, which is what the card has to clear.
         let scale =
-            !isShown
-            ? skinKind.scale(for: PillSizePreference.current(defaults), visibleWidth: screen.visibleFrame.width) : pillScale
+            isShown && screen.id == placedScreenID
+            ? pillScale : skinKind.scale(for: PillSizePreference.current(defaults), visibleWidth: screen.visibleFrame.width)
         let size = PillGeometry.panelSize(for: skinKind, scale: scale)
         let origin: CGPoint
         let topPadding: CGFloat
@@ -782,10 +787,11 @@ final class PillController {
             let distance = skin.messageScrollDistance
             let elapsed = now - messageStart
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, reduceMotion: reduce)) }
+            let speed = skin.messageScrollSpeed
+            if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, speed: speed, reduceMotion: reduce)) }
             updateChrome(now: now)
             if isGrown || messageCancellable { updateInteractivity(pointer: NSEvent.mouseLocation) }
-            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, reduceMotion: reduce) { stopLink() }
+            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, speed: speed, reduceMotion: reduce) { stopLink() }
         case .hidden:
             if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) } else { stopLink() }
         }

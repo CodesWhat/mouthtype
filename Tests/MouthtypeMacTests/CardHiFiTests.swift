@@ -367,7 +367,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
             #expect(HiFiCardText.canDraw("heard \u{2192} wrote", metrics: assets.bodyFont.metrics))
             #expect(assets.bodyFont.image(for: "\u{2192}", color: PillLayout.color(hex: "#ffffff")) != nil)
             let pair = try #require(hifiView(.rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean")), scale: scale).hifi)
-            // At Small the header runs on into the panel, so the pair is the last line.
+            // The header's second line is in the panel too, above the pair, so the pair is the last line.
             let drawn = try #require(pair.lines.last.map { HiFiCardText.text(of: $0) })
             #expect(drawn == "Shawn \u{2192} Sean" && !drawn.contains("->"))
         }

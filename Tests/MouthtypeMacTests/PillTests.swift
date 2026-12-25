@@ -331,6 +331,9 @@ func makePillController(skin: PillSkinKind? = nil, level: @escaping @MainActor (
         let controller = makePillController(skin: .hifi)
         controller.showMessage("Copied", duration: 5)
         #expect(controller.skin.messageScrollDistance == 0)
+        // Too long for the Small window in either face.
+        controller.showMessage("Too short", duration: 5)
+        #expect(controller.skin.messageScrollDistance > 0)
         controller.showMessage("Secure field, not pasted. Copied to the clipboard instead.", duration: 5)
         #expect(controller.skin.messageScrollDistance > 0)
         controller.hide()

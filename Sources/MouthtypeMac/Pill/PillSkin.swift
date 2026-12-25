@@ -319,6 +319,8 @@ protocol PillSkinView: NSView {
     var isLocked: Bool { get }
     /// How far the current message has to scroll, 0 when it sits still.
     var messageScrollDistance: Int { get }
+    /// How fast a sideways marquee crosses that distance, in points a second.
+    var messageScrollSpeed: Double { get }
     /// Drawn frames of the controls in this view's coordinates; empty unless a locked recording is showing.
     var controlFrames: [PillControl: CGRect] { get }
     /// The pill's own capsule in this view's coordinates, which a click cancels while a take is processing.
@@ -422,4 +424,8 @@ final class PillHostView: NSView {
     }
 
     func skinReplaced() { pressed = nil }
+}
+
+extension PillSkinView {
+    var messageScrollSpeed: Double { Marquee.pixelsPerSecond }
 }
