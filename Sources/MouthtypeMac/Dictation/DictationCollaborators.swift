@@ -42,6 +42,7 @@ extension DictationCapturing {
     func setPaused(_ paused: Bool) {}
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio { PreviewAudio(samples: [], capturedSampleCount: 0) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
+    /// For fakes: this one does wait for the main actor. A real capture gives its own.
     func beginStopSalvaging() -> Task<CapturedAudio, any Error> { Task { try await stopSalvaging() } }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
     func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
