@@ -101,6 +101,10 @@ struct SpellingEditorView: View {
             Menu {
                 Button("Import from Wispr Flow (CSV)…") { chooseFile(.wispr) }
                 Button("Import from VoiceInk (JSON)…") { chooseFile(.voiceInk) }
+                Button("Import from FluidVoice (JSON)…") { chooseFile(.fluidVoice) }
+                Button("Import from TypeWhisper (JSON)…") { chooseFile(.typeWhisper) }
+                Button("Import from Aqua Voice (TXT, CSV, JSON)…") { chooseFile(.aqua) }
+                Button("Import Word List (TXT)…") { chooseFile(.wordList) }
                 Divider()
                 Button("Export Dictionary as CSV…") { exportCSV() }.disabled(editor.items.isEmpty)
             } label: {
@@ -171,7 +175,13 @@ struct SpellingEditorView: View {
 
     private func chooseFile(_ source: SpellingImportSource) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = source == .voiceInk ? [.json] : [.commaSeparatedText]
+        panel.allowedContentTypes =
+            switch source {
+            case .mouthtype, .wispr: [.commaSeparatedText]
+            case .voiceInk, .fluidVoice, .typeWhisper: [.json]
+            case .aqua: [.plainText, .commaSeparatedText, .json]
+            case .wordList: [.plainText]
+            }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.message = source.choosePrompt

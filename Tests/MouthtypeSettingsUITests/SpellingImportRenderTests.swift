@@ -55,6 +55,33 @@ import Testing
         try renderBoth(editor, name: "spelling-import-sheet-many")
     }
 
+    @Test func typeWhisperSheetRendersTheLeftOutNoteWithAndWithoutRowsInLightAndDark() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let editor = SpellingEditor(store: FileVocabulary(url: dir.appendingPathComponent("dictionary.json")))
+        FontRegistry.registerBundledFonts()
+        let leftOut = """
+            {"type":"term","original":"Sleeping","isEnabled":false},
+            {"type":"term","original":"Dozing","isEnabled":false},
+            {"type":"correction","original":"qu+x","replacement":"Qux","isEnabled":true,"isRegex":true},
+            {"type":"correction","original":"um","isEnabled":true},
+            {"type":"correction","original":"US","replacement":"United States","caseSensitive":true,"isEnabled":true},
+            {"type":"correction","original":"IT","replacement":"information technology","caseSensitive":true,"isEnabled":true}
+            """
+        let rows = """
+            {"type":"term","original":"Blorptastic","isEnabled":true},
+            {"type":"correction","original":"zib zab","replacement":"ZibZab","isEnabled":true}
+            """
+        editor.previewImport(data: Data("[\(rows),\(leftOut)]".utf8), fileName: "dictionary-export.json", source: .typeWhisper)
+        #expect(editor.canImport && editor.importPreview?.skippedNote != nil)
+        try renderBoth(editor, name: "spelling-import-typewhisper-rows")
+        editor.cancelImport()
+        editor.previewImport(data: Data("[\(leftOut)]".utf8), fileName: "dictionary-export.json", source: .typeWhisper)
+        #expect(!editor.canImport && editor.importPreview?.rows.isEmpty == true)
+        #expect(editor.importPreview?.skippedNote != nil && editor.importPreview?.problem == nil)
+        try renderBoth(editor, name: "spelling-import-typewhisper-all-left-out")
+    }
+
     private func renderBoth(_ editor: SpellingEditor, name: String) throws {
         for dark in [false, true] {
             let host = NSHostingView(rootView: SpellingImportView(editor: editor).environment(\.colorScheme, dark ? .dark : .light))

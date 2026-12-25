@@ -24,6 +24,10 @@ struct SpellingImportView: View {
                 summary(preview)
                 table(preview)
             }
+            if let note = editor.importPreview?.skippedNote {
+                Text(note).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let message = editor.importError ?? editor.importPreview?.problem {
                 Label(message, systemImage: "exclamationmark.circle").foregroundStyle(DesignPalette.danger)
                     .font(DesignFont.sans(DesignFont.detail)).fixedSize(horizontal: false, vertical: true)
@@ -150,6 +154,9 @@ struct SpellingImportView: View {
         guard !editor.canImport else { return "Nothing changes until you import." }
         if let preview = editor.importPreview, preview.rows.contains(where: { isInvalid($0.status) }) {
             return "Nothing changes until you import. Fix the errors in the file, then choose it again."
+        }
+        if editor.importError == nil, let preview = editor.importPreview, preview.rows.isEmpty, preview.skippedNote != nil {
+            return "Nothing to import. Every entry was left out."
         }
         if editor.importError != nil || editor.importPreview?.problem != nil {
             return "Nothing changes until you import. Fix the file, then choose it again."
