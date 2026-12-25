@@ -346,10 +346,16 @@ public final class TranscriptStore: Sendable {
 
     private static func insertionColumns(_ record: InsertionRecord) -> [(String, (any DatabaseValueConvertible)?)] {
         let cleanup = record.cleanup
+        // Stats times these words against the audio, so a translated take counts what was said.
+        var wordsFinal = TextMetrics.spokenWordCount(record.finalText)
+        if record.translatedTo != nil, !record.finalText.isEmpty, let spoken = record.detText {
+            let count = TextMetrics.spokenWordCount(spoken)
+            if count > 0 { wordsFinal = count }
+        }
         var columns: [(String, (any DatabaseValueConvertible)?)] = [
             ("status", DictationStatus.inserted),
             ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
-            ("words_final", TextMetrics.spokenWordCount(record.finalText)), ("chars_final", record.finalText.count),
+            ("words_final", wordsFinal), ("chars_final", record.finalText.count),
             // Written with final_text, so it only ever describes the text kept there.
             ("translated_to", record.keepsText && !record.finalText.isEmpty ? record.translatedTo : nil),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),

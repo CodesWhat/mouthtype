@@ -67,6 +67,62 @@ import Testing
         }
     }
 
+    private let spoken = "Die Donaudampfschifffahrtsgesellschaftskapitänswitwe wartet."
+    private let english = "The widow of a Danube steamship company captain is waiting."
+
+    private func counted(_ store: TranscriptStore, _ record: InsertionRecord) throws -> Int? {
+        let id = try begin(store)
+        try store.recordInsertion(id, record)
+        return try #require(try store.dictation(id: id)).wordsFinal
+    }
+
+    @Test func aTranslatedTakeCountsTheSpokenWords() throws {
+        try withStore { store in
+            let record = InsertionRecord(finalText: english, detText: spoken, translatedTo: "en")
+            try #expect(counted(store, record) == 3)
+            // The characters stay those of the text delivered.
+            try #expect(store.recentTakes(limit: 1).first?.finalText == english)
+        }
+    }
+
+    @Test func recentPaceUsesTheSpokenWords() throws {
+        try withStore { store in
+            let id = try begin(store)
+            try store.recordCapture(id, CaptureRecord(audioMs: 3000, voicedMs: 3000))
+            try store.recordInsertion(id, InsertionRecord(finalText: english, detText: spoken, translatedTo: "en"))
+            let summary = try store.stats(now: base, timeZone: .current)
+            #expect(summary.recentWPM == 60)
+            #expect(summary.wordsToday == 3)
+        }
+    }
+
+    @Test func anUntranslatedTakeCountsTheFinalText() throws {
+        try withStore { store in
+            try #expect(counted(store, InsertionRecord(finalText: english, detText: spoken)) == 10)
+        }
+    }
+
+    @Test func anEmptyTranslatedFinalTextCountsNothing() throws {
+        try withStore { store in
+            try #expect(counted(store, InsertionRecord(finalText: "", detText: spoken, translatedTo: "en")) == 0)
+        }
+    }
+
+    @Test(arguments: [nil, "", "  "] as [String?])
+    func aTranslatedTakeWithNoSpokenTextCountsTheFinalText(detText: String?) throws {
+        try withStore { store in
+            let record = InsertionRecord(finalText: english, detText: detText, translatedTo: "en")
+            try #expect(counted(store, record) == 10)
+        }
+    }
+
+    @Test func aPausedTranslatedTakeStillCountsTheSpokenWords() throws {
+        try withStore { store in
+            let record = InsertionRecord(finalText: english, detText: spoken, keepsText: false, translatedTo: "en")
+            try #expect(counted(store, record) == 3)
+        }
+    }
+
     @Test func aPasswordTakeIsNeverMarked() throws {
         try withStore { store in
             let id = try begin(store)
