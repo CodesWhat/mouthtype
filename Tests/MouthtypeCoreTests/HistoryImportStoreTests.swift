@@ -466,7 +466,7 @@ import Testing
             #expect(after.rows == before.rows)
             #expect(after.digests == before.digests)
             try store.pool.read { db in
-                try #expect(TranscriptStore.migrator.appliedMigrations(db).last == "v9-imported-history")
+                try #expect(TranscriptStore.migrator.appliedMigrations(db).last == "v10-translated-takes")
                 try #expect(db.columns(in: "dictation").map(\.name).contains("imported_from"))
                 try #expect(db.indexes(on: "dictation").contains { $0.name == "dictation_dictated" })
                 try #expect(Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation WHERE imported_from IS NOT NULL") == 0)

@@ -159,7 +159,8 @@ struct DismissedSuggestions: Codable, Equatable {
 
     nonisolated static func takes(from records: [TakeRecord]) -> [SuggestionTake] {
         records.compactMap { record in
-            guard record.isSecure != true, let raw = record.rawText, let final = record.finalText,
+            // A translation's words aren't spellings of the ones that were heard.
+            guard record.isSecure != true, record.translatedTo == nil, let raw = record.rawText, let final = record.finalText,
                 !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
             let boosted =

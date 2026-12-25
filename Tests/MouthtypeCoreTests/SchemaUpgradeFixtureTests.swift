@@ -56,7 +56,7 @@ import Testing
             try #expect(
                 migrator.appliedMigrations(db) == [
                     "v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index",
-                    "v7-language-candidates", "v8-take-rerun", "v9-imported-history",
+                    "v7-language-candidates", "v8-take-rerun", "v9-imported-history", "v10-translated-takes",
                 ])
             try #expect(migrator.appliedMigrations(db) == migrator.migrations)
             try #expect(!migrator.hasBeenSuperseded(db))
@@ -211,7 +211,7 @@ import Testing
             try #expect(
                 older.appliedIdentifiers(db) == [
                     "v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index",
-                    "v7-language-candidates", "v8-take-rerun", "v9-imported-history",
+                    "v7-language-candidates", "v8-take-rerun", "v9-imported-history", "v10-translated-takes",
                 ])
         }
         try pool.write { db in

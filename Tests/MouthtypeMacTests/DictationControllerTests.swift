@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import GRDB
 import MouthtypeTestSupport
+import Synchronization
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -919,7 +920,8 @@ private struct Rig {
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
         spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
-        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator()
+        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator(),
+        microphone: MicCapture? = nil
     ) {
         self.translator = translator
         let missingSources = missingTranslationSources
@@ -951,7 +953,7 @@ private struct Rig {
         let screenObserver = ScreenInterruptionObserver(
             workspaceCenter: workspaceCenter, distributedCenter: distributedCenter, state: screenState)
         controller = DictationController(
-            capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
+            capture: microphone ?? capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
             cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil, activity: activity,
             preview: LivePreviewSession(pause: { try await clock.sleep(forSeconds: 2) }), previewEnabled: { previewEnabled },
             openSoundSettings: { opened.count += 1 },
@@ -6803,7 +6805,43 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.inserter.delivered == ["Bonjour le monde."])
         #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
         #expect(rig.store.insertion?.detText == "Hello world.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
         #expect(rig.controller.pendingTranslationTarget == nil)
+    }
+
+    /// A translator that hands the words back, and a take no translation was asked for, leave History unmarked.
+    @Test func aSkippedTranslationIsNotMarked() async {
+        let rig = Rig()
+        rig.translator.result = .success("Hello world.")
+        await translatedTake(rig)
+        #expect(rig.translator.calls.count == 1)
+        #expect(rig.store.insertion?.finalText.isEmpty == false)
+        #expect(rig.store.insertion?.translatedTo == nil)
+        await rig.dictate()
+        #expect(rig.translator.calls.count == 1)
+        #expect(rig.store.insertion?.translatedTo == nil)
+    }
+
+    @Test func anUndoneTranslatedTakeIsMarkedWhenItRuns() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await start(rig)
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await rig.controller.undoCancel()
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
+    }
+
+    @Test func anInterruptedTranslatedTakeIsMarkedWhenItIsInserted() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await start(rig)
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.insertInterrupted()
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
     }
 
     @Test func ordinaryAndToneTakesNeverTouchTheTranslator() async {
@@ -6842,6 +6880,7 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.store.insertion?.finalText == original)
         #expect(rig.store.insertion?.method == "none")
         #expect(rig.store.insertion?.outcome == "not landed")
+        #expect(rig.store.insertion?.translatedTo == nil)
     }
 
     @Test func anyOtherErrorIsAFailureEvenACancellationThatIsNotTheTakes() async {
@@ -6933,6 +6972,7 @@ private struct RewritingSmart: SmartCleaning {
         #expect(original.hasPrefix("See you at six"))
         #expect(original.lowercased().contains("send it"))
         expectKept(rig, original, .pasteFailed(original))
+        #expect(rig.store.insertion?.translatedTo == nil)
     }
 
     @Test func aPasswordFieldFocusedDuringAFailedTranslationKeepsTheOriginalOnACard() async {
@@ -7017,6 +7057,35 @@ private struct RewritingSmart: SmartCleaning {
         #expect(rig.inserter.remembered == ["Bonjour le monde."])
         #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
         #expect(rig.store.insertion?.detText?.lowercased().contains("send it") == true)
+    }
+
+    /// Both holds keep the translation: the Copy card has it, and so does the History row.
+    @Test(arguments: ["focus moved", "screen locked"])
+    func aHeldTranslatedTakeKeepsTheTranslationAndItsLanguageInHistory(why: String) async throws {
+        let dir = TestScratch.folder("mouthtype-held-translation")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let rig = Rig(storeWriter: TranscriptStoreWriter(store: store))
+        rig.inserter.focus.element = releaseField
+        var elsewhere = rig.inserter.focus
+        elsewhere.element = FocusedElement(AXUIElementCreateApplication(102))
+        let inserter = rig.inserter
+        let center = rig.distributedCenter
+        rig.translator.during = { [elsewhere] in
+            if why == "focus moved" {
+                inserter.focus = elsewhere
+            } else {
+                center.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            }
+        }
+        await translatedTake(rig)
+
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
+        let id = try #require(try store.recentTakes(limit: 1).first?.id)
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.finalText == "Bonjour le monde." && row.translatedTo == "fr")
+        #expect(row.insertOutcome == "not landed")
     }
 
     @Test(arguments: ["escape", "pillClick"])
@@ -7910,5 +7979,124 @@ private struct RewritingSmart: SmartCleaning {
         #expect(kill(pid, 0) == 0)
         #expect(folder.read("ran") == "started")
         kill(pid, SIGKILL)
+    }
+}
+
+// MARK: - The microphone at the end of a take
+
+/// A real capture's input, which says when it was stopped.
+private final class StoppingInputDriver: CaptureInputDriving {
+    let stopped = DispatchSemaphore(value: 0)
+    let starts = Mutex(0)
+    private let sink = Mutex<InputSink?>(nil)
+
+    func prepare(device: InputDevice, followsDefault: Bool) throws {}
+    func start(device: InputDevice, followsDefault: Bool, sink: InputSink) throws -> InputDevice {
+        starts.withLock { $0 += 1 }
+        self.sink.withLock { $0 = sink }
+        return device
+    }
+    func stop() { stopped.signal() }
+
+    /// One second of a 440 Hz tone at the device's rate.
+    func deliver() throws {
+        let pcm = try makePCM(sampleRate: 48_000, channels: 1, frames: 48_000)
+        let now = HostClock.now()
+        sink.withLock { $0 }?.deliver(pcm, now, now)
+    }
+    func interrupt() { sink.withLock { $0 }?.routeChanged() }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct MicrophoneStopTests {
+    /// The real capture path over a fake input, under the controller's fakes.
+    private func make(
+        archive: (any DictationArchiving)? = nil, storeWriter: (any DictationStoring)? = nil
+    ) -> (Rig, StoppingInputDriver, MicCapture) {
+        let driver = StoppingInputDriver()
+        let microphone = MicCapture(
+            capture: AudioCapture(
+                input: driver, resolveInput: { .init(device: .init(sampleRate: 48_000, channels: 1, id: 99), followsDefault: false) }))
+        return (Rig(archive: archive, storeWriter: storeWriter, microphone: microphone), driver, microphone)
+    }
+
+    /// The front app can hold the focus read for a while, and the microphone must not stay open through it. The read here
+    /// holds the main actor until the input says it was stopped.
+    @Test(arguments: ["release", "lost microphone"])
+    func theMicrophoneIsStoppedBeforeTheFocusReadReturns(ending: String) async throws {
+        let (rig, driver, microphone) = make()
+        rig.controller.onTakeEvent = { rig.log.add("event.\($0.name)") }
+        var stoppedDuringTheRead: Bool?
+        rig.inserter.duringSnapshotIdentity = {
+            stoppedDuringTheRead = driver.stopped.wait(timeout: .now() + 10) == .success
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        if ending == "release" {
+            await rig.controller.handle(.released(at: keyUp))
+        } else {
+            driver.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        await rig.controller.waitForProcessing()
+
+        #expect(stoppedDuringTheRead == true)
+        #expect(microphone.holder == nil)
+        let order = rig.log.all.filter { $0 == "inserter.identity" || $0.hasPrefix("event.") }
+        #expect(order.prefix(3) == ["event.started", "inserter.identity", "event.stopped"])
+        if ending == "release" {
+            #expect(rig.inserter.releaseFocuses.count == 1 && rig.inserter.releaseFocuses.first??.pid == 7)
+            #expect(rig.inserter.delivered == ["Hello world."])
+        }
+    }
+
+    /// The route change goes through the real capture, so only a salvaging stop has any audio to archive.
+    @Test(arguments: ["ordinary", "started in a password field"])
+    func aLostMicrophoneArchivesWhatItSalvagedUnlessTheTakeWasForAPasswordField(field: String) async throws {
+        let dir = TestScratch.folder("mouthtype-lost-microphone")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let (rig, driver, _) = make(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        rig.inserter.focus.isSecure = field != "ordinary"
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        try driver.deliver()
+        driver.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+
+        if field == "ordinary" {
+            #expect(try archive.read(id: id).count > 10_000)
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+            #expect(try store.dictation(id: id)?.isSecure == true)
+        }
+    }
+
+    @Test func aPressStraightAfterAReleaseWaitsForTheEarlierStop() async throws {
+        let (rig, driver, microphone) = make()
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp))
+        // Nothing has suspended since the release, so the earlier stop still holds the microphone's claim.
+        await rig.controller.handle(.pressed(at: keyUp + 1))
+        #expect(rig.controller.phase == .recording && microphone.holder == .dictation)
+        #expect(driver.starts.withLock { $0 } == 2)
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp + 2_000_000_000))
+        await rig.controller.waitForProcessing()
+
+        #expect(rig.inserter.delivered == ["Hello world.", "Hello world."])
+    }
+
+    @Test func quitRightAfterAReleaseKeepsTheAudio() async throws {
+        let (rig, driver, microphone) = make()
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp))
+        #expect(await rig.controller.prepareForTermination())
+
+        #expect(rig.log.contains("archive.write") && microphone.holder == nil)
     }
 }

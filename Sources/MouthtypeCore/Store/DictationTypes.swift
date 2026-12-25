@@ -198,12 +198,15 @@ public struct InsertionRecord: Sendable {
     public var target: DictationTarget?
     /// False while history is paused: the row keeps the word and character counts but not the text itself.
     public var keepsText: Bool
+    /// BCP 47 code `finalText` was translated into. Nil when it wasn't translated.
+    public var translatedTo: String?
 
     public init(
         finalText: String, detText: String? = nil, cleanup: CleanupRecord? = nil, method: String? = nil,
         outcome: String? = nil, focusMoved: Bool? = nil, pasteReceiptMs: Int? = nil, insertDoneMs: Int? = nil,
-        target: DictationTarget? = nil, keepsText: Bool = true
+        target: DictationTarget? = nil, keepsText: Bool = true, translatedTo: String? = nil
     ) {
+        self.translatedTo = translatedTo
         self.keepsText = keepsText
         self.target = target
         self.finalText = finalText
@@ -329,6 +332,8 @@ public struct DictationRecord: Codable, FetchableRecord, Sendable, Equatable {
     public var osVersion: String?
     /// `HistoryImportSource` raw value for a take imported from another app, else nil.
     public var importedFrom: String?
+    /// BCP 47 code `finalText` was translated into. Nil when it wasn't, or for a take saved before this was stored.
+    public var translatedTo: String?
 
     public func wordTimings() throws -> [WordTiming] {
         guard let wordTimingsJson else { return [] }
@@ -340,7 +345,7 @@ public struct DictationRecord: Codable, FetchableRecord, Sendable, Equatable {
 /// `word_timings_json`. `TranscriptStore.dictation(id:)` still returns the full `DictationRecord`.
 public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public static let databaseColumnDecodingStrategy = DatabaseColumnDecodingStrategy.convertFromSnakeCase
-    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates, rerun_text, imported_from"
+    static let columns = "id, started_at, audio_path, boost_terms_applied_json, raw_text, final_text, app_name, is_secure, language, language_candidates, rerun_text, imported_from, translated_to"
 
     public var id: String
     public var startedAt: Double
@@ -356,6 +361,7 @@ public struct TakeRecord: Codable, FetchableRecord, Sendable, Equatable {
     public var languageCandidates: String?
     public var rerunText: String? = nil
     public var importedFrom: String? = nil
+    public var translatedTo: String? = nil
 }
 
 public struct StatsSummary: Equatable, Sendable {

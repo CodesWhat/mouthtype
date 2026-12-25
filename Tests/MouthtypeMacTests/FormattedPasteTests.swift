@@ -45,6 +45,18 @@ private final class Field: FocusReading {
     var current: FocusSnapshot
     var before: TextBeforeCursor = .unknown
     var isSecureInputEnabled = false
+    var style: PasteStyle?
+    var styleReads = 0
+    var onStyleRead: (() -> Void)?
+    var styleLength: Int?
+    var styleLatin: Bool?
+    func pasteStyle(of element: FocusedElement, length: Int?, latin: Bool) -> PasteStyle? {
+        styleLength = length
+        styleLatin = latin
+        styleReads += 1
+        onStyleRead?()
+        return style
+    }
     /// What the field holds now; nil reads as unreadable.
     var read: () -> FieldReading = { FieldReading() }
     init(bundleID: String) {
@@ -224,6 +236,229 @@ private final class Rig {
 
     @Test(arguments: ["* a\n* b", "# Heading"]) func aBlockNeverStartsMidLine(text: String) throws {
         #expect(try formats(text, before: .character("o")).plain.hasPrefix("\n"))
+    }
+
+    // MARK: The font at the insertion point
+
+    private func styled(_ text: String, name: String?, family: String?, size: Double = 15) throws -> (FormattedPaste, NSAttributedString) {
+        let style = try #require(PasteStyle(name: name, family: family, size: size))
+        var paste = try #require(FormattedPaste.make(original: text, before: .unknown))
+        paste.style = style
+        return (paste, try imported(paste))
+    }
+
+    private func fonts(_ text: NSAttributedString) -> [NSFont] {
+        var out: [NSFont] = []
+        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            out.append((value as? NSFont) ?? NSFont.userFont(ofSize: 0)!)
+        }
+        return out
+    }
+
+    private static let everything = "# Title\nplain **bold** *italic* [link](https://a.example) `code`\n\n- one\n  - two\n3. three"
+
+    @Test(arguments: [
+        ("Menlo-Regular", "Menlo"), ("HelveticaNeue", "Helvetica Neue"), ("TimesNewRomanPSMT", "Times New Roman"),
+        ("AvenirNext-Regular", "Avenir Next"), ("HiraginoSans-W3", "Hiragino Sans"), (".AppleSystemUIFont", ".AppleSystemUIFont"),
+        (".AppleSystemUIFontMonospaced-Regular", ".AppleSystemUIFontMonospaced"), (".SFNS-Regular", ".SF NS"),
+    ])
+    func everyRunTakesTheFamilyAndSizeAndKeepsItsOwnFormatting(name: String, family: String) throws {
+        let (paste, text) = try styled(Self.everything, name: name, family: family)
+        let plain = try #require(FormattedPaste.make(original: Self.everything, before: .unknown))
+        #expect(paste.plain == plain.plain && paste.html == plain.html && paste.unmarked == plain.unmarked)
+        #expect(text.string == (try imported(plain)).string)
+        let expected = family == ".SF NS" ? ".AppleSystemUIFont" : family
+        for font in fonts(text) {
+            #expect(font.familyName == expected, "\(font.fontName)")
+            #expect(font.pointSize == 15)
+        }
+        func traits(_ word: String) -> NSFontDescriptor.SymbolicTraits {
+            let at = (text.string as NSString).range(of: word).location
+            return (text.attribute(.font, at: at, effectiveRange: nil) as! NSFont).fontDescriptor.symbolicTraits
+        }
+        #expect(traits("Title").contains(.bold))
+        #expect(traits("bold").contains(.bold) && !traits("bold").contains(.italic))
+        #expect(!traits("plain").contains(.bold) && !traits("plain").contains(.italic))
+        #expect(!traits("one").contains(.bold))
+        // Hiragino has no italic face.
+        if family != "Hiragino Sans" { #expect(traits("italic").contains(.italic)) }
+        let at = (text.string as NSString).range(of: "link").location
+        #expect(text.attribute(.link, at: at, effectiveRange: nil) != nil)
+        let item = (text.string as NSString).range(of: "two").location
+        #expect((text.attribute(.paragraphStyle, at: item, effectiveRange: nil) as? NSParagraphStyle)?.textLists.count == 2)
+    }
+
+    @Test(arguments: [
+        ("Menlo-BoldItalic", "Menlo"), ("HelveticaNeue-Bold", "Helvetica Neue"), ("Georgia-Italic", "Georgia"),
+        (".AppleSystemUIFontBold", ".AppleSystemUIFont"),
+    ])
+    func aBoldOrItalicCaretDoesNotMakeThePasteBoldOrItalic(name: String, family: String) throws {
+        let (_, text) = try styled("plain **bold**", name: name, family: family)
+        let font = fonts(text)[0]
+        #expect(font.familyName == family)
+        #expect(!font.fontDescriptor.symbolicTraits.contains(.bold) && !font.fontDescriptor.symbolicTraits.contains(.italic))
+    }
+
+    @Test func aLightFaceStaysItself() throws {
+        let (_, text) = try styled("a **b**", name: "HelveticaNeue-Light", family: "Helvetica Neue")
+        #expect(fonts(text).map(\.fontName) == ["HelveticaNeue-Light", "HelveticaNeue-Bold"])
+    }
+
+    @Test(arguments: ["Odd {Name} \\ Sans", "ヒラギノ角ゴ 🎉", "}{\\b injected"])
+    func anUnusualFontNameCannotBreakTheRTF(name: String) throws {
+        let (paste, text) = try styled("plain **bold**", name: nil, family: name)
+        #expect(text.string == paste.plain)
+        #expect(fonts(text).map(\.pointSize) == [15, 15])
+        #expect(!fonts(text)[0].fontDescriptor.symbolicTraits.contains(.bold))
+    }
+
+    @Test(arguments: ["a;b", "a\nb", "a\u{0}b", "", String(repeating: "a", count: 101), ".SF NS Rounded", "Apple Color Emoji"])
+    func aNameThatCannotBeUsedLeavesOnlyTheSize(name: String) throws {
+        let (paste, text) = try styled("plain **bold**", name: name, family: name, size: 13.5)
+        #expect(!paste.rtf.contains("\\fonttbl") && !paste.rtf.contains("\\f0"))
+        #expect(text.string == paste.plain)
+        #expect(fonts(text).map(\.pointSize) == [13.5, 13.5])
+    }
+
+    @Test(arguments: [5.9, 144.5, 0, -12, Double.nan, Double.infinity]) func aSizeOutOfRangeIsNoStyle(size: Double) {
+        #expect(PasteStyle(name: "Menlo-Regular", family: "Menlo", size: size) == nil)
+    }
+
+    /// A regular face goes by its family name where that reads back as the same face.
+    @Test(arguments: [
+        ("Menlo-Regular", "Menlo", "Menlo"), ("Menlo-Bold", "Menlo", "Menlo"), ("HelveticaNeue", "Helvetica Neue", "Helvetica Neue"),
+        ("TimesNewRomanPSMT", "Times New Roman", "Times New Roman"), ("HelveticaNeue-Light", "Helvetica Neue", "HelveticaNeue-Light"),
+        ("HiraginoSans-W3", "Hiragino Sans", "HiraginoSans-W3"), ("HiraginoSans-W7", "Hiragino Sans", "HiraginoSans-W4"),
+        (".AppleSystemUIFontBold", ".AppleSystemUIFont", ".AppleSystemUIFont"),
+    ])
+    func theFontTableNamesTheFamilyOnlyForTheSameFace(name: String, family: String, written: String) throws {
+        let style = try #require(PasteStyle(name: name, family: family, size: 15))
+        #expect(style.font == written)
+        let (_, text) = try styled("plain **bold**", name: name, family: family)
+        // The system font answers to a different name by each route.
+        let face = written.hasPrefix(".") ? ".SFNS-Regular" : try #require(NSFont(name: written, size: 15)).fontName
+        #expect(fonts(text)[0].fontName == face)
+    }
+
+    /// The space or new line from spacing is kept in front of the styled text.
+    @Test(arguments: ["**a**", "- a\n- b"]) func theLeadSurvivesAStyle(text: String) throws {
+        let style = PasteStyle(name: "Menlo-Regular", family: "Menlo", size: 15)
+        var paste = try #require(FormattedPaste.make(original: text, before: .character("o")))
+        paste.style = style
+        #expect(try imported(paste).string == (paste.unmarked ?? paste.plain))
+    }
+
+    private func pastedRTF(_ rig: Rig) throws -> String {
+        String(decoding: try #require(rig.board.data(forType: .rtf)), as: UTF8.self)
+    }
+
+    private static let menlo = PasteStyle(name: "Menlo-Regular", family: "Menlo", size: 15)
+
+    @Test func aListedAppsFontIsReadOnceBeforeTheLastRecheck() async throws {
+        let rig = Rig()
+        rig.field.style = Self.menlo
+        var postedAtRead = -1
+        rig.field.onStyleRead = { postedAtRead = rig.poster.posts }
+        _ = await rig.inserter.deliver(markdown, startFocus: nil)
+        #expect(rig.field.styleReads == 1 && postedAtRead == 0)
+        var expected = try #require(FormattedPaste.make(original: markdown, before: .unknown))
+        expected.style = Self.menlo
+        #expect(try pastedRTF(rig) == expected.rtf)
+        #expect(rig.board.string(forType: .string) == rendered)
+        #expect(rig.board.data(forType: .html) == Data(expected.html.utf8))
+    }
+
+    @Test func noFontIsReadForAnyOtherPaste() async {
+        let unlisted = Rig(bundleID: "test.other")
+        _ = await unlisted.inserter.deliver(markdown, startFocus: nil)
+        let plain = Rig()
+        _ = await plain.inserter.deliver("no formatting here", startFocus: nil)
+        let terminal = PasteTargetPolicy.unconfirmedSendBundleIDs.sorted()[0]
+        let shell = Rig(bundleID: terminal, formats: [terminal])
+        _ = await shell.inserter.deliver(markdown, startFocus: nil)
+        let split = Rig(chunks: true)
+        _ = await split.inserter.deliver(String(repeating: "**bold** words ", count: 200), startFocus: nil)
+        let typed = Rig(types: [listed])
+        _ = await typed.inserter.deliver(markdown, startFocus: nil)
+        for rig in [unlisted, plain, shell, split, typed] { #expect(rig.field.styleReads == 0) }
+    }
+
+    @Test func noFontIsReadFromASecureOrUnknownField() async {
+        let secure = Rig()
+        secure.field.current.isSecure = true
+        let unread = Rig()
+        unread.field.current.secureUnread = true
+        let blind = Rig()
+        blind.field.current.element = nil
+        for rig in [secure, unread, blind] {
+            rig.field.style = Self.menlo
+            _ = await rig.inserter.deliver(markdown, startFocus: nil)
+            #expect(rig.field.styleReads == 0)
+        }
+    }
+
+    @Test func aTakeStartedInAPasswordFieldReadsNoFont() async throws {
+        let rig = Rig()
+        rig.field.style = Self.menlo
+        var start = rig.field.current
+        start.isSecure = true
+        let result = await rig.inserter.deliver(markdown, startFocus: start)
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(try pastedRTF(rig) == formats(markdown).rtf)
+        #expect(rig.field.styleReads == 0)
+    }
+
+    /// Secure Input elsewhere leaves a confirmed ordinary field pasteable, so only the read's own guard holds it back.
+    @Test func underSecureInputAPasteThatGoesOutReadsNoFont() async throws {
+        let rig = Rig()
+        rig.field.isSecureInputEnabled = true
+        rig.field.style = Self.menlo
+        let result = await rig.inserter.deliver(markdown, startFocus: nil)
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(try pastedRTF(rig) == formats(markdown).rtf)
+        #expect(rig.field.styleReads == 0)
+    }
+
+    @Test(arguments: [(markdown, true), ("**こんにちは** ok", false), ("**Grüße** 世界", true)])
+    func theReadIsToldTheLengthAndWhetherTheTextIsLatin(text: String, latin: Bool) async {
+        let rig = Rig()
+        rig.field.before = .character(" ")
+        rig.field.read = { Field.holding("Hello ") }
+        rig.inserter.observeVerification { _ in }
+        _ = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(rig.field.styleLength == 6 && rig.field.styleLatin == latin)
+    }
+
+    /// A read that fails, or runs out of its budget, answers nil.
+    @Test func aFailedReadPastesAsBefore() async throws {
+        let rig = Rig()
+        _ = await rig.inserter.deliver(markdown, startFocus: nil)
+        #expect(rig.field.styleReads == 1)
+        #expect(try pastedRTF(rig) == formats(markdown).rtf)
+    }
+
+    /// A real Cocoa text view in another font: the pasted run and what is typed after it take the field's font.
+    @Test func aCocoaTextViewKeepsItsFontThroughThePasteAndAfterIt() throws {
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.isRichText = true
+        let font = try #require(NSFont(name: "Georgia", size: 15))
+        view.textStorage?.setAttributedString(NSAttributedString(string: "Before ", attributes: [.font: font]))
+        view.setSelectedRange(NSRange(location: 7, length: 0))
+        let (paste, _) = try styled("the **draft** now", name: font.fontName, family: font.familyName)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setData(Data(paste.rtf.utf8), forType: .rtf)
+        #expect(view.readSelection(from: board))
+        #expect(view.string == "Before the draft now")
+        let storage = try #require(view.textStorage)
+        func at(_ word: String) -> NSFont? {
+            storage.attribute(.font, at: (view.string as NSString).range(of: word).location, effectiveRange: nil) as? NSFont
+        }
+        #expect(at("the")?.fontName == "Georgia" && at("the")?.pointSize == 15)
+        #expect(at("draft")?.fontName == "Georgia-Bold" && at("draft")?.pointSize == 15)
+        #expect((view.typingAttributes[.font] as? NSFont)?.fontName == "Georgia")
+        #expect((view.typingAttributes[.font] as? NSFont)?.pointSize == 15)
     }
 
     // MARK: The pasteboard

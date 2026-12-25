@@ -76,7 +76,7 @@ Basic only means the take gets the Basic rules and the Thorough model doesn't ru
 | Number formatting | English only |
 | Swearing removal and the Formal tone's promise | English only |
 | Boost saved words | English only. It runs when English is a candidate. |
-| Dictionary suggestions | Only from English takes |
+| Dictionary suggestions | Only from English takes that weren't translated |
 
 These rules are off because they match English words. "Ten" is a number in English and a different word in Polish, Czech, Slovak and Dutch, and "no" is a negation in Spanish, Italian and Portuguese. Running them on those languages would change text that was right.
 

@@ -35,6 +35,19 @@ import os
         #expect(FontRegistry.registered == FontRegistry.families)
     }
 
+    /// Launch can't run under a test (it takes the shortcuts and the Fn key), so its lines are read from the source. What
+    /// they start is covered by MicReadyWiringTests and ScreenLockTakeTests.
+    @Test func launchStartsTheWatchForSleepAndScreenLock() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/AppDelegate.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "private func continueLaunch("))
+        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
+        let launch = source[start.upperBound..<end.lowerBound].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(launch.contains("watchForMicInterruptions()"))
+        #expect(launch.contains("let screenObserver = ScreenInterruptionObserver()"))
+        #expect(launch.contains("screenInterruptions: screenObserver,"))
+    }
+
     @Test func registrationIsSafeFromOtherThreads() async {
         let results = await withTaskGroup(of: [String].self) { group in
             for _ in 0..<4 { group.addTask { FontRegistry.registerBundledFonts() } }

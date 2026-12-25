@@ -510,6 +510,17 @@ private func writeOrphan(_ rig: Rig, id: String, partial: Bool) throws {
         #expect(row.rawText == "Hello from the crash.")
     }
 
+    /// Nothing says a cut-off take was to be translated, so what recovery keeps is in the words that were spoken.
+    @Test func aRecoveredTakeIsNotMarkedAsTranslated() async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let id = try rig.seed(ago: 90)
+        await rig.recovery.offerIfNeeded()
+        await rig.recovery.recover()
+        let row = try #require(try rig.store.dictation(id: id))
+        #expect(row.finalText == "Hello from the crash." && row.translatedTo == nil)
+    }
+
     @Test func aSecondLaunchOffersNothingAfterARecoveryOrADiscard() async throws {
         let rig = try Rig()
         defer { rig.cleanUp() }

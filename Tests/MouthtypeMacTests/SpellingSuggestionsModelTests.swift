@@ -24,7 +24,7 @@ import Testing
             vocabulary: vocabulary, dismissedURL: dir.appendingPathComponent("dismissed-suggestions.json"))
     }
 
-    private func dictate(_ store: TranscriptStore, _ n: Int, raw: String, final: String? = nil, secure: Bool = false) throws {
+    private func dictate(_ store: TranscriptStore, _ n: Int, raw: String, final: String? = nil, secure: Bool = false, translatedTo: String? = nil) throws {
         let id = try store.begin(
             DictationStart(
                 startedAt: base.addingTimeInterval(Double(n) * 60),
@@ -34,7 +34,7 @@ import Testing
             TranscriptionRecord(
                 transcription: Transcription(text: raw, words: [], confidence: 0.9, processingSeconds: 0.1, engineID: "test", modelRevision: "1"),
                 rawText: raw, boostTerms: ["Siobhan"]))
-        try store.recordInsertion(id, InsertionRecord(finalText: final ?? raw))
+        try store.recordInsertion(id, InsertionRecord(finalText: final ?? raw, translatedTo: translatedTo))
     }
 
     private func seed(_ store: TranscriptStore, shabanTakes: Int = 2) throws {
@@ -103,6 +103,18 @@ import Testing
         let model = model(f)
         await model.reload()
         #expect(!model.suggestions.contains { $0.kind == .misheardVariant })
+    }
+
+    @Test(arguments: [nil, "es"])
+    func aTranslatedTakeGivesNoSpellingSuggestion(translatedTo: String?) async throws {
+        let f = try fixture(rules: [("shivon", "Siobhan")])
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        for n in 0..<2 {
+            try dictate(f.store, n, raw: "Shaban took a minute \(n)", final: "Shaban tardó un minuto \(n)", translatedTo: translatedTo)
+        }
+        let model = model(f)
+        await model.reload()
+        #expect(model.suggestions.contains { $0.heardForms == ["shaban"] } == (translatedTo == nil))
     }
 
     @Test func everydayWordsAreNeverOfferedAsHeardForms() async throws {
