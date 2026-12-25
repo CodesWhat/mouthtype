@@ -352,8 +352,6 @@ private final class FakeInserter: DictationInserting {
     func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool {
         desktop?.isLockScreenStart(read, awaySince: awaySince) ?? false
     }
-    /// Gives the focused field an element, so a start read confirms it as ordinary text.
-    func confirmFocus() { focus.element = FocusedElement(AXUIElementCreateApplication(7)) }
 
     func snapshotApplication() -> FocusSnapshot {
         if let desktop { return desktop.snapshotApplication() }
@@ -5691,13 +5689,13 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.store.insertion?.finalText == "Hello world.")
     }
 
-    @Test func aPressAsTheDisplayWakesInAnOrdinaryFieldIsNotDiscarded() async {
+    @Test func aLockedPressInAConfirmedOrdinaryFieldIsNotDiscarded() async {
         let rig = Rig()
         let desktop = desktop(rig)
         desktop.showOrdinaryField()
-        rig.screenState.asleep = true
+        rig.screenState.locked = true
         await rig.controller.handle(.pressed(at: keyDown))
-        rig.screenState.asleep = false
+        rig.screenState.locked = false
         await rig.controller.handle(.released(at: keyUp))
         await finishLockedTake(rig)
 
@@ -5891,7 +5889,6 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func aTakeReachingDeliveryWhileTheScreenIsAwayIsHeldThenDeliveryResumesOnUnlock() async {
         let rig = Rig()
-        rig.inserter.confirmFocus()
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         await rig.dictate()
         #expect(rig.inserter.delivered.isEmpty)
@@ -6097,7 +6094,6 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func aHeldTakeKeepsTheSendPhraseInItsText() async {
         let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
-        rig.inserter.confirmFocus()
         rig.engine.texts = ["Sounds good, send it."]
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         await rig.dictate()
@@ -6232,7 +6228,6 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func aHeldTakeIsRememberedWithItsTakeID() async throws {
         let rig = Rig()
-        rig.inserter.confirmFocus()
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         await rig.dictate()
         let take = try #require(rig.inserter.rememberedTakes.first ?? nil)
@@ -6327,6 +6322,37 @@ private final class SlowCapture: DictationCapturing {
             #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: .distantFuture).isEmpty)
         }
         if ending == "crash while transcribing" { #expect(offered == (secure ? nil : id)) }
+    }
+
+    /// The session alone says whether a press could have been a login password. The fake field has no element, as in an app
+    /// that exposes none, so nothing confirms it as ordinary.
+    @Test(arguments: [
+        "display asleep, woken by release", "display asleep at release", "stale lock flag", "stale lock flag, display asleep",
+        "session locked",
+    ])
+    func aPressIsJudgedByWhatTheSessionSays(screen: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        let locked = screen == "session locked"
+        rig.screenState.locked = locked
+        // A lock notification whose unlock was missed.
+        if screen.hasPrefix("stale lock flag") {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        rig.screenState.asleep = screen.contains("display asleep") || locked
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        if screen != "display asleep at release" { rig.screenState.asleep = false }
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try store.dictation(id: id))
+        #expect((row.isSecure == true) == locked)
+        #expect((row.finalText == nil) == locked)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !locked)
     }
 
     /// A take released in a password field has its recognized text in the row by now, which goes with the audio.
@@ -7027,7 +7053,6 @@ private struct RewritingSmart: SmartCleaning {
 
     @Test func aTakeStartedWithTheScreenAwayNamesNoApp() async {
         let rig = Rig()
-        rig.inserter.confirmFocus()
         let events = watch(rig)
         lock(rig)
         await rig.dictate()

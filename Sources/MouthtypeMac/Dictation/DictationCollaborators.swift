@@ -149,8 +149,8 @@ enum LockScreenRule: Sendable {
     case whenAway
     /// No answer: the lock itself ended the recording, whatever the system says yet. The take's later reads keep this.
     case away
-    /// A password field like any other, and the take is discarded: it was pressed with the screen away and its start field
-    /// wasn't confirmed as ordinary text.
+    /// A password field like any other, and the take is discarded: it started on the lock screen and its start field wasn't
+    /// confirmed as ordinary text.
     case counts
 }
 

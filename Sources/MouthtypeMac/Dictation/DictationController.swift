@@ -511,7 +511,7 @@ final class DictationController {
             }
             startSecureInput = inserter.isSecureInputEnabled || startSecureInput
             if current.lockScreen == .counts {
-                // Pressed with the screen away, as the display wakes say: only a confirmed ordinary field may be delivered.
+                // Pressed with the session locked: only a confirmed ordinary field may be delivered.
                 if inserter.isConfirmedOrdinary(startFocus) { current.lockScreen = .whenAway }
             } else if inserter.isLockScreenStart(startFocus, awaySince: screenInterruptions?.awayEpoch != epochAtStart) {
                 if presence == true {
