@@ -1323,7 +1323,10 @@ final class TextInserter {
             let verification = PasteVerification(id: generation, verdict: verdict, receiptMs: self.clipboard.firstReceiptMs)
             self.lastVerdict = verification
             self.readingBack = nil
-            if verdict == .notLanded, let secureTake { self.discardRemembered(secureTake.text, take: secureTake.take) }
+            if verdict == .notLanded, let secureTake {
+                self.discardRemembered(secureTake.text, take: secureTake.take)
+                self.clipboard.clearTranscript(leftByPaste: lease)
+            }
             self.onVerified?(verification)
             self.returnAfterVerdict(verification)
         }
@@ -1818,6 +1821,8 @@ final class PasteboardSession {
     /// What stays on the clipboard if the lease ends with nothing to put back: the whole transcript, not the part
     /// last pasted.
     private var leaseTranscript = ""
+    /// The paste whose clipboard had nothing to put back, so its transcript is what the lease leaves behind.
+    private var keptTranscriptGeneration: Int?
 
     init(
         pasteboard: PasteboardAccess, poster: PasteEventPosting, schedule: @escaping Schedule = PasteboardSession.mainSchedule,
@@ -1978,6 +1983,7 @@ final class PasteboardSession {
             }
         }
         generation += 1
+        keptTranscriptGeneration = saved == nil ? generation : nil
         restoredGeneration = nil
         receiptCount = 0
         leased = true
@@ -2087,6 +2093,15 @@ final class PasteboardSession {
         restoredGeneration = nil
         receipts = nil
         pasteboard.write(text, markers: Self.concealedMarkers)
+        ourChangeCount = pasteboard.changeCount
+    }
+
+    /// Takes back the transcript paste `expected` left on the clipboard because there was nothing to put back. Only while
+    /// the clipboard still holds that write: anything copied since, by anyone, stays.
+    func clearTranscript(leftByPaste expected: Int) {
+        guard expected == generation, expected == keptTranscriptGeneration, pasteboard.changeCount == ourChangeCount else { return }
+        leased = false
+        pasteboard.restore(PasteboardSnapshot(items: []))
         ourChangeCount = pasteboard.changeCount
     }
 

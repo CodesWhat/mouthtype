@@ -5197,6 +5197,52 @@ extension TextInserterTests {
         }
     }
 
+    /// A clipboard holding only a file promise can't be put back, so the transcript stays after the paste. One that never
+    /// landed is taken back, but only while the clipboard still holds our write.
+    @Test(
+        arguments: ["still our promise", "written out as data", "copied over since", "something to put back"], [true, false])
+    func aPasswordTakeThatNeverLandedDoesNotStayOnTheClipboard(clipboard: String, secure: Bool) async {
+        let rig = Rig()
+        rig.pasteboard.contents =
+            clipboard == "something to put back"
+            ? PasteboardSnapshot(items: [[text("original clipboard")]])
+            : PasteboardSnapshot(items: [], droppedFilePromise: true)
+        rig.focus.current = Self.field
+        rig.focus.readings = [FieldReading(value: "Hello", length: 5, selection: NSRange(location: 5, length: 0))]
+        var seen: [PasteVerification] = []
+        rig.inserter.observeVerification { seen.append($0) }
+        _ = await rig.inserter.deliver("hunter2", startFocus: secure ? Self.password : Self.field)
+        if clipboard != "still our promise" { rig.pending.runAll() }
+        if clipboard == "copied over since" { rig.pasteboard.externalCopy("hunter2") }
+        await rig.inserter.waitForVerification()
+        #expect(seen.map(\.verdict) == [.notLanded])
+
+        let left: String? =
+            switch clipboard {
+            case "something to put back": "original clipboard"
+            case "copied over since": "hunter2"
+            default: secure ? nil : "hunter2"
+            }
+        #expect(rig.pasteboard.publishedText == left)
+    }
+
+    @Test(arguments: [true, false]) func aLaterPartThatFailsPutsTheClipboardBack(secure: Bool) async {
+        let rig = Rig(chunks: true)
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        rig.focus.current = Self.field
+        let passage = String(repeating: "word ", count: 600)
+        rig.poster.onPost = {
+            if rig.poster.posts == 1 { Task { @MainActor in rig.pasteboard.read() } } else { rig.poster.succeeds = false }
+        }
+
+        let result = await rig.inserter.deliver(passage, startFocus: secure ? Self.password : Self.field)
+        rig.pending.runAll()
+
+        #expect(rig.poster.posts == 2 && result.method == .paste && result.outcome == .partialPaste)
+        #expect(rig.pasteboard.contents == original)
+    }
+
     @Test(arguments: [true, false]) func aPasswordTakeThatNeverLandedIsNotLeftForCopyLast(secure: Bool) async {
         let rig = Rig()
         rig.focus.current = Self.field

@@ -261,6 +261,7 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func recordInsertVerdict(_ id: String, outcome: String, pasteReceiptMs: Int?) async throws {
         try run("recordInsertVerdict") { storedVerdicts.append((outcome, pasteReceiptMs)) }
     }
+    func markSecure(_ id: String) async throws { try run("markSecure") {} }
     func recordLock(_ id: String, mode: DictationMode, trigger: DictationTrigger) async throws {
         try run("recordLock") { handsFreeLock = (mode, trigger) }
         await duringLock?()
@@ -6452,6 +6453,31 @@ private final class SlowCapture: DictationCapturing {
         #expect(take.hasAudio(id) == unlocked)
     }
 
+    /// The lock flag at the press was stale. A real lock then lands, and the take ends before its notification is handled.
+    @Test(arguments: ["no field", "ordinary field"])
+    func aTakePressedOnAStaleLockFlagIsNotDiscardedByALaterLock(field: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        if field == "no field" { desktop.showNoField() }
+        rig.screenState.locked = true
+        desktop.onFocusLookup = { rig.screenState.locked = false }
+        rig.engine.holds = 1
+        let id = try await take.press()
+        desktop.showLockScreen()
+        rig.screenState.locked = true
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try take.store.dictation(id: id))
+        #expect(row.isSecure != true && row.rawText != nil)
+        #expect(take.hasAudio(id))
+    }
+
     /// Only a take that went into a field, or may have, keeps anything of one meant for a password field.
     @Test(
         arguments: ["refused", "left on the clipboard", "blocked by Secure Input", "pasted", "partly pasted", "partly typed"],
@@ -6537,6 +6563,29 @@ private final class SlowCapture: DictationCapturing {
         }
         #expect(try take.store.dictation(id: id)?.finalText == (secure ? nil : "Hello world."))
         #expect(rig.cards.presented == [secure ? DeliveryCard.secureDiscarded : DeliveryCard.notLanded("Hello world.")])
+    }
+
+    /// The row is scrubbed and the audio gone before the verdict is written, so a crash in between leaves no text. A mark
+    /// that fails still removes the audio and records the verdict.
+    @Test(arguments: [false, true])
+    func aPasswordTakeIsScrubbedBeforeItsVerdictIsWritten(markFails: Bool) async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            verificationID: 1)
+        await rig.dictate()
+        if markFails { rig.store.failing = ["markSecure"] }
+        let before = rig.log.all.count
+
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.until { rig.store.verdicts.count == 1 }
+
+        let steps = rig.log.all.dropFirst(before).filter {
+            ["store.markSecure", "archive.remove", "store.recordInsertVerdict"].contains($0)
+        }
+        #expect(steps == ["store.markSecure", "archive.remove", "store.recordInsertVerdict"])
+        #expect(rig.cards.presented == [.secureDiscarded])
     }
 
     /// A row deleted mid-take can't be marked, so none of a password take's audio is written.

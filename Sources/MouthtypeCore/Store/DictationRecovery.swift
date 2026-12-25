@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A dictation a crash or quit cut off whose audio is still on disk.
 public struct RecoverableDictation: Sendable, Equatable {
@@ -36,6 +37,7 @@ public enum DictationRecovery {
     /// How far back a launch looks for a dictation to offer.
     public static let window: TimeInterval = 24 * 3600
     public static let interruptedMessage = "interrupted"
+    private static let log = Logger(subsystem: "com.codeswhat.mouthtype", category: "recovery")
 
     public static func saved(
         store: TranscriptStore, archive: AudioArchive, launchedAt: Date
@@ -116,15 +118,21 @@ public enum DictationRecovery {
         let latestTerminalStart = try store.latestTerminalStartedAt()
         // A take that began in a secure field is never offered back: its text and audio go instead, however old the row is.
         // The scrub runs before the row ends, so a crash in between leaves it unfinished and the next scan scrubs it again.
+        // One row that can't be written doesn't keep ordinary takes from being offered. It stays unfinished for the next
+        // launch to scrub; its audio goes either way, since a secure take keeps none.
         for row in try store.unfinished(from: .distantPast, before: launchedAt) where row.isSecure == true {
-            try store.scrubSecureTake(row.id)
-            try store.finish(row.id, status: .failed, errorMessage: interruptedMessage)
+            do {
+                try store.scrubSecureTake(row.id)
+                try store.finish(row.id, status: .failed, errorMessage: interruptedMessage)
+            } catch {
+                log.error("could not scrub secure row \(row.id, privacy: .public): \(String(describing: error), privacy: .public)")
+            }
             archive.remove(id: row.id)
         }
         let rows = try store.unfinished(from: now.addingTimeInterval(-window), before: launchedAt)
         var recoverable: [RecoverableDictation] = []
         var lost = 0
-        for row in rows {
+        for row in rows where row.isSecure != true {
             try store.finish(row.id, status: .failed, errorMessage: interruptedMessage)
             guard let audio = audio(for: row, archive: archive) else {
                 lost += 1

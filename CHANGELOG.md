@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linux preview testers can report installation issues and include their desktop and microphone in the bug form. Added Fedora package checks and a virtual microphone test for GNOME and KDE.
 - Updated FluidAudio to 0.18.8, WhisperKit to 1.2.0 and Sparkle to 2.11.0. On macOS 27, Whisper Turbo uses the CPU and GPU for its encoder on M1 through M3 Macs to avoid a Neural Engine loading failure.
 - A take on Mac could be thrown away when the screen locked during it. It should now be saved to History and wait on a Copy card.
-- A take on Mac meant for a password field could leave text or a recording behind when it never went into a field: it failed, was cancelled, lost its microphone, had its paste refused or was cut off by a crash. Nothing of it is kept now, and one released in a password field isn't pasted if the field can't be read at delivery. One that started in a password field and was pasted into an ordinary one is kept as before.
+- A take on Mac meant for a password field could leave text or a recording behind when it never went into a field: it failed, was cancelled, lost its microphone, had its paste refused or was cut off by a crash. Its text and recording are now removed and the History row stays without text; after a crash or quit, that can wait until the next launch. One released in a password field isn't pasted if the field can't be read at delivery. One that started in a password field and was pasted into an ordinary one is kept as before.
 
 ## [0.13.8] - 2026-12-20
 

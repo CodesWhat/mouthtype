@@ -516,9 +516,10 @@ final class DictationController {
             if current.lockScreen == .counts {
                 // Pressed with the session locked: only a confirmed ordinary field may be delivered. A Touch ID or Watch
                 // unlock can reach the press before the session says so, so it is asked again after the start read.
-                if inserter.isConfirmedOrdinary(startFocus) || screenInterruptions?.presence() == true && !startFocus.isSecure {
-                    current.lockScreen = .whenAway
-                }
+                let unlocked = screenInterruptions?.presence() == true
+                // The press saw a stale lock flag, so a later lock must not make this a take that ended on the lock screen.
+                if unlocked { current.lockedPressEpoch = nil }
+                if inserter.isConfirmedOrdinary(startFocus) || unlocked && !startFocus.isSecure { current.lockScreen = .whenAway }
             } else if inserter.isLockScreenStart(startFocus, awaySince: screenInterruptions?.awayEpoch != epochAtStart) {
                 if presence == true {
                     // Somebody was there at the press, so the lock landed during the read, which says nothing about the take.
@@ -1412,12 +1413,13 @@ final class DictationController {
         verifying[verification.id] = nil
         let session = pending.session
         Task {
-            await pipeline.recordVerdict(session, verification)
-            // A take meant for a password field that turns out not to have landed keeps no text and no audio.
+            // A take meant for a password field that turns out not to have landed keeps no text and no audio. Both go before
+            // the verdict is written, so a crash in between leaves neither.
             if verification.verdict == .notLanded, session.meantSecure {
                 await pipeline.markSecure(session)
                 pipeline.removeAudio(of: session.id)
             }
+            await pipeline.recordVerdict(session, verification)
         }
         guard verification.verdict == .notLanded else { return }
         corrections?.pasteDidNotLand(dictationID: session.id)

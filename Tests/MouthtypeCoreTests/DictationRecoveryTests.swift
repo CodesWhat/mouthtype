@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import MouthtypeCore
 
@@ -202,6 +203,35 @@ import Testing
         let kept = try #require(try rig.store.dictation(id: ordinary))
         #expect(kept.status == .transcribed && kept.rawText == "hi")
         #expect(FileManager.default.fileExists(atPath: rig.archive.url(for: ordinary).path))
+    }
+
+    @Test func aPasswordRowThatCantBeScrubbedDoesNotStopTheOffer() throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let secure = try rig.row(.started, ago: 300, now: now, audioSeconds: 1)
+        try rig.store.scrubSecureTake(secure)
+        try rig.store.recordTranscription(
+            secure,
+            TranscriptionRecord(
+                transcription: Transcription(text: "hunter2", words: [], processingSeconds: 0.1, engineID: "t"), rawText: "hunter2"))
+        let ordinary = try rig.row(.recorded, ago: 600, now: now, audioSeconds: 1)
+        try rig.store.pool.write { db in
+            try db.execute(
+                sql: "CREATE TRIGGER fail_scrub BEFORE UPDATE OF raw_text ON dictation BEGIN SELECT RAISE(ABORT, 'no'); END")
+        }
+
+        let scan = try DictationRecovery.scan(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
+
+        #expect(scan.newest?.id == ordinary && scan.olderCount == 0)
+        #expect(try rig.store.dictation(id: secure)?.status == .transcribed)
+        #expect(!FileManager.default.fileExists(atPath: rig.archive.url(for: secure).path))
+        #expect(FileManager.default.fileExists(atPath: rig.archive.url(for: ordinary).path))
+
+        // The next launch can write again.
+        try rig.store.pool.write { db in try db.execute(sql: "DROP TRIGGER fail_scrub") }
+        _ = try DictationRecovery.scan(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
+        let row = try #require(try rig.store.dictation(id: secure))
+        #expect(row.status == .failed && row.rawText == nil)
     }
 
     @Test func onlyRowsThatNeverEndedAreFound() throws {
