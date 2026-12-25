@@ -73,29 +73,33 @@ import MouthtypeCore
     }
 
     @Test func aLowerResolutionOnTheSameDisplayRefits() throws {
-        var visible = Self.large
+        @MainActor final class Screen { var visible = WindowFrameTests.large }
+        let screen = Screen()
         let notifications = NotificationCenter()
-        let (controller, window) = try controller(model(), visible: { visible }, notifications: notifications)
+        let (controller, window) = try controller(model(), visible: { screen.visible }, notifications: notifications)
         controller.fitToScreen()
-        visible = NSRect(x: 0, y: 0, width: 1024, height: 700)
+        screen.visible = NSRect(x: 0, y: 0, width: 1024, height: 700)
         notifications.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         #expect(window.frame.width <= 1024 && window.frame.height <= 700, "\(window.frame)")
         _ = controller
     }
 
     @Test func draggingToASmallerDisplayResizesOnlyAfterTheDrag() async throws {
-        var visible = Self.large
-        var dragging = false
-        let (controller, window) = try controller(model(), visible: { visible }, dragging: { dragging })
+        @MainActor final class Screen {
+            var visible = WindowFrameTests.large
+            var dragging = false
+        }
+        let screen = Screen()
+        let (controller, window) = try controller(model(), visible: { screen.visible }, dragging: { screen.dragging })
         controller.fitToScreen()
         let before = window.frame.size
-        dragging = true
-        visible = NSRect(x: 2000, y: 100, width: 800, height: 550)
+        screen.dragging = true
+        screen.visible = NSRect(x: 2000, y: 100, width: 800, height: 550)
         controller.windowDidChangeScreen(Notification(name: NSWindow.didChangeScreenNotification, object: window))
         try await Task.sleep(for: .milliseconds(350))
         #expect(window.frame.size == before, "no resize while the button is down")
-        dragging = false
-        #expect(await awaitCondition { window.frame == visible })
+        screen.dragging = false
+        #expect(await awaitCondition { window.frame == screen.visible })
         _ = controller
     }
 
@@ -175,7 +179,8 @@ import MouthtypeCore
         let item = try #require(view.items.first)
         #expect(item.keyEquivalent == "s" && item.keyEquivalentModifierMask == [.command, .control])
         #expect(window.validateMenuItem(item) && item.title == "Hide sidebar")
-        _ = window.perform(try #require(item.action), with: item)
+        let action = try #require(item.action)
+        _ = window.perform(action, with: item)
         #expect(model.sidebarHidden)
         #expect(window.validateMenuItem(item) && item.title == "Show sidebar")
         _ = controller

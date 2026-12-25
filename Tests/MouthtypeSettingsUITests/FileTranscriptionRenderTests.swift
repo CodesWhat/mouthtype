@@ -119,11 +119,12 @@ import Testing
 
     /// The most the bottom row and the card ever hold at once: four buttons with a pause reason, then a model download.
     @Test func theMinimumWindowHoldsSaveAllAPauseReasonAndADownload() async throws {
-        var mayBegin = true
-        let paused = queue(canBegin: { mayBegin })
+        @MainActor final class Permit { var mayBegin = true }
+        let permit = Permit()
+        let paused = queue(canBegin: { permit.mayBegin })
         paused.add(urls(["standup.m4a", "interview.m4a"]))
         await until { !paused.isBusy }
-        mayBegin = false
+        permit.mayBegin = false
         paused.add(urls(["budget review.mp4", "voice memo.ogg", "podcast.mp3"]))
         #expect(paused.pauseReason != nil && paused.readyItems.count == 2)
         try renderBoth(paused, name: "minimum-paused-save-all", size: FileTranscriptionView.minimumSize)

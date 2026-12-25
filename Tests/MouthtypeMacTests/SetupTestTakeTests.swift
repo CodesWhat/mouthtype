@@ -15,6 +15,21 @@ private final class TakeCapture: DictationCapturing {
     func cancel() async {}
 }
 
+/// Loses its input as the app's shared capture does: the preparation the model reads is invalidated, then the handler runs.
+@MainActor
+private final class SharingCapture: DictationCapturing {
+    let preparation = MicrophonePreparation()
+    var onInterrupted: (@MainActor () -> Void)?
+    var cancelled = 0
+    func start(keyDownAtNanos: UInt64) async throws { try await preparation.start {} }
+    func stop() async throws -> CapturedAudio { throw CaptureError.notRecording }
+    func cancel() async { cancelled += 1 }
+    func loseInput() {
+        preparation.invalidate()
+        onInterrupted?()
+    }
+}
+
 @MainActor
 private final class TakeEngine: DictationEngine {
     var readiness: EngineReadiness { .ready }
@@ -92,6 +107,41 @@ private final class TakeEngine: DictationEngine {
         take.start()
         guard case .failed = take.state else { Issue.record("expected failure: \(take.state)"); return }
         #expect(capture.started == 0)
+    }
+
+    @Test(arguments: [SetupTestTake.Owner.setup, .settings])
+    func anInputChangeMidTakeFailsItAndSaysSo(owner: SetupTestTake.Owner) async throws {
+        let capture = SharingCapture()
+        var released = 0
+        let take = SetupTestTake(
+            capture: capture, engine: TakeEngine(), readLevel: { -20 }, language: { .english },
+            sleep: { _ in await Task.yield() })
+        take.onCaptureReleased = { released += 1 }
+        let diagnostics = SettingsDiagnostics()
+        diagnostics.microphoneStatus = .authorized
+        diagnostics.accessibilityGranted = true
+        diagnostics.hotkeyHealth = .listening
+        let host = EngineHost(makeEngine: { _ in SetupSpeechEngine() })
+        await host.load()
+        let model = SetupModel(
+            diagnostics: diagnostics, engine: host, microphone: capture.preparation, testTake: take,
+            defaults: TestDefaults.make("SetupInterrupted"))
+        _ = try await model.microphone.prepare { true }
+        model.walk(to: .testTake)
+
+        take.start(owner: owner)
+        for _ in 0..<5 { await Task.yield() }
+        capture.loseInput()
+        // Still recording for the moment it takes to let go: Setup holds its step through that.
+        if owner == .setup { #expect(take.isBusy && model.step == .testTake) }
+        await finish(take)
+        #expect(take.state == .failed("Your microphone changed. Try again."))
+        #expect(capture.cancelled == 1 && released == 1)
+        if owner == .setup {
+            model.settle()
+            #expect(model.step == .testTake)
+            #expect(model.resultLine == SetupTestTake.interruptedMessage)
+        }
     }
 
     private func readyModel(take: SetupTestTake, defaults: UserDefaults, cleanup: (any CleanupModelListing)? = nil) async throws -> SetupModel {
@@ -242,6 +292,25 @@ private final class TakeEngine: DictationEngine {
         #expect(
             lines.all.last
                 == "Try it, step 8 of 10. 4 times as fast as typing. Average typing, 40 words a minute. Your voice, 160 words a minute.")
+    }
+
+    @Test func theSameResultTwiceIsReadBothTimes() async throws {
+        @MainActor final class Lines: Announcer {
+            var all: [String] = []
+            func announce(_ text: String) { all.append(text) }
+        }
+        let (take, _, _) = take(audio(0.3))
+        let model = try await readyModel(take: take, defaults: TestDefaults.make("SetupSpeedFlow"))
+        let lines = Lines()
+        model.announcer = lines
+        model.windowKeyChanged(true)
+        for _ in 0..<2 {
+            model.startTestTake()
+            await finish(take)
+            model.settle()
+            model.resetTestTake()
+        }
+        #expect(lines.all.filter { $0 == "Heard: hello there" }.count == 2)
     }
 
     @Test func aCalibratedTypingSpeedIsTheOneCompared() async throws {

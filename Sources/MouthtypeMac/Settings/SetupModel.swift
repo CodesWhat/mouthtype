@@ -62,9 +62,11 @@ import Observation
         switch cursor {
         // Running covers a retry, or a restart after the input changed, that hasn't answered yet.
         case .microphoneCheck: return micCheck?.error != nil || micCheck?.isRunning == true
+        // Busy covers an input change mid-take, before the take has said so.
         case .testTake:
-            guard testTake?.owner == .setup, case .failed? = testTake?.state else { return false }
-            return true
+            guard testTake?.owner == .setup else { return false }
+            if case .failed? = testTake?.state { return true }
+            return testTake?.isBusy == true
         default: return false
         }
     }
@@ -166,6 +168,17 @@ import Observation
         announcedResult = nil
         micCheck?.retry()
         settle()
+    }
+
+    /// A new take's result is read even when it matches the last one.
+    func startTestTake() {
+        announcedResult = nil
+        testTake?.start(owner: .setup)
+    }
+
+    func resetTestTake() {
+        announcedResult = nil
+        testTake?.reset()
     }
 
     func windowClosed() {

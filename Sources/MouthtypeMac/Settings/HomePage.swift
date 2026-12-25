@@ -603,6 +603,9 @@ struct HomeStatsPanel: View {
                 }
             } else {
                 outline
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading your stats")
+                    .accessibilityHidden(card != .loading)
                 if let message = card.message { note(message).padding(.top, 4) }
             }
         }
@@ -626,7 +629,6 @@ struct HomeStatsPanel: View {
             DesignHairline().padding(.vertical, 6)
             HomeOutlineBar(width: 160, height: 10)
         }
-        .accessibilityHidden(true)
     }
 
     private func note(_ text: String) -> some View {

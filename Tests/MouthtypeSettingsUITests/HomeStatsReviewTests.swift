@@ -132,7 +132,9 @@ import Testing
     private func drawn(_ page: HomePage, attach: [RecoverableDictation] = []) async throws -> Set<String> {
         _ = NSApplication.shared
         // SwiftUI only builds its accessibility tree for a process that says an assistive client is there.
-        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        // AppKit has no current API for this application attribute, so the old setter is sent by name.
+        NSApp.perform(
+            NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         let (view, window) = SettingsRender.host(HomeScreen(page: page), dark: false, size: NSSize(width: 1100, height: 3_000))
         defer { withExtendedLifetime(window) {} }
         try await Task.sleep(for: .milliseconds(300))
@@ -190,14 +192,16 @@ import Testing
 
     @Test func aWindowAcrossTwoDisplaysIsNotShrunk() throws {
         let screens = [NSRect(x: 0, y: 0, width: 1920, height: 1080), NSRect(x: 1920, y: 0, width: 1280, height: 800)]
-        var visible = screens[0]
+        @MainActor final class Screen { var visible = NSRect.zero }
+        let screen = Screen()
+        screen.visible = screens[0]
         let controller = SettingsWindow(
-            model: model(), reduceTransparency: { true }, favicons: SettingsRender.favicons, visibleFrame: { _ in visible },
+            model: model(), reduceTransparency: { true }, favicons: SettingsRender.favicons, visibleFrame: { _ in screen.visible },
             screenNotifications: NotificationCenter(), isDragging: { false }, screenFrames: { screens })
         let window = try #require(controller.window)
         controller.fitToScreen()
         window.setFrame(NSRect(x: 200, y: 0, width: 2600, height: 700), display: false)
-        visible = screens[1]  // the other display becomes the window's own
+        screen.visible = screens[1]  // the other display becomes the window's own
         controller.windowDidChangeScreen(Notification(name: NSWindow.didChangeScreenNotification, object: window))
         #expect(window.frame.width == 2600)
     }

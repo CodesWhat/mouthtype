@@ -34,11 +34,14 @@ struct HomeTake: Identifiable, Equatable {
             savedGeneration += 1
             reloadTask?.cancel()
             cancelSavedScan()
-            isResolved = false
-            records = []
-            textTakes = []
-            recordings = []
-            takes = []
+            // Clearing a search keeps what is on screen until the full list answers.
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                answeredQuery = nil
+                records = []
+                textTakes = []
+                recordings = []
+                takes = []
+            }
             if isActive { observe() }
         }
     }
@@ -67,8 +70,10 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// How many takes the page shows. Grows by `limit` per `loadOlder()`, back to `limit` when the window closes.
     @ObservationIgnored private(set) var visibleLimit = HomeLogModel.limit
-    /// Whether the current query has had an answer, an empty one or an error included. The no-match text waits for it.
-    @ObservationIgnored private var isResolved = false
+    /// The trimmed query whose answer, an empty one or an error included, is on screen. Nil until one arrives.
+    private var answeredQuery: String?
+    /// Set by the first answer of all.
+    private var hasLoaded = false
     /// Bumped when the visible limit changes or a delete lands, so a read that started before can't apply its older rows.
     @ObservationIgnored private var fetchEpoch = 0
     /// Takes with a delete in flight. They refuse Play and Recover until it settles.
@@ -401,7 +406,8 @@ struct HomeTake: Identifiable, Equatable {
     private func apply(_ records: [TakeRecord]?, failure: String?) {
         self.records = records ?? []
         textTakes = records.map(Self.takes(from:)) ?? []
-        isResolved = true
+        answeredQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        hasLoaded = true
         error = failure
         rebuild()
         refreshRecoverability()
@@ -501,17 +507,25 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
-    /// Whether the empty list is one nothing has been added to yet, rather than a failed read or a search.
-    var showsFirstTimeOutline: Bool { error == nil && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Whether the empty list is one nothing has been added to yet, or one still loading for the first time.
+    var showsFirstTimeOutline: Bool {
+        error == nil && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (answeredQuery == "" || !hasLoaded)
+    }
 
-    /// What the page says when there are no takes to list.
+    /// What the page says when there are no takes to list. Empty while the first load is out.
     var emptyMessage: String {
         if let error { return error }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "No takes yet. Use your shortcut and talk, and they land here." }
-        if !isResolved { return "Searching…" }
-        return "No takes match \u{201C}\(trimmed)\u{201D}."
+        if !trimmed.isEmpty { return answeredQuery == trimmed ? Self.noMatch(trimmed) : "Searching…" }
+        switch answeredQuery {
+        case "": return "No takes yet. Use your shortcut and talk, and they land here."
+        // A search just cleared, its answer still up.
+        case let old?: return Self.noMatch(old)
+        case nil: return hasLoaded ? "Searching…" : ""
+        }
     }
+
+    private static func noMatch(_ query: String) -> String { "No takes match \u{201C}\(query)\u{201D}." }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
     func copyRaw(_ take: HomeTake) {

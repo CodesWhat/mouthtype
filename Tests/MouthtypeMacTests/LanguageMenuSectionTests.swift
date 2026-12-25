@@ -53,7 +53,7 @@ import Testing
 
     @Test func itemsAreDisabledWhileBusyAndMoreLanguagesOpensSettings() throws {
         let defaults = makeDefaults()
-        var busy = true
+        let busy = true
         var opened = 0
         var picked = 0
         let section = LanguageMenuSection(
@@ -90,12 +90,12 @@ import Testing
 
     @Test func aTakeStartingAfterTheMenuWasBuiltDisablesItOnTheNextUpdate() throws {
         let defaults = makeDefaults()
-        var busy = false
+        let busy = Captured(false)
         let section = LanguageMenuSection(
             current: { DictationLanguageSetting.load(defaults) }, candidates: { [.english] },
-            select: { _ in }, isBusy: { busy }, openSettings: {})
+            select: { _ in }, isBusy: { busy.value }, openSettings: {})
         let menu = try #require(section.items.first?.submenu)
-        busy = true
+        busy.value = true
         menu.delegate?.menuNeedsUpdate?(menu)
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.isEnabled })
     }

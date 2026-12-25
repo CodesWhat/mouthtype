@@ -439,16 +439,16 @@ private enum GeometryHelper {
 
     @Test func aScreenChangeMovesAPillThatIsUpAndLeavesOneThatIsDown() {
         let controller = make(screens: [notchScreen])
-        var screens = [notchScreen]
-        controller.screensSource = { screens }
+        let screens = Captured([notchScreen])
+        controller.screensSource = { screens.value }
         controller.screensChanged()
         let before = controller.panel.frame
-        screens = [externalScreen]
+        screens.value = [externalScreen]
         controller.screensChanged()
         #expect(controller.panel.frame == before)
         controller.showRecording()
         #expect(controller.panel.frame.maxY == externalScreen.visibleFrame.maxY)
-        screens = [notchScreen]
+        screens.value = [notchScreen]
         controller.screensChanged()
         #expect(controller.panel.frame.maxY == notchScreen.frame.maxY)
         #expect(notch(of: controller)?.hasNotch == true)
@@ -673,7 +673,7 @@ private enum GeometryHelper {
         let grow = animations(in: view, key: "path")
         #expect(grow.count == 1 && grow.first?.duration == NotchPillView.growDuration)
         // The wings come in after it has started.
-        let fades = animations(in: view, key: "opacity").compactMap { $0 as? CABasicAnimation }
+        let fades = animations(in: view, key: "opacity")
         #expect(fades.contains { $0.beginTime > 0 })
         view.disappear(reduceMotion: false) {}
         #expect(animations(in: view, key: "path").first?.duration == NotchPillView.leaveDuration)

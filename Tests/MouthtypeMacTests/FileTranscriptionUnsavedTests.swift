@@ -436,10 +436,10 @@ private struct UnsavedEngine: Transcriber {
         delegate.settingsWindow = window
         delegate.settingsWindowBuilt = true
         var questions: [String] = []
-        var discard = false
+        let discard = Captured(false)
         model.confirmDiscard = { _, _ in
             questions.append("draft")
-            return discard
+            return discard.value
         }
         delegate.confirmQuitWithFiles = { _ in
             questions.append("files")
@@ -449,7 +449,7 @@ private struct UnsavedEngine: Transcriber {
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
         #expect(questions == ["draft"])
         // Discard, then Cancel on the files: the draft is still there.
-        discard = true
+        discard.value = true
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
         #expect(questions == ["draft", "draft", "files"] && spellings.isDirty)
         log.answer = true

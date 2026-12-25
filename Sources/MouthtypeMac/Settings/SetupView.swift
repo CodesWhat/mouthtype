@@ -15,9 +15,19 @@ struct SetupView: View {
     /// Setup's text sizes, a step up from the app's, as drawn.
     static let bodySize: CGFloat = 14.5
     static let noteSize: CGFloat = 13
-    /// Fixed, so the card stays in one place from step to step.
-    private static let titleTop: CGFloat = 103
-    private static let titleHeight: CGFloat = 150
+    /// The room above the card. It depends only on the window's height, so the card stays in one place from step to step,
+    /// and is smaller on a short window so the tallest card, the models, still fits.
+    struct TitleArea: Equatable {
+        var back: CGFloat
+        var top: CGFloat
+        var height: CGFloat
+
+        static let regular = TitleArea(back: 51, top: 103, height: 150)
+        static let compact = TitleArea(back: 20, top: 52, height: 100)
+
+        /// `height` is what the window has under the header.
+        static func fitting(_ height: CGFloat) -> TitleArea { height < 700 ? compact : regular }
+    }
 
     private var step: SetupStep { model.step }
 
@@ -47,7 +57,7 @@ struct SetupView: View {
             HStack(spacing: 22) {
                 ForEach(SetupStep.groups, id: \.self) { group in
                     if group != SetupStep.groups.first {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium))
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                             .foregroundStyle(DesignPalette.ink2).accessibilityHidden(true)
                     }
                     Text(group).font(DesignFont.sans(14, group == step.group ? .semibold : .regular))
@@ -159,6 +169,7 @@ struct SetupView: View {
 
     private var page: some View {
         GeometryReader { proxy in
+            let area = TitleArea.fitting(proxy.size.height)
             VStack(spacing: 0) {
                 VStack(spacing: 8) {
                     Text(model.title).font(DesignFont.serif(DesignFont.headline)).accessibilityAddTraits(.isHeader)
@@ -167,10 +178,10 @@ struct SetupView: View {
                 }
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-                .padding(.top, Self.titleTop)
-                .frame(height: Self.titleTop + Self.titleHeight, alignment: .top)
+                .padding(.top, area.top)
+                .frame(height: area.top + area.height, alignment: .top)
                 card
-                    .frame(maxHeight: max(proxy.size.height - Self.titleTop - Self.titleHeight - 16, 0), alignment: .top)
+                    .frame(maxHeight: max(proxy.size.height - area.top - area.height - 16, 0), alignment: .top)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .overlay(alignment: .topLeading) {
@@ -178,7 +189,7 @@ struct SetupView: View {
                     Button(action: model.back) { Label("Back", systemImage: "arrow.left") }
                         .buttonStyle(.plain).font(DesignFont.sans(Self.bodySize, .medium)).foregroundStyle(DesignPalette.ink2)
                         .padding(.leading, proxy.size.width <= 1000 ? 40 : 115)
-                        .padding(.top, 51)
+                        .padding(.top, area.back)
                         .accessibilityIdentifier("setup-back")
                 }
             }
@@ -192,7 +203,7 @@ struct SetupView: View {
             // Scrolls only when a short window can't hold it, so the buttons are never cut off.
             ViewThatFits(in: .vertical) {
                 live
-                ScrollView { live }
+                SetupFadingScroll { live }
             }
             HStack(spacing: 8) { buttons }.padding(.top, 8)
         }
@@ -448,19 +459,19 @@ struct SetupView: View {
             switch take.owner == .settings ? .idle : take.state {
             case .idle:
                 skip
-                primary("Try a test take", identifier: "setup-test-take") { take.start(owner: .setup) }
+                primary("Try a test take", identifier: "setup-test-take", perform: model.startTestTake)
                     .disabled(take.isBusy)
             case .recording:
                 primary("Stop", identifier: "setup-test-take-stop", perform: take.stop)
             case .transcribing:
                 continueButton()
             case .finished where model.testTakeSucceeded:
-                Button("Try again", action: take.reset).buttonStyle(SetupButtonStyle(kind: .quiet))
+                Button("Try again", action: model.resetTestTake).buttonStyle(SetupButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("setup-test-take-again")
                 continueButton(identifier: "setup-test-take-continue")
             case .finished, .failed:
                 skip
-                primary("Try again", identifier: "setup-test-take-again", perform: take.reset)
+                primary("Try again", identifier: "setup-test-take-again", perform: model.resetTestTake)
             }
         }
     }
@@ -486,6 +497,27 @@ struct SetupView: View {
 
     private func continueButton(_ title: String = "Continue", identifier: String = "setup-continue") -> some View {
         primary(title, identifier: identifier, perform: model.advance).disabled(!model.canContinue)
+    }
+}
+
+/// A scroll view whose bottom edge fades while there is more below, so a cut-off list doesn't look like it has ended.
+private struct SetupFadingScroll<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @State private var moreBelow = false
+
+    var body: some View {
+        ScrollView { content() }
+            .onScrollGeometryChange(for: Bool.self) {
+                $0.contentOffset.y + $0.containerSize.height < $0.contentSize.height - 1
+            } action: { _, more in
+                moreBelow = more
+            }
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, moreBelow ? .clear : .black], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                }
+            }
     }
 }
 

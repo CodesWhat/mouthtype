@@ -8,7 +8,7 @@ import Testing
 @testable import MouthtypeMac
 
 /// Every step and state, at the window's size and its minimum, in both themes: nothing may need scrolling to reach a
-/// button, and only the models card scrolls.
+/// button, and no state here scrolls, the models card included.
 @MainActor @Suite(.serialized) struct SetupLayoutTests {
     private func descendants(of view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { descendants(of: $0) } }
 
@@ -113,10 +113,10 @@ import Testing
         model.advance()
         try await check(model, "test-take-idle")
         model.advance()
-        try await check(model, "models", scrolls: true)
+        try await check(model, "models")
         listing.models[0].status = .failed(message: "The network connection was lost. Check your connection and try again.")
         listing.models[1].status = .downloading(ModelDownloadProgress(hubCompletedUnits: 612_000_000, hubTotalUnits: 1_447_000_000))
-        try await check(model, "models-failed-and-downloading", scrolls: true)
+        try await check(model, "models-failed-and-downloading")
         model.advance()
         try await check(model, "done")
 

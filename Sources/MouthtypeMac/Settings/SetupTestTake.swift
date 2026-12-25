@@ -44,6 +44,8 @@ import Observation
     private let sleep: @Sendable (Duration) async throws -> Void
     private var task: Task<Void, Never>?
     private var stopRequested = false
+    /// The input went away or changed while recording.
+    private var interrupted = false
     /// Runs when a take lets go of the microphone, so anything that was held off during the take can run.
     var onCaptureReleased: (@MainActor () -> Void)?
 
@@ -59,6 +61,7 @@ import Observation
         self.canStart = canStart
         self.language = language
         self.sleep = sleep
+        capture.onInterrupted = { [weak self] in self?.interrupt() }
     }
 
     var isBusy: Bool { state == .recording || state == .transcribing }
@@ -69,6 +72,7 @@ import Observation
     }
 
     static let busyMessage = "Mouthtype is busy with a dictation or a file. Try again in a moment."
+    static let interruptedMessage = "Your microphone changed. Try again."
 
     /// Starts a take. Does nothing while one runs or while a dictation holds the microphone.
     func start(owner: Owner = .setup) {
@@ -79,6 +83,7 @@ import Observation
             return
         }
         stopRequested = false
+        interrupted = false
         level = 0
         state = .recording
         let request = language()
@@ -88,6 +93,12 @@ import Observation
     /// Ends a recording early and goes on to transcribe it.
     func stop() {
         guard state == .recording else { return }
+        stopRequested = true
+    }
+
+    private func interrupt() {
+        guard state == .recording else { return }
+        interrupted = true
         stopRequested = true
     }
 
@@ -130,6 +141,13 @@ import Observation
         if Task.isCancelled {
             await capture.cancel()
             state = .idle
+            onCaptureReleased?()
+            return
+        }
+        if interrupted {
+            await capture.cancel()
+            level = 0
+            state = .failed(Self.interruptedMessage)
             onCaptureReleased?()
             return
         }
