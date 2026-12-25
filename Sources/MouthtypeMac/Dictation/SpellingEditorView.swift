@@ -366,7 +366,7 @@ struct SpellingWordSheet: View {
 
     @ViewBuilder private var messages: some View {
         if let warning = editor.everydayWarning {
-            Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(DesignPalette.orange)
+            Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(DesignPalette.warningText)
                 .font(DesignFont.sans(DesignFont.detail)).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("spelling-everyday-warning")
         }

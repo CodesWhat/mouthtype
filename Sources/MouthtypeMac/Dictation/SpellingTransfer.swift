@@ -27,7 +27,7 @@ enum SpellingImportSource: Equatable, Sendable {
             "A FluidVoice dictionary export. Custom words become names and each replacement source becomes a heard form. "
                 + "Case-sensitive replacements and ones with no text to write are left out. Existing spellings stay as they are."
         case .typeWhisper:
-            "A TypeWhisper dictionary export. Terms become names and corrections become heard forms. Off and regular expression entries are left out, as are case-sensitive or empty corrections. "
+            "A TypeWhisper dictionary export. Terms become names and corrections become heard forms. Entries that are off or use regular expressions are left out, as are corrections that are case-sensitive or have no text. "
                 + "Existing spellings stay as they are."
         case .aqua: "An Aqua Voice dictionary or replacements file, as TXT, CSV or JSON. Words become names and replacements become heard forms. Existing spellings stay as they are."
         case .wordList: "A text file with one word or phrase per line. Each becomes a name. Existing spellings stay as they are."

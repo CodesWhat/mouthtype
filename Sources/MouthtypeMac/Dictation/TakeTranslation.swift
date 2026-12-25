@@ -24,7 +24,7 @@ enum TakeTranslationError: Error, Equatable, CaseIterable {
     /// The card's second line.
     var advice: String {
         switch self {
-        case .notInstalled: "Download the language in Settings, then try again."
+        case .notInstalled: "Download it in Style, Cleanup tab."
         case .unsupported: "Apple can't translate between these languages. Copy it from here."
         case .failed, .timedOut: "Nothing was pasted. Copy it from here."
         }

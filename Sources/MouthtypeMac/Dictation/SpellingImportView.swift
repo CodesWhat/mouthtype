@@ -117,7 +117,7 @@ struct SpellingImportView: View {
                 Text(result).font(header ? DesignFont.mono(DesignFont.eyebrow) : DesignFont.sans(DesignFont.detail, invalid ? .medium : .regular))
                     .foregroundStyle(invalid ? DesignPalette.danger : (header ? DesignPalette.ink3 : DesignPalette.ink2))
                 if let warning {
-                    Text(warning).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.orange)
+                    Text(warning).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.warningText)
                 }
             }.frame(width: 170, alignment: .leading)
         }

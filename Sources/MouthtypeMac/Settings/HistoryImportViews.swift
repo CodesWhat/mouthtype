@@ -26,7 +26,7 @@ struct HistoryImportRows: View {
                 title: "Imported history",
                 detail: importer.writeBlockReason ?? "\(Self.takes(importer.importedCount)) from other apps."
             ) {
-                Button("Remove imported history\u{2026}") { confirmRemove = true }
+                Button("Remove imported history\u{2026}", role: .destructive) { confirmRemove = true }
                     .buttonStyle(.designSecondary).fixedSize()
                     .disabled(importer.writeBlockReason != nil)
                     .accessibilityIdentifier("settings-remove-imported")

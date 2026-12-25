@@ -322,8 +322,8 @@ struct FileTranscriptionView: View {
                 }
             }
         } else {
-            Button("Choose Audio File\u{2026}", action: choose).buttonStyle(.designPrimary)
-                .accessibilityLabel("Choose an audio or video file").accessibilityIdentifier("file-choose")
+            Button("Choose Files\u{2026}", action: choose).buttonStyle(.designPrimary)
+                .accessibilityLabel("Choose audio or video files").accessibilityIdentifier("file-choose")
         }
     }
 
@@ -401,7 +401,9 @@ struct FileTranscriptionView: View {
             // Each file opens at the top of its own transcript.
             .id(queue.shown?.id)
         }
-        .frame(minHeight: 100, maxHeight: .infinity)
+        // The speaker model download makes the file card taller, and there's only the placeholder to show then, so the card
+        // gives up height to keep the page inside the minimum window.
+        .frame(minHeight: model?.state == .downloadingSpeakerModel ? 78 : 100, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
     }

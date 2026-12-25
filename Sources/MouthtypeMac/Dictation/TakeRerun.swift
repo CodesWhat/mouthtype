@@ -29,7 +29,7 @@ enum TakeRerunError: LocalizedError, Equatable {
         case .missingAudio: "This take no longer has saved audio."
         case .unsupportedModel: "Choose a speech model that supports the selected language."
         case .noSpeech: "No speech was found in this take."
-        case .cleanupUnavailable: "The selected cleanup model isn’t ready. Open Models to prepare it, or choose Basic."
+        case .cleanupUnavailable: "That cleanup model isn’t ready. Select its level under Style, Cleanup tab, and download it, or choose Basic here."
         }
     }
 }

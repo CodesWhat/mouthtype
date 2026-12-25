@@ -1,10 +1,20 @@
 import SwiftUI
 
-/// The files in the queue, shown once there are two or more: about four rows, then it scrolls. A click or the arrow keys
+/// The files in the queue, shown once there are two or more: up to four and a half rows, then it scrolls. A click or the arrow keys
 /// picks the file the window shows.
 struct FileTranscriptionList: View {
-    static let rowHeight: CGFloat = 28
-    static let visibleRows = 4
+    nonisolated static let rowHeight: CGFloat = 28
+    nonisolated static let visibleRows: CGFloat = 4.5
+
+    /// How tall the rows are for `count` files with `available` points to use. Every file when they fit, else whole rows
+    /// and half of the next one, so a list with more to scroll to never ends on a row edge. Never under a row and a half.
+    nonisolated static func rowsHeight(count: Int, available: CGFloat) -> CGFloat {
+        let all = CGFloat(count) * rowHeight
+        let most = min(all, visibleRows * rowHeight)
+        if available >= most { return most }
+        let whole = ((available / rowHeight) - 0.5).rounded(.down)
+        return min(all, (max(1, whole) + 0.5) * rowHeight)
+    }
 
     let queue: FileTranscriptionQueue
     var clearFinished: () -> Void
@@ -49,7 +59,13 @@ struct FileTranscriptionList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(queue.items) { row($0).id($0.id) }
+                    ForEach(queue.items) { item in
+                        // Scrolled to, a row brings half of the one under it, so the list doesn't end on a row edge.
+                        row(item).overlay(alignment: .top) {
+                            Color.clear.frame(height: Self.rowHeight * 1.5).allowsHitTesting(false).accessibilityHidden(true)
+                                .id("peek-\(item.id)")
+                        }
+                    }
                 }
             }
             .focusable()
@@ -58,10 +74,10 @@ struct FileTranscriptionList: View {
             .onKeyPress(.downArrow) { move(1) }
             .accessibilityElement(children: .contain).accessibilityLabel("Files")
             // No animation, so there is nothing for Reduce Motion to turn off.
-            .onChange(of: queue.shown?.id, initial: true) { _, id in if let id { proxy.scrollTo(id) } }
+            .onChange(of: queue.shown?.id, initial: true) { _, id in if let id { proxy.scrollTo("peek-\(id)") } }
         }
-        // Up to four rows. A short window shows fewer, down to one during the speaker model download at the minimum size.
-        .frame(minHeight: Self.rowHeight, maxHeight: CGFloat(min(queue.items.count, Self.visibleRows)) * Self.rowHeight)
+        // A short window shows fewer, down to a row and a half during the speaker model download at the minimum size.
+        .modifier(RowsHeight(count: queue.items.count))
     }
 
     private func move(_ offset: Int) -> KeyPress.Result {
@@ -103,5 +119,26 @@ struct FileTranscriptionList: View {
         .padding(.leading, 16).padding(.trailing, 11)
         .frame(height: Self.rowHeight)
         .background(selected ? DesignPalette.sel : .clear)
+    }
+}
+
+/// Sizes the list to `FileTranscriptionList.rowsHeight` of whatever height it is offered.
+private struct RowsHeight: ViewModifier {
+    let count: Int
+
+    func body(content: Content) -> some View { Rows(count: count) { content } }
+
+    private struct Rows: Layout {
+        let count: Int
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let height = FileTranscriptionList.rowsHeight(count: count, available: proposal.height ?? .infinity)
+            let width = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: height)).width ?? 0
+            return CGSize(width: width, height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+        }
     }
 }

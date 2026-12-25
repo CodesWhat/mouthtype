@@ -40,12 +40,20 @@ final class HiFiPillView: NSView, PillSkinView {
     /// The colour the current message was drawn in.
     private(set) var messageColor: CGColor?
     private var litCache: [[Bool]] = []
-    private var timerSeconds: Int?
+    private(set) var timerSeconds: Int?
     private var ledOn = false
     private var talkDown = false
     private var messageWidth = 0
     private var pressedControl: PillControl?
     private(set) var isLocked = false
+    private(set) var isPaused = false
+    /// True from `showRecording` until processing or a message that isn't over the recording.
+    private var recording = false
+    var showsLED: Bool { ledOn }
+    var isTalkDown: Bool { talkDown }
+    /// How strong the timer's ink is, for tests.
+    var timerAlpha: CGFloat { isPaused && isLocked ? Self.pausedTimerAlpha : 1 }
+    private static let pausedTimerAlpha: CGFloat = 0.5
     /// The edge the pill hangs from; a change moves it to the other side of the panel.
     var anchor: PillAnchor = .bottom {
         didSet {
@@ -271,7 +279,8 @@ final class HiFiPillView: NSView, PillSkinView {
             let slot = isLocked ? layout.text.timerLocked : layout.text.timer
             guard let font = assets.fonts[slot.font],
                 let image = font.image(
-                    for: PillTimeline.timerText(seconds: seconds), color: PillLayout.color(hex: readout.palette(base: layout.colors).text)
+                    for: PillTimeline.timerText(seconds: seconds),
+                    color: textColor.copy(alpha: timerAlpha) ?? textColor
                 )
             else { return }
             timer.contents = image
@@ -336,11 +345,27 @@ final class HiFiPillView: NSView, PillSkinView {
     // MARK: Protocol entry points
 
     func showRecording(locked: Bool) {
+        recording = true
         setLocked(locked)
-        setTalkDown(!locked)
+        applyRecordingMarks()
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        if recording { applyRecordingMarks() }
+    }
+
+    /// Paused puts TALK up, the REC lamp out and dims a locked clock. The next `setElapsed` lights the lamp again.
+    private func applyRecordingMarks() {
+        setTalkDown(!isLocked && !isPaused)
+        if isPaused { setLED(false) }
+        renderTimer()
     }
 
     func beginProcessing() {
+        recording = false
+        isPaused = false
         setLocked(false)
         setTalkDown(false)
         setLED(false)
@@ -350,6 +375,8 @@ final class HiFiPillView: NSView, PillSkinView {
 
     func showMessage(_ message: PillMessage, overRecording: Bool) {
         if !overRecording {
+            isPaused = false
+            recording = false
             setLocked(false)
             setTalkDown(false)
             setLED(false)
@@ -371,11 +398,12 @@ final class HiFiPillView: NSView, PillSkinView {
     func setElapsed(_ seconds: TimeInterval?) {
         guard let seconds else { return }
         setTimer(seconds: Int(max(0, seconds)))
-        setLED(PillTimeline.ledOn(elapsed: seconds, locked: isLocked))
+        setLED(!isPaused && PillTimeline.ledOn(elapsed: seconds, locked: isLocked))
     }
 
     /// A short fade with a few points of upward travel; fade only under Reduce Motion.
     func appear(reduceMotion: Bool) {
+        isPaused = false
         withoutActions {
             container.opacity = 0
             container.transform = reduceMotion ? CATransform3DIdentity : CATransform3DMakeTranslation(0, -travel * anchor.travelSign, 0)

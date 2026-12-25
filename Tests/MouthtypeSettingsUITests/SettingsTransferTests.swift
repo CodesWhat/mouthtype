@@ -281,7 +281,7 @@ import Testing
         let before = fixture.saved as NSDictionary
         fixture.model.transfer.confirmImport()
         #expect(fixture.model.transfer.result == nil)
-        #expect(fixture.model.transfer.error?.hasPrefix("Nothing was imported into your settings.") == true)
+        #expect(fixture.model.transfer.error?.hasPrefix("Your settings weren't changed.") == true)
         #expect(fixture.saved as NSDictionary == before)
         #expect(try fixture.vocabulary.allRules().count == 1)
         #expect(try fixture.phraseStore.all().isEmpty)

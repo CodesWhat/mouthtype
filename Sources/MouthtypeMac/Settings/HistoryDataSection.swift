@@ -23,7 +23,7 @@ struct HistoryDataSection: View {
                 title: "Clear history",
                 detail: "Removes every take\u{2019}s text and saved audio. Your Stats, streaks and trophies stay."
             ) {
-                Button("Clear History\u{2026}") { confirmClear = true }
+                Button("Clear History\u{2026}", role: .destructive) { confirmClear = true }
                     .buttonStyle(.designSecondary).fixedSize()
                     .disabled(model.home.isClearing || model.historyImport.isWriting)
                     .accessibilityIdentifier("settings-clear-history")

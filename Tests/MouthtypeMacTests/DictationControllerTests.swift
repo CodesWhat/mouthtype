@@ -34,6 +34,7 @@ private final class FakeCapture: DictationCapturing {
     var onInterrupted: (@MainActor () -> Void)?
     var duringStart: (@MainActor () async -> Void)?
     var duringStop: (@MainActor () async -> Void)?
+    var duringCancel: (@MainActor () async -> Void)?
     /// How many samples of the recording in progress `partialSamples` can hand over.
     var available = 0
     private var paused = false
@@ -89,7 +90,10 @@ private final class FakeCapture: DictationCapturing {
         return result
     }
 
-    func cancel() async { log.add("capture.cancel") }
+    func cancel() async {
+        log.add("capture.cancel")
+        await duringCancel?()
+    }
 }
 
 @MainActor
@@ -508,6 +512,8 @@ private final class FakePill: DictationPill {
     var notices: [String] = []
     var previews: [String] = []
     func showPreview(_ text: String) { previews.append(text) }
+    /// A real pill that is shown what this one is, for tests of what's on screen while a take ends.
+    var mirror: PillController?
 
     init(log: CallLog) {
         self.log = log
@@ -516,8 +522,12 @@ private final class FakePill: DictationPill {
     func showRecording() {
         cardMessage = nil
         log.add("pill.recording")
+        mirror?.showRecording()
     }
-    func showHandsFree() { log.add("pill.handsFree") }
+    func showHandsFree() {
+        log.add("pill.handsFree")
+        mirror?.showHandsFree()
+    }
     func showHandsFreeNotice(_ text: String, duration: TimeInterval) {
         notices.append(text)
         log.add("pill.notice:\(text)")
@@ -528,6 +538,7 @@ private final class FakePill: DictationPill {
         cardMessage = nil
         processingCancellable.append(cancellable)
         log.add("pill.processing")
+        mirror?.showProcessing(cancellable: cancellable)
         onShowProcessing?()
     }
     private(set) var cancellableMessages: [PillMessage] = []
@@ -539,10 +550,12 @@ private final class FakePill: DictationPill {
         cardMessage = nil
         messages.append(message)
         log.add("pill.message:\(message.headline)")
+        mirror?.showMessage(message, duration: duration)
     }
     func hide() {
         cardMessage = nil
         log.add("pill.hide")
+        mirror?.hide()
     }
     var cardMessage: PillMessage?
     func showCardMessage(_ message: PillMessage) {
@@ -3706,6 +3719,54 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
         #expect(rig.engine.samplesSeen == [32_000])
         #expect(rig.inserter.delivered == ["Bring apples and oranges."])
+    }
+
+    @Test(arguments: ["esc", "cancel", "discard", "lostMicrophone"])
+    func aPausedTakeKeepsItsPausedLookWhileItEnds(how: String) async throws {
+        _ = NSApplication.shared
+        let name = "paused-end-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        PillSkinPreference.set(.matrix, in: defaults)
+        let shown = PillController(level: { .silence }, defaults: defaults)
+        defer { shown.hide(); shown.panel.orderOut(nil) }
+        let rig = Rig()
+        rig.pill.mirror = shown
+        rig.controller.onPauseChanged = { shown.setRecordingPaused($0) }
+        var looks: [String] = []
+        rig.capture.duringStop = {
+            let skin = shown.skin as? SquirclePillView
+            shown.updateChrome(now: CACurrentMediaTime() + 60.5)
+            let clock = skin?.isLocked == true ? skin?.clockString ?? "" : skin?.recString ?? ""
+            looks.append("\(skin?.isPaused == true) \(clock) \(shown.host.pauseButton.isHidden)")
+        }
+        rig.capture.duringCancel = rig.capture.duringStop
+
+        if how == "cancel" {
+            await rig.lockIn()
+        } else {
+            await rig.controller.handle(.pressed(at: keyDown))
+        }
+        rig.controller.togglePause()
+        // A locked pill shows where the clock stopped, which a loaded machine can leave past zero.
+        shown.updateChrome(now: CACurrentMediaTime())
+        let stopped = (shown.skin as? SquirclePillView)?.clockString ?? ""
+        switch how {
+        case "esc": await rig.controller.handle(.cancelled(reason: .escape))
+        case "cancel": await rig.controller.cancelHandsFree()
+        case "discard": await rig.controller.handle(.discarded(reason: .tooShort))
+        default:
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        #expect(looks == [how == "cancel" ? "true \(stopped) true" : "true PAUSED true"])
+
+        rig.capture.duringStop = nil
+        rig.capture.duringCancel = nil
+        await rig.controller.handle(.pressed(at: keyDown))
+        let skin = try #require(shown.skin as? SquirclePillView)
+        #expect(!skin.isPaused && skin.recString == "REC")
+        await rig.controller.handle(.cancelled(reason: .escape))
     }
 
     @Test func aPauseRestoresOtherAudioAndAResumeQuietsItAgain() async {
