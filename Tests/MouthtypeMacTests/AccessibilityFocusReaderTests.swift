@@ -660,13 +660,20 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         #expect(ranges.map(\.location) == [2] && ranges.map(\.length) == [1])
     }
 
-    @Test(arguments: [("世界", "STSongti-SC-Regular"), ("✓", "ZapfDingbatsITC"), (" 한", "AppleMyungjo"), (", ", "Georgia")])
+    @Test(arguments: [("世界", "STSongti-SC-Regular"), ("✓", "ZapfDingbatsITC"), (" 한", "AppleMyungjo"), ("🎉", "Georgia")])
     func midLineTheLastLatinLetterOrDigitGivesTheFont(tail: String, family: String) {
         let runs = [("Room 4", "Menlo", 15.0), (tail, family, 15.0)]
         let end = 6 + (tail as NSString).length
         #expect(style(runs, at: end).0 == Self.expected("Menlo", 15))
         // Text that is mostly not Latin takes the character before the caret.
         #expect(style(runs, at: end, latin: false).0 == Self.expected(family, 15))
+    }
+
+    /// An ASCII character before the caret is in the font that was being typed in, the space after inline code included.
+    @Test(arguments: [("ls", " "), ("ls", ", "), ("x", ".")])
+    func anASCIICharacterBeforeTheCaretGivesItsOwnFont(code: String, tail: String) {
+        let runs = [("run ", "Georgia", 14.0), (code, "Menlo", 14.0), (tail, "Georgia", 14.0)]
+        #expect(style(runs, at: 4 + (code + tail).utf16.count).0 == Self.expected("Georgia", 14))
     }
 
     @Test func theLookBackStaysOnTheCurrentLineAndInTheWindow() {

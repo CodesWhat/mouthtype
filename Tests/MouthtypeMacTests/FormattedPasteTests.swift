@@ -397,6 +397,17 @@ private final class Rig {
         }
     }
 
+    @Test func aTakeStartedInAPasswordFieldReadsNoFont() async throws {
+        let rig = Rig()
+        rig.field.style = Self.menlo
+        var start = rig.field.current
+        start.isSecure = true
+        let result = await rig.inserter.deliver(markdown, startFocus: start)
+        #expect(result.method == .paste && rig.poster.posts == 1)
+        #expect(try pastedRTF(rig) == formats(markdown).rtf)
+        #expect(rig.field.styleReads == 0)
+    }
+
     /// Secure Input elsewhere leaves a confirmed ordinary field pasteable, so only the read's own guard holds it back.
     @Test func underSecureInputAPasteThatGoesOutReadsNoFont() async throws {
         let rig = Rig()

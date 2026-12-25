@@ -523,9 +523,9 @@ final class AccessibilityFocusReader: FocusReading {
     /// An empty line in a larger size than this is taken for one after a heading, which apps follow with body text.
     static let largestEmptyLineSize = 18.0
 
-    /// A selection gives its first character's font. A caret gives that of the last ASCII letter or digit before it on its
-    /// line (else the character before it), so a substitute font for one symbol doesn't take over. At the start of a line it
-    /// gives the next character's, and on an empty line the newline's. One ranged read, and none past the caret unless
+    /// A selection gives its first character's font. A caret gives that of the character before it. When that one isn't ASCII,
+    /// the last ASCII letter or digit on the line goes first, so a substitute font for a symbol or another script doesn't
+    /// take over. At the start of a line it gives the next character's, and on an empty line the newline's. One ranged read, and none past the caret unless
     /// `length` shows a character there, since an app refuses a range past its end. A few characters of the user's text are
     /// held for this call only, never logged or kept: only the font leaves here.
     func pasteStyle(of element: FocusedElement, length: Int?, latin: Bool) -> PasteStyle? {
@@ -556,7 +556,8 @@ final class AccessibilityFocusReader: FocusReading {
         func isNewline(_ index: Int) -> Bool { scalar(index).map(CharacterSet.newlines.contains) ?? false }
         if caret > 0, !isNewline(caret - 1) {
             var index = caret - 1
-            while latin, index >= 0, !isNewline(index) {
+            // Substitute fonts only land on what isn't ASCII, and a space after inline code is already in the body font.
+            while latin, scalar(caret - 1)?.isASCII != true, index >= 0, !isNewline(index) {
                 if let found = scalar(index), found.isASCII, CharacterSet.alphanumerics.contains(found) { return (index, false) }
                 index -= 1
             }
