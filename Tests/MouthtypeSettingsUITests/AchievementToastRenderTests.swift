@@ -23,8 +23,8 @@ import MouthtypeCore
             ids.map { id in
                 let definition = AchievementCatalog.definition(id: id)!
                 return AchievementShelfEntry(
-                    id: id, group: definition.group, tier: definition.tier, name: definition.name, copy: definition.copy,
-                    state: .earned(day: "2026-11-02"), isApproximate: false, isNew: true)
+                    id: id, tier: definition.tier, name: definition.name, copy: definition.copy,
+                    state: .earned(day: "2026-11-02"), isApproximate: false, isNew: true, trophy: definition.trophy)
             })
         return center
     }
@@ -61,6 +61,12 @@ import MouthtypeCore
 
     @Test func hiFiToastRendersLightAndDark() throws {
         try render(skin: .hifi, name: "toast-hifi", ids: ["four_figures"])
+    }
+
+    /// The longest kicker and names, and the backfill summary's icon.
+    @Test func widestLevelToastRendersInBothSkins() throws {
+        try render(skin: .classic, name: "toast-full-classic", ids: ["walking_dictionary"])
+        try render(skin: .hifi, name: "toast-full-hifi", ids: ["walking_dictionary"])
     }
 
     @Test func collapsedToastRendersInBothSkins() throws {

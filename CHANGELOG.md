@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Trophies on the Stats page level up: bronze, silver, gold, then full color. There are 18, one tile each, showing the highest level, its day and how far the next one is, the toast names the level, and every trophy has new pixel art. What you've already earned stays, and new levels you already meet are filled in without a toast.
 - The Mac installer window has a new background: the lips and **Drag Mouthtype to Applications** on lime, above an arrow from the app to Applications.
 - Settings on Mac is redrawn with a search field that finds any setting by name or description and takes you to its row. <kbd>Escape</kbd> clears a search, then closes Settings. Advanced’s Storage and History sections are now one, **History and storage**, and Files & keys is **Files and automation**.
 - Setup on Mac is redrawn at the size of the main window, with Back and Continue on each step, a live microphone check and a shortcut check that starts no dictation.

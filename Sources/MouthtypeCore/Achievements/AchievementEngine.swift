@@ -3,7 +3,7 @@ import Foundation
 /// One tile on the shelf: a catalog entry with where it stands. Carries no text from the log.
 public struct AchievementShelfEntry: Equatable, Sendable, Identifiable {
     public var id: String
-    public var group: AchievementGroup
+    public var trophy: String
     public var tier: AchievementTier
     public var name: String
     public var copy: String
@@ -14,11 +14,11 @@ public struct AchievementShelfEntry: Equatable, Sendable, Identifiable {
     public var isNew: Bool
 
     public init(
-        id: String, group: AchievementGroup, tier: AchievementTier, name: String, copy: String, state: AchievementState,
-        isApproximate: Bool, isNew: Bool
+        id: String, tier: AchievementTier, name: String, copy: String, state: AchievementState,
+        isApproximate: Bool, isNew: Bool, trophy: String? = nil
     ) {
         self.id = id
-        self.group = group
+        self.trophy = trophy ?? id
         self.tier = tier
         self.name = name
         self.copy = copy
@@ -26,6 +26,21 @@ public struct AchievementShelfEntry: Equatable, Sendable, Identifiable {
         self.isApproximate = isApproximate
         self.isNew = isNew
     }
+}
+
+/// One trophy as the shelf shows it: the highest level reached, or the first one while none is, and the level after it.
+public struct AchievementTrophy: Equatable, Sendable, Identifiable {
+    public var level: AchievementShelfEntry
+    /// Nil while nothing is reached (`level` carries that progress) and at the top.
+    public var next: AchievementShelfEntry?
+
+    public init(level: AchievementShelfEntry, next: AchievementShelfEntry? = nil) {
+        self.level = level
+        self.next = next
+    }
+
+    public var id: String { level.trophy }
+    public var isEarned: Bool { if case .earned = level.state { true } else { false } }
 }
 
 /// Pure achievement logic. Reads a stats snapshot and a few extras, never the log itself.
@@ -57,9 +72,28 @@ public enum AchievementEngine {
                 state = byID[definition.id]?.state ?? (definition.isHidden ? .hidden : .locked(AchievementProgress(current: 0, target: 1, line: "")))
             }
             return AchievementShelfEntry(
-                id: definition.id, group: definition.group, tier: definition.tier, name: definition.name, copy: definition.copy,
+                id: definition.id, tier: definition.tier, name: definition.name, copy: definition.copy,
                 state: state, isApproximate: stored != nil && approximate.contains(definition.id),
-                isNew: stored != nil && !seen.contains(definition.id))
+                isNew: stored != nil && !seen.contains(definition.id), trophy: definition.trophy)
+        }
+    }
+
+    /// The shelf's levels as one row per trophy, in the order each trophy first appears.
+    public static func trophies(_ entries: [AchievementShelfEntry]) -> [AchievementTrophy] {
+        var order: [String] = []
+        var levels: [String: [AchievementShelfEntry]] = [:]
+        for entry in entries {
+            if levels[entry.trophy] == nil { order.append(entry.trophy) }
+            levels[entry.trophy, default: []].append(entry)
+        }
+        return order.compactMap { trophy in
+            let ordered = (levels[trophy] ?? []).sorted { $0.tier < $1.tier }
+            guard let first = ordered.first else { return nil }
+            let top = ordered.last { if case .earned = $0.state { true } else { false } }
+            let next = top.flatMap { top in ordered.first { $0.tier > top.tier } }
+            var level = top ?? first
+            level.isNew = ordered.contains(where: \.isNew)
+            return AchievementTrophy(level: level, next: next)
         }
     }
 }

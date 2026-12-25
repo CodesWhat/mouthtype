@@ -1,22 +1,20 @@
 import Foundation
 
-public enum AchievementTier: String, Sendable, Equatable, CaseIterable {
-    case bronze, silver, gold
-}
+/// A trophy's levels in order. `full` is the last unlock, drawn in full color.
+public enum AchievementTier: String, Sendable, Equatable, CaseIterable, Comparable {
+    case bronze, silver, gold, full
 
-public enum AchievementGroup: Int, Sendable, Equatable, CaseIterable {
-    case firstSteps, volume, streaks, speed, craft, hidden
-
+    /// The level in words, so the tiers are never told apart by color alone.
     public var title: String {
         switch self {
-        case .firstSteps: "First steps"
-        case .volume: "Volume"
-        case .streaks: "Streaks"
-        case .speed: "Speed and time saved"
-        case .craft: "Craft"
-        case .hidden: "Hidden"
+        case .bronze: "Bronze"
+        case .silver: "Silver"
+        case .gold: "Gold"
+        case .full: "Full color"
         }
     }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)! }
 }
 
 /// How many times each local action has completed, and the day the counts a trophy waits on were reached. Integers only.
@@ -72,6 +70,8 @@ public struct AchievementExtras: Equatable, Sendable {
     /// The longest single take by duration (the longest by words can be a different take), and its day.
     public var longestDurationMs: Int?
     public var longestDurationDay: String?
+    /// `trophy:count` (as in `apps:5`) to the local day the log first shows that level reached. Days only, never text.
+    public var levelDays: [String: String]
     /// An accepted typing calibration exists.
     public var calibrated: Bool
     /// Local action counts. Not in the log, so they start at install and are never backfilled.
@@ -81,7 +81,7 @@ public struct AchievementExtras: Equatable, Sendable {
         days: [Day] = [], distinctApps: Int = 0, thirdAppDay: String? = nil, handsFreeCount: Int = 0,
         handsFreeFirstDay: String? = nil, snippetCount: Int = 0, snippetTenthDay: String? = nil, rememberedCount: Int = 0,
         firstRememberedDay: String? = nil, nightOwlDay: String? = nil, longestDurationMs: Int? = nil,
-        longestDurationDay: String? = nil, calibrated: Bool = false,
+        longestDurationDay: String? = nil, levelDays: [String: String] = [:], calibrated: Bool = false,
         counters: AchievementCounters = AchievementCounters()
     ) {
         self.days = days
@@ -96,9 +96,12 @@ public struct AchievementExtras: Equatable, Sendable {
         self.nightOwlDay = nightOwlDay
         self.longestDurationMs = longestDurationMs
         self.longestDurationDay = longestDurationDay
+        self.levelDays = levelDays
         self.calibrated = calibrated
         self.counters = counters
     }
+
+    public func day(_ trophy: String, reaching count: Int) -> String? { levelDays["\(trophy):\(count)"] }
 }
 
 public struct AchievementInput: Sendable {
@@ -131,7 +134,8 @@ public struct AchievementReading: Sendable {
 
 public struct AchievementDefinition: Sendable, Identifiable {
     public let id: String
-    public let group: AchievementGroup
+    /// Groups the levels of one trophy. A one-step trophy's own id.
+    public let trophy: String
     public let tier: AchievementTier
     public let isHidden: Bool
     public let name: String

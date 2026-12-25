@@ -197,29 +197,37 @@ private final class CallCounter: @unchecked Sendable {
 
     @Test func tileLabelsGiveNameTierCopyAndDateOrProgress() {
         let earned = AchievementShelfEntry(
-            id: "four_figures", group: .volume, tier: .bronze, name: "Four Figures", copy: "1,000 words and your keyboard didn't feel a thing.",
+            id: "four_figures", tier: .bronze, name: "Four Figures", copy: "1,000 words and your keyboard didn't feel a thing.",
             state: .earned(day: "2026-10-12"), isApproximate: false, isNew: false)
         #expect(
-            AchievementTile.accessibilityLabel(earned, today: "2026-11-02")
+            AchievementTile.accessibilityLabel(AchievementTrophy(level: earned), today: "2026-11-02")
                 == "Four Figures, bronze, earned oct 12. 1,000 words and your keyboard didn't feel a thing.")
         var before = earned
         before.isApproximate = true
         before.state = .earned(day: nil)
         before.isNew = true
-        #expect(AchievementTile.accessibilityLabel(before, today: "2026-11-02").hasPrefix("Four Figures, bronze, earned before trophies, new."))
+        #expect(AchievementTile.accessibilityLabel(AchievementTrophy(level: before), today: "2026-11-02").hasPrefix("Four Figures, bronze, earned before trophies, new."))
         let locked = AchievementShelfEntry(
-            id: "five_figures", group: .volume, tier: .silver, name: "Five Figures", copy: "x",
+            id: "five_figures", tier: .silver, name: "Five Figures", copy: "x",
             state: .locked(AchievementProgress(current: 7_420, target: 10_000, line: "7,420 of 10,000 words")), isApproximate: false, isNew: false)
-        #expect(AchievementTile.accessibilityLabel(locked, today: "2026-11-02") == "Five Figures, silver, locked. 7,420 of 10,000 words")
+        #expect(AchievementTile.accessibilityLabel(AchievementTrophy(level: locked), today: "2026-11-02") == "Five Figures, silver, locked. 7,420 of 10,000 words")
         var hidden = locked
         hidden.state = .hidden
-        let label = AchievementTile.accessibilityLabel(hidden, today: "2026-11-02")
+        let label = AchievementTile.accessibilityLabel(AchievementTrophy(level: hidden), today: "2026-11-02")
         #expect(label == "Hidden trophy, locked. Keep talking." && !label.contains("Five"))
+        // The level is in the words, and a trophy with a level under way says what's next.
+        let climbing = AchievementTrophy(level: earned, next: locked)
+        #expect(AchievementTile.levelText(earned, today: "2026-11-02") == "Bronze · Oct 12")
+        #expect(AchievementTile.levelText(before, today: "2026-11-02") == "Bronze")
+        #expect(AchievementTile.nextLine(climbing) == "7,420 of 10,000 words")
+        #expect(
+            AchievementTile.accessibilityLabel(climbing, today: "2026-11-02").hasSuffix(" Next, Five Figures: 7,420 of 10,000 words"))
     }
 
     @Test func tilesFlowIntoAsManyColumnsAsFit() {
         // Six columns across the 800 pt page, fewer as it narrows.
         #expect(AchievementFlow.columns(for: 800) == 6)
+        #expect(AchievementFlow.columns(for: 1_200) == 6)
         #expect(AchievementFlow.columns(for: 700) == 5)
         #expect(AchievementFlow.columns(for: 300) == 2)
         #expect(AchievementFlow.columns(for: 0) == 1)
@@ -227,46 +235,50 @@ private final class CallCounter: @unchecked Sendable {
 }
 
 @Suite struct TrophyArtTests {
-    @Test func everyCatalogEntryHasAWellFormedSprite() {
-        for definition in AchievementCatalog.all {
-            let rows = AchievementSprites.rows(for: definition.id)
-            #expect(rows?.count == 12, "\(definition.id)")
-            for row in rows ?? [] {
-                #expect(row.count == 12, "\(definition.id) \(row)")
-                #expect(row.allSatisfy { $0 == "." || AchievementSprites.palette[$0] != nil }, "\(definition.id) \(row)")
+    @Test func everyGridIsWholeAndEveryCharacterHasAColor() throws {
+        let metal = try #require(TrophyIcons.tiers["gold"]).keys
+        for tier in AchievementTier.allCases where tier != .full { #expect(Set(TrophyIcons.tiers[tier.rawValue]!.keys) == Set(metal)) }
+        for (name, icon) in TrophyIcons.icons {
+            var grids: [([String], Set<Character>)] = [(icon.full, Set(icon.palette.keys)), (icon.locked, ["f", "d"])]
+            if let rows = icon.metal { grids.append((rows, Set(metal))) }
+            for (rows, colors) in grids {
+                #expect(rows.count == 24 && rows.allSatisfy { $0.count == 24 }, "\(name)")
+                #expect(Set(rows.joined()).subtracting(colors.union([".", "z"])).isEmpty, "\(name)")
             }
         }
-        #expect(AchievementSprites.rows(for: AchievementSprites.hiddenID)?.count == 12)
     }
 
-    @Test func shortRowsAreCentredAndPadded() {
-        let rows = AchievementSprites.normalized(["kk", "k"])
-        #expect(rows.count == 12 && rows[0] == ".....kk....." && rows[1] == ".....k......")
-        #expect(rows.allSatisfy { $0.count == 12 })
+    @Test func everyTrophyHasArtAndTheLeveledOnesHaveMetal() throws {
+        for definition in AchievementCatalog.all {
+            let icon = try #require(AchievementSprites.icon(for: definition.id), "\(definition.id)")
+            let levels = AchievementCatalog.all.filter { $0.trophy == definition.trophy }.count
+            #expect((icon.metal != nil) == (levels > 1), "\(definition.id)")
+        }
+        #expect(AchievementSprites.icon(for: AchievementSprites.hiddenID) != nil)
+        #expect(Set(AchievementSprites.iconKeys.values) == Set(TrophyIcons.icons.keys))
     }
 
-    @Test func cupIsTwentyFourByTwentyThreeAndTheTierColoursTheBody() throws {
-        #expect(TrophyArt.cup.count == 23 && TrophyArt.cup.allSatisfy { $0.count == 24 })
-        let bronze = TrophyArt.canvas(spriteID: "four_figures", face: .earned(.bronze), dark: false)
-        let gold = TrophyArt.canvas(spriteID: "four_figures", face: .earned(.gold), dark: false)
-        #expect(bronze.width == 24 && bronze.height == 23 && bronze.image != nil)
-        // Outline, body and the cream face.
-        #expect(bronze.pixel(4, 0) == PixelColor(hex: 0x1D1D1F))
-        #expect(bronze.pixel(10, 17) == PixelColor(hex: 0xB8733A))
-        #expect(gold.pixel(10, 17) == PixelColor(hex: 0xBB8C1A))
-        #expect(bronze.pixel(6, 2) == PixelColor(hex: 0xF1EEE2))
-        #expect(TrophyArt.canvas(spriteID: "four_figures", face: .earned(.bronze), dark: true).pixel(10, 17) == PixelColor(hex: 0xD98C4F))
-        // Corners of the canvas stay clear.
-        #expect(bronze.pixel(0, 0) == nil && bronze.pixel(23, 22) == nil)
-    }
-
-    @Test func lockedAndHiddenAreDimAndDoNotShowTheTier() {
-        let locked = TrophyArt.canvas(spriteID: "five_figures", face: .locked, dark: false)
-        let hidden = TrophyArt.canvas(spriteID: "five_figures", face: .hidden, dark: false)
-        #expect(locked.pixel(10, 17) == PixelColor(hex: 0xD9D9DE))
-        #expect(hidden.pixel(10, 17) == PixelColor(hex: 0xD9D9DE))
-        #expect(locked.pixels != hidden.pixels)
-        #expect(locked.pixels != TrophyArt.canvas(spriteID: "five_figures", face: .earned(.silver), dark: false).pixels)
+    @Test func theLevelColoursTheIconAndTheRimIsDarkModeOnly() throws {
+        let icon = try #require(AchievementSprites.icon(for: "four_figures"))
+        #expect(AchievementSprites.icon(for: "seven_figures")?.full == icon.full)
+        for dark in [false, true] {
+            let faces = AchievementTier.allCases.map { TrophyArt.canvas(spriteID: "four_figures", face: .earned($0), dark: dark) }
+            let locked = TrophyArt.canvas(spriteID: "four_figures", face: .locked, dark: dark)
+            #expect((faces + [locked]).allSatisfy { $0.width == 24 && $0.height == 24 && $0.image != nil })
+            #expect(Set((faces + [locked]).map(\.bytes)).count == 5)
+            // Nothing under the icon: only the grid's own pixels are painted, and the rim only in dark.
+            for (face, rows) in [(faces[0], try #require(icon.metal)), (faces[3], icon.full), (locked, icon.locked)] {
+                for (y, row) in rows.enumerated() {
+                    for (x, character) in row.enumerated() {
+                        let clear = character == "." || (character == "z" && !dark)
+                        #expect((face.pixel(x, y) == nil) == clear, "\(x),\(y)")
+                    }
+                }
+            }
+        }
+        let hidden = TrophyArt.canvas(spriteID: "night_owl", face: .hidden, dark: false)
+        #expect(hidden.bytes == TrophyArt.canvas(spriteID: "filibuster", face: .hidden, dark: false).bytes)
+        #expect(hidden.bytes != TrophyArt.canvas(spriteID: "night_owl", face: .locked, dark: false).bytes)
     }
 
     @Test func pixelBytesArePremultipliedRGBA() {

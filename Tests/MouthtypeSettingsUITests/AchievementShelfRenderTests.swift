@@ -67,19 +67,19 @@ import MouthtypeCore
         #expect(
             earned == [
                 "first_words", "four_figures", "five_figures", "monologue", "three_row", "no_days_off", "fast_talker", "auctioneer",
-                "triple_speed", "hour_back",
+                "triple_speed", "hour_back", "long_story", "keynote",
             ])
         // A correct progress line on the locked ones.
         func line(_ id: String) -> String? {
             if case .locked(let progress) = model.entries.first(where: { $0.id == id })?.state { return progress.line }
             return nil
         }
-        #expect(line("thousand_takes") == "49 of 1,000 takes")
-        #expect(line("month") == "10 of 30 days")
-        #expect(line("six_figures") == "11,296 of 100,000 words")
-        #expect(line("workday_back") == "1 h 11 min of 8 h saved")
-        #expect(line("many_apps") == "2 of 3 apps")
-        #expect(model.entries.filter { $0.group == .hidden }.allSatisfy { $0.state == .hidden })
+        #expect(line("thousand_takes") == "49 of 1,000\u{a0}takes")
+        #expect(line("month") == "10 of 30\u{a0}days")
+        #expect(line("six_figures") == "11,296 of 100,000\u{a0}words")
+        #expect(line("workday_back") == "1\u{a0}h\u{a0}11\u{a0}min of 8\u{a0}h saved")
+        #expect(line("many_apps") == "2 of 3\u{a0}apps")
+        #expect(model.entries.filter { ["night_owl", "filibuster", "welcome_back"].contains($0.id) }.allSatisfy { $0.state == .hidden })
         try render(snapshot, model: model, dark: false, name: "shelf-light")
         try render(snapshot, model: model, dark: true, name: "shelf-dark")
         try render(snapshot, model: model, dark: false, width: 520, height: 3_900, name: "shelf-narrow-light")
@@ -102,6 +102,68 @@ import MouthtypeCore
         #expect(model.entries.first { $0.id == "night_owl" }?.state == .earned(day: "2026-10-09"))
         try render(snapshot, model: model, dark: false, name: "shelf-rich-light")
         try render(snapshot, model: model, dark: true, name: "shelf-rich-dark")
+    }
+
+    /// The whole window on Stats at both widths, tall enough to reach the shelf, with a level mid-climb, a full trophy and locked ones.
+    @Test(arguments: [false, true]) func windowRendersLevelsAtBothWidths(dark: Bool) async throws {
+        let defaults = isolatedDefaults()
+        let database = TestScratch.folder("mouthtype-level-render").appendingPathComponent("mouthtype.sqlite")
+        let store = try TranscriptStore(url: database)
+        var snapshot = screenshotSnapshot
+        snapshot.report.longestStreakDays = 120
+        var extras = screenshotExtras
+        extras.distinctApps = 6
+        extras.handsFreeCount = 3
+        extras.rememberedCount = 12
+        let stats = StatsModel(store: store, observing: false, defaults: defaults)
+        let fixed = snapshot, found = extras
+        stats.fetch = { _, _, _ in fixed }
+        let now = StatsPagesRenderTests.now, zone = StatsPagesRenderTests.zone
+        stats.now = { now }
+        stats.timeZoneProvider = { zone }
+        // Off while loading, so the load's own evaluation over the empty store can't race the fixture's.
+        stats.achievements.setEnabled(false)
+        await stats.load()
+        stats.achievements.setEnabled(true)
+        await stats.achievements.refresh(snapshot: fixed, now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone) { _ in found }
+        #expect(stats.achievements.trophies.count == 18)
+        let model = SettingsModel(defaults: defaults, stats: stats)
+        model.page = .stats
+        FontRegistry.registerBundledFonts()
+        for width in [900, 1_350] {
+            let bitmap = try SettingsRender.render(
+                model: model, actions: SettingsActions(), dark: dark, size: NSSize(width: width, height: 3_000))
+            try SettingsRender.save(bitmap, name: "levels-\(width)-\(dark ? "dark" : "light")")
+        }
+    }
+
+    /// Every trophy at every level, at shelf and row size, through the view the app draws with.
+    @Test(arguments: [false, true]) func everyIconAtEveryLevelRenders(dark: Bool) throws {
+        FontRegistry.registerBundledFonts()
+        let trophies = AchievementCatalog.all.reduce(into: [String]()) { if !$0.contains($1.trophy) { $0.append($1.trophy) } }
+        let sheet = Grid(horizontalSpacing: 20, verticalSpacing: 8) {
+            ForEach(trophies, id: \.self) { trophy in
+                let levels = AchievementCatalog.all.filter { $0.trophy == trophy }
+                let id = levels[0].id
+                let faces: [TrophyArt.Face] = [.locked] + levels.map { .earned($0.tier) }
+                GridRow {
+                    Text(trophy).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.ink).gridColumnAlignment(.leading)
+                    ForEach(Array(faces.enumerated()), id: \.offset) { _, face in
+                        HStack(spacing: 6) {
+                            TrophyImage(spriteID: id, face: face)
+                            TrophyImage(spriteID: id, face: face, scale: 1)
+                        }
+                    }
+                }
+            }
+            GridRow {
+                Text("hidden").font(DesignFont.sans(13)).foregroundStyle(DesignPalette.ink)
+                TrophyImage(spriteID: "night_owl", face: .hidden)
+            }
+        }
+        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(DesignPalette.bg)
+        let bitmap = try SettingsRender.render(sheet, dark: dark, size: NSSize(width: 640, height: 1_120))
+        try SettingsRender.save(bitmap, name: "icons-\(dark ? "dark" : "light")")
     }
 
     @Test func hiddenShelfDrawsOneLineAndSwitchedOffDrawsNothing() async throws {

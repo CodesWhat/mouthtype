@@ -674,6 +674,7 @@ import Testing
         let pool = try DatabasePool(path: dir.appendingPathComponent("nested/mouthtype.sqlite").path)
         let queries = [
             TranscriptStore.achievementAppsSQL, TranscriptStore.achievementHandsFreeSQL, TranscriptStore.achievementNightOwlSQL,
+            TranscriptStore.achievementLongestSQL, TranscriptStore.achievementWPMSQL,
         ]
         for sql in queries {
             let plan = try pool.read { db in

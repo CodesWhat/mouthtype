@@ -99,7 +99,7 @@ import Testing
             firstDay: nil)
         let statuses = AchievementEngine.evaluate(AchievementInput(report: report, records: ArcadeRecords(), extras: extras))
         if case .locked(let progress) = statuses.first(where: { $0.id == "editor" })!.state {
-            #expect(progress.line == "3 of 25 voice edits, counted from install")
+            #expect(progress.line == "3 of 25\u{a0}voice edits, counted from install")
         } else {
             Issue.record("editor should be locked at 3")
         }

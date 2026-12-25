@@ -93,7 +93,7 @@ struct StatsPage: View {
             .padding(.top, Self.groupGap)
             StatsColumns(minimumColumnWidth: 300) {
                 StatsHighScores(records: snapshot.records, today: today)
-                if let achievements { StatsRecentTrophies(model: achievements) }
+                if let achievements { StatsRecentTrophies(model: achievements, today: today) }
             }
             .padding(.top, Self.groupGap)
         }

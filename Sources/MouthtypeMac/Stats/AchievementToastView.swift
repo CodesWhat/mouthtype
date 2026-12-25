@@ -58,7 +58,7 @@ struct AchievementToastView: View {
     }
 }
 
-/// The Classic look, in the skin's palette: the delivery card's squared-off body, the cup, the name in the serif face, the line,
+/// The Classic look, in the skin's palette: the delivery card's squared-off body, the icon, the name in the serif face, the line,
 /// a close button, and a thin bar that runs down over the six seconds.
 private struct ClassicToastBody: View {
     var center: AchievementToastCenter
@@ -74,7 +74,7 @@ private struct ClassicToastBody: View {
             HStack(alignment: .top, spacing: 10) {
                 Button(action: { center.open() }) {
                     HStack(alignment: .center, spacing: 10) {
-                        TrophyImage(spriteID: toast.spriteID ?? "", face: .earned(toast.tier), scale: 2)
+                        TrophyImage(spriteID: toast.spriteID ?? HiFiAchievementToast.summarySprite, face: .earned(toast.tier), scale: 2)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(toast.kicker.uppercased()).font(DesignFont.mono(DesignFont.eyebrow)).tracking(DesignFont.eyebrowTracking)
                                 .foregroundStyle(accent)

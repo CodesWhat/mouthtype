@@ -2,7 +2,7 @@ import CoreGraphics
 import MouthtypeCore
 
 /// The Hi-Fi trophy toast: the delivery card's brushed-metal window with its title and close button, and the trophy name
-/// and line in the VFD in the pixel faces, with the same trophy cup beside them. Composed at one art pixel per pixel with
+/// and line in the VFD in the pixel faces, with the same trophy icon beside them. Composed at one art pixel per pixel with
 /// the card's own layout and art, and shown at one point per art pixel.
 @MainActor
 enum HiFiAchievementToast {
@@ -11,10 +11,12 @@ enum HiFiAchievementToast {
         var frames: HiFiCardLayout.Frames
     }
 
-    /// The cup's art is magnified by a whole number: it is one grid for every size.
-    static func cupScale(_ size: PillScale) -> Int { size == .small ? 1 : 2 }
-    /// Room for the cup beside the text: its width and a gap.
-    static func cupColumn(_ size: PillScale) -> Int { TrophyArt.width * cupScale(size) + 4 }
+    /// What the backfill summary draws, having no trophy of its own.
+    nonisolated static let summarySprite = "first_words"
+    /// The icon's art is magnified by a whole number: it is one grid for every size.
+    static func iconScale(_ size: PillScale) -> Int { size == .small ? 1 : 2 }
+    /// Room for the icon beside the text: its width and a gap.
+    static func iconColumn(_ size: PillScale) -> Int { TrophyArt.width * iconScale(size) + 4 }
 
     /// The window at 1x with the countdown bar at `fraction`, or nil when the pixel faces cannot draw the words as written or the
     /// words need more lines than the VFD holds. The caller then draws the Classic toast: text is never cut short.
@@ -22,7 +24,7 @@ enum HiFiAchievementToast {
         toast: AchievementToast, assets: HiFiCardAssets, readout: PillReadoutColour, fraction: Double
     ) -> Face? {
         let m = assets.metrics, caps = assets.labelFont.metrics, body = assets.bodyFont.metrics
-        let cupColumn = cupColumn(assets.size), cupScale = cupScale(assets.size), cupHeight = TrophyArt.height * cupScale
+        let iconColumn = iconColumn(assets.size), iconScale = iconScale(assets.size), iconHeight = TrophyArt.height * iconScale
         guard HiFiCardText.canDraw(toast.kicker, metrics: caps), HiFiCardText.canDraw(toast.title, metrics: body),
             HiFiCardText.canDraw(toast.body, metrics: body)
         else { return nil }
@@ -32,11 +34,11 @@ enum HiFiAchievementToast {
             [
                 (HiFiCardText.display(toast.title, metrics: body), .emphasis), ("\n", .normal),
                 (HiFiCardText.display(toast.body, metrics: body), .normal),
-            ], metrics: body, maxWidth: HiFiCardLayout.textMaxWidth(m) - cupColumn)
+            ], metrics: body, maxWidth: HiFiCardLayout.textMaxWidth(m) - iconColumn)
         guard lines.count <= m.maxLines else { return nil }
-        // Enough lines that the VFD is at least as tall as the cup.
+        // Enough lines that the VFD is at least as tall as the icon.
         var rows = lines.count
-        while rows * body.cellHeight + (rows - 1) * m.vfd.lineGap < cupHeight, rows < m.maxLines { rows += 1 }
+        while rows * body.cellHeight + (rows - 1) * m.vfd.lineGap < iconHeight, rows < m.maxLines { rows += 1 }
         let frames = HiFiCardLayout.make(
             .init(
                 titleWidth: caps.width(of: title), titleHeight: caps.cellHeight, warning: nil, lineCount: rows, lineHeight: body.cellHeight,
@@ -56,14 +58,14 @@ enum HiFiAchievementToast {
         let step = body.cellHeight + m.vfd.lineGap
         let textX = Int(frames.textOrigin.x), textY = Int(frames.textOrigin.y)
         let blockHeight = rows * body.cellHeight + (rows - 1) * m.vfd.lineGap
-        if let cup = cupImage(toast) {
-            canvas.draw(cup, x: textX, y: textY + max(0, (blockHeight - cupHeight) / 2), scale: cupScale)
+        if let icon = iconImage(toast) {
+            canvas.draw(icon, x: textX, y: textY + max(0, (blockHeight - iconHeight) / 2), scale: iconScale)
         }
         for (row, line) in lines.enumerated() {
             var drawn = ""
             for run in line {
                 let hex = run.style == .emphasis ? p.hot : p.text
-                let x = textX + cupColumn + (drawn.isEmpty ? 0 : assets.bodyFont.width(of: drawn) + body.gap)
+                let x = textX + iconColumn + (drawn.isEmpty ? 0 : assets.bodyFont.width(of: drawn) + body.gap)
                 if let image = assets.bodyFont.image(for: run.text, color: PillLayout.color(hex: hex)) {
                     canvas.draw(image, x: x, y: textY + row * step)
                 }
@@ -82,8 +84,8 @@ enum HiFiAchievementToast {
         return Face(image: image, frames: frames)
     }
 
-    /// The cup in its tier colour, on the dark VFD's palette.
-    private static func cupImage(_ toast: AchievementToast) -> CGImage? {
-        TrophyArt.canvas(spriteID: toast.spriteID ?? "", face: .earned(toast.tier), dark: true).image
+    /// The icon at its level, in its dark version: it sits on the dark VFD.
+    private static func iconImage(_ toast: AchievementToast) -> CGImage? {
+        TrophyArt.canvas(spriteID: toast.spriteID ?? summarySprite, face: .earned(toast.tier), dark: true).image
     }
 }
