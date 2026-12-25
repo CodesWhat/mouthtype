@@ -144,6 +144,40 @@ import Testing
         #expect(news.seen.isDisjoint(with: ["four_figures", "five_figures"]))
     }
 
+    /// Levels saved by an earlier run whose pop-up is still waiting.
+    private func waiting(_ ids: [String]) -> (AchievementStore, UserDefaults) {
+        let (store, defaults) = isolated()
+        defaults.set(Dictionary(uniqueKeysWithValues: ids.map { ($0, "2026-10-01") }), forKey: "achievements.earned")
+        defaults.set(true, forKey: "achievements.backfilled")
+        return (store, defaults)
+    }
+
+    @Test func aSilentlyFilledLevelRetiresOneUnderItThatWasStillWaiting() {
+        let statuses = AchievementEngine.evaluate(Self.input(.longest, 650))
+
+        // On update, where Keynote is one of the new levels.
+        let (update, _) = waiting(["monologue"])
+        #expect(Set(update.apply(statuses, today: "2026-11-01")) == ["long_story", "keynote"])
+        #expect(update.seen.isSuperset(of: ["long_story", "monologue", "keynote"]))
+        #expect(AchievementEngine.shelf(statuses, store: update).filter(\.isNew).isEmpty)
+
+        // On switching trophies off and on.
+        let (toggled, defaults) = waiting(["monologue"])
+        defaults.set(true, forKey: "achievements.levelsRecorded")
+        toggled.setEnabled(false)
+        toggled.setEnabled(true)
+        #expect(Set(toggled.apply(statuses, today: "2026-11-01")) == ["long_story", "keynote"])
+        #expect(toggled.seen.isSuperset(of: ["long_story", "monologue", "keynote"]))
+        #expect(AchievementEngine.shelf(statuses, store: toggled).filter(\.isNew).isEmpty)
+    }
+
+    @Test func waitingLevelsWithNothingSilentAboveStayNews() {
+        let (store, _) = waiting(["long_story", "monologue"])
+        let statuses = AchievementEngine.evaluate(Self.input(.longest, 350))
+        #expect(store.apply(statuses, today: "2026-11-01").isEmpty)
+        #expect(AchievementEngine.shelf(statuses, store: store).filter(\.isNew).map(\.id) == ["long_story", "monologue"])
+    }
+
     @Test func aFirstBackfillCountsTrophiesNotLevels() {
         let (store, _) = isolated()
         let added = store.apply(AchievementEngine.evaluate(Self.input(.words, 100_000)), today: "2026-11-01")
