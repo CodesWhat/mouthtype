@@ -37,7 +37,8 @@ public enum TestDefaults {
 
 private let scratchRoot: URL = {
     let parent =
-        ProcessInfo.processInfo.environment["MOUTHTYPE_TEST_SCRATCH"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ProcessInfo.processInfo.environment["MOUTHTYPE_TEST_SCRATCH"]
+        .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         ?? FileManager.default.temporaryDirectory
     let root = parent.appendingPathComponent("mouthtype-tests-\(UUID().uuidString)", isDirectory: true)
     // The preferences daemon writes into this folder, so it has to exist before the first suite does.

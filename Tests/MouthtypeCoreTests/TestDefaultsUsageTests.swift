@@ -24,8 +24,11 @@ import Testing
 
     @Test func aTestSuiteKeepsItsFileInTheScratchFolder() {
         let name = TestDefaults.name("usage")
-        TestDefaults.suite(name)?.set(true, forKey: "kept")
+        let defaults = TestDefaults.suite(name)
+        defaults?.set(true, forKey: "kept")
+        defaults?.synchronize()
         #expect(name.hasPrefix("/"))
+        #expect(FileManager.default.fileExists(atPath: name + ".plist"))
         #expect(TestDefaults.suite(name)?.bool(forKey: "kept") == true)
     }
 }
