@@ -2140,7 +2140,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(
             tail == [
                 "store.reopen", "pill.processing", "archive.write", "store.recordCapture", "engine.transcribe",
-                "store.recordTranscription", "inserter.deliver", "store.recordInsertion", "pill.hide",
+                "store.recordTranscription", "inserter.identity", "inserter.deliver", "store.recordInsertion", "pill.hide",
             ])
         #expect(rig.controller.phase == .idle && rig.clock.sleeperCount == 0)
 
@@ -6444,6 +6444,109 @@ private struct RewritingSmart: SmartCleaning {
         rig.engine.releaseHeld()
         await undo.value
         #expect(events.shape == shape("cancelled") + ["finished:cancelled"])
+    }
+
+    // MARK: Running a take again
+
+    /// Starts a take and ends it the way a card can run again: Esc for Undo, a lost microphone for Insert.
+    private func endForLater(_ rig: Rig, _ path: String, beforeEnd: () -> Void = {}) async {
+        await rig.controller.handle(.pressed(at: keyDown))
+        beforeEnd()
+        if path == "undo" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+    }
+
+    private func runAgain(_ rig: Rig, _ path: String) async {
+        if path == "undo" { await rig.controller.undoCancel() } else { await rig.controller.insertInterrupted() }
+    }
+
+    private static func firstEnding(_ path: String) -> String { path == "undo" ? "cancelled" : "failed" }
+
+    /// Makes the next identity reads find `what`, or an ordinary field again.
+    private func keyUpRead(_ rig: Rig, finds what: String?) {
+        rig.inserter.identitySecure = what == "password"
+        rig.inserter.identityUnread = what == "unread"
+        rig.inserter.identityLookupFails = what == "lookup failed"
+    }
+
+    @Test(arguments: ["undo", "insert"], ["password", "unread", "lookup failed"])
+    func aTakeEndedAtAnUnclearFieldNamesNoAppThenOrLater(path: String, found: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path) { keyUpRead(rig, finds: found) }
+        keyUpRead(rig, finds: nil)
+        await runAgain(rig, path)
+        let password = found == "password"
+        #expect(
+            events.shape == [
+                "started", "stopped", "finished:\(password ? "empty" : Self.firstEnding(path))",
+                "finished:\(password ? "empty" : "inserted")",
+            ])
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    /// Cancelled in an ordinary field, then Undo pressed, or the text delivered, from a password field.
+    @Test(arguments: ["undo", "insert"], ["pressed", "delivered"])
+    func aPasswordFieldWhenTheTakeIsRunAgainNamesNoAppAndNoText(path: String, when: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path)
+        rig.engine.holds = 1
+        keyUpRead(rig, finds: when == "pressed" ? "password" : nil)
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        keyUpRead(rig, finds: when == "delivered" ? "password" : nil)
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(events.shape == ["started", "stopped", "finished:\(Self.firstEnding(path))", "finished:empty"])
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// Nothing is delivered, so the read as the card is answered is the only one.
+    @Test(arguments: ["undo", "insert"])
+    func aRunThatFailsAfterBeingAskedForAtAPasswordFieldNamesNoApp(path: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path)
+        keyUpRead(rig, finds: "password")
+        rig.engine.error = Boom()
+        await runAgain(rig, path)
+        #expect(events.shape == ["started", "stopped", "finished:\(Self.firstEnding(path))", "finished:empty"])
+        #expect(events.all.last?.app == nil)
+    }
+
+    @Test(arguments: ["undo", "insert"], ["same field", "password field", "container", "container from the start"])
+    func runningATakeAgainUnderSecureInput(path: String, at place: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        if place == "container from the start" { rig.inserter.focus.role = "AXGroup" }
+        rig.inserter.isSecureInputEnabled = true
+        let events = watch(rig)
+        await endForLater(rig, path)
+        if place == "password field" { keyUpRead(rig, finds: "password") }
+        if place == "container" {
+            rig.inserter.focus.element = Self.element(9)
+            rig.inserter.focus.role = "AXGroup"
+        }
+        await runAgain(rig, path)
+        #expect(events.all.count == 4)
+        switch place {
+        case "same field":
+            #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, Self.notes])
+            #expect(events.all.last?.text == "Hello world.")
+        case "container from the start":
+            #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+        default:
+            #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, nil])
+            #expect(events.all.last?.text == nil)
+        }
+        #expect(events.all.last?.outcome == (place == "password field" ? .empty : .inserted))
     }
 
     /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or

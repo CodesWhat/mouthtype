@@ -5,7 +5,15 @@ import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct DictationHookSectionTests {
-    @Test(arguments: [false, true]) func theSectionRendersEmptyChosenAndUnrunnable(enlarged: Bool) throws {
+    /// The file is looked at off the main actor, so the note follows a moment later.
+    private func looked(_ hook: DictationHook) async {
+        let clock = ContinuousClock()
+        let end = clock.now + .seconds(10)
+        while hook.isLooking, clock.now < end { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(!hook.isLooking)
+    }
+
+    @Test(arguments: [false, true]) func theSectionRendersEmptyChosenAndUnrunnable(enlarged: Bool) async throws {
         let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         FontRegistry.registerBundledFonts()
@@ -25,14 +33,16 @@ import Testing
         let empty = try [false, true].map { try render("empty", dark: $0) }
         fixture.model.dictationHook.choose(script)
         fixture.model.dictationHook.setIncludesText(true)
+        await looked(fixture.model.dictationHook)
         let chosen = try [false, true].map { try render("chosen", dark: $0) }
         #expect(empty[0] != chosen[0] && empty[1] != chosen[1])
         fixture.model.dictationHook.choose(fixture.directory.appendingPathComponent("gone.sh"))
+        await looked(fixture.model.dictationHook)
         let unrunnable = try [false, true].map { try render("cant-run", dark: $0) }
         #expect(chosen[0] != unrunnable[0] && chosen[1] != unrunnable[1])
     }
 
-    @Test func theNoteIsCheckedAgainWhenTheSectionAppearsAndTheWindowBecomesActive() throws {
+    @Test func theNoteIsCheckedAgainWhenTheSectionAppearsAndTheWindowBecomesActive() async throws {
         let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         let script = fixture.directory.appendingPathComponent("hook.sh")
@@ -41,14 +51,17 @@ import Testing
         try setMode(0o644)
         let hook = fixture.model.dictationHook
         hook.choose(script)
+        await looked(hook)
         #expect(hook.cantRun)
         // Fixed in another app, then back to the window, which refreshes the model.
         try setMode(0o755)
         SettingsWindow(model: fixture.model, reduceTransparency: { true }, favicons: SettingsRender.favicons)
             .windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        await looked(hook)
         #expect(!hook.cantRun)
         try setMode(0o644)
         _ = try SettingsRender.render(DictationHookSection(model: fixture.model), dark: false, size: NSSize(width: 540, height: 300))
+        await looked(hook)
         #expect(hook.cantRun)
     }
 

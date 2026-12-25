@@ -856,6 +856,22 @@ final class DictationController {
         onTakeEvent?(report.event(.stopped, at: clock.now()))
     }
 
+    /// Reads what has focus and tells the take's report, which withholds the app and the text unless every read of the take
+    /// was clearly of an ordinary field.
+    @discardableResult
+    private func readFocus(noting report: TakeReport?) -> FocusSnapshot {
+        let secureInputBefore = inserter.isSecureInputEnabled
+        let focus = inserter.snapshotIdentity()
+        report?.note(focus, secureInput: inserter.isSecureInputEnabled || secureInputBefore)
+        return focus
+    }
+
+    /// For the moments only the take's events care about: it ends where Undo or Insert can run it again, or it is run again.
+    private func noteFocus(for report: TakeReport?) {
+        guard report != nil else { return }
+        readFocus(noting: report)
+    }
+
     private func endHandsFree() {
         guard isHandsFree else { return }
         isHandsFree = false
@@ -884,10 +900,8 @@ final class DictationController {
         let awayEpoch = screenInterruptions?.awayEpoch
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
-        let secureInputBefore = inserter.isSecureInputEnabled
-        let releaseFocus = inserter.snapshotIdentity()
         // Before `stopped`, so a take released in a password field names no app there.
-        current.report?.note(releaseFocus, secureInput: inserter.isSecureInputEnabled || secureInputBefore)
+        let releaseFocus = readFocus(noting: current.report)
         reportStopped()
         enqueue { [self] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }
@@ -1147,6 +1161,8 @@ final class DictationController {
         // elsewhere is pasted nowhere and waits on a Copy card.
         // Read now, after every wait: a take queued behind others, or one that waited on the engine, is held too.
         let hold = holdDelivery || screenHeld(since: awayEpoch)
+        // A take run again has no release read, so where it is about to go is read here.
+        if session.report?.runsAgain == true { noteFocus(for: session.report) }
         var result: DeliveryResult
         if hold || translationFailure != nil || withheldFromTranslation != nil {
             // A take cut for a send before the screen went away sends nothing, so the words it said go back into the text.
@@ -1351,7 +1367,10 @@ final class DictationController {
         captureFinalizations += 1
         defer { captureFinalizations -= 1 }
         session = nil
-        let saving = endTimers()
+        let saving = endTimers(reportingStopped: false)
+        // Undo can run this take later, so where it was cancelled counts as much as where a release would.
+        noteFocus(for: current.report)
+        reportStopped()
         var kept: CapturedAudio?
         do {
             kept = try await capture.stop()
@@ -1412,6 +1431,8 @@ final class DictationController {
         captureFinalizations += 1
         insertingIDs.insert(pending.session.id)
         pending.session.report?.reopen()
+        // Now as well as at delivery, so a run that fails or is cancelled first still knows where it was asked for.
+        noteFocus(for: pending.session.report)
         enqueue { [self] previous in
             // Like process(): the audio is reopened and archived before waiting on the earlier take, so Quit behind a
             // long one finds it already saved.
@@ -1450,8 +1471,11 @@ final class DictationController {
         captureFinalizations += 1
         defer { captureFinalizations -= 1 }
         session = nil
-        let saving = endTimers()
+        let saving = endTimers(reportingStopped: false)
         endHandsFree()
+        // Insert can run this take later, so where it was cut off counts as much as where a release would.
+        noteFocus(for: current.report)
+        reportStopped()
         let keyUpAt = clock.nowNanos()
         var salvaged: CapturedAudio?
         do {
@@ -1551,6 +1575,7 @@ final class DictationController {
         interrupted = nil
         insertingIDs.insert(pending.session.id)
         pending.session.report?.reopen()
+        noteFocus(for: pending.session.report)
         enqueue { [self] previous in
             defer {
                 archivedTakes.remove(pending.session.id)

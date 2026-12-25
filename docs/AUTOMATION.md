@@ -224,7 +224,9 @@ A quick tap, and the first tap of a double-tap, is a take too: it sends `started
 | `outcome` | On `finished`: `inserted` (Mouthtype sent the text to the app, not that it checked it landed), `kept` (the text waits on a card, or only part of it went in), `empty`, `cancelled` or `failed` |
 | `text` | On `finished`, for `inserted` and `kept`, and only with **Include the text** on |
 
-For a take that started in, was released in or was discarded for a password field, `app` is `null`, `text` is never sent and `outcome` is `empty`. When Mouthtype can't tell whether a password field was involved, it also sends no app and no text. With macOS Secure Input on, that's any take where it can't see that you started and released in an ordinary text field. `started` only knows the field you started in, so it can name the app of a take that's later released in a password field.
+For a take that started in, was released in or was discarded for a password field, `app` is `null`, `text` is never sent and `outcome` is `empty`. The same goes for a take cancelled or cut off by a lost microphone while you were in one, and for an **Undo** or **Insert** pressed or delivered there. When Mouthtype can't tell whether a password field was involved, it also sends no app and no text. With macOS Secure Input on, that's any take where it can't see that you started and released in an ordinary text field. `started` only knows the field you started in, so it can name the app of a take that's later released in a password field.
+
+A terminal's `sudo` password prompt can look like ordinary text, even with Secure Input on, so a dictation there can reach the script when **Include the text** is on.
 
 [Pause history](SETTINGS.md#advanced) doesn't change any of this. With **Include the text** on, the script gets your words while history is paused too.
 

@@ -34,12 +34,20 @@ struct ScriptRunner: HookRunning {
     var environment = ProcessInfo.processInfo.environment
     var directory = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
 
+    /// What a look at the script file found. Looking blocks, for seconds on a slow network drive, so never on the main actor.
+    struct File: Sendable, Equatable {
+        var canRun: Bool
+        /// Changes when the file is edited, replaced or has its permissions changed. Nil when there is no file.
+        var stamp: String?
+    }
+
+    static func look(_ path: String) -> File { File(canRun: canRun(path), stamp: stamp(path)) }
+
     static func canRun(_ path: String) -> Bool {
         var info = stat()
         return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0
     }
 
-    /// Changes when the file is edited, replaced or has its permissions changed. Nil when there is no file.
     static func stamp(_ path: String) -> String? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }

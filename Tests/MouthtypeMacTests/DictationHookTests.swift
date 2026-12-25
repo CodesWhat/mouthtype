@@ -40,6 +40,46 @@ final class FakeHookRunner: HookRunning, @unchecked Sendable {
     }
 }
 
+/// Stands in for looking at the script file, which a slow drive can hold up.
+final class FakeLook: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String: [ScriptRunner.File]] = [:]
+    private var gates: [String: DispatchSemaphore] = [:]
+    private var waiting: [String: DispatchSemaphore] = [:]
+    private var asked: [String] = []
+    private var answered = 0
+    private var onMain = false
+
+    static let fine = ScriptRunner.File(canRun: true, stamp: "1")
+    static let unrunnable = ScriptRunner.File(canRun: false, stamp: "1")
+
+    var paths: [String] { lock.withLock { asked } }
+    var finished: Int { lock.withLock { answered } }
+    var ranOnMain: Bool { lock.withLock { onMain } }
+
+    /// What each look at `path` finds in turn, the last one repeating.
+    func answer(_ path: String, _ files: ScriptRunner.File...) { lock.withLock { answers[path] = files } }
+    /// The next look at `path` waits for `release`.
+    func hold(_ path: String) { lock.withLock { gates[path] = DispatchSemaphore(value: 0) } }
+    func release(_ path: String) { lock.withLock { waiting[path] }?.signal() }
+
+    func look(_ path: String) -> ScriptRunner.File {
+        let (file, gate) = lock.withLock { () -> (ScriptRunner.File, DispatchSemaphore?) in
+            asked.append(path)
+            if Thread.isMainThread { onMain = true }
+            var files = answers[path] ?? [Self.fine]
+            let file = files.count > 1 ? files.removeFirst() : files[0]
+            answers[path] = files
+            let gate = gates.removeValue(forKey: path)
+            if let gate { waiting[path] = gate }
+            return (file, gate)
+        }
+        if let gate { _ = gate.wait(timeout: .now() + 30) }
+        lock.withLock { answered += 1 }
+        return file
+    }
+}
+
 /// A preferences suite of its own, so nothing touches the app's.
 struct HookDefaults {
     let name = TestDefaults.name("hook-defaults")
@@ -272,18 +312,126 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         hook.send(event("1"))
         await pollUntil { hook.cantRun }
         hook.recheck()
+        await pollUntil { !hook.isLooking }
         #expect(hook.cantRun)
         // Choosing it again clears the note, and the next event decides.
         hook.choose(URL(fileURLWithPath: script))
+        await pollUntil { !hook.isLooking }
         #expect(!hook.cantRun)
         hook.send(event("2"))
         await pollUntil { hook.cantRun }
         _ = try folder.script("odd.sh", "exit 0 # fixed")
         hook.recheck()
+        await pollUntil { !hook.isLooking }
         #expect(!hook.cantRun)
     }
 
-    @Test func choosingAndRemovingAScript() throws {
+    private func url(_ path: String) -> URL { URL(fileURLWithPath: path) }
+
+    /// Time for an answer that should change nothing to arrive.
+    private func letAnswersLand() async { try? await Task.sleep(for: .milliseconds(100)) }
+
+    @Test func aSlowLookAtTheFileHoldsNothingUp() async {
+        let store = HookDefaults(script: nil)
+        let runner = FakeHookRunner()
+        let look = FakeLook()
+        look.answer("/slow/a.sh", FakeLook.unrunnable)
+        look.hold("/slow/a.sh")
+        let hook = DictationHook(defaults: store.defaults, runner: runner, look: look.look)
+        hook.choose(url("/slow/a.sh"))
+        await pollUntil { look.paths.count == 1 }
+        #expect(look.finished == 0 && hook.scriptName == "a.sh" && !hook.cantRun && hook.isLooking)
+        // Refreshes while the drive isn't answering add no more waiting looks.
+        hook.recheck()
+        hook.recheck()
+        hook.recheck()
+        // Events still go out, in order.
+        for take in ["1", "2", "3"] { hook.send(event(take)) }
+        await pollUntil { runner.calls.count == 3 }
+        #expect(runner.calls.map { $0.object["take"] as? String } == ["1", "2", "3"])
+        await letAnswersLand()
+        #expect(look.paths.count == 1)
+        look.release("/slow/a.sh")
+        await pollUntil { look.finished == 2 && !hook.isLooking }
+        #expect(look.paths.count == 2 && hook.cantRun && !look.ranOnMain)
+    }
+
+    @Test(arguments: ["another script", "removed"], [false, true])
+    func anAnswerAboutAScriptNoLongerChosenIsDropped(change: String, oldCanRun: Bool) async {
+        let store = HookDefaults(script: nil)
+        let look = FakeLook()
+        look.answer("/slow/a.sh", oldCanRun ? FakeLook.fine : FakeLook.unrunnable)
+        look.answer("/b.sh", oldCanRun ? FakeLook.unrunnable : FakeLook.fine)
+        look.hold("/slow/a.sh")
+        let hook = DictationHook(defaults: store.defaults, runner: FakeHookRunner(), look: look.look)
+        hook.choose(url("/slow/a.sh"))
+        await pollUntil { look.paths.count == 1 }
+        if change == "removed" {
+            hook.remove()
+        } else {
+            hook.choose(url("/b.sh"))
+            await pollUntil { !hook.isLooking }
+        }
+        let shown = change == "another script" && oldCanRun
+        #expect(hook.cantRun == shown)
+        look.release("/slow/a.sh")
+        await pollUntil { look.finished == look.paths.count }
+        await letAnswersLand()
+        #expect(hook.cantRun == shown)
+        #expect(hook.scriptName == (change == "removed" ? nil : "b.sh"))
+    }
+
+    @Test func choosingTheSameScriptWhileItIsBeingLookedAtLooksAgain() async {
+        let store = HookDefaults(script: nil)
+        let look = FakeLook()
+        look.answer("/slow/a.sh", FakeLook.unrunnable, FakeLook.fine)
+        look.hold("/slow/a.sh")
+        let hook = DictationHook(defaults: store.defaults, runner: FakeHookRunner(), look: look.look)
+        hook.choose(url("/slow/a.sh"))
+        await pollUntil { look.paths.count == 1 }
+        hook.choose(url("/slow/a.sh"))
+        look.release("/slow/a.sh")
+        await pollUntil { look.finished == 2 && !hook.isLooking }
+        await letAnswersLand()
+        #expect(!hook.cantRun)
+    }
+
+    @Test func aLookOvertakenByARunIsTakenAgain() async {
+        let store = HookDefaults(script: nil)
+        let runner = FakeHookRunner()
+        let look = FakeLook()
+        look.answer("/slow/a.sh", FakeLook.fine, FakeLook.unrunnable)
+        look.hold("/slow/a.sh")
+        let hook = DictationHook(defaults: store.defaults, runner: runner, look: look.look)
+        hook.choose(url("/slow/a.sh"))
+        await pollUntil { look.paths.count == 1 }
+        hook.send(event("1"))
+        await pollUntil { runner.calls.count == 1 }
+        await letAnswersLand()
+        look.release("/slow/a.sh")
+        await pollUntil { hook.cantRun }
+        #expect(hook.cantRun && look.paths.count == 2)
+    }
+
+    /// The run is newer than a look started before it.
+    @Test func aRunThatCouldNotStartOutranksAnOlderLook() async {
+        let store = HookDefaults(script: nil)
+        let runner = FakeHookRunner()
+        runner.result = .cantRun
+        let look = FakeLook()
+        look.hold("/slow/a.sh")
+        let hook = DictationHook(defaults: store.defaults, runner: runner, look: look.look)
+        hook.choose(url("/slow/a.sh"))
+        await pollUntil { look.paths.count == 1 }
+        hook.send(event("1"))
+        await pollUntil { hook.cantRun }
+        look.release("/slow/a.sh")
+        await pollUntil { !hook.isLooking }
+        await letAnswersLand()
+        #expect(hook.cantRun && !look.ranOnMain)
+    }
+
+    @Test func choosingAndRemovingAScript() async throws {
         let store = HookDefaults(script: nil)
         let directory = try ScriptFolder()
         defer { directory.remove() }
@@ -295,8 +443,10 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         #expect(!hook.includesText && store.defaults.object(forKey: DictationHook.includeTextKey) == nil)
 
         hook.choose(URL(fileURLWithPath: plain))
+        await pollUntil { !hook.isLooking }
         #expect(hook.scriptName == "plain.sh" && hook.cantRun)
         hook.choose(URL(fileURLWithPath: good))
+        await pollUntil { !hook.isLooking }
         #expect(hook.scriptName == "good.sh" && !hook.cantRun)
         hook.setIncludesText(true)
 

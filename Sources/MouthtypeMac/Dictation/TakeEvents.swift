@@ -46,6 +46,8 @@ extension TakeEvent.Outcome {
     private let bundleID: String?
     private var field = Field.ordinary
     private var finished = false
+    /// Undo or the microphone card's Insert is running the take again, so where it goes has to be read again.
+    private(set) var runsAgain = false
     /// The start field, when it read as ordinary text. The key-up read has no role, so this is what can vouch for it.
     private var confirmedField: FocusedElement?
 
@@ -94,5 +96,8 @@ extension TakeEvent.Outcome {
     }
 
     /// Undo, or the microphone card's Insert, runs the take again: it may finish once more.
-    func reopen() { finished = false }
+    func reopen() {
+        finished = false
+        runsAgain = true
+    }
 }
