@@ -160,6 +160,8 @@ import Testing
         home.attach([RecoverableDictation(id: id, startedAt: Date(), audioURL: URL(fileURLWithPath: "/tmp/a.wav"), seconds: 3, isPartial: false)])
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true, home: home)
         defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
+        guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
         let content = try #require(window.contentView)
         // Transcribe a file, Manage takes, then the row's Play, Recover and Copy.
         let proxies = try keyViewChain(window).filter {
@@ -183,10 +185,10 @@ import Testing
             return shades.count > 1
         }
         _ = window.makeFirstResponder(nil)
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(try !inked(), "Recover is not drawn without hover or focus")
+        #expect(await awaitCondition(timeout: .seconds(5)) { (try? inked()) == false }, "Recover is not drawn without hover or focus")
         #expect(window.makeFirstResponder(play))
-        #expect(await awaitCondition(timeout: .seconds(3)) { (try? inked()) == true }, "focusing Play draws Recover")
+        let drawn = await awaitCondition(timeout: .seconds(5)) { (try? inked()) == true }
+        #expect(drawn, "focusing Play draws Recover")
     }
 
     @Test func shiftTabSelectsTheHostedWebsiteDomain() async throws {

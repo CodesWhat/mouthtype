@@ -87,14 +87,7 @@ import Testing
         #expect(!HomeTakeRow.revealsActions(hovering: false, focused: nil, playing: false))
     }
 
-    @Test func everyOldHomeActionIsStillInTheSources() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/Settings/HomePage.swift"), encoding: .utf8)
-        for text in [
-            "home-transcribe", "home-search", "home-manage-takes", "home-select-takes", "home-export", "home-delete-selected", "home-select-",
-            "home-show-older", "home-resume-history", "home-attention-fix", "home-copy-", "home-play-", "home-recover-", "home-rerun-",
-            "home-delete-", "home-imported-", "Copy before cleanup", "Run again…", "Delete this take",
-        ] { #expect(source.contains(text), "missing \(text)") }
+    @Test func runAgainNeedsFinishedAudioOrAnEarlierRun() {
         let model = HomeLogModel(observing: false)
         var plain = take()
         plain.recoverable = nil

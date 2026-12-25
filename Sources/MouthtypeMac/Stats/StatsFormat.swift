@@ -19,6 +19,8 @@ enum StatsFormat {
         return seconds >= 60 ? "\(seconds / 60) min \(seconds % 60) s" : "\(seconds) s"
     }
 
+    static func words(_ n: Int) -> String { n == 1 ? "1 word" : "\(number(n)) words" }
+
     static func days(_ n: Int) -> String { n == 1 ? "1 day" : "\(n) days" }
 
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

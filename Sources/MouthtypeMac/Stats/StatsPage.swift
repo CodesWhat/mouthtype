@@ -9,28 +9,44 @@ struct StatsHostPage: View {
     static func showsTape(_ snapshot: StatsSnapshot) -> Bool { !snapshot.todayTakes.isEmpty }
 
     var body: some View {
-        if let snapshot = model.snapshot, snapshot.hasHistory {
-            // Once a minute, so the Now marker on the tape keeps up without a reload.
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                StatsPage(snapshot: snapshot, now: context.date, achievements: model.achievements, calibration: model.calibration)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: StatsPage.groupGap) {
-                Text(model.error ?? HomeStats.emptyText)
-                    .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let snapshot = model.snapshot, Self.showsTape(snapshot) {
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                        StatsTapeSection(
-                            takes: snapshot.todayTakes, nowSeconds: StatsTimeline.secondsIntoDay(of: context.date, in: .autoupdatingCurrent),
-                            typingWPM: snapshot.report.typingWPM)
+        // Once a minute, so the Now marker on the tape keeps up without a reload.
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            // One typing speed card under whatever is above it, so an open test survives history appearing, being cleared or
+            // failing to read.
+            VStack(alignment: .leading, spacing: 0) {
+                if let page = page(at: context.date) {
+                    page.overview
+                } else {
+                    VStack(alignment: .leading, spacing: StatsPage.groupGap) {
+                        Text(model.error ?? HomeStats.emptyText)
+                            .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let snapshot = model.snapshot, Self.showsTape(snapshot) {
+                            StatsTapeSection(
+                                takes: snapshot.todayTakes,
+                                nowSeconds: StatsTimeline.secondsIntoDay(of: context.date, in: .autoupdatingCurrent),
+                                typingWPM: snapshot.report.typingWPM)
+                        }
                     }
                 }
                 TypingCalibrationCard(model: model.calibration)
-                AchievementShelfCard(
-                    model: model.achievements, today: StatsTimeline.localDay(for: Date(), in: .autoupdatingCurrent), isEmptyState: true)
+                    .padding(.top, page(at: context.date) == nil ? StatsPage.groupGap : StatsPage.calibrationGap)
+                if let page = page(at: context.date) {
+                    page.footer
+                } else {
+                    AchievementShelfCard(
+                        model: model.achievements, today: StatsTimeline.localDay(for: Date(), in: .autoupdatingCurrent), isEmptyState: true
+                    )
+                    .padding(.top, StatsPage.groupGap)
+                }
             }
         }
+    }
+
+    /// The page with numbers, once there is history to show.
+    private func page(at date: Date) -> StatsPage? {
+        guard let snapshot = model.snapshot, snapshot.hasHistory else { return nil }
+        return StatsPage(snapshot: snapshot, now: date, achievements: model.achievements, calibration: model.calibration)
     }
 }
 
@@ -39,6 +55,7 @@ struct StatsHostPage: View {
 struct StatsPage: View {
     nonisolated static let groupGap: CGFloat = 28
     nonisolated static let columnGap: CGFloat = 40
+    nonisolated static let calibrationGap: CGFloat = 64
 
     let snapshot: StatsSnapshot
     var now: Date = Date()
@@ -54,6 +71,15 @@ struct StatsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            overview
+            if let calibration { TypingCalibrationCard(model: calibration).padding(.top, Self.calibrationGap) }
+            footer
+        }
+    }
+
+    /// Everything above the typing speed card.
+    var overview: some View {
+        VStack(alignment: .leading, spacing: 0) {
             StatsHero(report: report).padding(.top, 4)
             StatsTapeSection(takes: snapshot.todayTakes, nowSeconds: nowSeconds, typingWPM: report.typingWPM)
                 .padding(.top, Self.groupGap)
@@ -68,7 +94,12 @@ struct StatsPage: View {
                 if let achievements { StatsRecentTrophies(model: achievements) }
             }
             .padding(.top, Self.groupGap)
-            if let calibration { TypingCalibrationCard(model: calibration).padding(.top, 64) }
+        }
+    }
+
+    /// Everything below it.
+    var footer: some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Worked out on this Mac. Nothing is sent anywhere.")
                 .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
@@ -217,6 +248,11 @@ struct StatsHero: View {
         figure(report.dictationCount, report.dictationCount == 1 ? "take" : "takes")
     }
 
+    /// What VoiceOver says for one total: "1 word today", "49 takes".
+    static func spoken(_ value: Int, _ label: String) -> String {
+        label.hasPrefix("take") ? "\(StatsFormat.number(value)) \(label)" : "\(StatsFormat.words(value)) \(label)"
+    }
+
     private func figure(_ value: Int, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(StatsFormat.number(value)).font(DesignFont.sans(20, .semibold)).foregroundStyle(DesignPalette.ink)
@@ -224,7 +260,7 @@ struct StatsHero: View {
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(StatsFormat.number(value)) words \(label)".replacingOccurrences(of: "words take", with: "take"))
+        .accessibilityLabel(Self.spoken(value, label))
     }
 }
 
@@ -292,7 +328,7 @@ struct TapeSlot: Equatable {
 
     /// "3 takes · 412 words · 2:50 to 2:58 PM".
     var summary: String {
-        var text = "\(count) \(count == 1 ? "take" : "takes") · \(StatsFormat.number(words)) words · \(timeLabel)"
+        var text = "\(count) \(count == 1 ? "take" : "takes") · \(StatsFormat.words(words)) · \(timeLabel)"
         if hollow > 0 { text += " · \(hollow) audio only" }
         return text
     }
@@ -378,7 +414,7 @@ struct StatsTapeSection: View {
 
     static func summaryLine(_ summary: TodaySummary) -> String {
         [
-            "\(summary.takes) \(summary.takes == 1 ? "take" : "takes")", "\(StatsFormat.number(summary.words)) words",
+            "\(summary.takes) \(summary.takes == 1 ? "take" : "takes")", StatsFormat.words(summary.words),
             "\(StatsFormat.talking(ms: summary.speakingMs)) talking", "\(StatsFormat.talking(minutes: summary.minutesAvoided)) of typing avoided",
         ].joined(separator: " · ")
     }
@@ -488,7 +524,7 @@ struct StatsTapeSection: View {
             if let take = slot.take {
                 let parts = [StatsFormat.clock(seconds: take.secondsIntoDay), take.appName].compactMap { $0 }.joined(separator: " · ")
                 let tail = StatsFormat.speaking(ms: take.durationMs).map { " · \($0)" } ?? ""
-                Text("\(parts) · \(StatsFormat.number(take.words)) words\(tail)")
+                Text("\(parts) · \(StatsFormat.words(take.words))\(tail)")
             } else {
                 Text(slot.summary)
             }
@@ -502,7 +538,7 @@ struct StatsTapeSection: View {
         guard let first = takes.first, let last = takes.last else { return "No takes yet today" }
         var text = "\(takes.count) \(takes.count == 1 ? "take" : "takes") today between \(StatsFormat.clock(seconds: first.secondsIntoDay)) and \(StatsFormat.clock(seconds: last.secondsIntoDay))"
         if let biggest {
-            text += "; the biggest at \(StatsFormat.clock(seconds: biggest.secondsIntoDay))" + (biggest.appName.map { " in \($0)" } ?? "") + ", \(biggest.words) words"
+            text += "; the biggest at \(StatsFormat.clock(seconds: biggest.secondsIntoDay))" + (biggest.appName.map { " in \($0)" } ?? "") + ", \(StatsFormat.words(biggest.words))"
         }
         let hollow = takes.filter { !$0.hasTranscript }.count
         if hollow > 0 { text += "; \(hollow) with audio saved and no transcript" }
@@ -550,6 +586,11 @@ struct StatsStreakColumn: View {
     let current: Int
     let longest: Int
 
+    static func barsLabel(days: Int, lit: Int, todayEmpty: Bool) -> String {
+        "\(days) bars, one per day; the last \(lit) \(lit == 1 ? "is" : "are") in the streak"
+            + (todayEmpty ? "; today is empty until you dictate" : "")
+    }
+
     var body: some View {
         let lit = StatsTimeline.streakLit(daily: daily, currentStreak: current)
         VStack(alignment: .leading, spacing: 6) {
@@ -563,8 +604,7 @@ struct StatsStreakColumn: View {
                     StatsBars(values: daily.map(\.words), highlight: daily.count - 1)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(
-                            "\(daily.count) bars, one per day; the last \(lit.filter { $0 }.count) are in the streak"
-                                + (daily.last?.words == 0 ? "; today is empty until you dictate" : ""))
+                            Self.barsLabel(days: daily.count, lit: lit.filter { $0 }.count, todayEmpty: daily.last?.words == 0))
                     StatsAxis(labels: ["Last \(StatsSnapshot.dailyWindowDays) days", "Today"])
                 }
                 .padding(.top, 2)
@@ -615,7 +655,7 @@ struct StatsHighScores: View {
             score("Biggest day", records.biggestDay.map { StatsFormat.number($0.value) }, records.biggestDay?.setOn)
             score("Longest streak", records.longestStreak.map { StatsFormat.days($0.value) }, records.longestStreak?.setOn)
             score(
-                "Longest take", records.longestDictation.map { "\(StatsFormat.number($0.value.words)) words" }, records.longestDictation?.setOn,
+                "Longest take", records.longestDictation.map { StatsFormat.words($0.value.words) }, records.longestDictation?.setOn,
                 extra: StatsFormat.speaking(ms: records.longestDictation?.value.durationMs))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
