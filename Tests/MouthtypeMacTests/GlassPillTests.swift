@@ -111,12 +111,12 @@ import Testing
         #expect(Set(glass.controlFrames.keys) == [.cancel, .stop])
     }
 
-    @Test func largeIsTwiceStandard() {
-        let standard = view(environment())
-        let large = view(environment(), scale: .large)
-        for skin in [standard, large] { skin.appear(reduceMotion: true); skin.showRecording(locked: true) }
-        for control in [PillControl.cancel, .stop] {
-            #expect(large.controlFrames[control]!.width == standard.controlFrames[control]!.width * 2)
+    @Test func theControlsFollowTheSize() {
+        for (scale, side) in [(PillScale.small, CGFloat(18)), (.standard, 28), (.large, 38)] {
+            let skin = view(environment(), scale: scale)
+            skin.appear(reduceMotion: true)
+            skin.showRecording(locked: true)
+            #expect(skin.controlFrames.values.allSatisfy { $0.width == side })
         }
     }
 

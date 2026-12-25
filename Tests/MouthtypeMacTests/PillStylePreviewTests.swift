@@ -12,7 +12,7 @@ import Testing
     private static let backing: CGFloat = 2
 
     private enum Scene: String, CaseIterable {
-        case recording, locked, processing, message, messageDetail, error
+        case recording, locked, paused, pausedLocked, processing, message, messageDetail, error
     }
 
     private enum Backdrop: String {
@@ -40,6 +40,11 @@ import Testing
             view.showRecording(locked: true)
             view.showFractions(Self.fractions)
             view.setElapsed(4)
+        case .paused, .pausedLocked:
+            view.showRecording(locked: scene == .pausedLocked)
+            view.showFractions(Self.fractions)
+            view.setElapsed(4)
+            view.setPaused(true)
         case .processing:
             view.beginProcessing()
             view.updateProcessing(time: time)
@@ -48,7 +53,7 @@ import Testing
         case .messageDetail:
             view.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)
         case .error:
-            view.showMessage(PillMessage("Paste failed", isError: true), overRecording: false)
+            view.showMessage(PillMessage("Paste failed", detail: "Your text is safe", isError: true), overRecording: false)
         }
     }
 

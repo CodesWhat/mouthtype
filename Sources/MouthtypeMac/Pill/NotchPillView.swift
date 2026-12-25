@@ -12,8 +12,8 @@ final class NotchPillView: NSView, PillSkinView {
     static let ink = NSColor(hex: 0xF5F5F0)
     static let errorInk = NSColor(hex: 0xFF6B5E)
     static let lampColor = NSColor(hex: 0xFF3B30)
-    static let detailAlpha: CGFloat = 0.62
-    static let pausedLampColor = NSColor(hex: 0x8E8E93)
+    static let detailAlpha: CGFloat = 0.8
+    private static let dotStep: TimeInterval = 0.25
     /// How long the tab takes to grow out of the notch, and how long after it starts the wings fade in.
     static let growDuration: TimeInterval = 0.26
     static let wingDelay: TimeInterval = 0.09
@@ -35,6 +35,11 @@ final class NotchPillView: NSView, PillSkinView {
     private let textClip = CALayer()
     private let textGroup = CALayer()
     private var lineLayers: [CATextLayer] = []
+    private let pauseGlyph = CAShapeLayer()
+    private let pausedLabel = CATextLayer()
+    private let dotsLayer = CALayer()
+    private let dots = (0..<3).map { _ in CAShapeLayer() }
+    private let warning = WarningMarkLayer()
     private let discs: [PillControl: Disc] = [.cancel: Disc(), .stop: Disc()]
 
     /// Kept for the protocol; this skin always hangs from the top.
@@ -66,6 +71,11 @@ final class NotchPillView: NSView, PillSkinView {
     /// The tab's width as last placed, before any animation has run. For tests.
     var bodyWidth: CGFloat { bodyRect.width }
     var messageLines: [ClassicPillLayout.MessageLine] { block.lines }
+    var showsWarning: Bool { warning.layer.opacity > 0.5 }
+    var showsPauseGlyph: Bool { !pauseGlyph.isHidden }
+    var showsBars: Bool { barsLayer.opacity > 0.5 }
+    var showsDots: Bool { dotsLayer.opacity > 0.5 }
+    var pausedText: String? { pausedLabel.opacity > 0.5 ? (pausedLabel.string as? NSAttributedString)?.string : nil }
 
     var messageScrollDistance: Int { Int(block.overflow.rounded(.up)) }
     var bodyFrame: CGRect { bodyRect }
@@ -102,6 +112,15 @@ final class NotchPillView: NSView, PillSkinView {
         timer.isWrapped = false
         timer.string = Self.timerString("0:00", color: Self.ink)
         cluster.addSublayer(lamp)
+        let marks = CGMutablePath()
+        let middle = NotchPillLayout.lampFrame(cluster: cluster.bounds)
+        for x in [-1.5 - 3, 1.5] as [CGFloat] {
+            marks.addRoundedRect(in: CGRect(x: middle.midX + x, y: middle.midY - 6.5, width: 3, height: 13), cornerWidth: 1, cornerHeight: 1)
+        }
+        pauseGlyph.path = marks
+        pauseGlyph.fillColor = Self.ink.cgColor
+        pauseGlyph.isHidden = true
+        cluster.addSublayer(pauseGlyph)
         cluster.addSublayer(timer)
         container.addSublayer(cluster)
 
@@ -113,10 +132,27 @@ final class NotchPillView: NSView, PillSkinView {
         }
         container.addSublayer(barsLayer)
 
+        pausedLabel.alignmentMode = .center
+        pausedLabel.opacity = 0
+        container.addSublayer(pausedLabel)
+        let r = NotchPillLayout.dotRadius
+        for (i, dot) in dots.enumerated() {
+            dot.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)
+            dot.fillColor = Self.ink.cgColor
+            dot.opacity = ClassicPillView.dotAlphas[i]
+            dot.position = CGPoint(x: CGFloat(i - 1) * NotchPillLayout.dotSpacing, y: 0)
+            dotsLayer.addSublayer(dot)
+        }
+        dotsLayer.opacity = 0
+        container.addSublayer(dotsLayer)
+
         textGroup.opacity = 0
         textClip.anchorPoint = .zero
         textClip.masksToBounds = true
         textClip.addSublayer(textGroup)
+        warning.layer.opacity = 0
+        warning.set(size: NotchPillLayout.markSize, color: Self.errorInk, behind: Self.fill)
+        textGroup.addSublayer(warning.layer)
         container.addSublayer(textClip)
 
         for (control, disc) in discs {
@@ -127,7 +163,7 @@ final class NotchPillView: NSView, PillSkinView {
             disc.glyph.path = Self.glyphPath(stop: isStop, in: disc.group.bounds)
             disc.glyph.fillColor = isStop ? Self.fill.cgColor : nil
             disc.glyph.strokeColor = isStop ? nil : NSColor(hex: 0xFCFCFB).cgColor
-            disc.glyph.lineWidth = 1.5
+            disc.glyph.lineWidth = 2
             disc.glyph.lineCap = .round
             disc.group.addSublayer(disc.disc)
             disc.group.addSublayer(disc.glyph)
@@ -167,7 +203,7 @@ final class NotchPillView: NSView, PillSkinView {
     }
 
     private var allLayers: [CALayer] {
-        [body, cluster, lamp, timer, barsLayer, textClip, textGroup] + lineLayers + bars + discs.values.flatMap { [$0.group, $0.disc, $0.glyph] }
+        [body, cluster, lamp, timer, barsLayer, textClip, textGroup, pausedLabel, pauseGlyph] + dots + warning.all + lineLayers + bars + discs.values.flatMap { [$0.group, $0.disc, $0.glyph] }
     }
 
     private func rect(for mode: NotchPillLayout.Mode) -> CGRect {
@@ -195,6 +231,9 @@ final class NotchPillView: NSView, PillSkinView {
         PillMotion.set(cluster, "position", point(centre: clusterFrame), timing)
         let region = NotchPillLayout.barsRegion(rightWing: wings.right, locked: locked)
         PillMotion.set(barsLayer, "position", point(centre: CGRect(origin: .zero, size: barsLayer.bounds.size).centred(in: region)), timing)
+        PillMotion.set(
+            dotsLayer, "position", NSValue(point: CGPoint(x: ClassicPillLayout.snap(wings.right.midX, scale: scale), y: wings.right.midY)), timing)
+        layoutPaused(wings: wings, locked: locked, timing: timing)
         let frames = NotchPillLayout.controlFrames(wings: wings)
         for (control, disc) in discs {
             guard let frame = frames[control] else { continue }
@@ -203,6 +242,19 @@ final class NotchPillView: NSView, PillSkinView {
         PillMotion.withoutActions {
             textClip.frame = messageRegion(in: rect)
         }
+    }
+
+    private func layoutPaused(wings: (left: CGRect, right: CGRect), locked: Bool, timing: PillMotion.Timing) {
+        let font = typography.font(.pillMessage, size: NotchPillLayout.headlineSize)
+        let height = Typography.lineHeight(font)
+        let centre = wings.right.midX - (locked ? NotchPillLayout.pausedShift : 0)
+        PillMotion.withoutActions {
+            pausedLabel.string = NSAttributedString(string: "Paused", attributes: [.font: font, .foregroundColor: Self.ink])
+            pausedLabel.bounds = CGRect(x: 0, y: 0, width: wings.right.width, height: height)
+        }
+        let baseline = wings.right.midY - font.capHeight / 2
+        let y = ClassicPillLayout.snap(baseline + font.descender, scale: scale) + height / 2
+        PillMotion.set(pausedLabel, "position", NSValue(point: CGPoint(x: ClassicPillLayout.snap(centre, scale: scale), y: y)), timing)
     }
 
     private func point(centre frame: CGRect) -> NSValue {
@@ -242,7 +294,8 @@ final class NotchPillView: NSView, PillSkinView {
         let isError = message?.isError == true
         PillMotion.withoutActions {
             // A capped message starts with its first line at the top of the room and scrolls up from there.
-            let pad = block.overflow > 0 ? ClassicPillLayout.messageVerticalPadding : 0
+            let metrics = NotchPillLayout.messageMetrics
+            let pad = block.overflow > 0 ? metrics.messageVerticalPadding : 0
             let viewport = CGRect(x: region.minX, y: region.minY + pad, width: region.width, height: max(0, region.height - 2 * pad))
             textClip.frame = viewport
             textGroup.frame = CGRect(origin: .zero, size: viewport.size)
@@ -253,20 +306,32 @@ final class NotchPillView: NSView, PillSkinView {
                     continue
                 }
                 let line = block.lines[index]
-                let font = typography.font(line.isDetail ? .pillDetail : .pillMessage)
+                let font = font(detail: line.isDetail)
                 let color = line.isDetail ? Self.ink.withAlphaComponent(Self.detailAlpha) : (isError ? Self.errorInk : Self.ink)
                 // Cap-height centred on the line's middle, which reads as centred for sentence-case text.
                 let middle = viewport.height / 2 - line.centerOffset
                 let baseline = middle - font.capHeight / 2
                 layer.isHidden = false
                 layer.string = NSAttributedString(string: line.text, attributes: [.font: font, .foregroundColor: color])
+                // The warning sign and the headline sit centred as one.
+                let room = isError && index == 0 ? NotchPillLayout.markRoom : 0
                 layer.frame = CGRect(
-                    x: ClassicPillLayout.messagePadding,
+                    x: metrics.messagePadding + room,
                     y: ClassicPillLayout.snap(baseline + font.descender, scale: scale),
-                    width: viewport.width - 2 * ClassicPillLayout.messagePadding, height: Typography.lineHeight(font)
+                    width: viewport.width - 2 * metrics.messagePadding - room, height: Typography.lineHeight(font)
                 )
+                if isError, index == 0 {
+                    let textWidth = (layer.string as? NSAttributedString)?.size().width ?? 0
+                    // 5 pt between the sign's foot and the headline.
+                    let centre = layer.frame.midX - textWidth / 2 - 5 - (NotchPillLayout.markSize / 2 + 1)
+                    warning.layer.position = CGPoint(x: ClassicPillLayout.snap(centre, scale: scale), y: middle)
+                }
             }
         }
+    }
+
+    private func font(detail: Bool) -> NSFont {
+        typography.font(detail ? .pillDetail : .pillMessage, size: detail ? NotchPillLayout.detailSize : NotchPillLayout.headlineSize)
     }
 
     // MARK: Drawing helpers
@@ -274,18 +339,18 @@ final class NotchPillView: NSView, PillSkinView {
     private static func timerString(_ text: String, color: NSColor) -> NSAttributedString {
         NSAttributedString(
             string: text,
-            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: color])
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold), .foregroundColor: color])
     }
 
     private static func glyphPath(stop: Bool, in bounds: CGRect) -> CGPath {
         let c = CGPoint(x: bounds.midX, y: bounds.midY)
         if stop {
-            let side: CGFloat = 7
+            let side: CGFloat = 8
             return CGPath(
                 roundedRect: CGRect(x: c.x - side / 2, y: c.y - side / 2, width: side, height: side),
                 cornerWidth: 1.5, cornerHeight: 1.5, transform: nil)
         }
-        let h: CGFloat = 3.1
+        let h: CGFloat = 3.5
         let path = CGMutablePath()
         path.move(to: CGPoint(x: c.x - h, y: c.y - h))
         path.addLine(to: CGPoint(x: c.x + h, y: c.y + h))
@@ -324,25 +389,24 @@ final class NotchPillView: NSView, PillSkinView {
         let fadeOut: PillMotion.Timing = presented ? .ease(reduce ? 0.15 : 0.05) : .none
 
         place(timing: bodyTiming)
-        var showsCluster = false
-        var showsBars = false
-        var showsText = false
-        switch new {
-        case .hold, .locked:
-            showsCluster = true
-            showsBars = true
-        case .processing: showsBars = true
-        case .message: showsText = true
+        var isText = false
+        if case .message = new { isText = true }
+        let isRecording = new == .hold || new == .locked
+        func fade(_ layer: CALayer, _ visible: Bool) {
+            PillMotion.set(layer, "opacity", Float(visible ? 1 : 0), visible ? fadeIn : fadeOut)
         }
-        PillMotion.set(cluster, "opacity", showsCluster ? Float(1) : 0, showsCluster ? fadeIn : fadeOut)
-        PillMotion.set(barsLayer, "opacity", showsBars ? Float(1) : 0, showsBars ? fadeIn : fadeOut)
+        fade(cluster, isRecording)
+        fade(barsLayer, isRecording && !isPaused)
+        fade(pausedLabel, isRecording && isPaused)
+        fade(dotsLayer, new == .processing)
         let controlsIn = new == .locked
         for disc in discs.values {
             PillMotion.set(disc.group, "opacity", controlsIn ? Float(1) : 0, controlsIn ? (old != .locked ? fadeIn : .none) : fadeOut)
         }
-        PillMotion.set(textGroup, "opacity", showsText ? Float(1) : 0, showsText ? fadeIn : fadeOut)
+        fade(textGroup, isText)
         layoutBars()
         layoutText()
+        PillMotion.withoutActions { warning.layer.opacity = isText && message?.isError == true ? 1 : 0 }
     }
 
     func showRecording(locked: Bool) {
@@ -355,15 +419,18 @@ final class NotchPillView: NSView, PillSkinView {
         guard paused != isPaused else { return }
         isPaused = paused
         applyRecordingMarks()
+        guard mode == .hold || mode == .locked else { return }
+        let timing: PillMotion.Timing = presented ? .ease(reduceMotion ? 0.15 : 0.12) : .none
+        PillMotion.set(barsLayer, "opacity", Float(paused ? 0 : 1), timing)
+        PillMotion.set(pausedLabel, "opacity", Float(paused ? 1 : 0), timing)
     }
 
-    /// The dot's colour and the clock's: grey and dimmed while paused. A paused dot doesn't blink.
+    /// The clock, and the pause bars in the dot's place while paused.
     private func applyRecordingMarks() {
-        let color = isPaused && isLocked ? Self.ink.withAlphaComponent(Self.detailAlpha) : Self.ink
         PillMotion.withoutActions {
-            lamp.fillColor = (isPaused ? Self.pausedLampColor : Self.lampColor).cgColor
-            if isPaused { lamp.opacity = 1 }
-            timer.string = Self.timerString(clockText, color: color)
+            lamp.isHidden = isPaused
+            pauseGlyph.isHidden = !isPaused
+            timer.string = Self.timerString(clockText, color: Self.ink)
         }
     }
 
@@ -383,11 +450,11 @@ final class NotchPillView: NSView, PillSkinView {
         messageScroll = 0
         block = ClassicPillLayout.messageBlock(
             headline: message.headline, detail: message.detail,
-            headlineLineHeight: Typography.lineHeight(typography.font(.pillMessage)),
-            detailLineHeight: Typography.lineHeight(typography.font(.pillDetail)), scale: scale,
-            maxHeight: NotchPillLayout.messageRoom(notch)
+            headlineLineHeight: Typography.lineHeight(font(detail: false)),
+            detailLineHeight: Typography.lineHeight(font(detail: true)), scale: scale, metrics: NotchPillLayout.messageMetrics,
+            maxHeight: NotchPillLayout.messageRoom(notch), iconRoom: message.isError ? NotchPillLayout.markRoom : 0
         ) { text, isDetail in
-            NSAttributedString(string: text, attributes: [.font: self.typography.font(isDetail ? .pillDetail : .pillMessage)]).size().width
+            NSAttributedString(string: text, attributes: [.font: self.font(detail: isDetail)]).size().width
         }
         apply(.message(width: block.width, height: block.height))
     }
@@ -409,14 +476,13 @@ final class NotchPillView: NSView, PillSkinView {
         layoutBars()
     }
 
-    /// A short run of tall bars travelling back and forth along the row.
+    /// Three dots in the right wing, the bright one moving along them. Under Reduce Motion they stay as first drawn.
     func updateProcessing(time: TimeInterval) {
         guard mode == .processing else { return }
-        let lit = BarModel.processingColumns(time: time, columns: BarModel.barCount)
-        let next = (0..<BarModel.barCount).map { NotchPillLayout.barHeight(fraction: lit.contains($0) ? 0.55 : 0, scale: scale) }
-        guard next != heights else { return }
-        heights = next
-        layoutBars()
+        let step = reduceMotion || !time.isFinite ? 0 : Int(max(0, time) / Self.dotStep)
+        PillMotion.withoutActions {
+            for (i, dot) in dots.enumerated() { dot.opacity = ClassicPillView.dotAlphas[(i - step % 3 + 3) % 3] }
+        }
     }
 
     /// The timer, and the lamp: steady while holding, blinking while locked.
@@ -478,6 +544,8 @@ final class NotchPillView: NSView, PillSkinView {
             container.opacity = reduce ? 0 : 1
             cluster.opacity = 0
             barsLayer.opacity = 0
+            pausedLabel.opacity = 0
+            dotsLayer.opacity = 0
             textGroup.opacity = 0
             discs.values.forEach { $0.group.opacity = 0 }
         }
@@ -496,7 +564,7 @@ final class NotchPillView: NSView, PillSkinView {
         } else {
             let duration = Self.leaveDuration
             PillMotion.set(body, "path", NotchPillLayout.bodyPath(rect: collapsedRect), .easeIn(duration))
-            for layer in [cluster, barsLayer, textGroup] + discs.values.map(\.group) {
+            for layer in [cluster, barsLayer, pausedLabel, dotsLayer, textGroup] + discs.values.map(\.group) {
                 PillMotion.set(layer, "opacity", Float(0), .easeIn(duration * 0.6))
             }
             PillMotion.set(container, "opacity", Float(0), .easeIn(duration))

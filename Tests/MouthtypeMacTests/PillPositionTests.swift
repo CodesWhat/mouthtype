@@ -319,7 +319,7 @@ import Testing
         let view = DeliveryCardView(frame: .zero)
         let grew = controller.growCard(
             view: view, face: CGSize(width: 224, height: 100),
-            readout: CardReadout(label: "Undo", isClock: true, tone: .alert, progress: 1)
+            readout: CardReadout(label: "SAFE", tone: .alert)
         )
         #expect(!grew && !controller.isGrown)
     }

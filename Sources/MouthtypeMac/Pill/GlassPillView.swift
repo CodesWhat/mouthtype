@@ -38,7 +38,9 @@ struct GlassPillEnvironment {
 @MainActor
 final class GlassPillView: NSView, PillSkinView {
     static let clearInk = NSColor(hex: 0x1D1D1F)
-    static let clearErrorInk = NSColor(hex: 0xD70015)
+    static let clearErrorInk = NSColor(hex: 0xB80012)
+    static let smokedErrorInk = NSColor(hex: 0xFF8A7F)
+    static let smokedHole = NSColor(hex: 0x222228)
 
     private let classic: ClassicPillView
     private let glass = NSGlassEffectView()
@@ -137,11 +139,11 @@ final class GlassPillView: NSView, PillSkinView {
         case .glass(.clear):
             glass.style = .clear
             glass.tintColor = NSColor.white.withAlphaComponent(0.12)
-            classic.setInk(Self.clearInk, error: Self.clearErrorInk)
+            classic.setInk(Self.clearInk, error: Self.clearErrorInk, behind: .white)
         case .glass(.smoked):
             glass.style = .regular
             glass.tintColor = NSColor(srgbRed: 18 / 255, green: 18 / 255, blue: 22 / 255, alpha: 0.55)
-            classic.setInk(ClassicPillView.ink, error: ClassicPillView.errorInk)
+            classic.setInk(ClassicPillView.ink, error: Self.smokedErrorInk, behind: Self.smokedHole)
         case .solid:
             classic.setInk(ClassicPillView.ink, error: ClassicPillView.errorInk)
         }
@@ -185,6 +187,8 @@ final class GlassPillView: NSView, PillSkinView {
     // MARK: PillSkinView
 
     func showRecording(locked: Bool) { classic.showRecording(locked: locked) }
+    func setPaused(_ paused: Bool) { classic.setPaused(paused) }
+    var isPaused: Bool { classic.isPaused }
     func beginProcessing() { classic.beginProcessing() }
     func showMessage(_ message: PillMessage, overRecording: Bool) { classic.showMessage(message, overRecording: overRecording) }
     func applyTypography(_ typography: Typography) { classic.applyTypography(typography) }

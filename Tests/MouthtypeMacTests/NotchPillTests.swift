@@ -763,21 +763,21 @@ private final class NotchClipboard: ClipboardWriting {
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: NotchClipboard(), clock: FakeClock(start: 0))
         cards.anchor = { [weak pill] in pill?.cardAnchor() }
         presenter.onCardChange = { [weak pill] card in
-            if let message = card?.pillMessage { pill?.showCardMessage(message) } else { pill?.hideCardMessage() }
+            if card?.pillMessage != nil { pill?.hide() }
         }
         return (pill, cards, presenter)
     }
 
     private let longText = String(repeating: "A long dictated sentence that wraps over several lines of the card. ", count: 8)
 
-    @Test func aPasteFailureCardClearsTheMessageTheTabGrewAfterItWasPlaced() throws {
+    @Test func aPasteFailureCardLeavesTheTabQuietAndSitsUnderIt() throws {
         let (pill, cards, presenter) = rig(screen: notchScreen)
         pill.showProcessing(cancellable: true)
         presenter.present(.pasteFailed("Short text"))
         let pillBottom = pill.panel.frame.minY + pill.skin.bodyFrame.minY
-        let faceTop = cards.panel.frame.maxY - CardLayout.shadowMargin
-        #expect(pill.skin.bodyFrame.height > NotchPillLayout.restingHeight(NotchGeometry.measure(notchScreen)))
-        #expect(faceTop <= pillBottom - CardLayout.pillGap + 0.5)
+        let faceTop = cards.panel.frame.maxY - 1.5 * CardLayout.shadowMargin
+        #expect(pill.state == .hidden)
+        #expect(faceTop <= pillBottom - 1.5 * CardLayout.pillGap + 0.5)
         presenter.dismiss()
         pill.hide()
     }
@@ -790,10 +790,10 @@ private final class NotchClipboard: ClipboardWriting {
         pill.showProcessing(cancellable: true)
         presenter.present(.pasteFailed(longText))
         let pillBottom = pill.panel.frame.minY + pill.skin.bodyFrame.minY
-        let face = cards.panel.frame.insetBy(dx: CardLayout.shadowMargin, dy: CardLayout.shadowMargin)
+        let face = cards.panel.frame.insetBy(dx: 1.5 * CardLayout.shadowMargin, dy: 1.5 * CardLayout.shadowMargin)
         #expect(cards.view.frames?.transcriptScrolls == true)
         #expect(face.minY >= short.visibleFrame.minY - 0.5)
-        #expect(face.maxY <= pillBottom - CardLayout.pillGap + 0.5)
+        #expect(face.maxY <= pillBottom - 1.5 * CardLayout.pillGap + 0.5)
         presenter.dismiss()
         pill.hide()
     }

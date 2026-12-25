@@ -14,7 +14,6 @@ protocol CardMerging: AnyObject {
     /// Grows the pill into `view`, a card `face` big. False when the pill in use has no card form.
     @discardableResult
     func growCard(view: DeliveryCardView, face: CGSize, readout: CardReadout) -> Bool
-    func updateCardReadout(_ readout: CardReadout)
     /// The card is gone; the pill shrinks back.
     func shrinkCard()
 }
@@ -290,7 +289,6 @@ final class DeliveryCardController: CardSurface {
                 guard let self else { return }
                 if self.isMerged {
                     self.mergedView.tick()
-                    if let readout = self.mergedView.readout { self.merger?.updateCardReadout(readout) }
                 } else {
                     self.view.tick()
                 }

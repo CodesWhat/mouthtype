@@ -8,13 +8,12 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
 
 @MainActor
 @Suite struct PillFollowUpTests {
-    @Test func theLargeMessageFaceIsTwentyEightPointsInAnyFont() {
+    @Test func theMessageFaceTakesTheSizeItIsGivenInAnyFont() {
         for choice in [TextFontChoice.systema, .system, .rounded, .serif, .mono] {
             let typography = Typography(choice: choice)
-            #expect(typography.font(.pillMessage, scale: 2).pointSize == 28)
-            #expect(typography.font(.pillDetail, scale: 2).pointSize == 22)
+            #expect(typography.font(.pillMessage, size: ClassicPillLayout.Metrics.large.headlineSize).pointSize == 24)
+            #expect(typography.font(.pillDetail, size: ClassicPillLayout.Metrics.large.detailSize).pointSize == 18)
         }
-        #expect(Typography(choice: .system).font(.pillMessage).pointSize == 12)
     }
 
     @Test(arguments: [PillScale.small, .standard, .large])

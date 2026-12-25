@@ -33,7 +33,7 @@ private final class CardRig {
         cards.onAction = { [weak presenter] in presenter?.perform($0) }
         cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }
         presenter.onCardChange = { [weak pill] card in
-            if let message = card?.pillMessage { pill?.showCardMessage(message) } else { pill?.hideCardMessage() }
+            if card?.pillMessage != nil { pill?.hide() }
         }
     }
 
@@ -54,37 +54,29 @@ private final class CardRig {
 @Suite struct CardScaleTests {
     typealias C = CardLayout
 
-    private func input(scale k: CGFloat) -> C.Input {
+    private func input(_ m: C.Metrics) -> C.Input {
         C.Input(
-            headerTextHeight: 16 * k, headerLineHeight: 16 * k, transcriptTextHeight: 54 * k, transcriptLineHeight: 18 * k,
-            buttonLabelWidths: [28 * k, 40 * k], hasCountdownBar: true
+            titleTextHeight: m.row, detailTextHeight: m.line, transcriptTextHeight: 3 * m.line, transcriptLineHeight: m.line,
+            buttonLabelWidths: [28, 40], hasCountdown: true
         )
     }
 
-    @Test func largeIsExactlyTwiceStandardInEveryLength() throws {
-        let one = C.make(input(scale: 1)), two = C.make(input(scale: 2), scale: 2)
-        #expect(two.size == CGSize(width: one.size.width * 2, height: one.size.height * 2))
-        #expect(two.size.width == 448)
-        func doubled(_ r: CGRect?) -> CGRect? { r.map { CGRect(x: $0.minX * 2, y: $0.minY * 2, width: $0.width * 2, height: $0.height * 2) } }
-        #expect(two.dot == doubled(one.dot) && two.header == doubled(one.header) && two.dismiss == doubled(one.dismiss))
-        #expect(two.transcript == doubled(one.transcript) && two.bar == doubled(one.bar))
-        #expect(two.buttons == one.buttons.map { doubled($0)! })
-        let bar = try #require(two.bar)
-        #expect(two.dismiss.width == 48 && two.buttons[0].height == 52 && bar.height == 6)
+    @Test(arguments: [PillScale.small, .standard, .large], [CGFloat(1), 2])
+    func everySizeLandsOnWholePixels(scale: PillScale, backing: CGFloat) throws {
+        let f = C.make(input(C.Metrics(scale)), scale: scale, backing: backing)
+        #expect(f.size.width == C.Metrics(scale).width)
+        let rects = [f.header, f.dismiss] + f.buttons + [f.detail, f.transcript, f.ring].compactMap { $0 }
+        #expect(rects.allSatisfy { r in [r.minX, r.minY, r.width, r.height].allSatisfy { ($0 * backing) == ($0 * backing).rounded() } })
     }
 
-    @Test func theFiveLineCapDoublesToo() {
-        var long = input(scale: 2)
-        long.transcriptTextHeight = 800
-        let frames = C.make(long, scale: 2)
-        #expect(frames.transcriptScrolls && frames.transcript?.height == 5 * 36)
-    }
-
-    @Test func aCardWithoutADotGivesTheTextTheDotsRoom() {
-        let withDot = C.make(input(scale: 1)), without = C.make(input(scale: 1), showsDot: false)
-        #expect(withDot.header.minX == 25 && without.header.minX == 12)
-        #expect(without.header.width - withDot.header.width == 13)
-        #expect(without.size == withDot.size)
+    @Test func theFiveLineCapFollowsTheSizesLineHeight() {
+        for scale in [PillScale.small, .standard, .large] {
+            let m = C.Metrics(scale)
+            var long = input(m)
+            long.transcriptTextHeight = 800
+            let frames = C.make(long, scale: scale)
+            #expect(frames.transcriptScrolls && frames.transcript?.height == 5 * m.line)
+        }
     }
 
     @Test func thePanelFrameScalesTheMarginAndTheGap() {
@@ -100,19 +92,17 @@ private final class CardRig {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let k = scale.factor
+        let m = C.Metrics(scale)
         let view = DeliveryCardView(frame: .zero)
         view.configure(style: style, scale: scale, embedded: style.mergesIntoPill)
         let size = view.render(CardViewState(card: .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))), typography: Typography(choice: .systema))
         let frames = try #require(view.frames)
         let margin = style.mergesIntoPill ? 0 : C.shadowMargin * k
-        #expect(frames.size.width == 224 * k && size.width == 224 * k + 2 * margin)
-        #expect(frames.dismiss.width == 24 * k && frames.dismiss.height == 24 * k)
-        #expect(frames.buttons.count == 2 && frames.buttons.allSatisfy { $0.height == 26 * k && $0.width >= 64 * k })
-        #expect(frames.bar?.height == (style.mergesIntoPill ? nil : 3 * k))
-        #expect(frames.header.minX == (style.mergesIntoPill ? 12 : 25) * k)
-        #expect(view.showsDot == !style.mergesIntoPill)
-        #expect(frames.buttons.last?.maxX == 212 * k)
-        #expect(view.palette.showsDot == !style.mergesIntoPill)
+        #expect(frames.size.width == m.width && size.width == m.width + 2 * margin)
+        #expect(frames.dismiss.width == m.dismiss && frames.dismiss.height == m.dismiss)
+        #expect(frames.buttons.count == 2 && frames.buttons.allSatisfy { $0.height == m.buttonHeight && $0.width >= m.minButtonWidth })
+        #expect(frames.ring != nil && view.ringFraction != nil)
+        #expect(frames.header.minX == m.padding && frames.buttons.first?.minX == m.padding)
     }
 
     @Test(arguments: [CardStyle.classic, .glass, .matrix, .minimal], [PillScale.small, .standard, .large])
@@ -125,8 +115,8 @@ private final class CardRig {
         view.render(CardViewState(card: .pasteFailed(words)), typography: Typography(choice: .systema))
         let frames = try #require(view.frames)
         #expect(frames.transcriptScrolls)
-        let line = Typography(choice: .systema).font(.body, scale: scale.factor)
-        let lineHeight = Typography.lineHeight(line) + max(0, round(line.pointSize * 1.38) - Typography.lineHeight(line))
+        let m = C.Metrics(scale)
+        let lineHeight = max(m.line, Typography.lineHeight(Typography(choice: .systema).font(.body, size: m.textSize)))
         #expect(frames.transcript?.height == ceil(5 * lineHeight))
     }
 }
@@ -139,22 +129,21 @@ private final class CardRig {
         #expect(PillSkinKind.hifi.cardStyle == .hifi && PillSkinKind.classic.cardStyle == .classic)
         #expect(PillSkinKind.glass.cardStyle == .glass && PillSkinKind.matrix.cardStyle == .matrix && PillSkinKind.minimal.cardStyle == .minimal)
         let hifi = CardPalette.resolve(style: PillSkinKind.hifi.cardStyle, dark: false)
-        #expect(hifi.ink == hex(0xF4F3E8) && hifi.primaryFill == hex(0xF4F3E8) && hifi.bodyFill != nil && hifi.showsDot)
-        #expect(hifi.accent(for: .pasteFailed) == hex(0xFF453A) && hifi.accent(for: .rememberSpelling) == hex(0xF4F3E8))
+        #expect(hifi.ink == hex(0xF4F3E8) && hifi.primaryFill == hex(0xF4F3E8) && hifi.bodyFill != nil)
+        #expect(hifi.accent(for: .alert) == hex(0xFF6B5E) && hifi.accent(for: .quiet) == hex(0xF4F3E8))
     }
 
     @Test func glassQuestionsGetTheAmberAccentAndSecondaryButtonsAreChips() {
         let glass = CardPalette.resolve(style: .glass, dark: true, glass: .glass(.smoked))
-        #expect(glass.accent(for: .rememberSpelling) == hex(0xFFB327) && glass.accent(for: .forgetSpelling) == hex(0xFFB327))
-        #expect(glass.accent(for: .recoverOffer) == hex(0xFFB327))
-        #expect(glass.accent(for: .pasteFailed) == hex(0xFF453A) && glass.accent(for: .recovered) == hex(0xF4F3E8))
-        #expect(glass.chips && glass.bodyFill == nil && glass.showsDot)
+        #expect(glass.accent(for: .question) == hex(0xFFB327))
+        #expect(glass.accent(for: .alert) == hex(0xFF6B5E) && glass.accent(for: .quiet) == hex(0xF4F3E8))
+        #expect(glass.chips && glass.bodyFill == nil)
         #expect(!CardPalette.classic.chips)
     }
 
     @Test func clearGlassUsesTheDarkInk() {
         let clear = CardPalette.resolve(style: .glass, dark: false, glass: .glass(.clear))
-        #expect(clear.ink == hex(0x1D1D1F) && clear.warn == hex(0xD70015) && clear.primaryFill == hex(0x1D1D1F))
+        #expect(clear.ink == hex(0x1D1D1F) && clear.warn == hex(0xB80012) && clear.primaryFill == hex(0x1D1D1F))
         let solid = CardPalette.resolve(style: .glass, dark: false, glass: .solid(.reduceTransparency))
         #expect(solid.ink == hex(0xF4F3E8) && solid.bodyFill != nil)
     }
@@ -162,7 +151,7 @@ private final class CardRig {
     @Test func matrixIsAnAmberSquircleOnTheMatrixBody() {
         for dark in [true, false] {
             let matrix = CardPalette.resolve(style: .matrix, dark: dark)
-            #expect(matrix.primaryFill == hex(0xFFB327) && matrix.squircleControls && !matrix.showsDot && matrix.bodyFill == nil)
+            #expect(matrix.primaryFill == hex(0xFFB327) && matrix.squircleControls && matrix.bodyFill == nil)
         }
         #expect(CardPalette.resolve(style: .matrix, dark: true).ink == hex(0xF4F3E8))
     }
@@ -182,8 +171,8 @@ private final class CardRig {
             for colour in [palette.ink, palette.body, palette.emphasis, palette.quiet, palette.question, palette.secondaryText, palette.dismissGlyph] {
                 #expect(colour != palette.primaryFill && colour != hex(0x315B54))
             }
-            for kind in [DeliveryCard.Kind.recovered, .rememberSpelling, .recoverOffer, .cancelled] {
-                #expect(palette.accent(for: kind) != hex(0x315B54) && palette.accent(for: kind) != palette.primaryFill)
+            for tone in [CardReadout.Tone.quiet, .question] {
+                #expect(palette.accent(for: tone) != hex(0x315B54) && palette.accent(for: tone) != palette.primaryFill)
             }
         }
     }
@@ -220,8 +209,8 @@ private final class CardRig {
 
     @Test func minimalLightAndDarkFollowTheSpec() {
         let light = CardPalette.resolve(style: .minimal, dark: false)
-        #expect(light.ink == hex(0x1D1D1F) && light.warn == hex(0xD70015) && light.quiet == hex(0x1D1D1F))
-        #expect(light.accent(for: .recovered) == hex(0x1D1D1F) && light.accent(for: .pasteFailed) == hex(0xD70015))
+        #expect(light.ink == hex(0x1D1D1F) && light.warn == hex(0xB80012) && light.quiet == hex(0x1D1D1F))
+        #expect(light.accent(for: .quiet) == hex(0x1D1D1F) && light.accent(for: .alert) == hex(0xB80012))
         #expect(light.primaryFill == hex(0xD3E58B) && light.primaryText == hex(0x1D1D1F))
         let dark = CardPalette.resolve(style: .minimal, dark: true)
         #expect(dark.ink == hex(0xF4F3E8) && dark.primaryFill == hex(0xD3E58B) && dark.primaryText == hex(0x1F1F21))
@@ -283,16 +272,13 @@ private final class CardRig {
     }
 
     @Test func aTranscriptCardSaysSafe() {
-        let failed = readout(.pasteFailed("x"))
-        #expect(failed == CardReadout(label: "SAFE", isClock: false, tone: .alert, progress: nil))
+        #expect(readout(.pasteFailed("x")) == CardReadout(label: "SAFE", tone: .alert))
         #expect(readout(.recovered("x"))?.tone == .quiet)
     }
 
-    @Test func aCountdownCardShowsTheClockAndTheBar() throws {
-        let undo = try #require(readout(.cancelled()))
-        #expect(undo.isClock && undo.label == "0:05" && undo.tone == .alert && (undo.progress ?? 0) > 0.9)
-        let ask = try #require(readout(.rememberSpelling(SpellingPair(heard: "a", corrected: "b"))))
-        #expect(ask.isClock && ask.label == "0:08" && ask.tone == .question)
+    @Test func aCountdownCardLeavesTheRowToTheRing() throws {
+        #expect(readout(.cancelled()) == CardReadout(label: "", tone: .quiet))
+        #expect(readout(.rememberSpelling(SpellingPair(heard: "a", corrected: "b"))) == CardReadout(label: "", tone: .question))
     }
 
     @Test func aCardWithNothingToReassureAboutHasAnEmptyLabel() {
@@ -316,8 +302,8 @@ private final class CardRig {
             for (size, scale) in [("small", PillScale.small), ("standard", .standard), ("large", .large)] {
                 let rig = CardRig(skin: kind.rawValue, size: size)
                 let anchor = try #require(rig.pill.cardAnchor())
-                // The notch tab ignores the size setting and never folds a card into itself.
-                let expected = kind == .notch ? PillScale.small : scale
+                // The notch tab ignores the size setting and never folds a card into itself; its card is the Standard one.
+                let expected = kind == .notch ? PillScale.standard : scale
                 #expect(anchor.style == kind.cardStyle && anchor.scale == expected && (anchor.merger != nil) == (kind != .notch))
             }
         }
@@ -330,7 +316,6 @@ private final class CardRig {
         #expect(!rig.cards.isMerged && !rig.pill.isGrown)
         #expect(rig.cards.panel.isVisible)
         #expect(rig.cards.view.style == (skin == "glass" ? .glass : skin == "hifi" ? .hifi : .classic))
-        #expect(rig.cards.view.palette.showsDot)
         if skin == "hifi" { #expect(rig.cards.view.palette.primaryFill == NSColor(hex: 0xF4F3E8)) }
         rig.finish()
     }
@@ -339,8 +324,10 @@ private final class CardRig {
         for skin in ["classic", "glass", "hifi"] {
             let rig = CardRig(skin: skin, size: "large")
             rig.presenter.present(.pasteFailed("Send the notes."))
-            #expect(rig.cards.panel.frame.width == 512)
-            #expect(rig.cards.view.faceSize.width == 448)
+            if skin != "hifi" {
+                #expect(rig.cards.panel.frame.width == 512)
+                #expect(rig.cards.view.faceSize.width == 448)
+            }
             rig.finish()
         }
     }
@@ -402,7 +389,7 @@ private final class CardRig {
         rig.defaults.set(position.rawValue, forKey: PillPositionPreference.key)
         rig.pill.screensSource = { [screen] }
         rig.pill.pointerSource = { CGPoint(x: 640, y: 400) }
-        rig.pill.showCardMessage(PillMessage(String(repeating: "The field did not change. ", count: 20), isError: true))
+        rig.pill.showMessage(PillMessage(String(repeating: "The field did not change. ", count: 20), isError: true), duration: 2)
         let body = rig.pill.panel.convertToScreen(rig.pill.host.convert(rig.pill.skin.bodyFrame, to: nil))
         #expect(screen.frame.contains(body) && rig.pill.panel.frame.width <= 1280, "\(body)")
         rig.finish()
@@ -418,7 +405,8 @@ private final class CardRig {
         let squircle = try #require(rig.squircle)
         let grown = try #require(squircle.grownFrame)
         let face = rig.cards.mergedView.faceSize
-        #expect(grown.width == 224 * k && face.width == 224 * k)
+        let width = CardLayout.Metrics(size == "large" ? .large : size == "standard" ? .standard : .small).width
+        #expect(grown.width == width && face.width == width)
         #expect(grown.height == face.height + 30 * k)
         let panel = rig.pill.panel.frame
         #expect(panel.height >= grown.height + 20 + 16 * k && panel.width >= grown.width + 32 * k)
@@ -426,8 +414,8 @@ private final class CardRig {
         #expect(abs(panel.midX - (rig.screen(CGPoint(x: grown.midX, y: grown.midY)).x)) <= 1)
         #expect(squircle.cardFrame?.maxY == grown.maxY && squircle.cardFrame?.height == face.height)
         #expect(rig.pill.cardView === rig.cards.mergedView && rig.pill.host.cardView === rig.cards.mergedView)
-        // The row stays at the bottom and says the short thing, and the long line under the card is gone.
-        #expect(squircle.readoutLabel == "SAFE" && squircle.lampTone == .alert && rig.pill.cardHeld)
+        // The row stays at the bottom and says the short thing, and the bar says nothing else.
+        #expect(squircle.readoutLabel == "SAFE" && squircle.lampTone == .alert && rig.pill.state == .hidden)
         #expect(squircle.rowRect.height == 30 * k && squircle.rowRect.minY == grown.minY)
         rig.finish()
     }
@@ -557,10 +545,9 @@ private final class CardRig {
         let second = try #require(rig.squircle?.grownFrame)
         #expect(rig.pill.isGrown && rig.cards.isMerged && second.height > first.height && second.minY == first.minY)
         rig.presenter.present(.rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean")))
-        #expect(rig.pill.isGrown && rig.squircle?.readoutLabel == "0:08" && rig.squircle?.lampTone == .question)
-        #expect(!rig.pill.cardHeld)
+        #expect(rig.pill.isGrown && rig.squircle?.readoutLabel == "" && rig.squircle?.lampTone == .question)
         rig.presenter.present(.pasteFailed("again"))
-        #expect(rig.squircle?.readoutLabel == "SAFE" && rig.pill.cardHeld)
+        #expect(rig.squircle?.readoutLabel == "SAFE" && rig.pill.state == .hidden)
         rig.presenter.dismiss()
         #expect(!rig.pill.isGrown)
         rig.finish()
@@ -569,8 +556,8 @@ private final class CardRig {
     @Test func aCardWithoutALineHoldsTheGrownPillByItself() throws {
         let rig = CardRig(skin: "minimal")
         rig.presenter.present(.cancelled())
-        #expect(rig.pill.isGrown && rig.pill.state == .hidden && !rig.pill.cardHeld)
-        #expect(rig.squircle?.readoutLabel == "0:05" && rig.squircle?.cardProgress != nil)
+        #expect(rig.pill.isGrown && rig.pill.state == .hidden)
+        #expect(rig.squircle?.readoutLabel == "" && rig.cards.mergedView.ringFraction != nil)
         #expect(rig.pill.panel.isVisible)
         rig.presenter.dismiss()
         #expect(!rig.pill.isGrown && rig.pill.state == .hidden)
@@ -641,7 +628,6 @@ private final class CardRig {
 @MainActor
 private final class RefusingMerger: CardMerging {
     func growCard(view: DeliveryCardView, face: CGSize, readout: CardReadout) -> Bool { false }
-    func updateCardReadout(_ readout: CardReadout) {}
     func shrinkCard() {}
 }
 
@@ -664,7 +650,8 @@ private final class RefusingMerger: CardMerging {
             #expect(abs(group.minX - (grown.width - group.maxX)) <= 1.5 * k)
             #expect(group.minX > 12 * k)
             // The label really moved with it.
-            #expect(abs(squircle.readoutLabelMinX - (group.minX + 62 * k)) <= 0.5)
+            let m = MatrixPillLayout.Metrics(rig.pill.pillScale, flavor: skin == "matrix" ? .matrix : .minimal)
+            #expect(abs(squircle.readoutLabelMinX - (group.minX + m.labelX - m.padLeft)) <= 0.5)
             rig.finish()
         }
     }
@@ -775,17 +762,15 @@ private final class RefusingMerger: CardMerging {
 
     // MARK: F5
 
-    @Test func aLightMinimalCardHasItsOwnLighterBodyAndThePillKeepsItsOwn() {
+    @Test func aMinimalCardKeepsThePillsBody() {
         _ = NSApplication.shared
-        let card = MinimalPillView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let card = MinimalPillView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         card.appearance = NSAppearance(named: .aqua)
         #expect(card.bodyColours == [NSColor(hex: 0xFBFBFC), NSColor(hex: 0xE6E6EA)])
-        card.growCard(width: 224, height: 120, readout: CardReadout(label: "SAFE", isClock: false, tone: .alert, progress: nil), showReadout: true)
-        #expect(card.bodyColours == [NSColor(hex: 0xFBFBFC), NSColor(hex: 0xF0F0F3)])
-        card.shrinkCard()
+        card.growCard(width: 336, height: 120, readout: CardReadout(label: "SAFE", tone: .alert), showReadout: true)
         #expect(card.bodyColours == [NSColor(hex: 0xFBFBFC), NSColor(hex: 0xE6E6EA)])
+        card.shrinkCard()
         card.appearance = NSAppearance(named: .darkAqua)
-        card.growCard(width: 224, height: 120, readout: CardReadout(label: "SAFE", isClock: false, tone: .alert, progress: nil), showReadout: true)
         #expect(card.bodyColours == [SquirclePalette.darkBody.top, SquirclePalette.darkBody.bottom])
     }
 

@@ -60,14 +60,30 @@ struct DeliveryCard: Equatable, Sendable {
     var actions: [CardAction]
     /// Seconds the card stays up on its own, shown as a countdown; nil for a card that waits to be dismissed.
     var countdown: TimeInterval?
+    /// A second line VoiceOver hears that the card doesn't draw.
+    var spokenDetail: String? = nil
 
-    /// What the pill says under this card, so it adds to the header instead of repeating it: the header's detail line
-    /// when it has one, else that the transcript is safe, else nothing.
+    /// How the card reads: a failure, good news, or a question. A cancel is the user's own doing, not a failure.
+    var tone: CardReadout.Tone {
+        kind.isQuestion ? .question : kind.isQuiet || kind == .cancelled ? .quiet : .alert
+    }
+
+    /// The transcript the card draws. The Accessibility card only says where the text is; Copy still copies it.
+    var shownTranscript: String? { kind == .needsAccessibility ? nil : transcript }
+
+    /// Command-V as the card writes it, and as it is read aloud.
+    static let pasteKeys = "\u{2318}V"
+    static func spoken(_ text: String) -> String { text.replacingOccurrences(of: pasteKeys, with: "Command V") }
+
+    /// The line VoiceOver hears after the header, so it adds to the header instead of repeating it: the header's detail
+    /// line when it has one, else that the transcript is safe, else nothing. The bar stays quiet under a card.
     var pillMessage: PillMessage? {
         let lines = header.split(separator: "\n", omittingEmptySubsequences: true)
         let text: String
         if lines.count > 1 {
             text = String(lines[1])
+        } else if let spokenDetail {
+            text = spokenDetail
         } else if transcript != nil {
             text = Self.textIsSafe
         } else {
@@ -101,7 +117,7 @@ struct DeliveryCard: Equatable, Sendable {
     static func needsAccessibility(_ text: String) -> DeliveryCard {
         DeliveryCard(
             kind: .needsAccessibility,
-            header: "Copied. Press Cmd+V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you",
+            header: "Copied. Press \(pasteKeys) to paste\nAllow Accessibility and Mouthtype pastes for you.",
             transcript: text, actions: [.copy], countdown: offerWindow)
     }
 
@@ -132,8 +148,8 @@ struct DeliveryCard: Equatable, Sendable {
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
         DeliveryCard(
-            kind: .pasteFailed, header: "Paste didn't land\nThe field didn't change", transcript: text,
-            actions: [.copy], countdown: nil
+            kind: .pasteFailed, header: "Paste didn't land", transcript: text,
+            actions: [.copy], countdown: nil, spokenDetail: "The field didn't change"
         )
     }
 

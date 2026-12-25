@@ -7,63 +7,71 @@ import Testing
     typealias L = MatrixPillLayout
 
     @Test(arguments: [PillScale.small, .standard, .large])
-    func theSquircleIs30PointsAndTwiceThatAtLarge(scale: PillScale) {
+    func theSquircleHasItsOwnHeightAndWidthsAtEachSize(scale: PillScale) {
         let m = L.Metrics(scale)
-        #expect(m.height == 30 * scale.factor)
-        #expect(L.capsuleHeight(.hold, metrics: m) == 30 * scale.factor)
-        #expect(L.capsuleHeight(.message(width: 200, height: 52), metrics: m) == 52)
-        #expect(L.capsuleWidth(.hold, metrics: m) == 108 * scale.factor)
-        #expect(L.capsuleWidth(.processing, metrics: m) == 108 * scale.factor)
-        #expect(L.capsuleWidth(.locked, metrics: m) == 155 * scale.factor)
+        let expected: (height: CGFloat, held: CGFloat, locked: CGFloat) =
+            scale == .small ? (30, 112, 160) : scale == .standard ? (45, 148, 234) : (60, 184, 306)
+        #expect(m.height == expected.height)
+        #expect(L.capsuleHeight(.hold, metrics: m) == expected.height)
+        #expect(L.capsuleHeight(.message(width: 200, height: 72), metrics: m) == 72)
+        #expect(L.capsuleWidth(.hold, metrics: m) == expected.held)
+        #expect(L.capsuleWidth(.processing, metrics: m) == expected.held)
+        #expect(L.capsuleWidth(.locked, metrics: m) == expected.locked)
     }
 
     @Test(arguments: [PillScale.small, .standard, .large])
     func theGridOf13x7DotsFitsTheMeterSlot(scale: PillScale) {
         let m = L.Metrics(scale)
-        let midY: CGFloat = 15 * scale.factor
+        let dot: CGFloat = scale == .small ? 2 : scale == .standard ? 3 : 4
+        let midY = m.height / 2
         var frames: [CGRect] = []
         for column in 0..<L.columns { for row in 0..<L.rows { frames.append(L.dotFrame(column: column, row: row, x: m.meterX, midY: midY, metrics: m)) } }
         #expect(frames.count == 91)
-        #expect(frames.allSatisfy { $0.width == 2 * scale.factor && $0.height == 2 * scale.factor })
+        #expect(frames.allSatisfy { $0.width == dot && $0.height == dot })
         let union = frames.reduce(CGRect.null) { $0.union($1) }
-        #expect(union.width == 38 * scale.factor && union.height == 20 * scale.factor)
+        #expect(union.width == 12 * (dot + 1) + dot && union.height == 6 * (dot + 1) + dot)
         #expect(union.minX == m.meterX && union.maxX == m.meterX + m.meterWidth)
-        #expect(union.midY == midY)
+        #expect(abs(union.midY - midY) <= 0.5)
         #expect(union.minY >= 0 && union.maxY <= m.height)
         let first = L.dotFrame(column: 0, row: 0, x: m.meterX, midY: midY, metrics: m)
         let next = L.dotFrame(column: 1, row: 1, x: m.meterX, midY: midY, metrics: m)
-        #expect(next.minX - first.minX == 3 * scale.factor && next.minY - first.minY == 3 * scale.factor)
+        #expect(next.minX - first.minX == dot + 1 && next.minY - first.minY == dot + 1)
     }
 
     @Test(arguments: [PillScale.small, .standard, .large])
-    func tenPlainBarsSitAt4PointPitch(scale: PillScale) {
-        let m = L.Metrics(scale)
-        let frames = (0..<L.barCount).map { L.barFrame(index: $0, halfRows: 2, x: m.meterX, midY: 15 * scale.factor, metrics: m) }
+    func tenPlainBarsFillTheMinimalMeterSlot(scale: PillScale) {
+        let m = L.Metrics(scale, flavor: .minimal)
+        let bar: CGFloat = scale == .small ? 2 : scale == .standard ? 3 : 4
+        let heights: [CGFloat] = scale == .small ? [2, 2, 8, 14, 20] : scale == .standard ? [3, 3, 13, 21, 31] : [4, 4, 18, 28, 42]
+        let frames = (0..<L.barCount).map { L.barFrame(index: $0, halfRows: 2, x: m.meterX, midY: m.height / 2, metrics: m) }
         #expect(frames.count == 10)
-        #expect(frames.allSatisfy { $0.width == 2 * scale.factor })
-        #expect(zip(frames, frames.dropFirst()).allSatisfy { $1.minX - $0.minX == 4 * scale.factor })
+        #expect(frames.allSatisfy { $0.width == bar })
+        #expect(zip(frames, frames.dropFirst()).allSatisfy { $1.minX - $0.minX == 2 * bar })
         let union = frames.reduce(CGRect.null) { $0.union($1) }
-        #expect(union.width == L.meterWidth * scale.factor && union.maxX == m.meterX + m.meterWidth)
-        #expect([0, 1, 2, 3, 4].map { L.barHeight(halfRows: $0, metrics: m) / scale.factor } == [2, 2, 8, 14, 20])
-        #expect(frames.allSatisfy { $0.midY == 15 * scale.factor })
+        #expect(union.width == m.meterWidth && union.maxX == m.meterX + m.meterWidth)
+        #expect([0, 1, 2, 3, 4].map { L.barHeight(halfRows: $0, metrics: m) } == heights)
+        #expect(frames.allSatisfy { abs($0.midY - m.height / 2) <= 0.5 })
     }
 
     @Test func slotsAddUpToTheHeldAndLockedWidths() {
         let m = L.Metrics.small
         #expect(m.indicatorCentre == 17 && m.meterX == 29 && m.labelX == 74 && m.textX == 29)
-        #expect(m.heldWidth == 108)
-        #expect(m.lockedWidth == 155)
-        let capsule = CGRect(x: 100, y: 20, width: 155, height: 30)
+        #expect(m.heldWidth == 112 && m.lockedWidth == 160)
+        let standard = L.Metrics.standard, minimal = L.Metrics(.standard, flavor: .minimal)
+        #expect(standard.labelX == 104 && minimal.labelX == 110)
+        #expect(standard.lockedWidth == 234 && minimal.lockedWidth == 240)
+        #expect(standard.controlSize == 31 && standard.lampSize == 9 && standard.clockFontSize == 19 && minimal.clockFontSize == 20)
+        let capsule = CGRect(x: 100, y: 20, width: 160, height: 30)
         let frames = L.controlFrames(capsule: capsule)
-        #expect(frames[.cancel] == CGRect(x: 207, y: 25, width: 20, height: 20))
-        #expect(frames[.stop] == CGRect(x: 230, y: 25, width: 20, height: 20))
+        #expect(frames[.cancel] == CGRect(x: 212, y: 25, width: 20, height: 20))
+        #expect(frames[.stop] == CGRect(x: 235, y: 25, width: 20, height: 20))
         #expect(capsule.maxX - frames[.stop]!.maxX == 5)
         #expect(frames[.stop]!.minX - frames[.cancel]!.maxX == 3)
-        let large = L.controlFrames(capsule: CGRect(x: 0, y: 0, width: 310, height: 60), metrics: .large)
-        #expect(large[.stop]!.width == 40 && 310 - large[.stop]!.maxX == 10 && large[.stop]!.minX - large[.cancel]!.maxX == 6)
+        let large = L.controlFrames(capsule: CGRect(x: 0, y: 0, width: 306, height: 60), metrics: .large)
+        #expect(large[.stop]!.width == 41 && 306 - large[.stop]!.maxX == 9 && large[.stop]!.minX - large[.cancel]!.maxX == 7)
     }
 
-    @Test func messageGrowsFromTheHeldWidthAndWrapsAt150() {
+    @Test func messageGrowsFromItsNarrowestAndWraps() {
         func block(_ text: String, detail: String? = nil, metrics: L.Metrics = .small) -> ClassicPillLayout.MessageBlock {
             L.messageBlock(
                 headline: text, detail: detail, headlineLineHeight: 17, detailLineHeight: 14, scale: 2, metrics: metrics
@@ -75,11 +83,11 @@ import Testing
         #expect(mid.width == 29 + 105 + 12 && mid.lines.count == 1)
         let long = block("This message is much longer than the pill allows on one line")
         #expect(long.lines.count > 1 && long.height > 30)
-        #expect(long.lines.allSatisfy { CGFloat($0.text.count) * 7 <= 150 })
+        #expect(long.lines.allSatisfy { CGFloat($0.text.count) * 7 <= 187 })
         let two = block("Busy", detail: "Try again")
         #expect(two.lines.count == 2 && two.lines[1].isDetail && two.height > 30)
         let large = block("Hi", metrics: .large)
-        #expect(large.width == 216 && large.height == 60)
+        #expect(large.width == 202 && large.height == 60)
     }
 
     @Test func levelsMapToHalfRowsOfTheDotMatrix() {
@@ -140,16 +148,12 @@ import Testing
         let held = CGRect(x: 100, y: 20, width: 108, height: 30)
         let window = L.windowFrame(capsule: held, locked: false)
         #expect(window == CGRect(x: 103, y: 23, width: 102, height: 24))
-        let locked = CGRect(x: 80, y: 20, width: 155, height: 30)
+        let locked = CGRect(x: 80, y: 20, width: 160, height: 30)
         let lockedWindow = L.windowFrame(capsule: locked, locked: true)
-        #expect(lockedWindow.minX == 83 && lockedWindow.maxX == 80 + 74 + 26 + 4)
+        #expect(lockedWindow.minX == 83 && lockedWindow.maxX == 80 + 74 + 31 + 4)
         #expect(lockedWindow.maxX < L.controlFrames(capsule: locked)[.cancel]!.minX)
     }
 
-    @Test func lipsSpriteIsNineByNine() {
-        #expect(LipsSprite.rows.count == 9 && LipsSprite.rows.allSatisfy { $0.count == 9 })
-        #expect(LipsSprite.image(color: .white)?.width == 9)
-    }
 }
 
 @MainActor
@@ -176,19 +180,20 @@ import Testing
     @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.small, .standard, .large])
     func capsuleAndControlsFollowTheLayoutAtEverySize(kind: PillSkinKind, scale: PillScale) throws {
         let skin = try view(kind, scale: scale)
-        let m = MatrixPillLayout.Metrics(scale)
+        let m = MatrixPillLayout.Metrics(scale, flavor: kind == .matrix ? .matrix : .minimal)
         skin.showRecording(locked: false)
-        // As wide as "PAUSED" needs in each skin's face, so it isn't the Large size's exact double in Minimal.
-        // It's rounded up to an even number of pixels, so Minimal is a point wider on a 1x display.
-        let needed: CGFloat = kind == .matrix ? 124 * scale.factor : scale == .large ? 257 : scale == .standard ? 195 : 131
-        let held = ClassicPillLayout.evenCeil(needed, scale: NSScreen.main?.backingScaleFactor ?? 2)
-        #expect(skin.capsuleRect.size == CGSize(width: held, height: 30 * scale.factor))
+        let held = skin.capsuleRect.size
+        #expect(held.height == m.height)
+        #expect(held.width >= m.labelX + m.recSlot + m.padRight)
+        #expect(held.width == ClassicPillLayout.evenCeil(m.labelX + max(m.recSlot, ceil(skin.recTextWidth)) + m.padRight, scale: NSScreen.main?.backingScaleFactor ?? 2))
+        // The approved drawing's widths at Standard, within AppKit's text measurement.
+        if scale == .standard { #expect(abs(held.width - (kind == .matrix ? 152 : 160)) <= 4, "\(held.width)") }
         #expect(skin.controlFrames.isEmpty)
         skin.showRecording(locked: true)
-        #expect(skin.capsuleRect.size == CGSize(width: 155 * scale.factor, height: 30 * scale.factor))
+        #expect(skin.capsuleRect.size == CGSize(width: m.lockedWidth, height: m.height))
         let frames = skin.controlFrames
         #expect(frames == MatrixPillLayout.controlFrames(capsule: skin.capsuleRect, metrics: m))
-        #expect(frames.values.allSatisfy { $0.width == 20 * scale.factor })
+        #expect(frames.values.allSatisfy { $0.width == m.controlSize })
         #expect(skin.bounds.contains(skin.capsuleRect))
     }
 
@@ -236,7 +241,7 @@ import Testing
         let dark = SquirclePalette.resolve(.minimal, dark: true), light = SquirclePalette.resolve(.minimal, dark: false)
         #expect(dark.ink == NSColor(hex: 0xF4F3E8) && dark.rec == NSColor(hex: 0xFF453A))
         #expect(dark.bodyTop == NSColor(hex: 0x252528) && dark.window == nil)
-        #expect(light.ink == NSColor(hex: 0x1D1D1F) && light.rec == NSColor(hex: 0xE0281C) && light.error == NSColor(hex: 0xD70015))
+        #expect(light.ink == NSColor(hex: 0x1D1D1F) && light.rec == NSColor(hex: 0xE0281C) && light.error == NSColor(hex: 0xB80012))
         #expect(light.bodyTop == NSColor(hex: 0xFBFBFC) && light.bodyBottom == NSColor(hex: 0xE6E6EA) && light.window == nil)
         #expect(light.hairline.alphaComponent == 0.16)
     }
@@ -267,7 +272,7 @@ import Testing
         skin.showRecording(locked: false)
         #expect(skin.lampMotion == .breathing)
         skin.showRecording(locked: true)
-        #expect(skin.lampMotion == .steady && skin.lampAnimation == nil)
+        #expect(skin.lampMotion == .breathing)
         skin.beginProcessing()
         #expect(skin.lampMotion == .pulsing && skin.lampAnimation != nil)
         skin.showMessage(PillMessage("Pasted"), overRecording: false)
@@ -282,11 +287,11 @@ import Testing
     func messagesErrorsAndDetailsLayOut(kind: PillSkinKind, scale: PillScale) throws {
         let skin = try view(kind, scale: scale)
         skin.showMessage(PillMessage("Pasted"), overRecording: false)
-        #expect(skin.messageLines.count == 1 && skin.messageSize.height == 30 * scale.factor)
-        #expect(skin.messageSize.width >= 108 * scale.factor && skin.capsuleRect.width == skin.messageSize.width)
+        #expect(skin.messageLines.count == 1 && skin.messageSize.height == MatrixPillLayout.Metrics(scale).height)
+        #expect(skin.messageSize.width >= MatrixPillLayout.Metrics(scale).labelX && skin.capsuleRect.width == skin.messageSize.width)
         skin.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)
         #expect(skin.messageLines.map(\.isDetail) == [false, true])
-        #expect(skin.messageSize.height > 30 * scale.factor && skin.capsuleRect.height == skin.messageSize.height)
+        #expect(skin.messageSize.height > MatrixPillLayout.Metrics(scale).height && skin.capsuleRect.height == skin.messageSize.height)
         skin.showMessage(PillMessage("Paste failed", isError: true), overRecording: false)
         #expect(skin.messageLines.count == 1 && !skin.isLocked && skin.controlFrames.isEmpty)
         skin.showMessage(PillMessage("A very long notice that has to wrap onto several lines of the pill"), overRecording: false)
@@ -306,7 +311,9 @@ import Testing
     static let longError =
         ("The transcription engine stopped before it finished because the model could not be loaded from disk. "
             + "Check that the model folder still exists and has enough free space, then try again in a moment. "
-            + "If it keeps failing, quit Mouthtype from the menu bar and open it again to reload everything.")
+            + "If it keeps failing, quit Mouthtype from the menu bar and open it again to reload everything. "
+            + "Saved Recordings keeps the audio, so nothing you said is lost, and you can run it again from there once the model loads. "
+            + "If the folder moved, choose it again in Settings under Models and Mouthtype picks it up without a restart.")
 
     @Test(arguments: [PillSkinKind.matrix, .minimal], [PillScale.small, .standard, .large])
     func aLongMessageStaysInThePanelAndScrollsUntilAllOfItHasBeenSeen(kind: PillSkinKind, scale: PillScale) throws {
@@ -356,7 +363,7 @@ import Testing
         let skin = try view(kind, scale: scale)
         if kind == .matrix { skin.applyTypography(Typography(choice: .systema)) }
         skin.showMessage(PillMessage("Pasted"), overRecording: false)
-        #expect(skin.messageLines.count == 1 && skin.messageSize.height == 30 * scale.factor)
+        #expect(skin.messageLines.count == 1 && skin.messageSize.height == MatrixPillLayout.Metrics(scale).height)
         #expect(skin.messageScrollDistance == 0)
         #expect(skin.messageViewport == CGRect(x: 0, y: 0, width: skin.capsuleRect.width, height: skin.capsuleRect.height))
         let before = skin.messageLineFrames
@@ -368,7 +375,7 @@ import Testing
         let skin = try view(.matrix, scale: .large)
         let ghost = skin.meterLayers.ghost
         let path = try #require(ghost.path)
-        #expect(path.boundingBox.width == 38 * 2 && path.boundingBox.height == 20 * 2)
+        #expect(path.boundingBox.width == 64 && path.boundingBox.height == 34)
         skin.showRecording(locked: false)
         skin.showFractions([0.9, 0.2, 0.5, 0.1, 0.7, 0.3, 0.8, 0.4, 0.6, 0.05])
         skin.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)

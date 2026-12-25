@@ -10,35 +10,17 @@ import Testing
     private static let backing: CGFloat = 2
 
     private enum Scene: String, CaseIterable {
-        case recording, locked, message, messageDetail, cardWithPill
+        case recording, locked, paused, pausedLocked, processing, message, messageDetail, error
     }
 
     private func skinView(_ kind: PillSkinKind, scale: PillScale, size: CGSize) throws -> any PillSkinView {
         try PillSkinFactory.make(kind, frame: NSRect(origin: .zero, size: size), scale: scale)
     }
 
-    private func cardImage(_ card: DeliveryCard, kind: PillSkinKind, scale: PillScale) -> (image: CGImage, size: CGSize)? {
-        let view = DeliveryCardView(frame: .zero)
-        // Glass can't draw its material offscreen and Matrix and Minimal fold their card into the pill (CardPreviewTests
-        // draws that), so those show the Classic card.
-        let style = kind.cardStyle == .glass || kind.cardStyle.mergesIntoPill ? .classic : kind.cardStyle
-        view.configure(style: style, scale: scale, embedded: false)
-        let size = view.render(CardViewState(card: card), typography: Typography.current())
-        view.setFrameSize(size)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: true)
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        return bitmap.cgImage.map { ($0, size) }
-    }
-
     private func render(_ kind: PillSkinKind, scale: PillScale, scene: Scene) throws -> CGImage {
-        let panel = PillGeometry.panelSize(for: scale)
-        let canvas = CGSize(width: panel.width, height: scene == .cardWithPill ? panel.height + 200 : panel.height)
+        let canvas = PillGeometry.panelSize(for: scale)
         let view = try skinView(kind, scale: scale, size: canvas)
         view.appear(reduceMotion: true)
-        let card = DeliveryCard.pasteFailed("Send the revised notes to Priya before the meeting.")
         switch scene {
         case .recording:
             view.showRecording(locked: false)
@@ -46,12 +28,21 @@ import Testing
         case .locked:
             view.showRecording(locked: true)
             view.showFractions(Self.fractions)
+            view.setElapsed(12)
+        case .paused, .pausedLocked:
+            view.showRecording(locked: scene == .pausedLocked)
+            view.showFractions(Self.fractions)
+            view.setElapsed(12)
+            view.setPaused(true)
+        case .processing:
+            view.beginProcessing()
+            view.updateProcessing(time: 0)
         case .message:
             view.showMessage(PillMessage("Cancelled"), overRecording: false)
         case .messageDetail:
             view.showMessage(PillMessage("Mouthtype is busy", detail: "Try again in a moment"), overRecording: false)
-        case .cardWithPill:
-            view.showMessage(try #require(card.pillMessage), overRecording: false)
+        case .error:
+            view.showMessage(PillMessage("Paste failed", detail: "Your text is safe", isError: true), overRecording: false)
         }
 
         let pixels = (width: Int(canvas.width * Self.backing), height: Int(canvas.height * Self.backing))
@@ -63,14 +54,6 @@ import Testing
         context.scaleBy(x: Self.backing, y: Self.backing)
         context.setFillColor(NSColor(hex: 0x8E96A3).cgColor)
         context.fill(CGRect(origin: .zero, size: canvas))
-        if scene == .cardWithPill, let (image, size) = cardImage(card, kind: kind, scale: scale) {
-            let pillHeight = kind.pillHeight * kind.drawFactor(scale, backing: Self.backing)
-            let origin = CGPoint(
-                x: ((canvas.width - size.width) / 2).rounded(.down),
-                y: PillGeometry.verticalMargin + pillHeight + (CardLayout.pillGap - CardLayout.shadowMargin) * scale.factor
-            )
-            context.draw(image, in: CGRect(origin: origin, size: size))
-        }
         view.renderOffscreen(in: context)
         return try #require(context.makeImage())
     }

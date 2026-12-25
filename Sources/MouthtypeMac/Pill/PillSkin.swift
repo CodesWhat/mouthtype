@@ -374,14 +374,13 @@ protocol PillSkinView: NSView {
     var cardFrame: CGRect? { get }
     /// Grows to hold a card `width` by `height` above the pill's row. `showReadout` puts the card's readout in the row.
     func growCard(width: CGFloat, height: CGFloat, readout: CardReadout, showReadout: Bool)
-    func updateCardReadout(_ readout: CardReadout)
     func showCardReadout(_ readout: CardReadout)
     func shrinkCard()
 }
 
 extension PillSkinView {
     var messageSize: CGSize { .zero }
-    /// Classic and Glass draw no recording mark, so a pause has nothing to change.
+    /// A skin with nothing to mark a pause with changes nothing.
     func setPaused(_ paused: Bool) {}
     var clockFit: (frame: CGRect, textWidth: CGFloat)? { nil }
 
@@ -391,7 +390,6 @@ extension PillSkinView {
     var grownFrame: CGRect? { nil }
     var cardFrame: CGRect? { nil }
     func growCard(width: CGFloat, height: CGFloat, readout: CardReadout, showReadout: Bool) {}
-    func updateCardReadout(_ readout: CardReadout) {}
     func showCardReadout(_ readout: CardReadout) {}
     func shrinkCard() {}
 }

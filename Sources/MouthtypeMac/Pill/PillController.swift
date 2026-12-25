@@ -122,9 +122,7 @@ final class PillController {
     private var pressedControl: PillControl?
     /// Whether the primary mouse button is down. Tests replace it so a real held button can't change the result.
     var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
-    /// True while the message on screen is the one held under a card, which stays until the card goes.
-    private(set) var cardHeld = false
-    /// Where error messages are spoken for VoiceOver. A card's line is not announced here; the card announces its header.
+    /// Where error messages are spoken for VoiceOver. A card's line never shows here; the card announces it with its header.
     var announcer: any Announcer = SystemAnnouncer()
     /// The delivery card folded into the pill (Matrix and Minimal), nil while the pill is a plain pill.
     private(set) var cardView: DeliveryCardView?
@@ -353,28 +351,6 @@ final class PillController {
         updateInteractivity(pointer: NSEvent.mouseLocation)
     }
 
-    /// The line under a delivery card: the message stays up, click-through, until `hideCardMessage` or another state
-    /// takes over.
-    func showCardMessage(_ message: PillMessage) {
-        enter(.message(message))
-        cardHeld = true
-        recordingStart = nil
-        pausedAt = nil
-        // A folded card's readout row already says the short thing, so the long line has nowhere to go.
-        if let cardReadout, isGrown {
-            skin.showCardReadout(cardReadout)
-            placeCardView()
-            startLink()
-        } else {
-            presentMessage(message, overRecording: false, duration: nil) {}
-        }
-    }
-
-    /// Takes the pill down if it is still showing the card's line, and leaves anything newer alone.
-    func hideCardMessage() {
-        if cardHeld { hide() }
-    }
-
     func showMessage(_ text: String, isError: Bool = false, duration: TimeInterval = 2.5) {
         showMessage(PillMessage(text, isError: isError), duration: duration)
     }
@@ -386,7 +362,6 @@ final class PillController {
         if isGrown, let cardReadout {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
             generation += 1
-            cardHeld = false
             messageCancellable = false
             state = .hidden
             recordingStart = nil
@@ -398,7 +373,6 @@ final class PillController {
         }
         guard state != .hidden else { return }
         generation += 1
-        cardHeld = false
         messageCancellable = false
         state = .hidden
         recordingStart = nil
@@ -453,7 +427,6 @@ final class PillController {
     /// Moves to `next`, placing and showing the panel unless it is already up.
     private func enter(_ next: State) {
         generation += 1
-        cardHeld = false
         messageCancellable = false
         let wasShown = isShown
         state = next
@@ -553,7 +526,8 @@ final class PillController {
         // Under a top pill the card has the room between the pill's bottom and the screen's, and shrinks into it.
         let maxFaceBelow = bottom - (CardLayout.pillGap + CardLayout.shadowMargin) * scale.factor - screen.visibleFrame.minY
         return .init(
-            midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale,
+            // The notch pill has one size, but the card under it is a card like the others, drawn at Standard.
+            midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: skinKind == .notch ? .standard : scale,
             maxFaceHeight: atBottom ? maxFace : maxFaceBelow, position: effectivePosition, bottom: bottom, readout: readout,
             backing: screen.backing, merger: atBottom ? self : nil
         )
@@ -562,7 +536,7 @@ final class PillController {
     // MARK: Card
 
     /// Whether the panel holds the card's readout alone: nothing the pill is doing sits in the row.
-    private var rowIsCards: Bool { state == .hidden || cardHeld }
+    private var rowIsCards: Bool { state == .hidden }
 
     /// Room under the pill for a message wrapped onto a few lines while a card is up.
     private static let cardRowRoom: CGFloat = 3 * MatrixPillLayout.height
@@ -661,13 +635,6 @@ final class PillController {
     /// time on the same curve, so the text is never ahead of the body.
     static func cardFadeDuration(appearing: Bool, reduceMotion: Bool) -> TimeInterval {
         appearing ? SquirclePillView.appearDuration(reduceMotion: reduceMotion) : (reduceMotion ? 0.15 : 0.12)
-    }
-
-    /// The card's countdown ticked: the row's clock and bar follow.
-    func updateCardReadout(_ readout: CardReadout) {
-        guard isGrown else { return }
-        cardReadout = readout
-        skin.updateCardReadout(readout)
     }
 
     /// The card is gone: the capsule shrinks back to a pill inside the grown panel, which goes back to its size once

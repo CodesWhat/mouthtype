@@ -246,10 +246,7 @@ private final class BarePill: DictationPill {
 
     @Test func pillDefaults() {
         let pill = BarePill()
-        #expect(!pill.cardHeld)
         pill.showPreview("x")
-        pill.showCardMessage(PillMessage("card"))
-        pill.hideCardMessage()
         pill.showMessage("plain text", duration: 2)
         pill.showCancellableMessage(PillMessage("cancel me", isError: true), duration: 3)
         #expect(pill.messages.count == 2)

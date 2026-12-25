@@ -249,14 +249,14 @@ final class DictationController {
             self.shownCard = card
             // Another card took the place of the microphone card: its Insert and Discard are gone, so stop holding the take.
             if let card, card.kind != .micDisconnected { self.dropInterruption() }
-            // A card raised during a recording (the limit warning) must not take the recording's pill.
-            if let message = card?.pillMessage, self.phase != .recording {
-                self.pill.showCardMessage(message)
-            } else if self.pill.cardHeld, self.phase == .processing, self.pendingJobs > (self.deliveringOwnCard ? 1 : 0) {
-                // The card's line goes, but a job is still working: the pill goes back to showing that.
+            // A card that has said it all leaves the bar quiet; the announcer still speaks its lines. A card raised during a
+            // recording (the limit warning) must not take the recording's pill.
+            guard card?.pillMessage != nil, self.phase != .recording else { return }
+            if self.phase == .processing, self.pendingJobs > (self.deliveringOwnCard ? 1 : 0) {
+                // A job is still working, so the pill goes on showing that.
                 self.pill.showProcessing(cancellable: true)
             } else {
-                self.pill.hideCardMessage()
+                self.pill.hide()
             }
         }
         inserter.observeVerification { [weak self] verification in
@@ -1099,11 +1099,10 @@ final class DictationController {
         if phase != .recording { pill.showProcessing(cancellable: true) }
     }
 
-    /// A job ending without a card of its own must not take down an earlier card's "Your text is safe", which stays until
-    /// its card goes, so the pill goes back to that line instead of hiding.
+    /// Takes the pill down, unless a recording has it. An earlier card stays on its own.
     private func hidePill() {
         guard phase != .recording else { return }
-        if let message = shownCard?.pillMessage { pill.showCardMessage(message) } else { pill.hide() }
+        pill.hide()
     }
 
     private func captureForProcessing(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> AudioFeatures {
@@ -1322,7 +1321,7 @@ final class DictationController {
         // A deleted take raises no card, so nothing is left to hold the pill up.
         // Held, partial and delivered results all pick their card in one place, the same one Paste Last uses.
         let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text)
-        // A card with a detail line keeps the pill up under it, so the pill only comes down here without one.
+        // A card with a line for VoiceOver takes the pill down as it is presented, so a folded card grows from the pill.
         if card?.pillMessage == nil { hidePill() }
         if let card {
             deliveringOwnCard = true

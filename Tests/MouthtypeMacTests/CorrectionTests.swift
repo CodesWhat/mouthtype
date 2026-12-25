@@ -768,7 +768,7 @@ private struct Rig {
         let view = DeliveryCardView(frame: .zero)
         let size = view.render(CardViewState(card: .rememberSpelling(pair)), typography: Typography(choice: .systema))
         let frames = view.frames
-        #expect(frames?.buttons.count == 2 && frames?.transcript != nil && frames?.bar != nil)
+        #expect(frames?.buttons.count == 2 && frames?.transcript != nil && frames?.ring != nil)
         #expect(size.width == CardLayout.width + 2 * CardLayout.shadowMargin)
         let long = SpellingPair(heard: "dry dock three", corrected: "Drydock Incorporated Limited")
         view.render(CardViewState(card: .rememberSpelling(long)), typography: Typography(choice: .systema))

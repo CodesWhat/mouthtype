@@ -116,7 +116,7 @@ import Testing
             defer { pill.hide() }
             #expect(pill.pillScale == .small && pill.pillScale.factor == 1)
             #expect(pill.panel.frame.size == NotchPillLayout.panelSize)
-            #expect(pill.cardAnchor()?.scale == .small)
+            #expect(pill.cardAnchor()?.scale == .standard)
             let notch = try #require((pill.skin as? NotchPillView)?.notch)
             #expect(pill.skin.bodyFrame.size == NotchPillLayout.bodySize(.locked, notch: notch, scale: pill.panel.backingScaleFactor))
             #expect(pill.skin.controlFrames.values.allSatisfy { $0.width == NotchPillLayout.controlDiameter })
@@ -143,11 +143,11 @@ import Testing
         }
         let card = CardLayout.make(
             .init(
-                headerTextHeight: 23, headerLineHeight: 23, transcriptTextHeight: 27, transcriptLineHeight: 27,
-                buttonLabelWidths: [45], hasCountdownBar: true
-            ), scale: 1.5, backing: backing)
+                titleTextHeight: 23, transcriptTextHeight: 27, transcriptLineHeight: 27,
+                buttonLabelWidths: [45], hasCountdown: true
+            ), scale: .standard, backing: backing)
         #expect(card.size.width == 336)
-        #expect(([card.dot, card.header, card.dismiss] + card.buttons + [card.transcript, card.bar].compactMap { $0 }).allSatisfy(onGrid))
+        #expect(([card.header, card.dismiss] + card.buttons + [card.transcript, card.ring].compactMap { $0 }).allSatisfy(onGrid))
     }
 
     // MARK: Migration
@@ -216,87 +216,42 @@ import Testing
         #expect(try #require(pill.skin as? HiFiPillView).pillSize == CGSize(width: 292, height: 64))
     }
 
-    @Test func theCardMessageIsHeldClickThroughAndOnlyTheCardTakesItDown() {
-        let pill = PillController(level: { .silence }, defaults: defaults())
-        let message = PillMessage("Your text is safe", isError: true)
-        pill.showCardMessage(message)
-        #expect(pill.state == .message(message) && pill.cardHeld && pill.panel.ignoresMouseEvents)
-        pill.showCardMessage(PillMessage("The field didn't change", isError: true))
-        #expect(pill.state == .message(PillMessage("The field didn't change", isError: true)))
-        pill.hideCardMessage()
-        #expect(pill.state == .hidden && !pill.cardHeld)
-        // Something newer on the pill is not the card's to take down.
-        pill.showCardMessage(message)
-        pill.showProcessing()
-        pill.hideCardMessage()
-        #expect(pill.state == .processing)
-        pill.hide()
-    }
-
     // MARK: Classic geometry
 
-    @Test func classicLargeIsTwiceTheSmallGeometry() {
-        let s = L.Metrics.small, l = L.Metrics.large
-        #expect(s.height == 28 && l.height == 56)
-        #expect(s.barWidth == 2.25 && l.barWidth == 4.5)
-        #expect(s.barPitch == 4.25 && l.barPitch == 8.5)
-        #expect(s.maxBarHeight == 14.25 && l.maxBarHeight == 28.5)
-        #expect(s.controlDiameter == 18 && l.controlDiameter == 36)
-        #expect(l.messagePadding == 2 * s.messagePadding && l.barSidePadding == 2 * s.barSidePadding)
-        #expect(l.controlInset == 2 * s.controlInset && l.controlGap == 2 * s.controlGap)
-        #expect(l.messageVerticalPadding == 2 * s.messageVerticalPadding && l.messageCap == 2 * s.messageCap)
-        #expect(l.dotWidth == l.height && l.cornerRadius == 28)
-    }
-
-    @Test func classicLargeMessageFacesAre28And22Points() {
-        let typography = Typography.current()
-        for (role, size) in [(TextRole.pillMessage, CGFloat(28)), (.pillDetail, 22)] {
-            let small = typography.font(role)
-            let large = typography.font(role, scale: 2)
-            // The large message face is the Systema design scaled in every font, so only the detail is a plain 2x elsewhere.
-            if role == .pillDetail || typography.effectiveChoice == .systema { #expect(large.pointSize == 2 * small.pointSize) }
-            #expect(large.pointSize == size)
+    @Test func theApprovedClassicMeasurements() {
+        let s = L.Metrics.small, m = L.Metrics.standard, l = L.Metrics.large
+        #expect([s.height, m.height, l.height] == [28, 42, 56])
+        #expect([s.barWidth, m.barWidth, l.barWidth] == [3, 4, 5])
+        #expect([s.barPitch, m.barPitch, l.barPitch] == [4, 6, 8])
+        #expect([s.maxBarHeight, m.maxBarHeight, l.maxBarHeight] == [15, 22, 29])
+        #expect([s.controlDiameter, m.controlDiameter, l.controlDiameter] == [18, 28, 38])
+        #expect(m.dotWidth == m.height && m.cornerRadius == 21)
+        for scale in [CGFloat(1), 2] {
+            #expect([s, m, l].map { L.holdWidth(scale: scale, metrics: $0) } == [57, 86, 115].map { L.evenCeil($0, scale: scale) })
+            #expect([s, m, l].map { L.lockedWidth(scale: scale, metrics: $0) } == [103, 156, 209].map { L.evenCeil($0, scale: scale) })
         }
     }
 
-    @Test func barsStayOnEvenDevicePixelsAtBothBackingScalesAndEverySize() {
+    @Test func classicMessageFacesFollowTheSize() {
+        let typography = Typography(choice: .systema)
+        for (metrics, head, detail) in [(L.Metrics.small, CGFloat(13), CGFloat(11.5)), (.standard, 18, 14), (.large, 24, 18)] {
+            #expect(typography.font(.pillMessage, size: metrics.headlineSize).pointSize == head)
+            #expect(typography.font(.pillDetail, size: metrics.detailSize).pointSize == detail)
+        }
+    }
+
+    @Test func barsStayOnDevicePixelsAtBothBackingScalesAndEverySize() {
         for metrics in [L.Metrics.small, .standard, .large] {
             for scale in [CGFloat(1), 2] {
                 let m = L.barMetrics(scale: scale, metrics: metrics)
                 let range = L.barHeightRange(scale: scale, metrics: metrics)
-                for value in [m.width, m.pitch, range.lowerBound, range.upperBound] {
-                    let px = value * scale
-                    // Standard's 1.5x bars are whole pixels, not always an even count of them.
-                    let even = metrics.factor == 1.5 || Int(px) % 2 == 0
-                    #expect(px == px.rounded() && even, "\(value) pt at \(scale)x, factor \(metrics.factor)")
-                }
+                #expect(m.width == metrics.barWidth && m.pitch == metrics.barPitch && range.upperBound == metrics.maxBarHeight)
                 #expect(range.lowerBound == m.width)
                 for i in 0...20 {
-                    let px = L.barHeight(fraction: Float(i) / 20, scale: scale, metrics: metrics) * scale
-                    #expect(px == px.rounded() && (metrics.factor == 1.5 || Int(px) % 2 == 0))
-                    #expect(range.contains(px / scale))
+                    let height = L.barHeight(fraction: Float(i) / 20, scale: scale, metrics: metrics)
+                    #expect(height * scale == (height * scale).rounded() && range.contains(height))
                 }
             }
-        }
-    }
-
-    @Test func standardBarsKeepTheirGapsAtBothBackingScales() {
-        for scale in [CGFloat(1), 2] {
-            let m = L.barMetrics(scale: scale, metrics: .standard)
-            #expect(m.width == 3 && m.pitch == 6 && L.barHeightRange(scale: scale, metrics: .standard).upperBound == 21)
-        }
-    }
-
-    @Test func largeBarsAreExactlyTwiceTheSnappedSmallBarsAtEveryBackingScale() {
-        for scale in [CGFloat(1), 2, 3] {
-            let s = L.barMetrics(scale: scale), l = L.barMetrics(scale: scale, metrics: .large)
-            #expect(l.width == 2 * s.width && l.pitch == 2 * s.pitch)
-            #expect(L.barHeightRange(scale: scale, metrics: .large).upperBound == 2 * L.barHeightRange(scale: scale).upperBound)
-        }
-        // Small snaps 2.25 / 4.25 / 14.25 pt to 2 / 4 / 14, so Large is 4 / 8 / 28 at 1x and 2x.
-        for scale in [CGFloat(1), 2] {
-            let l = L.barMetrics(scale: scale, metrics: .large)
-            #expect(l.width == 4 && l.pitch == 8 && L.barHeightRange(scale: scale, metrics: .large).upperBound == 28)
         }
     }
 
@@ -308,19 +263,19 @@ import Testing
             }
             let hold = L.holdWidth(scale: scale, metrics: .large)
             let bars = L.barsSpan(scale: scale, metrics: .large)
-            #expect(hold >= bars + 2 * 18 && hold < bars + 2 * 18 + 2)
+            #expect(hold >= bars + 2 * 19 && hold < bars + 2 * 19 + 2)
             #expect(L.capsuleHeight(.hold, metrics: .large) == 56 && L.capsuleHeight(.hold) == 28)
             let capsule = L.capsuleFrame(width: hold, height: 56, bounds: PillGeometry.panelSize(for: .large), bottomMargin: 20, scale: scale)
             let tallest = [CGFloat](repeating: L.barHeightRange(scale: scale, metrics: .large).upperBound, count: 10)
             let frames = L.barFrames(capsule: capsule, heights: tallest, scale: scale, metrics: .large)
             #expect(frames.allSatisfy { capsule.contains($0) })
-            #expect(frames.first!.minX - capsule.minX == capsule.maxX - frames.last!.maxX)
+            #expect(abs((frames.first!.minX - capsule.minX) - (capsule.maxX - frames.last!.maxX)) <= 1 / scale)
             for frame in frames {
                 for v in [frame.minX, frame.width, frame.height] { #expect((v * scale) == (v * scale).rounded()) }
             }
             let locked = L.capsuleFrame(width: L.lockedWidth(scale: scale, metrics: .large), height: 56, bounds: PillGeometry.panelSize(for: .large), bottomMargin: 20, scale: scale)
             let controls = L.controlFrames(capsule: locked, metrics: .large)
-            #expect(controls[.cancel]?.width == 36 && controls[.stop]?.height == 36)
+            #expect(controls[.cancel]?.width == 38 && controls[.stop]?.height == 38)
             #expect(locked.contains(controls[.cancel]!) && locked.contains(controls[.stop]!))
         }
     }
@@ -344,9 +299,9 @@ import Testing
             view.showRecording(locked: true)
             let frames = view.controlFrames
             let cancel = try #require(frames[.cancel])
-            #expect(cancel.width == 18 * scale.factor)
+            #expect(cancel.width == L.Metrics(scale).controlDiameter)
             view.showMessage(PillMessage("Cancelled"), overRecording: false)
-            #expect(view.messageSize.height == 28 * scale.factor)
+            #expect(view.messageSize.height == L.Metrics(scale).height)
         }
     }
 
@@ -366,16 +321,16 @@ import Testing
 
     // MARK: Delivery card
 
-    @Test func theDismissControlIsTheMinimumTarget() {
-        #expect(CardLayout.dismissSize == 24 && CardLayout.dismissSize >= PillHit.minTarget)
-        let frames = CardLayout.make(
-            .init(
-                headerTextHeight: 16, headerLineHeight: 16, transcriptTextHeight: 18, transcriptLineHeight: 18,
-                buttonLabelWidths: [30], hasCountdownBar: false
-            ))
-        #expect(frames.dismiss.size == CGSize(width: 24, height: 24) && frames.dismiss.minY >= 0)
-        #expect(frames.dismiss.maxX == CardLayout.width - CardLayout.insets.side)
-        #expect(!frames.dismiss.intersects(frames.header))
+    @Test func theDismissControlIsAtLeastTheMinimumTarget() {
+        for (scale, size) in [(PillScale.small, CGFloat(24)), (.standard, 30), (.large, 40)] {
+            let m = CardLayout.Metrics(scale)
+            #expect(m.dismiss == size && m.dismiss >= PillHit.minTarget)
+            let frames = CardLayout.make(
+                .init(titleTextHeight: m.row, transcriptTextHeight: m.line, transcriptLineHeight: m.line, buttonLabelWidths: [30], hasCountdown: false),
+                scale: scale)
+            #expect(frames.dismiss.size == CGSize(width: size, height: size) && frames.dismiss.minY >= 0)
+            #expect(!frames.dismiss.intersects(frames.header))
+        }
     }
 
     @Test func thePillUnderACardSaysTheDetailNotTheHeader() {

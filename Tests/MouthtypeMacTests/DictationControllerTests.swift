@@ -568,7 +568,6 @@ private final class FakePill: DictationPill {
     }
 
     func showRecording() {
-        cardMessage = nil
         log.add("pill.recording")
         mirror?.showRecording()
     }
@@ -583,7 +582,6 @@ private final class FakePill: DictationPill {
     var onShowProcessing: (@MainActor () -> Void)?
     var processingCancellable: [Bool] = []
     func showProcessing(cancellable: Bool) {
-        cardMessage = nil
         processingCancellable.append(cancellable)
         log.add("pill.processing")
         mirror?.showProcessing(cancellable: cancellable)
@@ -595,27 +593,14 @@ private final class FakePill: DictationPill {
         showMessage(message, duration: duration)
     }
     func showMessage(_ message: PillMessage, duration: TimeInterval) {
-        cardMessage = nil
         messages.append(message)
         log.add("pill.message:\(message.headline)")
         mirror?.showMessage(message, duration: duration)
     }
     func hide() {
-        cardMessage = nil
         log.add("pill.hide")
         mirror?.hide()
     }
-    var cardMessage: PillMessage?
-    func showCardMessage(_ message: PillMessage) {
-        cardMessage = message
-        log.add("pill.card:\(message.detail ?? message.headline)")
-    }
-    var cardHides = 0
-    func hideCardMessage() {
-        cardMessage = nil
-        cardHides += 1
-    }
-    var cardHeld: Bool { cardMessage != nil }
 }
 
 @MainActor
@@ -1910,38 +1895,27 @@ private struct HeldDecoder: AudioFileDecoding {
         #expect(rig.cards.presented == [.secure(cleaned)])
     }
 
-    @Test func thePillStaysUnderADeliveryCardAndShowsItsDetail() async {
+    @Test func theBarGoesQuietUnderADeliveryCard() async {
         let rig = Rig()
         rig.engine.result.text = messy
         rig.inserter.result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "")
         await rig.dictate()
-        #expect(rig.pill.cardMessage == PillMessage(DeliveryCard.textIsSafe, isError: true))
-        #expect(!rig.log.contains("pill.hide"))
+        #expect(lastPill(rig) == "pill.hide")
+        #expect(rig.pill.messages.isEmpty)
     }
 
-    @Test func dismissingTheCardTakesTheCardMessageDown() async {
+    @Test func everyCardWithALineToSayTakesTheBarDownWithoutSayingIt() {
         let rig = Rig()
-        rig.engine.result.text = messy
-        rig.inserter.result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "")
-        await rig.dictate()
-        rig.cards.dismiss()
-        #expect(rig.pill.cardMessage == nil)
-        #expect(rig.pill.cardHides == 2)
-    }
-
-    @Test func aReplacementCardUpdatesTheCardMessage() async {
-        let rig = Rig()
-        rig.cards.present(.secure("hello"))
-        #expect(rig.pill.cardMessage?.headline == DeliveryCard.textIsSafe)
-        rig.cards.present(.notLanded("hello"))
-        #expect(rig.pill.cardMessage == PillMessage("The field didn't change", isError: true))
-        rig.cards.present(.cancelled())
-        #expect(rig.pill.cardMessage == nil)
+        for card in [DeliveryCard.secure("hello"), .notLanded("hello"), .needsAccessibility("hello")] {
+            rig.cards.present(card)
+            #expect(card.pillMessage != nil && lastPill(rig) == "pill.hide")
+        }
+        #expect(rig.pill.messages.isEmpty)
     }
 
     private func lastPill(_ rig: Rig) -> String? { rig.log.all.last(where: { $0.hasPrefix("pill.") }) }
 
-    @Test func aJobEndingWithNoCardPutsAnEarlierCardsLineBack() async {
+    @Test func aJobEndingWithNoCardTakesThePillDownUnderAnEarlierCard() async {
         let rig = Rig()
         rig.engine.holds = 1
         rig.engine.texts = [""]
@@ -1951,8 +1925,7 @@ private struct HeldDecoder: AudioFileDecoding {
         rig.cards.present(.secure("earlier"))
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
-        #expect(rig.pill.cardMessage?.headline == DeliveryCard.textIsSafe)
-        #expect(!rig.log.contains("pill.hide"))
+        #expect(lastPill(rig) == "pill.hide")
     }
 
     @Test func aQueuedJobShowsProcessingOverAnEarlierCardsLine() async {
@@ -1963,7 +1936,7 @@ private struct HeldDecoder: AudioFileDecoding {
         await rig.controller.handle(.released(at: keyUp))
         await rig.engine.waitForHeld()
         rig.cards.present(.secure("earlier"))
-        #expect(rig.pill.cardMessage != nil)
+        #expect(lastPill(rig) == "pill.processing")
         await rig.controller.handle(.pressed(at: keyUp + 1))
         await rig.controller.handle(.released(at: keyUp + 2))
         #expect(lastPill(rig) == "pill.processing")
@@ -2003,24 +1976,20 @@ private struct HeldDecoder: AudioFileDecoding {
         await rig.controller.waitForProcessing()
         #expect(rig.controller.phase == .idle)
         #expect(rig.cards.presented == [.secure("First one."), .secure("Second one.")])
-        #expect(rig.pill.cardMessage == PillMessage(DeliveryCard.textIsSafe, isError: true))
-        #expect(lastPill(rig) == "pill.card:\(DeliveryCard.textIsSafe)")
+        #expect(lastPill(rig) == "pill.hide")
     }
 
-    @Test func aCardWithNoDetailLeavesThePillHidden() async {
+    @Test func aCardWithNoDetailLeavesThePillAlone() async {
         let rig = Rig()
         rig.cards.present(.cancelled())
-        #expect(rig.pill.cardMessage == nil)
-        #expect(rig.pill.cardHides == 1)
-        #expect(!rig.log.all.contains { $0.hasPrefix("pill.card:") })
+        #expect(lastPill(rig) == nil)
     }
 
     @Test func aCardRaisedDuringARecordingDoesNotTakeTheRecordingPill() async {
         let rig = Rig()
         await rig.controller.handle(.pressed(at: keyDown))
         rig.cards.present(.limitWarning(stopsAfter: 1200))
-        #expect(rig.pill.cardMessage == nil)
-        #expect(!rig.log.all.contains { $0.hasPrefix("pill.card:") })
+        #expect(lastPill(rig) == "pill.recording")
     }
 }
 
@@ -3155,7 +3124,8 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.store.verdicts.map(\.outcome) == ["not landed"] && rig.cards.presented == [.notLanded(" Hello world.")] }
         #expect(rig.store.verdicts.map(\.outcome) == ["not landed"])
         #expect(rig.cards.presented == [.notLanded(" Hello world.")])
-        #expect(rig.cards.presented.first?.header == "Paste didn't land\nThe field didn't change")
+        #expect(rig.cards.presented.first?.header == "Paste didn't land")
+        #expect(rig.cards.presented.first?.pillMessage == PillMessage("The field didn't change", isError: true))
         #expect(rig.cards.presented.first?.actions == [.copy])
         #expect(corrections.notLanded == [corrections.pastes.first?.id])
     }
@@ -3467,8 +3437,8 @@ private final class FakeCorrections: CorrectionObserving {
                 #expect(rig.log.contains("pill.hide"))
                 continue
             }
-            // The pill stays under the card with its detail line instead of hiding.
-            #expect(rig.pill.cardMessage == card.pillMessage && !rig.log.contains("pill.hide"))
+            // The bar goes quiet under the card instead of saying its line again.
+            #expect(rig.log.contains("pill.hide"))
             #expect(card.header == header && card.actions == [.copy] && card.countdown == nil)
             #expect(card.transcript == (finalText.isEmpty ? "Hello world." : finalText))
         }
@@ -3953,7 +3923,7 @@ private final class FakeCorrections: CorrectionObserving {
         rig.capture.duringStop = {
             let skin = shown.skin as? SquirclePillView
             shown.updateChrome(now: CACurrentMediaTime() + 60.5)
-            let clock = skin?.isLocked == true ? skin?.clockString ?? "" : skin?.recString ?? ""
+            let clock = skin?.isLocked == true ? skin?.clockString ?? "" : skin?.pausedText ?? ""
             looks.append("\(skin?.isPaused == true) \(clock) \(shown.host.pauseButton.isHidden)")
         }
         rig.capture.duringCancel = rig.capture.duringStop
@@ -3975,7 +3945,7 @@ private final class FakeCorrections: CorrectionObserving {
             rig.capture.interrupt()
             await rig.until { rig.controller.phase == .idle }
         }
-        #expect(looks == [how == "cancel" ? "true \(stopped) true" : "true PAUSED true"])
+        #expect(looks == [how == "cancel" ? "true \(stopped) true" : "true Paused true"])
 
         rig.capture.duringStop = nil
         rig.capture.duringCancel = nil

@@ -14,6 +14,8 @@ private func drawArt(_ image: CGImage, in bounds: CGRect) {
 /// is lit in the readout colour, the rest are engraved grey; the pressed cap drops and the label sinks with it.
 @MainActor
 final class HiFiButtonView: CardControlView {
+    /// Points per art pixel.
+    var k: CGFloat = 1 { didSet { needsDisplay = true } }
     var assets: HiFiCardAssets?
     /// The label as drawn: uppercase, in the face's alphabet.
     var label = ""
@@ -55,6 +57,8 @@ final class HiFiButtonView: CardControlView {
 /// The title bar's pixel close button, in a hit area (at least 24 pt square) larger than the art so it is easy to land on.
 @MainActor
 final class HiFiCloseView: CardControlView {
+    /// Points per art pixel.
+    var k: CGFloat = 1 { didSet { needsDisplay = true } }
     var assets: HiFiCardAssets?
     /// Where the art sits in the hit area, in art pixels from its top-left.
     var artOrigin = (x: 0, y: 0)
@@ -157,12 +161,17 @@ final class HiFiCardView: NSView {
 
     // MARK: Render
 
+    /// The header as the pixel face writes it: it has no Command glyph, so it spells the keys out.
+    static func hifiHeader(_ card: DeliveryCard) -> String {
+        card.header.replacingOccurrences(of: DeliveryCard.pasteKeys, with: "Cmd+V")
+    }
+
     /// Whether the pixel face can show all of `card`'s text as written. When it can't (other scripts, symbols), the
     /// delivery draws on the Classic card instead, so the user's text is never turned into `?`.
     static func canRender(_ card: DeliveryCard, assets: HiFiCardAssets) -> Bool {
-        let lines = card.header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let lines = hifiHeader(card).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         var texts = Array(lines.dropFirst())
-        if let transcript = card.transcript { texts.append(transcript) }
+        if let transcript = card.shownTranscript { texts.append(transcript) }
         if let pair = card.pair { texts += [pair.heard, pair.corrected] }
         return HiFiCardText.canDraw(lines.first ?? "", metrics: assets.font3.metrics)
             && texts.allSatisfy { HiFiCardText.canDraw($0, metrics: assets.font5.metrics) }
@@ -199,7 +208,7 @@ final class HiFiCardView: NSView {
         let m3 = assets.font3.metrics, m5 = assets.font5.metrics
         let card = new.card
 
-        let headerLines = card.header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let headerLines = Self.hifiHeader(card).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         let titleLines = HiFiCardText.wrap(
             [(HiFiCardText.display(headerLines.first ?? "", metrics: m3), .normal)], metrics: m3, maxWidth: HiFiCardLayout.titleMaxWidth(m)
         )
@@ -210,7 +219,7 @@ final class HiFiCardView: NSView {
         var pieces: [(text: String, style: HiFiCardText.Style)] = []
         if !detail.isEmpty { pieces.append((detail, .detail)) }
         var body: [(text: String, style: HiFiCardText.Style)] = []
-        if let text = card.transcript {
+        if let text = card.shownTranscript {
             body = [(HiFiCardText.display(text.trimmingCharacters(in: .whitespacesAndNewlines), metrics: m5), .normal)]
         } else if let pair = card.pair {
             body = [(HiFiCardText.display("\(pair.heard) \u{2192} ", metrics: m5), .normal), (HiFiCardText.display(pair.corrected, metrics: m5), .emphasis)]
@@ -255,9 +264,10 @@ final class HiFiCardView: NSView {
         refreshButtonLabels(remaining: remaining)
 
         proxy.frame = layout.vfd.map(viewRect) ?? .zero
-        setAccessibilityLabel(headerLines.first ?? card.header)
-        var spoken = Array(headerLines.dropFirst())
-        if let text = card.transcript { spoken.append(text) }
+        let written = card.header.split(separator: "\n", omittingEmptySubsequences: true).map { DeliveryCard.spoken(String($0)) }
+        setAccessibilityLabel(written.first ?? card.header)
+        var spoken = Array(written.dropFirst())
+        if let text = card.shownTranscript { spoken.append(text) }
         if let pair = card.pair { spoken.append("\(pair.heard) to \(pair.corrected)") }
         proxy.setAccessibilityLabel(spoken.joined(separator: ". "))
 

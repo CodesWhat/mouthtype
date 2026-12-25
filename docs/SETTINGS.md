@@ -424,7 +424,9 @@ History, audio, transcripts, stats, device names and file paths are never in the
 
 **Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
-Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card. Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
+Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card.
+
+While a card is up, the pill doesn't repeat its message. VoiceOver still reads it. Outside Hi-Fi, a card that closes by itself counts down with a ring around its close button, and a failure shows a warning triangle by its title. A paused take reads "Paused" where the level meter was (Hi-Fi keeps its own paused look). Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
 
 ### Pill size
 
@@ -432,8 +434,8 @@ Pill size is Automatic, Small, Standard or Large and applies to every style exce
 
 - Automatic chooses Large when the screen the pill appears on is at least 2000 pt wide and Standard otherwise.
 - Small is the compact size, which used to be Standard (Hi-Fi at 146×32 pt).
-- Standard draws everything at 1.5 times the Small size (Hi-Fi at 219×48 pt on a Retina display). Cards are 336 pt wide. On a display that isn't Retina, the Hi-Fi pill and card stay at their Small size so the pixel art stays sharp.
-- Large draws everything at twice the Small size (Hi-Fi at 292×64 pt).
+- Standard draws everything at about 1.5 times the Small size (Hi-Fi at 219×48 pt on a Retina display). Cards are 336 pt wide. On a display that isn't Retina, the Hi-Fi pill and card stay at their Small size so the pixel art stays sharp.
+- Large draws everything at about twice the Small size (Hi-Fi at 292×64 pt).
 - If you'd picked Standard before, you keep Standard, which is now bigger. Pick Small to get the old size back.
 - Sizes are in points, so Automatic only adjusts proportion on large screens.
 - A size change applies the next time the live pill appears, and the preview shows Automatic as Standard.
@@ -452,7 +454,7 @@ Pill position is Bottom (the default) or Top and applies to every style.
 Notch is a black tab that sits flush with the top of the screen and grows out of the notch.
 
 - The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
-- While Mouthtype transcribes, a short run of bars travels along the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card.
+- While Mouthtype transcribes, three dots light in turn on the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card at the Standard size.
 - The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centred on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
 - Pill size and Pill position don't apply. Both rows are greyed out while Notch is selected, and the pill is always at the top, sized to your notch.
 - The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.

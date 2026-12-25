@@ -11,7 +11,12 @@ final class ClassicPillView: NSView, PillSkinView {
     static let ink = NSColor(hex: 0xFFFFEB)
     /// The red the prototype's Minimal pill uses for errors.
     static let errorInk = NSColor(hex: 0xFF6B5E)
-    static let detailAlpha: CGFloat = 0.62
+    static let detailAlpha: CGFloat = 0.8
+    /// Behind the warning sign's mark: the capsule's own colour.
+    static let markHole = NSColor(hex: 0x1A1A1A)
+    /// The processing dots' strengths, brightest first. The brightest moves along while processing.
+    static let dotAlphas: [Float] = [1, 0.7, 0.45]
+    private static let dotStep: TimeInterval = 0.25
 
     private enum Timing {
         case none, spring
@@ -48,6 +53,10 @@ final class ClassicPillView: NSView, PillSkinView {
     private let textClip = CALayer()
     private let textGroup = CALayer()
     private var lineLayers: [CATextLayer] = []
+    private let pausedLabel = CATextLayer()
+    private let dotsLayer = CALayer()
+    private let dots = (0..<3).map { _ in CAShapeLayer() }
+    private let warning = WarningMarkLayer()
     private let discs: [PillControl: Disc] = [.cancel: Disc(), .stop: Disc()]
 
     /// The edge the capsule hangs from; a change lays everything out again.
@@ -79,6 +88,8 @@ final class ClassicPillView: NSView, PillSkinView {
     /// The bars, text and cancel glyph colours; Glass swaps them for dark ink over clear glass.
     private var inkColor = ClassicPillView.ink
     private var errorInkColor = ClassicPillView.errorInk
+    private var holeColor = ClassicPillView.markHole
+    private(set) var isPaused = false
     private(set) var glassBody = false
     /// Called whenever the capsule is placed, with its rect in this view and whether the move is animated. Glass lays its
     /// material under the same rect.
@@ -86,6 +97,18 @@ final class ClassicPillView: NSView, PillSkinView {
     /// The laid-out lines of the current message, for tests.
     var messageLines: [ClassicPillLayout.MessageLine] { block.lines }
     var messageSize: CGSize { CGSize(width: block.width, height: block.height) }
+    /// Where the message's lines and the warning sign are, and what the capsule shows instead of the meter. For tests.
+    var messageLineFrames: [CGRect] { lineLayers.prefix(block.lines.count).map(\.frame) }
+    var warningFrame: CGRect? {
+        guard warning.layer.opacity > 0 else { return nil }
+        let half = metrics.markSize / 2
+        return CGRect(x: warning.layer.position.x - half, y: warning.layer.position.y - half, width: metrics.markSize, height: metrics.markSize)
+    }
+    var pausedText: String? { pausedLabel.opacity > 0 ? (pausedLabel.string as? NSAttributedString)?.string : nil }
+    var pausedFont: NSFont? { (pausedLabel.string as? NSAttributedString)?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont }
+    var showsBars: Bool { barsLayer.opacity > 0 }
+    var showsDots: Bool { dotsLayer.opacity > 0 }
+    var dotOpacities: [Float] { dots.map(\.opacity) }
 
     /// How far a message too tall for the panel has to scroll, 0 when it all fits.
     var messageScrollDistance: Int { Int(block.overflow.rounded(.up)) }
@@ -113,7 +136,8 @@ final class ClassicPillView: NSView, PillSkinView {
         container.opacity = 0
         layer?.addSublayer(container)
 
-        for (shadow, opacity, radius, drop) in [(ambient, Float(0.50), 6 * k, 4 * k), (contact, 0.35, 1 * k, 0.8 * k)] {
+        let sh = metrics.shadow
+        for (shadow, opacity, radius, drop) in [(ambient, Float(0.50), 6 * sh, 4 * sh), (contact, 0.35, sh, 0.8 * sh)] {
             shadow.fillColor = nil
             shadow.shadowColor = NSColor.black.cgColor
             shadow.shadowOpacity = opacity
@@ -125,7 +149,7 @@ final class ClassicPillView: NSView, PillSkinView {
         container.addSublayer(body)
         rim.fillColor = nil
         rim.strokeColor = Self.stroke.cgColor
-        rim.lineWidth = k
+        rim.lineWidth = 1
         container.addSublayer(rim)
 
         container.addSublayer(barsLayer)
@@ -140,15 +164,30 @@ final class ClassicPillView: NSView, PillSkinView {
         textClip.addSublayer(textGroup)
         container.addSublayer(textClip)
 
+        pausedLabel.alignmentMode = .center
+        pausedLabel.opacity = 0
+        container.addSublayer(pausedLabel)
+        let r = metrics.dotRadius
+        for (dot, alpha) in zip(dots, Self.dotAlphas) {
+            dot.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r), transform: nil)
+            dot.fillColor = inkColor.cgColor
+            dot.opacity = alpha
+            dotsLayer.addSublayer(dot)
+        }
+        dotsLayer.opacity = 0
+        container.addSublayer(dotsLayer)
+        warning.layer.opacity = 0
+        container.addSublayer(warning.layer)
+
         for (control, disc) in discs {
             let isStop = control == .stop
             disc.group.bounds = CGRect(origin: .zero, size: CGSize(width: metrics.controlDiameter, height: metrics.controlDiameter))
             disc.group.opacity = 0
             disc.disc.path = CGPath(ellipseIn: disc.group.bounds, transform: nil)
-            disc.glyph.path = Self.glyphPath(stop: isStop, in: disc.group.bounds, k: k)
+            disc.glyph.path = Self.glyphPath(stop: isStop, in: disc.group.bounds, metrics: metrics)
             disc.glyph.fillColor = isStop ? Self.fill.cgColor : nil
             disc.glyph.strokeColor = isStop ? nil : NSColor(hex: 0xFCFCFB).cgColor
-            disc.glyph.lineWidth = 1.5 * k
+            disc.glyph.lineWidth = metrics.crossWidth
             disc.glyph.lineCap = .round
             disc.group.addSublayer(disc.disc)
             disc.group.addSublayer(disc.glyph)
@@ -193,7 +232,7 @@ final class ClassicPillView: NSView, PillSkinView {
             if on {
                 rim.removeFromSuperlayer()
                 rim.strokeColor = NSColor.white.cgColor
-                rim.lineWidth = 0.8 * k
+                rim.lineWidth = 1
                 specular.colors = [0.95, 0.35, 0.08, 0.42].map { NSColor.white.withAlphaComponent($0).cgColor }
                 specular.locations = [0, 0.28, 0.6, 1]
                 specular.mask = rim
@@ -202,19 +241,21 @@ final class ClassicPillView: NSView, PillSkinView {
                 specular.removeFromSuperlayer()
                 specular.mask = nil
                 rim.strokeColor = Self.stroke.cgColor
-                rim.lineWidth = k
+                rim.lineWidth = rimWidth
                 container.insertSublayer(rim, above: body)
             }
         }
         relayout()
     }
 
-    /// Recolours the bars and the message text. The controls keep their own colours.
-    func setInk(_ ink: NSColor, error: NSColor) {
+    /// Recolours the bars, dots and text; `behind` fills the warning sign's mark. The controls keep their own colours.
+    func setInk(_ ink: NSColor, error: NSColor, behind: NSColor = ClassicPillView.markHole) {
         inkColor = ink
         errorInkColor = error
-        withoutActions { bars.forEach { $0.fillColor = ink.cgColor } }
+        holeColor = behind
+        withoutActions { (bars + dots).forEach { $0.fillColor = ink.cgColor } }
         layoutText()
+        layoutState()
     }
 
     // MARK: Geometry
@@ -226,7 +267,8 @@ final class ClassicPillView: NSView, PillSkinView {
     }
 
     private var allLayers: [CALayer] {
-        [ambient, contact, body, rim, specular, textClip, textGroup] + lineLayers + bars + discs.values.flatMap { [$0.group, $0.disc, $0.glyph] }
+        [ambient, contact, body, rim, specular, textClip, textGroup, pausedLabel] + lineLayers + bars + dots + warning.all
+            + discs.values.flatMap { [$0.group, $0.disc, $0.glyph] }
     }
 
     private func capsule(width: CGFloat, height: CGFloat? = nil) -> CGRect {
@@ -236,8 +278,8 @@ final class ClassicPillView: NSView, PillSkinView {
         )
     }
 
-    /// The rim in whole device pixels, so a 1.5x pill's edge stays sharp on a 1x display.
-    private var rimWidth: CGFloat { max(1, (k * scale).rounded(.down)) / scale }
+    /// The rim in whole device pixels.
+    private var rimWidth: CGFloat { max(1, scale.rounded(.down)) / scale }
 
     private func capsulePath(_ rect: CGRect, inset: CGFloat = 0) -> CGPath {
         let r = rect.insetBy(dx: inset, dy: inset)
@@ -250,7 +292,30 @@ final class ClassicPillView: NSView, PillSkinView {
         place(width: width, height: height, timing: .none)
         layoutBars()
         layoutText()
+        layoutState()
     }
+
+    /// The paused word, the processing dots and the warning sign, all placed from the capsule's middle.
+    private func layoutState() {
+        let rect = capsule(width: width)
+        let font = typography.font(.pillMessage, size: metrics.pausedSize)
+        withoutActions {
+            pausedLabel.string = NSAttributedString(string: "Paused", attributes: [.font: font, .foregroundColor: inkColor])
+            pausedLabel.frame = CGRect(
+                x: rect.minX, y: ClassicPillLayout.snap(rect.midY - font.capHeight / 2 + font.descender, scale: scale),
+                width: rect.width, height: Typography.lineHeight(font))
+            for (i, dot) in dots.enumerated() {
+                dot.position = CGPoint(x: rect.midX + CGFloat(i - 1) * metrics.dotSpacing, y: rect.midY)
+            }
+            warning.set(size: metrics.markSize, color: errorInkColor, behind: holeColor)
+            warning.layer.position = CGPoint(
+                x: rect.minX + metrics.messagePadding + metrics.markSize / 2,
+                y: ClassicPillLayout.snap(rect.midY, scale: scale))
+        }
+    }
+
+    /// The room an error keeps on its left for the warning sign.
+    private var iconRoom: CGFloat { message?.isError == true ? metrics.markRoom : 0 }
 
     private func place(width newWidth: CGFloat, height newHeight: CGFloat? = nil, timing: Timing) {
         let newHeight = newHeight ?? metrics.height
@@ -262,7 +327,7 @@ final class ClassicPillView: NSView, PillSkinView {
         set(ambient, "shadowPath", path, timing)
         set(contact, "shadowPath", path, timing)
         if !glassBody { withoutActions { rim.lineWidth = rimWidth } }
-        set(rim, "path", capsulePath(rect, inset: (glassBody ? k : rimWidth) / 2), timing)
+        set(rim, "path", capsulePath(rect, inset: (glassBody ? 1 : rimWidth) / 2), timing)
         if glassBody {
             withoutActions {
                 specular.frame = container.bounds
@@ -319,7 +384,7 @@ final class ClassicPillView: NSView, PillSkinView {
                     continue
                 }
                 let line = block.lines[index]
-                let font = typography.font(line.isDetail ? .pillDetail : .pillMessage, scale: k)
+                let font = font(detail: line.isDetail)
                 let color = line.isDetail ? inkColor.withAlphaComponent(Self.detailAlpha) : (isError ? errorInkColor : inkColor)
                 let descent = -font.descender
                 // Cap-height centred on the line's middle, which reads as centred for sentence-case text.
@@ -327,24 +392,28 @@ final class ClassicPillView: NSView, PillSkinView {
                 layer.isHidden = false
                 layer.string = NSAttributedString(string: line.text, attributes: [.font: font, .foregroundColor: color])
                 layer.frame = CGRect(
-                    x: rect.minX + metrics.messagePadding,
+                    x: rect.minX + metrics.messagePadding + iconRoom,
                     y: ClassicPillLayout.snap(baseline - descent, scale: scale),
-                    width: rect.width - 2 * metrics.messagePadding, height: Typography.lineHeight(font)
+                    width: rect.width - 2 * metrics.messagePadding - iconRoom, height: Typography.lineHeight(font)
                 )
             }
         }
     }
 
-    private static func glyphPath(stop: Bool, in bounds: CGRect, k: CGFloat) -> CGPath {
+    private func font(detail: Bool) -> NSFont {
+        typography.font(detail ? .pillDetail : .pillMessage, size: detail ? metrics.detailSize : metrics.headlineSize)
+    }
+
+    private static func glyphPath(stop: Bool, in bounds: CGRect, metrics: ClassicPillLayout.Metrics) -> CGPath {
         let c = CGPoint(x: bounds.midX, y: bounds.midY)
         if stop {
-            let side: CGFloat = 7 * k
+            let side = metrics.stopSide
             return CGPath(
                 roundedRect: CGRect(x: c.x - side / 2, y: c.y - side / 2, width: side, height: side),
-                cornerWidth: 1.5 * k, cornerHeight: 1.5 * k, transform: nil
+                cornerWidth: metrics.stopRadius, cornerHeight: metrics.stopRadius, transform: nil
             )
         }
-        let h: CGFloat = 3.1 * k
+        let h = metrics.crossHalf
         let path = CGMutablePath()
         path.move(to: CGPoint(x: c.x - h, y: c.y - h))
         path.addLine(to: CGPoint(x: c.x + h, y: c.y + h))
@@ -426,22 +495,31 @@ final class ClassicPillView: NSView, PillSkinView {
             timing: moving ? .spring : .none
         )
 
-        let barsOpacity: Float
-        switch new {
-        case .hold, .locked: barsOpacity = 1
-        case .processing: barsOpacity = 1
-        case .message: barsOpacity = 0
-        }
-        set(barsLayer, "opacity", barsOpacity, barsOpacity > 0 ? fadeIn : fadeOut)
+        let isRecording = new == .hold || new == .locked
+        fade(barsLayer, isRecording && !isPaused, fadeIn, fadeOut)
+        fade(pausedLabel, isRecording && isPaused, fadeIn, fadeOut)
+        fade(dotsLayer, new == .processing, fadeIn, fadeOut)
         let controlsIn = new == .locked
         for disc in discs.values {
             set(disc.group, "opacity", controlsIn ? Float(1) : 0, controlsIn ? (old != .locked ? fadeIn : .none) : fadeOut)
         }
         var isMessage = false
         if case .message = new { isMessage = true }
-        set(textGroup, "opacity", isMessage ? Float(1) : 0, isMessage ? fadeIn : fadeOut)
+        fade(textGroup, isMessage, fadeIn, fadeOut)
+        fade(warning.layer, isMessage && message?.isError == true, fadeIn, fadeOut)
         layoutBars()
         layoutText()
+        layoutState()
+    }
+
+    private func fade(_ layer: CALayer, _ visible: Bool, _ fadeIn: Timing, _ fadeOut: Timing) {
+        set(layer, "opacity", Float(visible ? 1 : 0), visible ? fadeIn : fadeOut)
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        if mode == .hold || mode == .locked { apply(mode) }
     }
 
     func showRecording(locked: Bool) {
@@ -450,24 +528,26 @@ final class ClassicPillView: NSView, PillSkinView {
     }
 
     func beginProcessing() {
+        isPaused = false
         isLocked = false
         apply(.processing)
     }
 
     func showMessage(_ message: PillMessage, overRecording: Bool) {
-        if !overRecording { isLocked = false }
+        if !overRecording {
+            isPaused = false
+            isLocked = false
+        }
         self.message = message
         messageOverRecording = overRecording
         messageScroll = 0
         block = ClassicPillLayout.messageBlock(
             headline: message.headline, detail: message.detail,
-            headlineLineHeight: Typography.lineHeight(typography.font(.pillMessage, scale: k)),
-            detailLineHeight: Typography.lineHeight(typography.font(.pillDetail, scale: k)), scale: scale, metrics: metrics,
-            maxHeight: PillGeometry.maxPillSize.height * k
+            headlineLineHeight: Typography.lineHeight(font(detail: false)),
+            detailLineHeight: Typography.lineHeight(font(detail: true)), scale: scale, metrics: metrics,
+            maxHeight: PillGeometry.maxPillSize.height * k, iconRoom: iconRoom
         ) { text, isDetail in
-            NSAttributedString(
-                string: text, attributes: [.font: self.typography.font(isDetail ? .pillDetail : .pillMessage, scale: self.k)]
-            ).size().width
+            NSAttributedString(string: text, attributes: [.font: self.font(detail: isDetail)]).size().width
         }
         apply(.message(width: block.width, height: block.height))
     }
@@ -475,6 +555,7 @@ final class ClassicPillView: NSView, PillSkinView {
     /// The font setting changed: a message on screen is measured and laid out again with the new faces.
     func applyTypography(_ new: Typography) {
         typography = new
+        layoutState()
         guard case .message = mode, let message else { return }
         showMessage(message, overRecording: messageOverRecording)
     }
@@ -489,13 +570,13 @@ final class ClassicPillView: NSView, PillSkinView {
         layoutBars()
     }
 
+    /// The bright dot moves along the three. Under Reduce Motion they stay as first drawn.
     func updateProcessing(time: TimeInterval) {
         guard mode == .processing else { return }
-        let next = ClassicPillLayout.processingFractions(time: time, count: BarModel.barCount)
-            .map { ClassicPillLayout.barHeight(fraction: $0, scale: scale, metrics: metrics) }
-        guard next != heights else { return }
-        heights = next
-        layoutBars()
+        let step = reduceMotion || !time.isFinite ? 0 : Int(max(0, time) / Self.dotStep)
+        withoutActions {
+            for (i, dot) in dots.enumerated() { dot.opacity = Self.dotAlphas[(i - step % 3 + 3) % 3] }
+        }
     }
 
     func setElapsed(_ seconds: TimeInterval?) {}
@@ -542,7 +623,11 @@ final class ClassicPillView: NSView, PillSkinView {
     /// 260 ms ease-out: fades in, grows from 90 percent and rises 5 pt (falls, at the top edge). Fade only under Reduce Motion.
     func appear(reduceMotion: Bool) {
         presented = true
+        isPaused = false
         withoutActions {
+            pausedLabel.opacity = 0
+            dotsLayer.opacity = 0
+            warning.layer.opacity = 0
             container.opacity = 0
             container.transform = reduceMotion ? CATransform3DIdentity : pillTransform(scale: Self.appearScale, drop: Self.travel * k)
             barsLayer.opacity = 0

@@ -6,15 +6,15 @@ import Foundation
 /// pixel grid at 1x and 2x and don't shimmer as they grow.
 enum ClassicPillLayout {
     static let height: CGFloat = 28
-    /// Side padding of 9 pt either way around the bar group, about the 7 pt above and below a full-height bar.
+    /// Side padding of 9 pt either way around the bar group.
     static let barSidePadding: CGFloat = 9
-    static let barWidth: CGFloat = 2.25
-    static let barPitch: CGFloat = 4.25
-    static let maxBarHeight: CGFloat = 14.25
+    static let barWidth: CGFloat = 3
+    static let barPitch: CGFloat = 4
+    static let maxBarHeight: CGFloat = 15
     static let controlDiameter: CGFloat = 18
     static let controlInset: CGFloat = 5
-    static let controlGap: CGFloat = 10
-    static let messagePadding: CGFloat = 16
+    static let controlGap: CGFloat = 9
+    static let messagePadding: CGFloat = 14
     static let messageVerticalPadding: CGFloat = 7
     static let messageMinWidth: CGFloat = 64
     static let messageCap: CGFloat = 320
@@ -23,32 +23,65 @@ enum ClassicPillLayout {
     /// A taller pill keeps the corner of the 28 pt one, so the capsule becomes a rounded rectangle.
     static let cornerRadius: CGFloat = height / 2
 
-    /// The same measurements at a pill size. Large is exactly 2x every length, so the 28 pt pill becomes 56 pt. The
-    /// bars are the exception to snapping after scaling: Large's are the Small bars snapped to the pixel grid and then
-    /// doubled, so it is an exact 2x of Small at every backing scale. Standard's 1.5x bars are rounded down to whole
-    /// pixels after scaling.
+    /// The measurements at a pill size. Each size has its own whole-point values (Standard is not exactly 1.5x
+    /// Small), so bars and controls land on the pixel grid.
     struct Metrics: Equatable, Sendable {
         let factor: CGFloat
-        init(_ scale: PillScale) { factor = scale.factor }
+        var height = ClassicPillLayout.height
+        var barSidePadding = ClassicPillLayout.barSidePadding
+        var barWidth = ClassicPillLayout.barWidth
+        var barPitch = ClassicPillLayout.barPitch
+        var maxBarHeight = ClassicPillLayout.maxBarHeight
+        var controlDiameter = ClassicPillLayout.controlDiameter
+        var controlInset = ClassicPillLayout.controlInset
+        var controlGap = ClassicPillLayout.controlGap
+        var messagePadding = ClassicPillLayout.messagePadding
+        var messageVerticalPadding = ClassicPillLayout.messageVerticalPadding
+        var messageMinWidth = ClassicPillLayout.messageMinWidth
+        var messageCap = ClassicPillLayout.messageCap
+        var detailGap = ClassicPillLayout.detailGap
+        /// The cancel cross's half length and stroke, and the stop square's side and corner.
+        var crossHalf: CGFloat = 3.2
+        var crossWidth: CGFloat = 1.8
+        var stopSide: CGFloat = 7
+        var stopRadius: CGFloat = 1.5
+        var headlineSize: CGFloat = 13
+        var detailSize: CGFloat = 11.5
+        var pausedSize: CGFloat = 12
+        /// An error's warning sign, and the width it takes from the message.
+        var markSize: CGFloat = 12
+        var markRoom: CGFloat = 19
+        /// The three processing dots.
+        var dotRadius: CGFloat = 3.3
+        var dotSpacing: CGFloat = 12
+        var shadow: CGFloat = 1
+
+        init(_ scale: PillScale) {
+            factor = scale.factor
+            switch scale {
+            case .small: break
+            case .standard:
+                (height, barSidePadding, barWidth, barPitch, maxBarHeight) = (42, 14, 4, 6, 22)
+                (controlDiameter, controlInset, controlGap) = (28, 7, 14)
+                (messagePadding, messageVerticalPadding, messageMinWidth, messageCap, detailGap) = (20, 11, 96, 480, 2)
+                (crossHalf, crossWidth, stopSide, stopRadius) = (5, 2.5, 10, 2)
+                (headlineSize, detailSize, pausedSize, markSize, markRoom) = (18, 14, 16, 18, 28)
+                (dotRadius, dotSpacing, shadow) = (5, 18, 1.35)
+            case .large:
+                (height, barSidePadding, barWidth, barPitch, maxBarHeight) = (56, 19, 5, 8, 29)
+                (controlDiameter, controlInset, controlGap) = (38, 9, 19)
+                (messagePadding, messageVerticalPadding, messageMinWidth, messageCap, detailGap) = (27, 15, 128, 640, 2)
+                (crossHalf, crossWidth, stopSide, stopRadius) = (6.5, 3.2, 14, 3)
+                (headlineSize, detailSize, pausedSize, markSize, markRoom) = (24, 18, 21, 24, 37)
+                (dotRadius, dotSpacing, shadow) = (6.7, 24, 1.6)
+            }
+        }
 
         static let small = Metrics(.small)
         static let standard = Metrics(.standard)
         static let large = Metrics(.large)
 
-        var height: CGFloat { ClassicPillLayout.height * factor }
-        var barSidePadding: CGFloat { ClassicPillLayout.barSidePadding * factor }
         var dotWidth: CGFloat { height }
-        var barWidth: CGFloat { ClassicPillLayout.barWidth * factor }
-        var barPitch: CGFloat { ClassicPillLayout.barPitch * factor }
-        var maxBarHeight: CGFloat { ClassicPillLayout.maxBarHeight * factor }
-        var controlDiameter: CGFloat { ClassicPillLayout.controlDiameter * factor }
-        var controlInset: CGFloat { ClassicPillLayout.controlInset * factor }
-        var controlGap: CGFloat { ClassicPillLayout.controlGap * factor }
-        var messagePadding: CGFloat { ClassicPillLayout.messagePadding * factor }
-        var messageVerticalPadding: CGFloat { ClassicPillLayout.messageVerticalPadding * factor }
-        var messageMinWidth: CGFloat { ClassicPillLayout.messageMinWidth * factor }
-        var messageCap: CGFloat { ClassicPillLayout.messageCap * factor }
-        var detailGap: CGFloat { ClassicPillLayout.detailGap * factor }
         var cornerRadius: CGFloat { height / 2 }
     }
 
@@ -85,22 +118,13 @@ enum ClassicPillLayout {
 
     /// Bar width and pitch on the pixel grid.
     static func barMetrics(scale: CGFloat, metrics m: Metrics = .small) -> (width: CGFloat, pitch: CGFloat) {
-        if m.factor != m.factor.rounded() {
-            return (floorToPixel(m.barWidth, scale: scale), floorToPixel(m.barPitch, scale: scale))
-        }
-        return (
-            max(2 / scale, snapEven(barWidth, scale: scale)) * m.factor,
-            max(2 / scale, snapEven(barPitch, scale: scale)) * m.factor
-        )
+        (floorToPixel(m.barWidth, scale: scale), floorToPixel(m.barPitch, scale: scale))
     }
 
     /// Dot height for silence and the tallest bar, both on the grid.
     static func barHeightRange(scale: CGFloat, metrics m: Metrics = .small) -> ClosedRange<CGFloat> {
         let width = barMetrics(scale: scale, metrics: m).width
-        let tallest =
-            m.factor != m.factor.rounded()
-            ? floorToPixel(m.maxBarHeight, scale: scale) : snapEven(maxBarHeight, scale: scale) * m.factor
-        return width...max(width, tallest)
+        return width...max(width, floorToPixel(m.maxBarHeight, scale: scale))
     }
 
     /// A smoothed 0...1 fraction as a bar height. The dB mapping and its knee are already in the fraction, so this is
@@ -110,14 +134,6 @@ enum ClassicPillLayout {
         let range = barHeightRange(scale: scale, metrics: m)
         return snapEven(range.lowerBound + (range.upperBound - range.lowerBound) * CGFloat(f), scale: scale)
             .clamped(to: range)
-    }
-
-    /// A low, slow wave travelling along the bars, as 0...1 fractions for `barHeight`.
-    static func processingFractions(time: TimeInterval, count: Int) -> [Float] {
-        let t = time.isFinite ? time : 0
-        return (0..<count).map { i in
-            Float(0.2 + 0.1 * sin(2 * .pi * (t * 0.8 - Double(i) * 0.09)))
-        }
     }
 
     /// Width of the bars alone, first edge to last.
@@ -161,13 +177,13 @@ enum ClassicPillLayout {
     static func messageBlock(
         headline: String, detail: String?, headlineLineHeight: CGFloat, detailLineHeight: CGFloat,
         scale: CGFloat, metrics m: Metrics = .small, maxHeight: CGFloat = .greatestFiniteMagnitude,
-        measure: (String, _ isDetail: Bool) -> CGFloat
+        iconRoom: CGFloat = 0, measure: (String, _ isDetail: Bool) -> CGFloat
     ) -> MessageBlock {
-        let available = m.messageCap - 2 * m.messagePadding
+        let available = m.messageCap - 2 * m.messagePadding - iconRoom
         let head = wrap(headline, width: available) { measure($0, false) }
         let tail = (detail?.isEmpty == false) ? wrap(detail ?? "", width: available) { measure($0, true) } : []
         let widest = (head.map { measure($0, false) } + tail.map { measure($0, true) }).max() ?? 0
-        let width = evenCeil(min(m.messageCap, max(m.messageMinWidth, ceil(widest) + 2 * m.messagePadding)), scale: scale)
+        let width = evenCeil(min(m.messageCap, max(m.messageMinWidth, ceil(widest) + 2 * m.messagePadding + iconRoom)), scale: scale)
 
         let stack = head.count * Int(headlineLineHeight.rounded()) + tail.count * Int(detailLineHeight.rounded())
         let gap = tail.isEmpty ? 0 : m.detailGap

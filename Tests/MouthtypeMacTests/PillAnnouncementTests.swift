@@ -49,7 +49,6 @@ private final class NullClipboard: ClipboardWriting {
         let announcer = RecordingAnnouncer()
         let pill = makePill(announcer)
         pill.showMessage(PillMessage("Copied"))
-        pill.showCardMessage(PillMessage("Paste failed", isError: true))
         #expect(announcer.spoken.isEmpty)
         pill.hide()
     }
