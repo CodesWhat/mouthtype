@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -35,7 +36,7 @@ private struct ImportEngine: Transcriber {
         copy: @escaping @MainActor (String) -> Void = { _ in }
     ) -> FileTranscriptionQueue {
         FileTranscriptionQueue(
-            makeJob: makeJob, activityChanged: activityChanged, defaults: UserDefaults(suiteName: "file-model-\(UUID().uuidString)")!, copy: copy)
+            makeJob: makeJob, activityChanged: activityChanged, defaults: TestDefaults.make("file-model"), copy: copy)
     }
     private func run(_ queue: FileTranscriptionQueue, _ source: URL) async throws -> FileTranscriptionModel {
         queue.add([source])

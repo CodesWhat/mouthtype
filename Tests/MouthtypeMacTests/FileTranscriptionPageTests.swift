@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import UniformTypeIdentifiers
 import MouthtypeCore
@@ -56,7 +57,7 @@ private struct PageEngine: Transcriber {
     }
 
     private func settings(_ transcribeOpens: @escaping @MainActor () -> Void) -> SettingsModel {
-        SettingsModel(defaults: UserDefaults(suiteName: "FileTranscriptionPage-\(UUID().uuidString)")!, openTranscribeWindow: transcribeOpens)
+        SettingsModel(defaults: TestDefaults.make("FileTranscriptionPage"), openTranscribeWindow: transcribeOpens)
     }
 
     @Test func openingTheTranscribeDestinationOpensTheWindowAndLeavesThePageAlone() {

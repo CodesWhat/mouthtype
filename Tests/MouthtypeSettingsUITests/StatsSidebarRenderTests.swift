@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 import SwiftUI
 @testable import MouthtypeCore
@@ -24,9 +25,8 @@ import SwiftUI
 
     @Test func statsAndRecordsRenderInTheWindowShell() async throws {
         FontRegistry.registerBundledFonts()
-        let name = "StatsSidebarRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("StatsSidebarRenderTests")
+        let defaults = TestDefaults.suite(name)!
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-stats-render-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("mouthtype.sqlite"))

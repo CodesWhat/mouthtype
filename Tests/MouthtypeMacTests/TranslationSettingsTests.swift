@@ -1,5 +1,6 @@
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 import Translation
 
@@ -37,12 +38,12 @@ private actor FakePairs {
 @MainActor @Suite struct TranslationSettingsTests {
     private func makeDefaults(
         auto candidates: [DictationLanguage], target: String = "fr"
-    ) -> (UserDefaults, () -> Void) {
-        let name = "translation-settings-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+    ) -> UserDefaults {
+        let name = TestDefaults.name("translation-settings")
+        let defaults = TestDefaults.suite(name)!
         DictationLanguageSetting.setAutoDetectLanguages(candidates, in: defaults)
         TranslateShortcut.setTarget(target, in: defaults)
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+        return defaults
     }
 
     private func model(
@@ -61,8 +62,7 @@ private actor FakePairs {
     }
 
     @Test func autoNamesTheOneMissingLanguageAndOffersIt() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.english, .french, .german])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.english, .french, .german])
         let pairs = FakePairs(["de": .needsDownload])
         let model = model(defaults, pairs)
         await model.loadTranslation()
@@ -74,8 +74,7 @@ private actor FakePairs {
     }
 
     @Test func severalMissingLanguagesAreTakenOneAtATime() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.english, .german, .spanish])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.english, .german, .spanish])
         let pairs = FakePairs(["de": .needsDownload, "es": .needsDownload])
         let model = model(defaults, pairs)
         await model.loadTranslation()
@@ -93,8 +92,7 @@ private actor FakePairs {
     }
 
     @Test func autoWithEveryPairInstalledSaysSo() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.english, .german])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.english, .german])
         let model = model(defaults, FakePairs())
         await model.loadTranslation()
         #expect(model.translationState == .installed)
@@ -103,8 +101,7 @@ private actor FakePairs {
     }
 
     @Test func anUnsupportedPairIsSaidWithoutHidingADownloadableOne() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.greek, .german])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.greek, .german])
         let pairs = FakePairs(["el": .unsupported, "de": .needsDownload])
         let model = model(defaults, pairs)
         await model.loadTranslation()
@@ -122,16 +119,14 @@ private actor FakePairs {
     }
 
     @Test func nothingIsTranslatedOnlyWhenTheTargetIsTheOnlyLanguage() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.french])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.french])
         let pairs = FakePairs()
         let only = model(defaults, pairs)
         await only.loadTranslation()
         #expect(only.translationStatusText == "You dictate in this language, so nothing is translated.")
         #expect(await pairs.asked.isEmpty)
 
-        let (english, cleanupEnglish) = makeDefaults(auto: [.english, .german], target: "en")
-        defer { cleanupEnglish() }
+        let english = makeDefaults(auto: [.english, .german], target: "en")
         let two = model(english, FakePairs(["de": .needsDownload]))
         await two.loadTranslation()
         #expect(two.translationDownloadSource == .german)
@@ -140,8 +135,7 @@ private actor FakePairs {
 
     /// Match keyboard can put a take in a language the list doesn't have, so the target isn't known to be the only one.
     @Test func matchKeyboardDoesNotClaimThatNothingIsTranslated() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.french])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.french])
         MatchKeyboardLanguageSetting.set(true, in: defaults)
         let model = model(defaults, FakePairs())
         await model.loadTranslation()
@@ -149,8 +143,7 @@ private actor FakePairs {
     }
 
     @Test func anExplicitLanguageIsTheOnlyOneLookedUp() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.english, .spanish])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.english, .spanish])
         DictationLanguageSetting.set(.explicit(.german), in: defaults)
         let pairs = FakePairs()
         let missing = MissingTranslationSources()
@@ -165,8 +158,7 @@ private actor FakePairs {
     }
 
     @Test func aLanguageOutsideTheListThatFailedATakeStaysDownloadable() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.english])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.english])
         let pairs = FakePairs(["de": .needsDownload])
         let missing = MissingTranslationSources()
         let model = model(defaults, pairs, missing: missing)
@@ -181,8 +173,7 @@ private actor FakePairs {
     }
 
     @Test func theDictationLanguageTheAutoDetectListAndTheTargetEachAskAgain() {
-        let (defaults, cleanup) = makeDefaults(auto: [.english])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.english])
         let model = model(defaults, FakePairs())
         var seen = [model.translationPair]
         model.setAutoDetectLanguages([.english, .german])
@@ -195,8 +186,7 @@ private actor FakePairs {
     }
 
     @Test func anAnswerForAnEarlierAutoDetectListDoesNotWin() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.german])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.german])
         let pairs = FakePairs(["de": .needsDownload])
         let model = model(defaults, pairs)
         await pairs.hold("de")
@@ -213,8 +203,7 @@ private actor FakePairs {
 
     /// The same pair asked twice, as after a download: the older answer must not bring back the Download button.
     @Test func anOlderAnswerForTheSamePairDoesNotWin() async {
-        let (defaults, cleanup) = makeDefaults(auto: [.german])
-        defer { cleanup() }
+        let defaults = makeDefaults(auto: [.german])
         let pairs = FakePairs(["de": .needsDownload])
         let model = model(defaults, pairs)
         await pairs.hold("de")

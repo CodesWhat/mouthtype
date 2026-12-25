@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -278,7 +279,7 @@ import Testing
 @MainActor
 func makePillController(skin: PillSkinKind? = nil, level: @escaping @MainActor () -> LevelReading = { .silence }) -> PillController {
     _ = NSApplication.shared
-    let defaults = UserDefaults(suiteName: "pill-tests-\(UUID().uuidString)")!
+    let defaults = TestDefaults.make("pill-tests")
     if let skin { PillSkinPreference.set(skin, in: defaults) }
     // Automatic would follow whatever screen the test machine has.
     PillSizePreference.set(.standard, in: defaults)

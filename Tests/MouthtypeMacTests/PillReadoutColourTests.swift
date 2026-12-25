@@ -1,11 +1,12 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @MainActor
 @Suite struct PillReadoutColourTests {
     private func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "pill-readout-\(UUID().uuidString)")!
+        TestDefaults.make("pill-readout")
     }
 
     private func hifi(_ readout: PillReadoutColour) throws -> HiFiPillView {

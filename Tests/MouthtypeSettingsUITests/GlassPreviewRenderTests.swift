@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
@@ -10,15 +11,14 @@ import Testing
         ProcessInfo.processInfo.environment["MOUTHTYPE_GLASS_PREVIEW_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
-    private func model(wallpaper: PreviewWallpaper) -> (SettingsModel, UserDefaults, String) {
-        let name = "GlassPreviewRender-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+    private func model(wallpaper: PreviewWallpaper) -> SettingsModel {
+        let defaults = TestDefaults.make("GlassPreviewRender")
         PillSkinPreference.set(.glass, in: defaults)
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         model.page = .appearance
         model.previewWallpaper = wallpaper
-        return (model, defaults, name)
+        return model
     }
 
     private func write(_ bitmap: NSBitmapImageRep, _ name: String) throws {
@@ -31,8 +31,7 @@ import Testing
 
     @Test(arguments: PreviewWallpaper.allCases)
     func glassRendersOffscreenOverEachSwatch(wallpaper: PreviewWallpaper) async throws {
-        let (model, defaults, name) = model(wallpaper: wallpaper)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let model = model(wallpaper: wallpaper)
         let (view, _) = SettingsRender.host(model: model, actions: SettingsActions(), dark: false)
         await wait(1.0)
         view.layoutSubtreeIfNeeded()
@@ -47,8 +46,7 @@ import Testing
     func glassInAShownWindowOverEachSwatch(wallpaper: PreviewWallpaper) async throws {
         guard let directory = outputDirectory else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let (model, defaults, name) = model(wallpaper: wallpaper)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let model = model(wallpaper: wallpaper)
         let size = SettingsTheme.windowSize
         let settings = SettingsView(model: model, actions: SettingsActions(), solid: true, favicons: SettingsRender.favicons)
         let host = NSHostingView(rootView: AnyView(settings.frame(width: size.width, height: size.height)))

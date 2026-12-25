@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -41,7 +42,7 @@ private let longDetail = Array(repeating: "The speech engine stopped part way th
     @Test func theLivePreviewReadoutScalesWithThePillSize() {
         _ = NSApplication.shared
         for (size, factor) in [(PillSize.standard, CGFloat(1)), (.large, 2)] {
-            let defaults = UserDefaults(suiteName: "pill-followup-\(UUID().uuidString)")!
+            let defaults = TestDefaults.make("pill-followup")
             PillSizePreference.set(size, in: defaults)
             let pill = PillController(level: { .silence }, defaults: defaults)
             #expect(pill.previewView.frame.width == ClassicPillLayout.messageCap * factor)

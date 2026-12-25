@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -211,14 +212,12 @@ private final class SamplerProbe: @unchecked Sendable {
         probe.gate.signal()
     }
 
-    private func suite() -> (UserDefaults, String) {
-        let name = "GlassBackdropCacheTests-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: name)!, name)
+    private func suite() -> UserDefaults {
+        TestDefaults.make("GlassBackdropCacheTests")
     }
 
     @Test func anUnrelatedDefaultsWriteDoesNotCountAsALookChange() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite()
         let cache = cache(SamplerProbe())
         cache.startObserving(defaults: defaults)
         defaults.set("x", forKey: "somethingElse")
@@ -226,8 +225,7 @@ private final class SamplerProbe: @unchecked Sendable {
     }
 
     @Test func aChangedLookCountsOnceThenSettles() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite()
         let cache = cache(SamplerProbe())
         cache.startObserving(defaults: defaults)
         PillSkinPreference.set(.glass, in: defaults)
@@ -240,8 +238,7 @@ private final class SamplerProbe: @unchecked Sendable {
     }
 
     @Test func theLookIsRecordedWhenObservingStarts() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite()
         PillSkinPreference.set(.matrix, in: defaults)
         let cache = cache(SamplerProbe())
         cache.startObserving(defaults: defaults)

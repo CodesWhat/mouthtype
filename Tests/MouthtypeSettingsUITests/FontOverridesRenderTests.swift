@@ -1,14 +1,14 @@
 import AppKit
 import MouthtypeCore
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct FontOverridesRenderTests {
     @Test func defaultCustomAndMissingFontsRenderWithoutOpeningAFontPanel() throws {
-        let name = "FontOverridesRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("FontOverridesRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         try render(model, name: "font-default", size: NSSize(width: 580, height: 180))

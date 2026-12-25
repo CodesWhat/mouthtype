@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -157,9 +158,8 @@ private enum OutputFailure: Error { case unavailable }
     }
 
     @Test func preferenceDefaultsToMuteAndOldOnOffValuesKeepTheirMeaning() {
-        let name = "QuietAudioTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("QuietAudioTests")
+        let defaults = TestDefaults.suite(name)!
         #expect(QuietAudioPreference.mode(defaults) == .mute)
         defaults.set(true, forKey: QuietAudioPreference.key)
         #expect(QuietAudioPreference.mode(defaults) == .mute)
@@ -243,7 +243,7 @@ private enum OutputFailure: Error { case unavailable }
     }
 
     @Test func defaultsMarkerRoundTrips() throws {
-        let defaults = try #require(UserDefaults(suiteName: "RecordingAudioQuietTests.\(UUID().uuidString)"))
+        let defaults = TestDefaults.make("RecordingAudioQuietTests")
         let marker = DefaultsQuietMuteMarker(defaults)
         #expect(marker.markedUID == nil)
         marker.markedUID = "speakers"
@@ -479,9 +479,8 @@ private enum OutputFailure: Error { case unavailable }
     }
 
     @Test func anOldMuteRecordStillRecoversUnderLower() throws {
-        let name = "RecordingAudioQuietTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("RecordingAudioQuietTests")
+        let defaults = try #require(TestDefaults.suite(name))
         defaults.set("speakers", forKey: "quietOtherAudioMutedUID")
         let output = QuietOutputFake()
         output.muted = true
@@ -491,9 +490,8 @@ private enum OutputFailure: Error { case unavailable }
     }
 
     @Test func defaultsVolumeRecordsRoundTrip() throws {
-        let name = "RecordingAudioQuietTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("RecordingAudioQuietTests")
+        let defaults = try #require(TestDefaults.suite(name))
         let record = QuietVolumeRecord(uid: "speakers", channels: [.init(element: 1, earlier: 0.5, target: 0.1, applied: 0.125)])
         let marker = DefaultsQuietMuteMarker(defaults)
         marker.volumeRecords = [record]

@@ -1,5 +1,6 @@
 import AppKit
 import MouthtypeCore
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
@@ -10,7 +11,7 @@ import Testing
     {
         FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: RenderFileDecoder(gate: gate), engine: RenderFileEngine()) }, canBegin: canBegin,
-            defaults: UserDefaults(suiteName: "file-render-\(UUID().uuidString)")!, copy: copy)
+            defaults: TestDefaults.make("file-render"), copy: copy)
     }
 
     private func urls(_ names: [String]) -> [URL] { names.map { URL(fileURLWithPath: "/not-opened/\($0)") } }
@@ -130,7 +131,7 @@ import Testing
         let speakers = RenderSpeakers()
         let downloading = FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: RenderFileDecoder(), engine: RenderFileEngine()) }, makeSpeakerDiarizer: { speakers },
-            defaults: UserDefaults(suiteName: "file-render-\(UUID().uuidString)")!, copy: { _ in })
+            defaults: TestDefaults.make("file-render"), copy: { _ in })
         downloading.setIdentifySpeakers(true)
         downloading.add(urls(["standup.m4a", "interview.m4a", "budget review.mp4", "voice memo.ogg"]))
         await until { downloading.shown?.model.state == .downloadingSpeakerModel }

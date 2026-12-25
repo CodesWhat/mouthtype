@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -22,7 +23,7 @@ private final class HiFiRig {
     init(skin: String = "hifi", size: String = "standard", readout: PillReadoutColour = .amber) {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
-        let defaults = UserDefaults(suiteName: "card-hifi-test-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("card-hifi-test")
         self.defaults = defaults
         defaults.set(skin, forKey: "pillSkin")
         defaults.set(size, forKey: "pillSize")

@@ -3,6 +3,7 @@ import AudioToolbox
 import AVFoundation
 import CoreAudio
 import Foundation
+import MouthtypeTestSupport
 import Synchronization
 import Testing
 @testable import MouthtypeMac
@@ -201,9 +202,8 @@ private final class SinkProbe: Sendable {
 
 @Suite struct BluetoothMicReadyPolicyTests {
     @Test func thePreferenceRoundTripsAndAnUnknownValueIsOff() throws {
-        let suite = "bluetooth-mic-ready-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("bluetooth-mic-ready")
+        let defaults = try #require(TestDefaults.suite(suite))
         #expect(BluetoothMicReady.current(defaults) == .off)
         for value in BluetoothMicReady.allCases {
             BluetoothMicReady.set(value, in: defaults)

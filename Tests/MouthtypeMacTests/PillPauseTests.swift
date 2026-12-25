@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -8,9 +9,8 @@ import Testing
         _ = NSApplication.shared
         for kind in PillSkinKind.allCases {
             for size in [PillSize.standard, .large] {
-                let name = "pause-pill-\(UUID().uuidString)"
-                let defaults = try #require(UserDefaults(suiteName: name))
-                defer { defaults.removePersistentDomain(forName: name) }
+                let name = TestDefaults.name("pause-pill")
+                let defaults = try #require(TestDefaults.suite(name))
                 PillSkinPreference.set(kind, in: defaults)
                 PillSizePreference.set(size, in: defaults)
                 let pill = PillController(level: { .silence }, defaults: defaults)
@@ -82,9 +82,8 @@ import Testing
 
     private func withPill(_ kind: PillSkinKind, size: PillSize = .standard, _ body: @MainActor (PillController, UserDefaults) throws -> Void) throws {
         _ = NSApplication.shared
-        let name = "paused-look-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("paused-look")
+        let defaults = try #require(TestDefaults.suite(name))
         PillSkinPreference.set(kind, in: defaults)
         PillSizePreference.set(size, in: defaults)
         let pill = PillController(level: { .silence }, defaults: defaults)

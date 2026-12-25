@@ -1,15 +1,16 @@
 import AppKit
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 /// The counters, with fakes and isolated defaults: a count lands only for a completed Accept.
 
-@MainActor private func isolated() -> (UserDefaults, () -> Void) {
-    let name = "mouthtype-counting-tests-\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    return (defaults, { defaults.removePersistentDomain(forName: name) })
+@MainActor private func isolated() -> UserDefaults {
+    let name = TestDefaults.name("mouthtype-counting-tests")
+    let defaults = TestDefaults.suite(name)!
+    return defaults
 }
 
 @MainActor private final class CountingEditor: SelectionEditing {
@@ -32,8 +33,7 @@ import Testing
 
 @MainActor @Suite struct AchievementCountingTests {
     @Test func recordCountsOncePostsAndStaysLocal() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         var posts = 0
         let counting = AchievementCounting(
             defaults: defaults, now: { Date(timeIntervalSince1970: 1_793_000_000) }, timeZone: { TimeZone(identifier: "UTC")! },
@@ -45,8 +45,7 @@ import Testing
     }
 
     @Test func offCountsNothingAndPostsNothing() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         AchievementStore(defaults: defaults).setEnabled(false)
         var posts = 0
         let counting = AchievementCounting(defaults: defaults, post: { posts += 1 })
@@ -55,8 +54,7 @@ import Testing
     }
 
     @Test func aTransformThePanelAcceptsCountsOnce() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let counting = AchievementCounting(defaults: defaults, post: {})
         let editor = CountingEditor()
         let box = ModelBox()
@@ -73,8 +71,7 @@ import Testing
     }
 
     @Test func basicCleanupRefusalAndCancelNeverCount() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let counting = AchievementCounting(defaults: defaults, post: {})
         let editor = CountingEditor()
         let box = ModelBox()

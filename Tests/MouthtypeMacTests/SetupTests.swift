@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -86,9 +87,8 @@ import MouthtypeCore
     }
 
     @Test func setupReflectsPermissionChangesAndSavedShortcutBehavior() async throws {
-        let name = "SetupStateTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupStateTests")
+        let defaults = TestDefaults.suite(name)!
         let diagnostics = SettingsDiagnostics()
         let model = SetupModel(diagnostics: diagnostics, engine: EngineHost(), defaults: defaults)
         #expect(model.instructions.contains("hold Fn"))
@@ -112,17 +112,15 @@ import MouthtypeCore
     }
 
     @Test func setupAppearsOnlyOnceWhenPermissionsNeedSetup() {
-        let name = "SetupTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupTests")
+        let defaults = TestDefaults.suite(name)!
         #expect(SetupLaunchPolicy.claimPresentation(defaults: defaults, microphone: .notDetermined, accessibility: false))
         #expect(!SetupLaunchPolicy.claimPresentation(defaults: defaults, microphone: .denied, accessibility: false))
     }
 
     @Test func permissionObservationDoesNotPromptUntilRequested() {
-        let name = "SetupPermissionTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupPermissionTests")
+        let defaults = TestDefaults.suite(name)!
         var prompts = 0
         let access = AccessibilityAccess(defaults: defaults, probe: { false }, requestPrompt: { prompts += 1 })
         defer { access.stop() }
@@ -135,9 +133,8 @@ import MouthtypeCore
     }
 
     @Test func configuredUsersDoNotGetANewWindowOnUpgrade() {
-        let name = "SetupUpgradeTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupUpgradeTests")
+        let defaults = TestDefaults.suite(name)!
         #expect(!SetupLaunchPolicy.claimPresentation(defaults: defaults, microphone: .authorized, accessibility: true))
         #expect(defaults.bool(forKey: SetupLaunchPolicy.presentedKey))
         #expect(!SetupLaunchPolicy.claimPresentation(defaults: defaults, microphone: .denied, accessibility: false))

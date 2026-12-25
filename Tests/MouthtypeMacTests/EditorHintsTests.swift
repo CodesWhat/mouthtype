@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -163,7 +164,7 @@ private struct FakeSource: BoundedTextSource {
     // MARK: Opt-in and where it runs
 
     @Test func settingDefaultsOff() {
-        let defaults = UserDefaults(suiteName: "editor-hints-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("editor-hints")
         #expect(!EditorHintsSetting.isEnabled(defaults))
         EditorHintsSetting.set(true, in: defaults)
         #expect(EditorHintsSetting.isEnabled(defaults))

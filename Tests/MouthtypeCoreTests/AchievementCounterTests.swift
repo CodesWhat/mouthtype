@@ -1,18 +1,18 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 
 /// The local action counters behind the craft trophies: increment-only integers in isolated defaults.
 @Suite struct AchievementCounterTests {
-    private func isolatedDefaults() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-achievement-counters-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolatedDefaults() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-achievement-counters")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func startsAtZeroAndOnlyGoesUp() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         for counter in AchievementStore.Counter.allCases { #expect(store.count(counter) == 0) }
         #expect(store.increment(.voiceEdits, day: "2026-11-02"))
@@ -24,15 +24,13 @@ import Testing
     }
 
     @Test func aNegativeValueReadsAsZero() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         defaults.set(-4, forKey: AchievementStore.Counter.transforms.key)
         #expect(AchievementStore(defaults: defaults).count(.transforms) == 0)
     }
 
     @Test func offMeansNothingCounts() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         store.setEnabled(false)
         #expect(!store.increment(.voiceEdits, day: "2026-11-02"))
@@ -42,8 +40,7 @@ import Testing
     }
 
     @Test func keepsTheDayTheTrophyCountWasReached() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         store.increment(.voiceEdits, day: "2026-11-01")
         for _ in 2...24 { store.increment(.voiceEdits, day: "2026-11-02") }
@@ -57,8 +54,7 @@ import Testing
     }
 
     @Test func countersEarnTheTrophiesOnce() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         func earned() -> [String] {
             var extras = AchievementExtras()

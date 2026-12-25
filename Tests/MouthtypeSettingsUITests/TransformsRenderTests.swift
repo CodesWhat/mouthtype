@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -11,9 +12,7 @@ import MouthtypeCore
         let store = FilePhrases(url: dir.appendingPathComponent("phrases.json"))
         for phrase in phrases { try store.save(original: nil, phrase: phrase) }
         let editor = PhraseEditor(store: store)
-        let suite = "TransformsRender-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = TestDefaults.make("TransformsRender")
         let model = SettingsModel(defaults: defaults, phrases: editor)
         model.page = .transforms
         return (model, editor, dir)
@@ -56,9 +55,7 @@ import MouthtypeCore
         try store.save(name: "Bullet list", instruction: "Turn this into a bullet list.")
         let custom = CustomTransformEditor(store: store)
         #expect(custom.items.count == 1)
-        let suite = "TransformsRenderCustom-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = TestDefaults.make("TransformsRenderCustom")
         let settings = SettingsModel(defaults: defaults, phrases: phrases, customTransforms: custom)
         settings.page = .transforms
         let bitmap = try SettingsRender.render(model: settings, actions: SettingsActions(), dark: dark)

@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import GRDB
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -3738,9 +3739,8 @@ private final class FakeCorrections: CorrectionObserving {
     @Test(arguments: ["esc", "cancel", "discard", "lostMicrophone"])
     func aPausedTakeKeepsItsPausedLookWhileItEnds(how: String) async throws {
         _ = NSApplication.shared
-        let name = "paused-end-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("paused-end")
+        let defaults = try #require(TestDefaults.suite(name))
         PillSkinPreference.set(.matrix, in: defaults)
         let shown = PillController(level: { .silence }, defaults: defaults)
         defer { shown.hide(); shown.panel.orderOut(nil) }
@@ -4575,7 +4575,7 @@ private final class SlowCapture: DictationCapturing {
 
     @Test(arguments: [true, false], [true, false])
     func aLostMicrophoneRecoversTheSavedPartialWhenFinalizationFails(throwsOnStop: Bool, insert: Bool) async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-interruption-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-interruption")
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let rig = Rig(archive: archive)
@@ -4611,7 +4611,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func failedPartialRecoveryKeepsTheOriginalFile() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-interruption-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-interruption")
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let rig = Rig(archive: archive)
@@ -4650,7 +4650,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationPreservesTheWholeActiveTakeBeforeTheFirstPartialFlush() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4673,7 +4673,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func aTakeCutOffByQuitIsOfferedByTheNextLaunchScanAndThenEnded() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-relaunch-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit-relaunch")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4720,7 +4720,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationAllowsQuitAfterStopFailsWithoutDeletingAnUnreadablePartial() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-lost-input-\(UUID().uuidString)")
+        let directory = TestScratch.folder("mouthtype-quit-lost-input")
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = AudioArchive(supportDirectory: directory)
         let rig = Rig(archive: archive)
@@ -4741,7 +4741,7 @@ private final class SlowCapture: DictationCapturing {
 
     @Test(arguments: [false, true])
     func terminationWithUnavailableHistoryStillArchivesTheActualAudio(missingStore: Bool) async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-no-history-\(UUID().uuidString)")
+        let directory = TestScratch.folder("mouthtype-quit-no-history")
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = AudioArchive(supportDirectory: directory)
         let rig = Rig(withStore: !missingStore, archive: archive)
@@ -4781,7 +4781,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationPreservesAnActiveTakeAndQueuedCapturesWithoutWaitingForTheEarlierModel() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-queued-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-queued-quit")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -6446,6 +6446,224 @@ private struct RewritingSmart: SmartCleaning {
         #expect(events.shape == shape("cancelled") + ["finished:cancelled"])
     }
 
+    // MARK: Running a take again
+
+    /// Starts a take and ends it the way a card can run again: Esc for Undo, a lost microphone for Insert.
+    private func endForLater(_ rig: Rig, _ path: String, beforeEnd: () -> Void = {}) async {
+        await rig.controller.handle(.pressed(at: keyDown))
+        beforeEnd()
+        if path == "undo" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+    }
+
+    private func runAgain(_ rig: Rig, _ path: String) async {
+        if path == "undo" { await rig.controller.undoCancel() } else { await rig.controller.insertInterrupted() }
+    }
+
+    private static func firstEnding(_ path: String) -> String { path == "undo" ? "cancelled" : "failed" }
+
+    /// Makes the next identity reads find `what`, or an ordinary field again.
+    private func keyUpRead(_ rig: Rig, finds what: String?) {
+        rig.inserter.identitySecure = what == "password"
+        rig.inserter.identityUnread = what == "unread"
+        rig.inserter.identityLookupFails = what == "lookup failed"
+    }
+
+    @Test(arguments: ["undo", "insert"], ["password", "unread", "lookup failed"])
+    func aTakeEndedAtAnUnclearFieldNamesNoAppThenOrLater(path: String, found: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path) { keyUpRead(rig, finds: found) }
+        keyUpRead(rig, finds: nil)
+        await runAgain(rig, path)
+        let password = found == "password"
+        #expect(
+            events.shape == [
+                "started", "stopped", "finished:\(password ? "empty" : Self.firstEnding(path))",
+                "finished:\(password ? "empty" : "inserted")",
+            ])
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    /// Cancelled in an ordinary field, then Undo pressed, or the text delivered, from a password field.
+    @Test(arguments: ["undo", "insert"], ["pressed", "delivered"])
+    func aPasswordFieldWhenTheTakeIsRunAgainNamesNoAppAndNoText(path: String, when: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path)
+        rig.engine.holds = 1
+        keyUpRead(rig, finds: when == "pressed" ? "password" : nil)
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        keyUpRead(rig, finds: when == "delivered" ? "password" : nil)
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(events.shape == ["started", "stopped", "finished:\(Self.firstEnding(path))", "finished:empty"])
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// Nothing is delivered, so the read as the card is answered is the only one.
+    @Test(arguments: ["undo", "insert"])
+    func aRunThatFailsAfterBeingAskedForAtAPasswordFieldNamesNoApp(path: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path)
+        keyUpRead(rig, finds: "password")
+        rig.engine.error = Boom()
+        await runAgain(rig, path)
+        #expect(events.shape == ["started", "stopped", "finished:\(Self.firstEnding(path))", "finished:empty"])
+        #expect(events.all.last?.app == nil)
+    }
+
+    @Test(arguments: ["undo", "insert"], ["same field", "password field", "container", "container from the start"])
+    func runningATakeAgainUnderSecureInput(path: String, at place: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        if place == "container from the start" { rig.inserter.focus.role = "AXGroup" }
+        rig.inserter.isSecureInputEnabled = true
+        let events = watch(rig)
+        await endForLater(rig, path)
+        if place == "password field" { keyUpRead(rig, finds: "password") }
+        if place == "container" {
+            rig.inserter.focus.element = Self.element(9)
+            rig.inserter.focus.role = "AXGroup"
+        }
+        await runAgain(rig, path)
+        #expect(events.all.count == 4)
+        switch place {
+        case "same field":
+            #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, Self.notes])
+            #expect(events.all.last?.text == "Hello world.")
+        case "container from the start":
+            #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+        default:
+            #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, nil])
+            #expect(events.all.last?.text == nil)
+        }
+        #expect(events.all.last?.outcome == (place == "password field" ? .empty : .inserted))
+    }
+
+    // MARK: Reads only the events need
+
+    @Test(arguments: ["undo", "insert"])
+    func withNoScriptChosenCancelUndoAndInsertReadNoFocus(path: String) async {
+        let rig = Rig()
+        _ = watch(rig)
+        rig.controller.wantsTakeEvents = { false }
+        await endForLater(rig, path)
+        await runAgain(rig, path)
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(!rig.log.contains("inserter.identity"))
+    }
+
+    @Test(arguments: ["undo", "insert"])
+    func aScriptChosenAfterTheTakeEndedGetsNoAppOrText(path: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        var chosen = false
+        rig.controller.wantsTakeEvents = { chosen }
+        await endForLater(rig, path)
+        chosen = true
+        await runAgain(rig, path)
+        #expect(events.all.last?.outcome == .inserted)
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The stop leaves the main actor, as the microphone's does, so it gets there while a read blocks the main actor.
+    @Test func cancelStopsTheMicrophoneBeforeWaitingOnASlowRead() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let stopped = DispatchSemaphore(value: 0)
+        var promptly = false
+        rig.capture.duringStop = { await Task.detached { _ = stopped.signal() }.value }
+        rig.inserter.duringSnapshotIdentity = { promptly = stopped.wait(timeout: .now() + 5) == .success }
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(promptly)
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    // MARK: Reads with the screen away
+
+    private func lock(_ rig: Rig) {
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+    }
+
+    @Test func aTakeStartedWithTheScreenAwayNamesNoApp() async {
+        let rig = Rig()
+        let events = watch(rig)
+        lock(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    /// A password field read as the screen locks still discards the take, so `empty` is what happened to it.
+    @Test(arguments: ["ordinary", "password"])
+    func aScreenLockAtReleaseNamesNoApp(found: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        keyUpRead(rig, finds: found == "password" ? found : nil)
+        lock(rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape(found == "password" ? "empty" : "kept"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// The system says locked before the notification arrives.
+    @Test func aMicrophoneLostWithTheScreenLockedKeepsItsOutcome() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, "insert") {
+            rig.screenState.locked = true
+            keyUpRead(rig, finds: "password")
+        }
+        #expect(events.shape == shape("failed"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+    }
+
+    @Test(arguments: ["undo", "insert"], ["ordinary", "password"])
+    func aTakeRunAgainWithTheScreenLockedKeepsItsOutcome(path: String, endedAt: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        let password = endedAt == "password"
+        await endForLater(rig, path) { keyUpRead(rig, finds: password ? endedAt : nil) }
+        rig.engine.holds = 1
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        lock(rig)
+        keyUpRead(rig, finds: "password")
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(events.all.last?.outcome == (password ? .empty : .kept))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The lock arrives during the delivery, whose last read was of the lock screen.
+    @Test func aLockDuringDeliveryKeepsTheTakeKept() async {
+        let rig = Rig()
+        let events = watch(rig)
+        var lockScreen = rig.inserter.focus
+        lockScreen.isSecure = true
+        rig.inserter.result = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: lockScreen,
+            finalText: "Hello world.")
+        rig.inserter.afterDeliver = { lock(rig) }
+        await rig.dictate()
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
     /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or
     /// cancelling, ends the take before delivery would have looked.
     @Test(arguments: ["start", "release"], ["focus moved", "cancelled"])
@@ -6635,7 +6853,9 @@ private struct RewritingSmart: SmartCleaning {
         rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
         await rig.until { rig.controller.phase == .idle }
         #expect(events.shape == shape("kept"))
-        #expect(events.all.last?.text == "Hello world.")
+        // The read at the lock may have been of the lock screen.
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.last?.text == nil)
     }
 
     /// The standard limits, on the fake clock: 60 minutes, or 20 for a take Whisper reads.
@@ -6908,7 +7128,6 @@ private struct RewritingSmart: SmartCleaning {
         defer { folder.remove() }
         let script = try folder.script("hang.sh", "echo $$ > pid\necho $1 >> ran\nexec sleep 30")
         let store = HookDefaults(script: script)
-        defer { store.tearDown() }
         // Long enough that the script is still running below unless something waited for it.
         let hook = DictationHook(defaults: store.defaults, runner: ScriptRunner(timeout: 20, killGrace: 0.2))
         let rig = Rig()

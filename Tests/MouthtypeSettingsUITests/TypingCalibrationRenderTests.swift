@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeCore
@@ -23,9 +24,8 @@ import Testing
 
     @Test func calibrationCardRendersInEveryStateLightAndDark() throws {
         FontRegistry.registerBundledFonts()
-        let name = "TypingCalibrationRenderTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("TypingCalibrationRenderTests")
+        let defaults = try #require(TestDefaults.suite(name))
         let clock = Clock()
         let model = TypingCalibrationModel(defaults: defaults, now: { clock.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
         let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MOUTHTYPE_RENDER_DIR"] ?? NSTemporaryDirectory())

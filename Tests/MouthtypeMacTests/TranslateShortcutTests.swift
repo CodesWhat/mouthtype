@@ -2,20 +2,20 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 
 @testable import MouthtypeMac
 
 @MainActor @Suite struct TranslateShortcutTests {
-    private func makeDefaults() -> (UserDefaults, () -> Void) {
-        let name = "translate-shortcut-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func makeDefaults() -> UserDefaults {
+        let name = TestDefaults.name("translate-shortcut")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func offOrNoLanguageRegistersNothing() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         #expect(TranslateShortcut.current(defaults) == .off && TranslateShortcut.target(defaults) == nil)
         #expect(TranslateShortcut.registration(dictationShortcut: nil, in: defaults) == nil)
         TranslateShortcut.set(.controlOption, in: defaults)
@@ -28,8 +28,7 @@ import Testing
     }
 
     @Test func theChoiceAndLanguagePersistThroughTheModel() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         var changes = 0
         let model = SettingsModel(defaults: defaults, onTranslateShortcutChanged: { changes += 1 })
         model.setTranslateTarget("fr")
@@ -44,8 +43,7 @@ import Testing
     }
 
     @Test func theToneAndTranslateShortcutsSeeEachOther() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         ToneShortcut.set(.controlOption, tone: .formal, in: defaults)
         TranslateShortcut.set(.controlOption, in: defaults)
         #expect(
@@ -59,8 +57,7 @@ import Testing
     }
 
     @Test func voiceEditPasteLastAndCopyLastAreHeld() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         VoiceEditShortcut.set(.controlOptionE, in: defaults)
         let held = TranslateShortcut.taken(dictationShortcut: nil, in: defaults).map(\.shortcut)
         #expect(held.contains(.pasteLast) && held.contains(.copyLast))
@@ -71,8 +68,7 @@ import Testing
     }
 
     @Test func theDictationShortcutIsRefusedByNameOrByItsModifiers() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         TranslateShortcut.setTarget("fr", in: defaults)
         let main = DictationShortcut(
             keyCode: UInt16(kVK_ANSI_T), modifiers: CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue, keyName: "T")
@@ -96,8 +92,7 @@ import Testing
     }
 
     @Test func thePairsStateIsLookedUpForTheDictationLanguageAndSaidInWords() async {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         DictationLanguageSetting.setAutoDetectLanguages([.english], in: defaults)
         for (state, word) in [
             (TranslationPairState.installed, "Installed"), (.needsDownload, "Not installed"), (.unsupported, "Unsupported"),

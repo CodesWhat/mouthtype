@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -7,9 +8,8 @@ import MouthtypeCore
 @MainActor @Suite(.serialized) struct AudioRetentionRenderTests {
     @Test(arguments: ["light", "dark"])
     func retentionControlsRenderOffscreen(appearance: String) throws {
-        let name = "RetentionRender-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("RetentionRender")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         if appearance == "dark" { model.setAudioRetentionAge(.noAgeLimit); model.setAudioRetentionSize(.gb10) }
         let view = NSHostingView(

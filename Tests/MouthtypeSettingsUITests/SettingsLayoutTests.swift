@@ -1,16 +1,17 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct SettingsLayoutTests {
-    private func makeModel(_ body: (UserDefaults) -> Void = { _ in }) throws -> (SettingsModel, () -> Void) {
-        let name = "SettingsLayout-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+    private func makeModel(_ body: (UserDefaults) -> Void = { _ in }) throws -> SettingsModel {
+        let name = TestDefaults.name("SettingsLayout")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         body(defaults)
-        return (SettingsModel(defaults: defaults), { defaults.removePersistentDomain(forName: name) })
+        return SettingsModel(defaults: defaults)
     }
 
     private func actions() -> SettingsActions {
@@ -24,8 +25,7 @@ import MouthtypeCore
     // MARK: Window
 
     @Test func windowIs900By620WithMinimum860By600() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         let controller = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
         let window = try #require(controller.window)
         #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 900, height: 620))
@@ -37,8 +37,7 @@ import MouthtypeCore
     }
 
     @Test func sidebarIsGlassUnlessReduceTransparencyIsOn() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         let glass = SettingsWindow(model: model, actions: actions(), reduceTransparency: { false }, favicons: SettingsRender.favicons)
         #expect(glass.window?.contentView is NSGlassEffectView)
         #expect(glass.window?.backgroundColor == .clear)
@@ -58,9 +57,8 @@ import MouthtypeCore
     }
 
     @Test func advancedSwitchPersistsAndAddsThePage() throws {
-        let name = "SettingsAdvanced-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsAdvanced")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         #expect(!model.advancedOptions)
         model.openSettings(.advanced)
@@ -76,8 +74,7 @@ import MouthtypeCore
     }
 
     @Test func nestedEditorsAttachToTheTopmostSheet() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         let controller = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
         let window = try #require(controller.window)
         #expect(controller.topmostWindow === window)
@@ -178,8 +175,7 @@ import MouthtypeCore
     // MARK: Layout
 
     @Test func generalFitsTheModalWithoutScrolling() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         for dark in [false, true] {
             model.modalPage = .general
             let (view, _) = SettingsRender.hostModal(model: model, actions: actions(), dark: dark)
@@ -224,9 +220,8 @@ import MouthtypeCore
 
     @Test func longMicrophoneNameKeepsMicrophonePageInsideTheModal() throws {
         let size = SettingsModalView.size
-        let name = "SettingsLayoutLong-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsLayoutLong")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         let model = longMicModel(defaults)
         model.modalPage = .microphone
@@ -254,8 +249,7 @@ import MouthtypeCore
     }
 
     @Test func updatesAndToneRowsStayReadableAtMinimumWidth() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.page = .style
         let (page, _) = SettingsRender.host(model: model, actions: actions(), dark: false, size: SettingsTheme.minimumSize)
         #expect(textsAreUntruncated(in: page).isEmpty, "Style: \(textsAreUntruncated(in: page))")
@@ -280,8 +274,7 @@ import MouthtypeCore
     }
 
     @Test func halfTypedWebsiteDomainSurvivesRebuildingTheView() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.websiteDomain = "slack"
         let first = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
         let second = SettingsWindow(model: model, actions: actions(), reduceTransparency: { false }, favicons: SettingsRender.favicons)

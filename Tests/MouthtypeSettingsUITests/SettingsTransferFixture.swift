@@ -1,5 +1,6 @@
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import ServiceManagement
 import Testing
 
@@ -40,12 +41,9 @@ private final class OffLoginService: LoginItemService {
     let model: SettingsModel
     let calls = AppCalls()
 
-    /// `suiteInDirectory` keeps the preferences in the temporary folder, so nothing is left in ~/Library/Preferences.
-    init(suiteInDirectory: Bool = false) throws {
-        suite =
-            suiteInDirectory
-            ? directory.appendingPathComponent("suite").path(percentEncoded: false) : "SettingsTransferTests-\(UUID().uuidString)"
-        defaults = try #require(UserDefaults(suiteName: suite))
+    init() throws {
+        suite = TestDefaults.name("SettingsTransferTests")
+        defaults = try #require(TestDefaults.suite(suite))
         dictionaryFolder = directory.appendingPathComponent("dictionary", isDirectory: true)
         phrasesFolder = directory.appendingPathComponent("phrases", isDirectory: true)
         try FileManager.default.createDirectory(at: dictionaryFolder, withIntermediateDirectories: true)
@@ -79,7 +77,6 @@ private final class OffLoginService: LoginItemService {
 
     func tearDown() {
         for folder in [dictionaryFolder, phrasesFolder] { setWritable(true, folder) }
-        defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }
 

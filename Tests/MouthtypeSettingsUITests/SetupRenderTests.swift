@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
@@ -36,9 +37,8 @@ import Testing
     }
 
     @Test func setupRendersPendingReadyAndFailureWithoutOpeningOrRequestingAccess() async throws {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let diagnostics = SettingsDiagnostics()
         let host = EngineHost(makeEngine: { _ in SetupRenderEngine() })
@@ -100,9 +100,8 @@ import Testing
     }
 
     @Test func windowUsesGlassWithTrafficLightsInsideAndFixedContentSize() {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SetupModel(diagnostics: SettingsDiagnostics(), engine: EngineHost(makeEngine: { _ in SetupRenderEngine() }), defaults: defaults)
         let glass = SetupWindow(model: model, actions: SetupActions(), reduceTransparency: { false })
         #expect(glass.window?.contentView is NSGlassEffectView)
@@ -114,9 +113,8 @@ import Testing
     }
 
     @Test func pollRunsOnlyWhileTheWindowIsKey() async throws {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         let host = EngineHost(makeEngine: { _ in SetupRenderEngine() })
         let model = SetupModel(diagnostics: SettingsDiagnostics(), engine: host, defaults: defaults)
         var polls = 0
@@ -144,9 +142,8 @@ import Testing
     }
 
     @Test func realWindowFooterClearsTheSafeAreaWithBottomMargin() throws {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let model = SetupModel(diagnostics: SettingsDiagnostics(), engine: EngineHost(makeEngine: { _ in SetupRenderEngine() }), defaults: defaults)
         for dark in [false, true] {
@@ -191,9 +188,8 @@ import Testing
     }
 
     @Test func reduceTransparencySwapsGlassAndSolidLive() {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SetupModel(diagnostics: SettingsDiagnostics(), engine: EngineHost(makeEngine: { _ in SetupRenderEngine() }), defaults: defaults)
         let center = NotificationCenter()
         var reduced = false
@@ -216,9 +212,8 @@ import Testing
     }
 
     @Test func everyStepRendersInLightAndDark() async throws {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let diagnostics = SettingsDiagnostics()
         let host = EngineHost(makeEngine: { _ in SetupRenderEngine() })
@@ -252,9 +247,8 @@ import Testing
     }
 
     @Test func speechStepDrawsADeterminateBarAndModelsStepListsBothCleanupModels() async throws {
-        let name = "SetupRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let diagnostics = SettingsDiagnostics()
         diagnostics.microphoneStatus = .authorized

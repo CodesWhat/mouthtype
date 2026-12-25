@@ -14,11 +14,22 @@ import Observation
     private(set) var cantRun = false
     /// What the file looked like when a run of it couldn't start, which the file check alone may not catch.
     @ObservationIgnored private var refused: String?
+    @ObservationIgnored private let look: @Sendable (String) -> ScriptRunner.File
+    /// Bumped by anything newer than a look already under way, so its answer is dropped.
+    @ObservationIgnored private var generation = 0
+    /// The path being looked at. One look at a path at a time: a drive that isn't answering keeps one thread waiting, not one
+    /// for every refresh.
+    @ObservationIgnored private var looking: String?
+    @ObservationIgnored private var lookAgain = false
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let queue: DictationHookQueue
 
-    init(defaults: UserDefaults = .standard, runner: any HookRunning = ScriptRunner()) {
+    init(
+        defaults: UserDefaults = .standard, runner: any HookRunning = ScriptRunner(),
+        look: @escaping @Sendable (String) -> ScriptRunner.File = ScriptRunner.look
+    ) {
         self.defaults = defaults
+        self.look = look
         // Read off the main actor as each job starts. UserDefaults is documented as safe to use from any thread.
         nonisolated(unsafe) let store = defaults
         queue = DictationHookQueue(runner: runner) {
@@ -28,7 +39,14 @@ import Observation
         includesText = defaults.bool(forKey: Self.includeTextKey)
     }
 
-    var scriptName: String? { scriptPath.map { URL(fileURLWithPath: $0).lastPathComponent } }
+    /// Whether events have anywhere to go, by the same reading `send` makes.
+    var isChosen: Bool { defaults.string(forKey: Self.pathKey)?.isEmpty == false }
+
+    /// Whether an answer about the file is still on its way.
+    var isLooking: Bool { looking != nil }
+
+    /// From the path's text alone: a file URL asks the disk whether it is a directory.
+    var scriptName: String? { scriptPath.map { ($0 as NSString).lastPathComponent } }
 
     /// Another script doesn't get the text unasked, or the events waiting for the old one.
     func choose(_ url: URL) {
@@ -41,13 +59,38 @@ import Observation
         refused = nil
         defaults.set(path, forKey: Self.pathKey)
         scriptPath = path
+        generation += 1
+        setCantRun(false)
         queue.choiceChanged()
         recheck()
     }
 
-    /// Looks at the file again, so the note doesn't outlive what caused it.
+    /// Looks at the file again, off the main actor, so the note doesn't outlive what caused it.
     func recheck() {
-        let value = scriptPath.map { !ScriptRunner.canRun($0) || (refused != nil && refused == ScriptRunner.stamp($0)) } ?? false
+        guard let path = scriptPath else { return setCantRun(false) }
+        guard looking != path else {
+            lookAgain = true
+            return
+        }
+        looking = path
+        lookAgain = false
+        let asked = generation
+        let look = look
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let file = look(path)
+            Task { @MainActor [weak self] in self?.looked(at: path, found: file, asked: asked) }
+        }
+    }
+
+    private func looked(at path: String, found file: ScriptRunner.File, asked: Int) {
+        if looking == path { looking = nil }
+        // Changed or removed meanwhile: this answer is about something no longer chosen.
+        guard path == scriptPath else { return }
+        if asked == generation { setCantRun(!file.canRun || (refused != nil && refused == file.stamp)) }
+        if lookAgain { recheck() }
+    }
+
+    private func setCantRun(_ value: Bool) {
         if cantRun != value { cantRun = value }
     }
 
@@ -57,8 +100,9 @@ import Observation
         defaults.removeObject(forKey: Self.includeTextKey)
         scriptPath = nil
         includesText = false
-        cantRun = false
         refused = nil
+        generation += 1
+        setCantRun(false)
         queue.choiceChanged()
     }
 
@@ -74,9 +118,12 @@ import Observation
         guard let path = defaults.string(forKey: Self.pathKey), !path.isEmpty else { return }
         var event = event
         if !defaults.bool(forKey: Self.includeTextKey) { event.text = nil }
+        let look = look
         queue.add(
             DictationHookQueue.Job(path: path, event: event) { [weak self] result in
-                Task { @MainActor in self?.ran(path, result) }
+                // Still on the queue's thread, where a look at the file may block.
+                let refused = result == .cantRun ? look(path).stamp : nil
+                Task { @MainActor in self?.ran(path, result, refused: refused) }
             })
     }
 
@@ -85,10 +132,13 @@ import Observation
         queue.close()
     }
 
-    private func ran(_ path: String, _ result: HookRunResult) {
+    private func ran(_ path: String, _ result: HookRunResult, refused stamp: String?) {
         guard path == scriptPath else { return }
-        refused = result == .cantRun ? ScriptRunner.stamp(path) : nil
-        cantRun = result == .cantRun
+        refused = stamp
+        generation += 1
+        setCantRun(result == .cantRun)
+        // A look still out is now too old to use, and may be about a later change than this run saw.
+        if looking == path { lookAgain = true }
     }
 }
 

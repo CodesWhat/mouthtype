@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 
 @testable import MouthtypeCore
@@ -451,9 +452,8 @@ private final class Rig {
     // MARK: Settings
 
     @Test func theListIsEmptyByDefaultAndKeptByBundleID() throws {
-        let name = "FormattedPasteTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("FormattedPasteTests")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(FormattedPasteSettings(defaults: defaults).bundleIDs.isEmpty)
         let model = SettingsModel(defaults: defaults)
         model.addFormattedPaste(bundleID: "test.b")

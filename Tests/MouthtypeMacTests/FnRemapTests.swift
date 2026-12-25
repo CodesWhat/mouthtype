@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Synchronization
 import FnRemapKit
 import Testing
@@ -28,19 +29,12 @@ private final class FakeStore: KeyMappingStore {
 
 @MainActor
 @Suite(.serialized) final class FnRemapTests {
-    // One fixed domain, cleared per test, so runs leave at most one plist behind.
-    private let suiteName = "FnRemapTests"
+    private let suiteName = TestDefaults.name("FnRemapTests")
 
     private func makeDefaults() -> UserDefaults {
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = TestDefaults.suite(suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return defaults
-    }
-
-    deinit {
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        let plist = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(suiteName).plist")
-        try? FileManager.default.removeItem(at: plist)
     }
 
     private let capsToEscape: FnRemapMapping.Entry = [FnRemapMapping.srcKey: 0x7_0000_0039, FnRemapMapping.dstKey: 0x7_0000_0029]

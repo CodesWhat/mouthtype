@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -141,9 +142,8 @@ import Testing
 
 @MainActor @Suite struct DictationShortcutSettingsTests {
     @Test func aFailedActivationDoesNotReplaceTheSavedShortcut() {
-        let suite = "shortcut-test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("shortcut-test")
+        let defaults = TestDefaults.suite(suite)!
         let original = DictationShortcut(keyCode: 61, keyName: "Right Option")
         ShortcutSettings.save(original, in: defaults)
         let replacement = DictationShortcut(keyCode: 40, keyName: "K")
@@ -154,9 +154,8 @@ import Testing
     }
 
     @Test func invalidPreferencesFallBackAndCannotOverwriteASavedBinding() {
-        let suite = "shortcut-test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("shortcut-test")
+        let defaults = TestDefaults.suite(suite)!
         defaults.set(Data("not JSON".utf8), forKey: ShortcutSettings.preferenceKey)
         #expect(ShortcutSettings.load(defaults) == nil)
         let original = DictationShortcut(keyCode: 61, keyName: "Right Option")
@@ -165,9 +164,8 @@ import Testing
         #expect(ShortcutSettings.load(defaults) == original)
     }
     @Test func aShortcutSurvivesReloadAndResetRestoresFn() throws {
-        let suite = "shortcut-test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("shortcut-test")
+        let defaults = TestDefaults.suite(suite)!
         let shortcut = DictationShortcut(keyCode: 40, modifiers: DictationShortcutTests.control, keyName: "K")
         ShortcutSettings.save(shortcut, in: defaults)
         #expect(ShortcutSettings.load(defaults) == shortcut)

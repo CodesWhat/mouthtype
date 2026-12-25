@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 
 @testable import MouthtypeMac
@@ -298,7 +299,7 @@ private enum GeometryHelper {
         position: PillPosition = .bottom, size: PillSize = .standard, screens: [PillPlacement.Screen] = [notchScreen]
     ) -> PillController {
         _ = NSApplication.shared
-        let defaults = UserDefaults(suiteName: "notch-pill-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("notch-pill")
         PillSkinPreference.set(.notch, in: defaults)
         PillSizePreference.set(size, in: defaults)
         PillPositionPreference.set(position, in: defaults)
@@ -730,7 +731,7 @@ private enum GeometryHelper {
     }
 
     @Test func choosingItSavesAndTellsThePill() {
-        let defaults = UserDefaults(suiteName: "notch-style-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("notch-style")
         var told: [PillSkinKind] = []
         let model = SettingsModel(defaults: defaults, onSkinChanged: { told.append($0) })
         model.setSkin(.notch)
@@ -750,7 +751,7 @@ private final class NotchClipboard: ClipboardWriting {
     private func rig(screen: PillPlacement.Screen) -> (PillController, DeliveryCardController, DeliveryCardPresenter) {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
-        let defaults = UserDefaults(suiteName: "notch-card-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("notch-card")
         PillSkinPreference.set(.notch, in: defaults)
         let pill = PillController(level: { .silence }, defaults: defaults)
         pill.screensSource = { [screen] }

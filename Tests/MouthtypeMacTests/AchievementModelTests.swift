@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -14,10 +15,10 @@ private final class CallCounter: @unchecked Sendable {
     private let zone = TimeZone(secondsFromGMT: 0)!
     private let now = Date(timeIntervalSince1970: 1_792_300_000)
 
-    private func isolated() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-achievement-model-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolated() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-achievement-model")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     private func snapshot(words: Int = 1_200, takes: Int = 4) -> StatsSnapshot {
@@ -37,8 +38,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func refreshEarnsRecordsAndStaysIdempotent() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(), counter: counter)
@@ -54,8 +54,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func extrasAreReReadWhenTheTakeCountOrACounterChanges() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(takes: 4), counter: counter)
@@ -77,8 +76,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func aStoreWriteWithTheSameTakeCountInvalidatesTheCache() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(), counter: counter, revision: 3)
@@ -89,8 +87,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func aCachedReadStillPicksUpTheCurrentCounters() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(), counter: counter)
@@ -102,8 +99,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func expandingThenCollapsingClearsNewWithoutLeavingTheScreen() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(words: 0, takes: 0), counter: counter)
@@ -121,8 +117,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func shelfShownOnAnExpandedShelfRecordsSeenAndAHiddenOneDoesNot() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(words: 0, takes: 0), counter: counter)
@@ -136,8 +131,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func newStaysOnACollapsedShelfUntilSeenExpanded() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(words: 0, takes: 0), counter: counter)
@@ -154,8 +148,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func switchedOffMeansNoWorkAndNoShelf() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(), counter: counter)
@@ -172,8 +165,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func aFreshModelOnDefaultsThatSaidOffStaysOff() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         AchievementStore(defaults: defaults).setEnabled(false)
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
@@ -182,8 +174,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func theHideChoicePersists() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         #expect(!model.isShelfHidden)
         model.setShelfHidden(true)
@@ -191,8 +182,7 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func earnsAfterTheBackfillAreNewUntilTheShelfLeavesTheScreen() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let model = AchievementModel(defaults: defaults)
         let counter = CallCounter()
         await refresh(model, snapshot(words: 0, takes: 0), counter: counter)

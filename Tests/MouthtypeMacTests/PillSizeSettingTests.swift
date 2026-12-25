@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -7,7 +8,7 @@ import Testing
     typealias L = ClassicPillLayout
 
     private func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "pill-size-setting-\(UUID().uuidString)")!
+        TestDefaults.make("pill-size-setting")
     }
 
     // MARK: Automatic

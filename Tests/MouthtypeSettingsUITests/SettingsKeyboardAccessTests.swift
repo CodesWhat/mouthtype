@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import ObjectiveC
 import SwiftUI
 import Testing
@@ -8,9 +9,7 @@ import Testing
 /// Builds the real Settings window offscreen and checks the keyboard path from the sidebar into each page.
 @MainActor @Suite(.serialized) struct SettingsKeyboardAccessTests {
     private func makeWindow(page: SettingsPage, fullKeyboardAccess: Bool = false, home: HomeLogModel = HomeLogModel()) -> SettingsWindow {
-        let name = "SettingsKeyboardTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
+        let defaults = TestDefaults.make("SettingsKeyboardTests")
         let model = SettingsModel(defaults: defaults, home: home)
         model.page = page
         // Uninstalled built-in apps are hidden from the Style lists, so pad every list with sites to keep the page taller than the fold on any machine.

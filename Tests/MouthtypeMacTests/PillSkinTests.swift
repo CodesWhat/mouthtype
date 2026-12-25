@@ -1,10 +1,11 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @MainActor
 @Suite struct PillSkinSelectionTests {
-    private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "pill-skin-\(UUID().uuidString)")! }
+    private func freshDefaults() -> UserDefaults { TestDefaults.make("pill-skin") }
 
     @Test func classicIsTheDefaultAndChoicesPersist() {
         let defaults = freshDefaults()

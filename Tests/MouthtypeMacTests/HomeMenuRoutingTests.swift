@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -27,9 +28,8 @@ import Testing
     }
 
     @Test func presentingLandsOnTheRequestedPageInTheSameWindow() {
-        let name = "HomeRoutingTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("HomeRoutingTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         let window = SettingsWindow(model: model, reduceTransparency: { true })
         #expect(model.page == .home && !model.settingsOpen)

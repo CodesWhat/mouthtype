@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -44,10 +45,7 @@ private final class FakeSpeakers: SpeakerDiarizing, @unchecked Sendable {
 
 @MainActor @Suite struct FileTranscriptionSpeakersTests {
     private func defaults() -> UserDefaults {
-        let name = "file-speakers-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+        TestDefaults.make("file-speakers")
     }
     private func queue(speakers: FakeSpeakers, defaults: UserDefaults, made: @escaping @MainActor () -> Void = {}) -> FileTranscriptionQueue {
         FileTranscriptionQueue(

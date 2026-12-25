@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -100,7 +101,7 @@ private actor FlakyDiarizer: SpeakerDiarizing {
     }
 
     private static func freshDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "file-queue-\(UUID().uuidString)")!
+        TestDefaults.make("file-queue")
     }
     private func urls(_ names: String...) -> [URL] { names.map { URL(fileURLWithPath: "/a/\($0)") } }
     private func until(_ condition: () async -> Bool) async {

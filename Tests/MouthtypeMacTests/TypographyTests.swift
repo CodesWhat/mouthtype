@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -81,9 +82,8 @@ import Testing
     }
 
     @Test func theChoiceIsStoredAndReadBack() throws {
-        let suite = "mouthtype-typography-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("mouthtype-typography")
+        let defaults = try #require(TestDefaults.suite(suite))
         #expect(TextFontPreference.current(defaults) == .systema)
         for choice in TextFontChoice.standard + [.custom("Menlo")] {
             TextFontPreference.set(choice, in: defaults)
@@ -98,9 +98,8 @@ import Testing
     }
 
     @Test func theTextFontMenuListsTheChoicesAndAppliesAPick() throws {
-        let suite = "mouthtype-fontmenu-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("mouthtype-fontmenu")
+        let defaults = try #require(TestDefaults.suite(suite))
         let section = TextFontMenuSection(defaults: defaults)
         let submenu = try #require(section.items.first?.submenu)
         #expect(

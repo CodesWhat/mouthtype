@@ -60,9 +60,11 @@ let package = Package(
             exclude: ["Fixtures/normalization-cases.json"],
             resources: [.copy("Fixtures/cleanup-cases.json"), .copy("Fixtures/smart-cases.json")]
         ),
+        // Shared by the test targets and part of no product.
+        .target(name: "MouthtypeTestSupport", path: "Tests/TestSupport"),
         .testTarget(
             name: "MouthtypeCoreTests",
-            dependencies: ["MouthtypeCore", "mouthtype-bench"],
+            dependencies: ["MouthtypeCore", "mouthtype-bench", "MouthtypeTestSupport"],
             exclude: ["Fixtures"]
         ),
         .testTarget(
@@ -71,12 +73,12 @@ let package = Package(
         ),
         .testTarget(
             name: "MouthtypeMacTests",
-            dependencies: ["MouthtypeMac"],
+            dependencies: ["MouthtypeMac", "MouthtypeTestSupport"],
             exclude: ["Fixtures"]
         ),
         .testTarget(
             name: "MouthtypeSettingsUITests",
-            dependencies: ["MouthtypeMac"]
+            dependencies: ["MouthtypeMac", "MouthtypeTestSupport"]
         ),
     ]
 )

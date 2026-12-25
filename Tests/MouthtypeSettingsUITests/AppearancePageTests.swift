@@ -1,18 +1,18 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct AppearancePageTests {
-    private func makeModel(skin: PillSkinKind, overrides: Bool = false) -> (SettingsModel, UserDefaults, String) {
-        let name = "AppearancePageTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+    private func makeModel(skin: PillSkinKind, overrides: Bool = false) -> (SettingsModel, UserDefaults) {
+        let defaults = TestDefaults.make("AppearancePageTests")
         PillSkinPreference.set(skin, in: defaults)
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         model.page = .appearance
         if overrides { model.setFontOverridesEnabled(true) }
-        return (model, defaults, name)
+        return (model, defaults)
     }
 
     @Test func fontRowsApplyToEveryStyleExceptHiFi() {
@@ -25,8 +25,7 @@ import Testing
     }
 
     @Test func selectingATileChangesTheSavedStyle() {
-        let (model, defaults, name) = makeModel(skin: .classic)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (model, defaults) = makeModel(skin: .classic)
         var picked: PillSkinKind?
         let picker = AppearanceStylePicker(selection: model.skin, onSelect: { picked = $0 })
         picker.onSelect(.matrix)
@@ -43,8 +42,7 @@ import Testing
     @Test func rendersEveryStyleInLightAndDarkWithOverrides() throws {
         for skin in PillSkinKind.allCases {
             for dark in [false, true] {
-                let (model, defaults, name) = makeModel(skin: skin, overrides: skin != .hifi)
-                defer { defaults.removePersistentDomain(forName: name) }
+                let (model, _) = makeModel(skin: skin, overrides: skin != .hifi)
                 model.setFontFamily("Menlo", for: .heading)
                 let bitmap = try SettingsRender.render(model: model, actions: SettingsActions(), dark: dark, size: NSSize(width: 900, height: 900))
                 #expect(bitmap.pixelsWide >= 900)
@@ -60,8 +58,7 @@ import Testing
     }
 
     @Test func aSavedGlassSkinLoadsAsClassicWithGlassOn() {
-        let (model, defaults, name) = makeModel(skin: .glass)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (model, defaults) = makeModel(skin: .glass)
         // The stored value is untouched, so the live pill, the menu and the cards still read `glass`.
         #expect(model.skin == .glass && defaults.string(forKey: "pillSkin") == "glass")
         #expect(model.skin.pickerKind == .classic && model.skin.hasGlassSwitch)

@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 
@@ -10,11 +11,11 @@ import Testing
 @MainActor @Suite(.serialized) struct SetupLayoutTests {
     private func descendants(of view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap { descendants(of: $0) } }
 
-    private func defaults() throws -> (UserDefaults, () -> Void) {
-        let name = "SetupLayout-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+    private func defaults() throws -> UserDefaults {
+        let name = TestDefaults.name("SetupLayout")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+        return defaults
     }
 
     /// Hosts the step at the window's content size and returns how far the card overflows the visible scroll area (0 or less fits).
@@ -45,8 +46,7 @@ import Testing
     }
 
     @Test func everyStepFitsWithItsPrimaryButton() async throws {
-        let (defaults, cleanup) = try defaults()
-        defer { cleanup() }
+        let defaults = try defaults()
         let diagnostics = SettingsDiagnostics()
         let host = EngineHost(makeEngine: { _ in LayoutEngine() })
         let listing = LayoutListing(models: [

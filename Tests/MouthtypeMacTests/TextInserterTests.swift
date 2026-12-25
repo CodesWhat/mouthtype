@@ -1,6 +1,7 @@
 // Adapted from Parrot (https://github.com/humanitas-labs/parrot, 0eb4708), MIT License, Copyright (c) 2026 Humanitas Labs.
 import ApplicationServices
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -4390,9 +4391,8 @@ private struct Rig {
 
 @Suite struct SendAfterInsertSettingsTests {
     private func isolated(_ body: (UserDefaults) -> Void) {
-        let name = "SendAfterInsertSettingsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SendAfterInsertSettingsTests")
+        let defaults = TestDefaults.suite(name)!
         body(defaults)
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeCore
@@ -7,9 +8,8 @@ import Testing
 
 @MainActor @Suite struct SettingsModelTests {
     @Test func revealAdvancedTurnsTheSwitchOnAndOpensTheAdvancedPage() throws {
-        let name = "SettingsModelReveal-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsModelReveal")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         #expect(!model.advancedOptions)
         model.revealAdvanced()
@@ -21,9 +21,8 @@ import Testing
 
     @Test func healthShowsTheSpeedRowFromASeededSummary() throws {
         FontRegistry.registerBundledFonts()
-        let name = "SettingsModelSpeed-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsModelSpeed")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         let diagnostics = SettingsDiagnostics()
         #expect(diagnostics.latencyReadout == nil)

@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -1040,9 +1041,8 @@ private final class TaskBox {
 
 @Suite struct TypedDeliverySettingsTests {
     private func isolated(_ body: (UserDefaults) -> Void) {
-        let name = "TypedDeliverySettingsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("TypedDeliverySettingsTests")
+        let defaults = TestDefaults.suite(name)!
         body(defaults)
     }
 

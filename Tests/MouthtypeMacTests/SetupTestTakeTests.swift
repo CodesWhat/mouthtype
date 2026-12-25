@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -105,9 +106,8 @@ private final class TakeEngine: DictationEngine {
     }
 
     @Test func skippingTheFirstTakeKeepsOptionalDownloadsAndDoesNotRecord() async throws {
-        let name = "SetupTestTakeFlow-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupTestTakeFlow")
+        let defaults = try #require(TestDefaults.suite(name))
         let (take, capture, engine) = take(audio(0.3))
         let cleanup = SetupDownloadListing()
         let model = try await readyModel(take: take, defaults: defaults, cleanup: cleanup)
@@ -128,9 +128,8 @@ private final class TakeEngine: DictationEngine {
     }
 
     @Test func aCompletedTakeAllowsContinuingOrRevisitingWithoutRepeatingModels() async throws {
-        let name = "SetupTestTakeFlow-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupTestTakeFlow")
+        let defaults = try #require(TestDefaults.suite(name))
         let (take, capture, engine) = take(audio(0.3))
         let model = try await readyModel(take: take, defaults: defaults)
 
@@ -152,9 +151,8 @@ private final class TakeEngine: DictationEngine {
     }
 
     @Test func skippingSetupLeavesTheSettingsTakeAlone() async throws {
-        let name = "SetupTestTakeFlow-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupTestTakeFlow")
+        let defaults = try #require(TestDefaults.suite(name))
         let (take, capture, engine) = take(audio(0.3))
         let model = try await readyModel(take: take, defaults: defaults)
 

@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 import SwiftUI
 @testable import MouthtypeCore
@@ -11,9 +12,8 @@ import SwiftUI
 
 @MainActor @Suite(.serialized) struct HomeRenderTests {
     @Test func homeRendersSampleTakesWithoutTruncatingText() async throws {
-        let name = "HomeRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("HomeRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-home-render-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -84,11 +84,8 @@ import SwiftUI
 
     @Test func rerunSheetKeepsBothSavedVersionsCopyableAfterAudioExpires() async throws {
         FontRegistry.registerBundledFonts()
-        let defaultsName = "HomeRerunRender-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
-        defer { defaults.removePersistentDomain(forName: defaultsName) }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(defaultsName)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = TestDefaults.make("HomeRerunRender")
+        let directory = TestScratch.folder("home-rerun")
         let store = try TranscriptStore(url: directory.appendingPathComponent("sample.sqlite"))
         let original = "Can you move the review to Thursday afternoon? I have the planning call until two."
         let rerun = "Can you move the review to Thursday afternoon? I have the planning call until 2"
@@ -184,9 +181,8 @@ import SwiftUI
     }
 
     @Test func fixOpensTheHealthPage() throws {
-        let name = "HomeAttentionFix-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("HomeAttentionFix")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         let diagnostics = SettingsDiagnostics()
         diagnostics.microphoneStatus = .denied

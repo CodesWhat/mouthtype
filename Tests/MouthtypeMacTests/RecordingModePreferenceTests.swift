@@ -1,18 +1,17 @@
 import Foundation
 import CoreGraphics
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @MainActor @Suite struct RecordingModePreferenceTests {
-    private func preferences() -> (UserDefaults, String) {
-        let name = "RecordingModeTests-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: name)!, name)
+    private func preferences() -> UserDefaults {
+        TestDefaults.make("RecordingModeTests")
     }
 
     @Test func holdIsDefaultAndMalformedPreferencesStayIntact() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         #expect(RecordingModePreference.current(defaults) == .hold)
         #expect(defaults.object(forKey: "recordingMode") == nil)
         for value in ["unknown", "Toggle", 17, Data([1, 2])] as [Any] {
@@ -23,8 +22,7 @@ import MouthtypeCore
     }
 
     @Test func modeRoundTripsWithoutChangingShortcut() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         let shortcut = DictationShortcut(keyCode: 58, keyName: "Option")
         ShortcutSettings.save(shortcut, in: defaults)
         for mode in RecordingMode.allCases {
@@ -36,8 +34,7 @@ import MouthtypeCore
     }
 
     @Test func changingModeActivatesBeforeSavingAndRefreshNeverActivates() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         var activated: [RecordingMode] = []
         let model = SettingsModel(
             defaults: defaults,
@@ -59,8 +56,7 @@ import MouthtypeCore
     }
 
     @Test func instructionsMatchModeAndModifiedCapsLockBehavior() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         let model = SettingsModel(defaults: defaults)
         #expect(model.recordingInstructions.contains("Hold"))
         model.setRecordingMode(.toggle)
@@ -83,8 +79,7 @@ import MouthtypeCore
     }
 
     @Test func changingModeDuringARecordingSaysItWasCancelled() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         let recording = TestCell(true)
         let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in nil }, isRecording: { recording.value })
         model.setRecordingMode(.toggle)
@@ -95,8 +90,7 @@ import MouthtypeCore
     }
 
     @Test func failedActivationKeepsSavedModeAndRetryClearsError() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         RecordingModePreference.set(.toggle, in: defaults)
         let activation = RecordingModeActivationState()
         let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in activation.error })

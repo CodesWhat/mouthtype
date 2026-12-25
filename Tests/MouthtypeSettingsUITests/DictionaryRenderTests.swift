@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -15,13 +16,13 @@ import MouthtypeCore
 
     private func fixture(words: [(String, String)]) throws -> Fixture {
         FontRegistry.registerBundledFonts()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-dictionary-render-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-dictionary-render")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let store = FileVocabulary(url: dir.appendingPathComponent("dictionary.json"))
         for (heard, written) in words { try store.save(heard: heard, written: written) }
         let editor = SpellingEditor(store: store)
         let suggestions = SpellingSuggestionsModel(vocabulary: store, dismissedURL: dir.appendingPathComponent("dismissed.json"))
-        let defaults = UserDefaults(suiteName: "DictionaryRender-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("DictionaryRender")
         let model = SettingsModel(defaults: defaults, spellings: editor, spellingSuggestions: suggestions)
         model.page = .dictionary
         return Fixture(dir: dir, store: store, editor: editor, suggestions: suggestions, model: model)
