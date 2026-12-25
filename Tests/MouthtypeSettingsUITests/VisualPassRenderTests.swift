@@ -293,6 +293,11 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         StylePage(model: model, actions: SettingsActions(cleaner: VisualCleaner()), initialTab: tab)
     }
 
+    /// The store a standalone instructions box keeps its draft in.
+    private func editorModel() throws -> SettingsModel {
+        SettingsModel(defaults: try #require(TestDefaults.suite(TestDefaults.name("VisualPassEditor"))))
+    }
+
     @Test func cleanupInstructions() throws {
         try throwaway { defaults in
             let model = SettingsModel(defaults: defaults)
@@ -311,9 +316,10 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         }
         // The per-app box opens from a private @State on the row, so it renders as the editor itself with that rule's text.
         for (label, saved) in [("short", "Short and friendly. No bullet points in channels."), ("near-cap", String("x".repeated(to: CleanupInstructions.maxLength - 3)))] {
+            let model = try editorModel()
             let content = DesignCard {
                 StyleInstructionsEditor(
-                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions for Slack", identifier: "visual-pass-\(label)"
+                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions for Slack", identifier: "visual-pass-\(label)", model: model
                 ) { _ in }
                 .padding(.horizontal, 14).padding(.vertical, 12)
             }.padding(20)
@@ -382,9 +388,10 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
     @Test func startFromPresetButton() throws {
         let chosen = try #require(CleanupInstructionPresets.all.first)
         for (label, saved) in [("empty", nil), ("preset-text", StyleInstructionsEditor.draft(startingFrom: chosen))] as [(String, String?)] {
+            let model = try editorModel()
             let content = DesignCard {
                 StyleInstructionsEditor(
-                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions", identifier: "visual-pass-preset-\(label)"
+                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions", identifier: "visual-pass-preset-\(label)", model: model
                 ) { _ in }
                 .padding(.horizontal, 14).padding(.vertical, 12)
             }.padding(20)

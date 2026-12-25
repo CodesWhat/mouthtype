@@ -332,6 +332,8 @@ struct DesignPopup<Value: Hashable>: View {
     let choices: [DesignChoice<Value>]
     /// A fixed width for the drawn control, with the value on the left and the chevron on the right.
     var width: CGFloat?
+    /// When set, `width` is the smallest the control gets and it grows with a long value up to this.
+    var maxWidth: CGFloat?
     /// The 32 pt popups on the Style and Appearance pages.
     var large = false
 
@@ -349,7 +351,8 @@ struct DesignPopup<Value: Hashable>: View {
                 if width != nil { Spacer(minLength: 0) }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(reading.secondary)
             }
-            .padding(.leading, 10).padding(.trailing, 8).frame(width: width).frame(minHeight: reading.enlarged || large ? 32 : 28)
+            .padding(.leading, 10).padding(.trailing, 8).frame(minWidth: width, maxWidth: maxWidth ?? width)
+            .fixedSize(horizontal: maxWidth != nil, vertical: false).frame(minHeight: reading.enlarged || large ? 32 : 28)
             .background(RoundedRectangle(cornerRadius: large ? 8 : 7).fill(DesignPalette.surface))
             .overlay(RoundedRectangle(cornerRadius: large ? 8 : 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 7))

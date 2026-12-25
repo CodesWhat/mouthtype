@@ -86,4 +86,35 @@ import Testing
         let large = try #require(PillTileImage.image(skin: .classic, readout: .amber, wallpaper: .dark, size: .large))
         #expect(large.size.width > small.size.width)
     }
+
+    @Test func thePreviewCentresThePillWithItsPauseButtonAndTheNotchAlone() throws {
+        _ = NSApplication.shared
+        for kind in PillSkinKind.allCases {
+            for size in [PillSize.small, .standard, .large] {
+                let stage = PillPreviewStage(frame: NSRect(x: 0, y: 0, width: 612, height: 180))
+                let shown = PillPreviewStage.windowOnscreen
+                let motion = PillPreviewStage.reduceMotion
+                PillPreviewStage.windowOnscreen = { _ in true }
+                PillPreviewStage.reduceMotion = { false }
+                defer { PillPreviewStage.windowOnscreen = shown; PillPreviewStage.reduceMotion = motion; stage.shutDown() }
+                stage.configure(kind: kind, scale: kind.scale(for: size, visibleWidth: 0), readout: .amber, wallpaper: .dark)
+                stage.pageVisible = true
+                let skin = try #require(stage.skin)
+                let button = stage.pauseButton
+                let body = skin.bodyFrame.offsetBy(dx: skin.frame.minX, dy: skin.frame.minY)
+                #expect(!button.isHidden && !button.isAccessibilityElement(), "\(kind) \(size)")
+                #expect(button.frame.minX > body.maxX && button.frame.maxX <= PreviewFit.canvas.width, "\(kind) \(size)")
+                // The Notch hangs from the centre of a real screen, so it stays there and the button sits beside it.
+                let middle = kind == .notch ? body.midX : (body.minX + button.frame.maxX) / 2
+                #expect(abs(middle - PreviewFit.canvas.width / 2) <= 1, "\(kind) \(size) \(body) \(button.frame)")
+                #expect(stage.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY)) == nil)
+            }
+        }
+    }
+
+    @Test func theDarkThumbnailBackgroundIsNavyAtTheTopLikeThePreview() throws {
+        let image = try #require(PreviewSwatch.miniature(.dark))
+        let pixel = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: image.width / 2, y: 2))
+        #expect(pixel.blueComponent > pixel.redComponent + 0.08)
+    }
 }

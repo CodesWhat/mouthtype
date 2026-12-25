@@ -126,8 +126,8 @@ private struct AppearanceStyleArt: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: skin == .notch ? .top : .center) {
-                if let swatch = PreviewSwatch.image(wallpaper, size: proxy.size) {
-                    Image(decorative: swatch, scale: 2).resizable().frame(width: proxy.size.width, height: proxy.size.height)
+                if let swatch = PreviewSwatch.miniature(wallpaper) {
+                    Image(decorative: swatch, scale: 1).resizable().frame(width: proxy.size.width, height: proxy.size.height)
                 }
                 if let image = PillTileImage.image(skin: skin, readout: readout, wallpaper: wallpaper, size: size) {
                     pill(image, in: proxy.size)

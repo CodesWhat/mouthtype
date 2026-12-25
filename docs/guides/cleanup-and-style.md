@@ -52,7 +52,7 @@ The Style page has four context tabs plus Cleanup.
 | Email | Mail, Outlook, mail.google.com and outlook.office.com, set to Formal |
 | Other | Everything not listed elsewhere. Its tone is your default |
 
-Entries that ship with the app are tagged BUILT IN. Yours are tagged ADDED BY YOU. Apps show their real icons, and built-in apps that aren't installed are hidden from the Counts as lists.
+Entries that ship with the app say Built in. Yours say Added by you. A row's instructions and remove buttons show when you point at or Tab to it, and the instructions button stays while the row has instructions. Apps show their real icons, and built-in apps that aren't installed are hidden from the lists.
 
 ## Add an app or website rule
 

@@ -177,7 +177,7 @@ struct StyleCleanupTab: View {
             DesignPopup(
                 title: "Translate to",
                 selection: Binding(get: { model.translateTarget }, set: { model.setTranslateTarget($0) }),
-                choices: targetChoices, width: 164, large: true
+                choices: targetChoices, width: 164, maxWidth: 240, large: true
             )
             .accessibilityIdentifier("style-translate-target")
         }
@@ -244,8 +244,7 @@ struct StyleCleanupTab: View {
                 PageNote("Tell Thorough how your text should read. Apps and websites can have their own.")
                 StyleInstructionsEditor(
                     saved: CleanupInstructions.normalize(model.cleanup.instructions), placeholder: StyleContextID.other.instructionsExample,
-                    label: "Instructions for every app", identifier: "style-instructions-global",
-                    unsaved: { model.noteInstructions("style-instructions-global", unsaved: $0) }
+                    label: "Instructions for every app", identifier: "style-instructions-global", model: model
                 ) { model.setInstructions($0 ?? "") }
             }
             .padding(.horizontal, 14).padding(.vertical, 12)

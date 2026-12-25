@@ -12,23 +12,16 @@ struct StyleInstructionsEditor: View {
     /// The accessibility label, e.g. "Instructions for Slack".
     let label: String
     let identifier: String
-    /// Told whether the box holds unsaved text, and false once it goes away.
-    let unsaved: (Bool) -> Void
+    /// Holds what is typed, so it outlives the box.
+    let model: SettingsModel
     let save: (String?) -> Void
-    @State private var draft: String
 
-    init(
-        saved: String?, placeholder: String, label: String, identifier: String, unsaved: @escaping (Bool) -> Void = { _ in },
-        save: @escaping (String?) -> Void
-    ) {
-        self.saved = saved
-        self.placeholder = placeholder
-        self.label = label
-        self.identifier = identifier
-        self.unsaved = unsaved
-        self.save = save
-        _draft = State(initialValue: saved ?? "")
+    private var draft: String {
+        get { model.instructionDrafts[identifier]?.text ?? saved ?? "" }
+        nonmutating set { model.keepInstructions(identifier, newValue, saved: saved) }
     }
+
+    private func commit(_ text: String?) { model.commitInstructions(identifier, text, save: save) }
 
     static let explanation =
         "Thorough follows these for tone and formatting. It never changes what you said. Fast ignores them."
@@ -43,7 +36,7 @@ struct StyleInstructionsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topLeading) {
-                TextEditor(text: $draft).scrollContentBackground(.hidden)
+                TextEditor(text: Binding(get: { draft }, set: { draft = $0 })).scrollContentBackground(.hidden)
                     .font(DesignFont.sans(DesignFont.detail)).lineSpacing(3).padding(6).frame(height: 78)
                     .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.surface))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
@@ -67,11 +60,11 @@ struct StyleInstructionsEditor: View {
                     .accessibilityIdentifier(identifier + "-presets")
                 if saved != nil {
                     Button("Clear") {
-                        draft = ""; save(nil)
+                        commit(nil)
                     }.buttonStyle(.designSecondary).fixedSize()
                         .accessibilityIdentifier(identifier + "-clear")
                 }
-                Button("Save") { save(CleanupInstructions.normalize(draft)) }.buttonStyle(.designPrimary).fixedSize()
+                Button("Save") { commit(CleanupInstructions.normalize(draft)) }.buttonStyle(.designPrimary).fixedSize()
                     .disabled(!changed).accessibilityIdentifier(identifier + "-save")
             }
         }
@@ -79,10 +72,8 @@ struct StyleInstructionsEditor: View {
             let limited = CleanupInstructions.limited(value)
             if limited != value { draft = limited }
         }
-        .onChange(of: saved) { _, value in draft = value ?? "" }
-        .onChange(of: changed) { _, value in unsaved(value) }
-        .onAppear { unsaved(changed) }
-        .onDisappear { unsaved(false) }
+        // Saved or cleared, here or elsewhere: the box follows what is saved.
+        .onChange(of: saved) { _, value in model.keepInstructions(identifier, nil, saved: value) }
     }
 }
 

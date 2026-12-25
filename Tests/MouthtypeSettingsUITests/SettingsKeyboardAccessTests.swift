@@ -191,6 +191,50 @@ import Testing
         #expect(drawn, "focusing Play draws Recover")
     }
 
+    /// A Style row's instructions and remove buttons are only drawn on hover or while the row holds focus. Focusing the first
+    /// from the keyboard must draw the second.
+    @Test func keyboardFocusInAStyleRowDrawsItsHiddenActions() async throws {
+        let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
+        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
+        guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
+        let content = NSHostingView(
+            rootView: StyleRuleRow(
+                member: StyleMember(kind: .app, name: "Example", keys: ["test.mouthtype.none"], isBuiltIn: false), detail: "Added by you",
+                instructionsSet: false, instructionsOpen: false, removeLabel: "Remove", toggleInstructions: {}, remove: {}
+            ) { _ in EmptyView() }
+            .frame(width: 700, height: 80))
+        window.contentView = content
+        content.layoutSubtreeIfNeeded()
+        await pump()
+        func proxies(_ view: NSView) -> [NSView] {
+            (String(describing: type(of: view)) == "KeyViewProxy" ? [view] : []) + view.subviews.flatMap(proxies)
+        }
+        let buttons = proxies(content).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        try #require(buttons.count == 2)
+        let remove = buttons[1]
+        func inked() throws -> Bool {
+            content.layoutSubtreeIfNeeded()
+            let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+            let rect = remove.convert(remove.bounds, to: content).insetBy(dx: 4, dy: 4)
+            let top = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
+            var shades: Set<Int> = []
+            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                for y in Int(top * scale)..<Int((top + rect.height) * scale) {
+                    if let colour = bitmap.colorAt(x: x, y: y) { shades.insert(Int((colour.redComponent * 40).rounded())) }
+                }
+            }
+            return shades.count > 1
+        }
+        _ = window.makeFirstResponder(nil)
+        #expect(await awaitCondition(timeout: .seconds(5)) { (try? inked()) == false }, "Remove is not drawn without hover or focus")
+        #expect(window.makeFirstResponder(buttons[0]))
+        let drawn = await awaitCondition(timeout: .seconds(5)) { (try? inked()) == true }
+        #expect(drawn, "focusing Instructions draws Remove")
+    }
+
     @Test func shiftTabSelectsTheHostedWebsiteDomain() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
         defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }

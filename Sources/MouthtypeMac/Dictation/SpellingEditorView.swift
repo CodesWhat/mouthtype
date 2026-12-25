@@ -3,14 +3,14 @@ import MouthtypeCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Dictionary page: the title row with Import, More and New word, then suggestions, the word count with search, and the saved
-/// words in one bordered list. New word and Edit word open as a sheet.
 /// Whether SwiftUI has taken in that the search field holds focus. It answers Escape only from then on.
 struct SearchFocused: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
+/// The Dictionary page: the title row with Import, More and New word, then suggestions, the word count with search, and the saved
+/// words in one bordered list. New word and Edit word open as a sheet.
 struct SpellingEditorView: View {
     @Bindable var editor: SpellingEditor
     var suggestions: SpellingSuggestionsModel

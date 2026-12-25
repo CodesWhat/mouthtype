@@ -171,7 +171,7 @@ Questions still keep their question marks. These presets don't add enthusiasm or
 
 To change the tone for one take, turn on **Switch tone by voice** on the Cleanup tab. It is off by default. Then start a take with "formal mode", "casual mode" or "very casual mode", and pause after it (the comma or period in the text comes from the pause), and that take is cleaned in that tone instead of the app's. The phrase is cut from the text and History keeps the text without it. Only the start of a take counts, so "Casual Friday is fun" and "I'm in formal mode now" are left alone, and a take that is only the phrase delivers nothing. With cleanup Off the phrase is still cut but no tone applies. Your saved tones don't change.
 
-To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone · by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
+To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
 
 ## Microphone, live words and files
 

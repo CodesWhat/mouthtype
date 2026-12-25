@@ -50,10 +50,36 @@ import UniformTypeIdentifiers
         defaults.set($0, forKey: FileTranscriptionQueue.identifySpeakersKey)
         return nil
     }
-    /// The cleanup instruction boxes on screen that hold text which isn't saved.
-    private(set) var unsavedInstructions: Set<String> = []
-    func noteInstructions(_ editor: String, unsaved: Bool) {
-        if unsaved { unsavedInstructions.insert(editor) } else { unsavedInstructions.remove(editor) }
+    /// Instructions typed but not saved, by editor, so leaving a tab, row or page keeps them.
+    struct InstructionDraft: Equatable {
+        var text: String
+        /// False when it differs from what is saved only in ways saving would drop.
+        var isChange: Bool
+    }
+    private(set) var instructionDrafts: [String: InstructionDraft] = [:]
+    var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
+
+    /// What `editor` holds now; nil, or the saved text, means there is no draft.
+    func keepInstructions(_ editor: String, _ text: String?, saved: String?) {
+        guard let text, text != saved ?? "" else { instructionDrafts[editor] = nil; return }
+        instructionDrafts[editor] = InstructionDraft(text: text, isChange: CleanupInstructions.normalize(text) != saved)
+    }
+
+    /// Saves or clears what `editor` holds (nil clears) and drops its draft unless the save was refused. The box can't do this
+    /// itself by watching what is saved: clearing can take the row, and the box with it.
+    func commitInstructions(_ editor: String, _ text: String?, save: (String?) -> Void) {
+        save(text)
+        if appStylesError == nil { instructionDrafts[editor] = nil }
+    }
+
+    /// Runs `remove` for the row `editor` belongs to, asking first when that row holds a draft. With `removes` false the
+    /// change leaves the row where it is, and just runs.
+    func removeRow(withInstructions editor: String, if removes: Bool = true, _ remove: () -> Void) {
+        guard removes else { return remove() }
+        let drafted = unsavedInstructions.contains(editor)
+        if drafted, !confirmDiscard(.removing, .instructions) { return }
+        remove()
+        if appStylesError == nil { instructionDrafts[editor] = nil }
     }
     /// Export and import of the settings file.
     @ObservationIgnored private(set) lazy var transfer = SettingsTransferModel(settings: self)
@@ -217,11 +243,14 @@ import UniformTypeIdentifiers
         }
     }
 
-    enum DraftExit { case leaving, closing, quitting }
-    enum DraftKind { case spelling, phrase, customTransform }
+    enum DraftExit { case leaving, closing, quitting, removing }
+    enum DraftKind { case spelling, phrase, customTransform, instructions }
+
+    /// The draft closing or quitting would lose, if any.
+    var unsavedDraft: DraftKind? { pageDraft ?? (unsavedInstructions.isEmpty ? nil : .instructions) }
 
     /// The draft on the current page that has unsaved edits, if any.
-    var unsavedDraft: DraftKind? {
+    private var pageDraft: DraftKind? {
         switch page {
         case .dictionary: spellings?.isDirty == true ? .spelling : nil
         case .transforms:
@@ -297,14 +326,17 @@ import UniformTypeIdentifiers
 
     /// True when it is fine to leave the current page or close the window: there is no unsaved draft, or the user chose to discard it.
     func resolveDraft(_ exit: DraftExit, discard: Bool = true) -> Bool {
-        guard let kind = unsavedDraft else { return true }
-        guard confirmDiscard(exit, kind) else { return false }
-        if discard { discardDraft(kind) }
+        var kinds = [pageDraft].compactMap { $0 }
+        // Instructions are kept across pages, so only leaving the window or the app can lose them.
+        if exit != .leaving, !unsavedInstructions.isEmpty { kinds.append(.instructions) }
+        guard kinds.allSatisfy({ confirmDiscard(exit, $0) }) else { return false }
+        if discard { kinds.forEach(discardDraft) }
         return true
     }
 
     func discardUnsavedDraft() {
-        if let kind = unsavedDraft { discardDraft(kind) }
+        if let kind = pageDraft { discardDraft(kind) }
+        instructionDrafts = [:]
     }
 
     private func discardDraft(_ kind: DraftKind) {
@@ -312,9 +344,10 @@ import UniformTypeIdentifiers
         case .spelling: spellings?.cancel()
         case .phrase: phrases?.cancel()
         case .customTransform: customTransforms?.cancel()
+        case .instructions: instructionDrafts = [:]
         }
         // A page can hold two drafts; dropping one must not leave the other to be lost silently on the next exit.
-        if let rest = unsavedDraft, rest != kind { discardDraft(rest) }
+        if kind != .instructions, let rest = pageDraft, rest != kind { discardDraft(rest) }
     }
 
     static func askToDiscard(_ exit: DraftExit, _ kind: DraftKind) -> Bool {
@@ -323,11 +356,13 @@ import UniformTypeIdentifiers
         case .spelling: alert.messageText = "Discard this unsaved spelling?"
         case .phrase: alert.messageText = "Discard this unsaved phrase?"
         case .customTransform: alert.messageText = "Discard this unsaved transform?"
+        case .instructions: alert.messageText = "Discard your unsaved cleanup instructions?"
         }
         switch exit {
         case .closing: alert.informativeText = "Save it before closing, or discard the draft."
         case .quitting: alert.informativeText = "Save it before quitting, or discard the draft."
         case .leaving: alert.informativeText = "Save it before leaving this page, or discard the draft."
+        case .removing: alert.informativeText = "Removing this row drops them."
         }
         alert.addButton(withTitle: "Keep Editing")
         alert.addButton(withTitle: "Discard")

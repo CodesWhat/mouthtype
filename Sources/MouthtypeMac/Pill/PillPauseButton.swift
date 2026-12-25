@@ -2,6 +2,18 @@ import AppKit
 
 @MainActor
 final class PillPauseButton: NSButton {
+    /// The drawn diameter and the gap after the pill's body, both at Small.
+    private static let side: CGFloat = 28
+    private static let gap: CGFloat = 8
+
+    /// Where the button sits beside a pill whose body is `body`.
+    static func frame(beside body: CGRect, scale: CGFloat) -> CGRect {
+        CGRect(x: body.maxX + gap * scale, y: body.midY - side * scale / 2, width: side * scale, height: side * scale)
+    }
+
+    /// What the button and its gap add to the width of the pill.
+    static func extraWidth(scale: CGFloat) -> CGFloat { (side + gap) * scale }
+
     var onToggle: (() -> Void)?
     private(set) var paused = false
 

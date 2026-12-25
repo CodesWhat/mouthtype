@@ -100,7 +100,15 @@ extension SettingsView {
         }
     }
 
+    /// The font sample sits under this row while a font other than the default is picked and nothing is overridden.
     private var textFontRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            textFontControls
+            if !model.fontOverrides.enabled, model.font != .systema { FontSample(model: model) }
+        }
+    }
+
+    private var textFontControls: some View {
         let standard = TextFontChoice.standard.map { DesignChoice($0.title, $0.title) }
         var choices = standard
         if case .custom = model.font { choices.append(DesignChoice(model.font.title, model.font.title)) }
@@ -111,7 +119,7 @@ extension SettingsView {
                     get: { model.font.title },
                     set: { name in
                         if let font = TextFontChoice.standard.first(where: { $0.title == name }) { model.setFont(font) }
-                    }), choices: choices, width: 150, large: true
+                    }), choices: choices, width: 150, maxWidth: 240, large: true
             ).accessibilityIdentifier("settings-text-font")
             Button("Choose Font…", action: actions.chooseFont).buttonStyle(HomeQuietButtonStyle())
                 .accessibilityLabel("Choose a font").accessibilityIdentifier("settings-choose-font")
@@ -192,7 +200,7 @@ private struct PreviewWidthKey: PreferenceKey {
     /// finishes its entrance. `.automatic` previews as Standard: the preview cannot know which screen the pill will land on.
     static func make(
         skin: PillSkinKind, size: PillSize, readout: PillReadoutColour = .default, wallpaper: PreviewWallpaper = .dark,
-        glassEnvironment: GlassPillEnvironment = .system
+        glassEnvironment: GlassPillEnvironment = .system, pauseButton: Bool = false
     ) -> NSImage? {
         let canvas = PreviewFit.canvas
         let scale = skin.scale(for: size, visibleWidth: 0)
@@ -210,7 +218,18 @@ private struct PreviewWidthKey: PreferenceKey {
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.scaleBy(x: 2, y: 2)
+        let shift = pauseButton ? PreviewPauseButton.shift(kind: skin, scale: scale) : 0
+        context.translateBy(x: -shift, y: 0)
         view.renderOffscreen(in: context)
+        if pauseButton {
+            let button = PreviewPauseButton.make()
+            button.frame = PillPauseButton.frame(beside: view.bodyFrame, scale: scale.factor)
+            context.translateBy(x: button.frame.minX, y: button.frame.minY)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            button.draw(button.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         guard let image = context.makeImage() else { return nil }
         return NSImage(cgImage: image, size: frame.size)
     }

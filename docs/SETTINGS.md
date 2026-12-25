@@ -264,7 +264,7 @@ In an app row, **Default** follows the group. For a website, **Default** first c
 
 ### Instructions
 
-Free-text **Instructions** (500 characters at most) tell Thorough how text should read, for example "Keep it warm and short". The Cleanup tab holds the ones for every app and website. Each app or website row has a list icon that opens its own box, and Your own rules on the Other tab have one too. An app or website with its own instructions uses those instead. **Save** keeps them and **Clear** removes them.
+Free-text **Instructions** (500 characters at most) tell Thorough how text should read, for example "Keep it warm and short". The Cleanup tab holds the ones for every app and website. Each app or website row has a list icon that opens its own box, and Your own rules on the Other tab have one too. An app or website with its own instructions uses those instead. **Save** keeps them and **Clear** removes them. Text you haven't saved stays when you switch tabs, rows or pages, and closing the window, quitting or removing the row asks before dropping it.
 
 Each box has a **Start from...** menu with three ready-made instructions: Slack, Keep my wording and Code comments. Choosing one puts its text in the box for you to edit. Nothing is saved until you choose **Save**, same as typing. Each was checked against the same guard that checks your own instructions.
 
@@ -288,7 +288,7 @@ Instructions resolve the same way: your website rule, then your app rule, then t
 
 A per-app browser rule applies to that browser, and a website rule can override it for a matching HTTP/HTTPS domain and subdomains when the focused window exposes its document URL. Missing URL support falls back; document URLs are not retained. See [writing tools](WRITING-TOOLS.md).
 
-Rules you made before the redesign keep working unchanged as explicit overrides. A tone rule shows as ADDED BY YOU under the context whose tone it matches, and a rule no context claims shows under Your own rules on the Other tab.
+Rules you made before the redesign keep working unchanged as explicit overrides. A tone rule shows as Added by you under the context whose tone it matches, and a rule no context claims shows under Your own rules on the Other tab.
 
 > [!NOTE]
 > Unreadable saved rules are kept intact and cannot be overwritten from the editor; Reload retries after repair.
@@ -428,7 +428,7 @@ History, audio, transcripts, stats, device names and file paths are never in the
 
 ## Appearance
 
-**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing over a Light or Dark swatch, and each style has a thumbnail drawn the same way at your chosen size. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
+**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing, with its pause button, over a Light or Dark swatch, and each style has a thumbnail drawn the same way, scaled to fit. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card.
 
@@ -476,7 +476,7 @@ Only the controls that apply to the selected style show:
 | Hi-Fi | Pill size, Pill position and Readout colour |
 | Notch | Text font and Override individual fonts. Pill size and Pill position are greyed out |
 
-The text-font sample shows the selected font; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
+A sample in the selected font shows under the font rows once you pick a font other than Default or turn overrides on; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
 
 ### Override individual fonts
 
@@ -495,7 +495,7 @@ Role sizes, weights and tabular figures are retained. These choices affect the C
 - A saved family that is unavailable uses the base font without erasing its name.
 - Choose Reset fonts to defaults to clear all overrides, turn them off and restore Default. Reset stays available for saved custom choices even with overrides off; the untouched Default view keeps it hidden.
 - Existing global presets and custom families keep their previous behavior; Choose Font edits the base family.
-- The preview shows the active choices.
+- The sample under the rows shows the active choices.
 
 ## Health
 

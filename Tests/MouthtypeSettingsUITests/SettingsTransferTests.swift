@@ -974,10 +974,13 @@ import Testing
         #expect(fixture.model.transfer.blocked == "Save or discard the cleanup instructions you're editing first.")
         #expect(!fixture.model.easyReader)
 
-        // The box going away takes its unsaved text with it.
+        // The box going away keeps its text, so the import stays blocked until it is saved.
         window.contentView = nil
         window.contentView = NSView()
-        #expect(await awaitCondition { fixture.model.unsavedInstructions.isEmpty })
+        fixture.model.transfer.confirmImport()
+        #expect(!fixture.model.easyReader)
+        fixture.model.setInstructions("Be brief.")
+        fixture.model.keepInstructions("style-instructions-global", nil, saved: "Be brief.")
         fixture.model.transfer.confirmImport()
         #expect(fixture.model.easyReader)
     }
