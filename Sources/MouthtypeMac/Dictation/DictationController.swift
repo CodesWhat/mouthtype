@@ -1213,7 +1213,7 @@ final class DictationController {
             withheldFromTranslation = meantSecure ?? inserter.secureDestination(lockScreen: lockRule(session, since: awayEpoch))
             if withheldFromTranslation == nil {
                 do {
-                    let source = Locale.Language(identifier: (transcribed.language ?? .english).code)
+                    let source = Locale.Language(identifier: (transcribed.language ?? .english).appleCode)
                     let translation = try await translator.translate(cleaned.text, from: source, to: target)
                     if translation != cleaned.text {
                         translated = true

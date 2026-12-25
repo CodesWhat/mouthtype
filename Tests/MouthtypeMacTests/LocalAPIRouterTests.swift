@@ -152,6 +152,11 @@ import Testing
         }
     }
 
+    @Test(arguments: [("zh", DictationLanguage.chinese), ("no", .norwegian), ("nb", .norwegian), ("iw", .hebrew), ("in", .indonesian)])
+    func takesALanguageCode(code: String, language: DictationLanguage) throws {
+        #expect(try router().request(from: form([("model", "m"), ("language", code)])).language == language)
+    }
+
     @Test(arguments: [
         ("stream", "true"), ("stream", "1"), ("stream", ""), ("response_format", "diarized_json"), ("response_format", "JSON"),
         ("response_format", ""), ("language", "xx"), ("language", "english"), ("language", "en-US"), ("language", ""),

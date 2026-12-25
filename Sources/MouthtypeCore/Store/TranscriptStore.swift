@@ -336,7 +336,7 @@ public final class TranscriptStore: Sendable {
                 ("asr_confidence", t.confidence.map { Double($0) }), ("language", record.language),
                 ("word_timings_json", timings), ("boost_terms_applied_json", boost),
                 ("asr_done_ms", record.asrDoneMs), ("speech_onset_ms", record.speechOnsetMs),
-                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.wordCount(record.rawText)),
+                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.spokenWordCount(record.rawText)),
             ])
     }
 
@@ -349,7 +349,7 @@ public final class TranscriptStore: Sendable {
         var columns: [(String, (any DatabaseValueConvertible)?)] = [
             ("status", DictationStatus.inserted),
             ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
-            ("words_final", TextMetrics.wordCount(record.finalText)), ("chars_final", record.finalText.count),
+            ("words_final", TextMetrics.spokenWordCount(record.finalText)), ("chars_final", record.finalText.count),
             // Written with final_text, so it only ever describes the text kept there.
             ("translated_to", record.keepsText && !record.finalText.isEmpty ? record.translatedTo : nil),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),
@@ -682,6 +682,15 @@ public final class TranscriptStore: Sendable {
             if includingAudioOnly {
                 usable = "(\(usable) OR (status = ? AND audio_path IS NOT NULL))"
                 arguments += [DictationStatus.inserted]
+            }
+        } else if trimmed.contains(where: TextScript.isSpaceless) {
+            // The index splits words at spaces and punctuation, so it can't find a word inside Chinese, Japanese or Thai.
+            for term in trimmed.split(whereSeparator: \.isWhitespace).map(String.init) {
+                search += """
+                     AND (instr(lower(final_text), lower(?)) > 0 OR instr(lower(raw_text), lower(?)) > 0
+                        OR instr(lower(app_name), lower(?)) > 0)
+                    """
+                arguments += [term, term, term]
             }
         } else {
             guard let pattern = FTS5Pattern(matchingAllPrefixesIn: trimmed) else { return [] }

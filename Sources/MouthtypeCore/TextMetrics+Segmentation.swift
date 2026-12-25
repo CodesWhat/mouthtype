@@ -7,4 +7,10 @@ extension TextMetrics {
         text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in count += 1 }
         return count
     }
+
+    /// The count Stats keeps. Text with Chinese, Japanese or Thai in it is counted by segmentation, because splitting on
+    /// whitespace reads a whole sentence as one word. Other text keeps the whitespace count it has always had.
+    public static func spokenWordCount(_ text: String) -> Int {
+        text.contains(where: TextScript.isSpaceless) ? segmentedWordCount(text) : wordCount(text)
+    }
 }

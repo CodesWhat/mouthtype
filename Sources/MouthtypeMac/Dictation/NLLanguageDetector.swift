@@ -2,7 +2,7 @@ import Foundation
 import MouthtypeCore
 import NaturalLanguage
 
-/// `NLLanguageRecognizer` constrained to the candidate set, which it handles far better than all 28 languages.
+/// `NLLanguageRecognizer` constrained to the candidate set, which it handles far better than all 38 languages.
 ///
 /// It has no model for some of them, and held to [English, Lithuanian] it calls Lithuanian text English with full
 /// confidence. With such a candidate the recognizer is also asked without the constraint: a confident answer that is a
@@ -14,11 +14,12 @@ struct NLLanguageDetector: LanguageDetector {
     static let unconstrainedConfidence = 0.2
 
     /// The languages the recognizer can answer with, asked once: held to one it has no model for, it answers nothing.
-    /// `NLLanguage`'s constants aren't that list, because they include Malay.
+    /// `NLLanguage`'s constants aren't that list, because they include Malay. Each is asked by one identifier alone, since
+    /// held to both Chinese scripts it can answer nothing for text that's in neither.
     static let nameable = Set(
         DictationLanguage.allCases.filter { language in
             let recognizer = NLLanguageRecognizer()
-            recognizer.languageConstraints = [NLLanguage(rawValue: language.code)]
+            recognizer.languageConstraints = [NLLanguage(rawValue: language.appleCode)]
             recognizer.processString("Hello there")
             return recognizer.dominantLanguage != nil
         })
@@ -45,11 +46,14 @@ struct NLLanguageDetector: LanguageDetector {
         -> [(language: DictationLanguage, confidence: Double)]
     {
         let recognizer = NLLanguageRecognizer()
-        let codes = candidates.map(\.code)
+        let codes = candidates.flatMap(\.appleCodes)
         if !codes.isEmpty { recognizer.languageConstraints = codes.map { NLLanguage(rawValue: $0) } }
         recognizer.processString(text)
-        return recognizer.languageHypotheses(withMaximum: max(codes.count, 1))
-            .compactMap { entry in DictationLanguage(code: entry.key.rawValue).map { (language: $0, confidence: entry.value) } }
-            .sorted { $0.confidence > $1.confidence }
+        var found: [DictationLanguage: Double] = [:]
+        for (name, confidence) in recognizer.languageHypotheses(withMaximum: max(codes.count, 1)) {
+            // Chinese comes back once per script.
+            if let language = DictationLanguage(code: name.rawValue) { found[language, default: 0] += confidence }
+        }
+        return found.map { (language: $0.key, confidence: $0.value) }.sorted { $0.confidence > $1.confidence }
     }
 }

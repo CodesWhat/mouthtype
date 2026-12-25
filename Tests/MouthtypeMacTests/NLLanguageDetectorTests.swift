@@ -11,6 +11,7 @@ import Testing
         (.lithuanian, "Rytoj ryte eisiu į turgų ir nupirksiu duonos, pieno bei keletą obuolių visai šeimai."),
         (.slovenian, "Jutri zjutraj bom šel na tržnico in kupil kruh, mleko ter nekaj jabolk za vso družino."),
         (.maltese, "Għada filgħodu se mmur is-suq u nixtri l-ħobż, il-ħalib u ftit tuffieħ għall-familja kollha."),
+        (.malay, "Esok pagi saya akan pergi ke pasar dan membeli roti, susu serta beberapa biji epal untuk seisi keluarga."),
     ]
     private let english = "Tomorrow morning I am going to the market to buy bread, milk and a few apples for the whole family."
 
@@ -36,6 +37,11 @@ import Testing
             #expect(detect(text, [.english, .lithuanian]) == .english)
             #expect(detect(text, [.lithuanian, .english]) == .english)
         }
+    }
+
+    @Test func englishStaysEnglishBesideChinese() {
+        #expect(detect(english, [.english, .chinese]) == .english)
+        #expect(detect(english, [.chinese, .english]) == .english)
     }
 
     @Test func aNameableCandidateStillWinsBesideOne() {
@@ -67,5 +73,15 @@ import Testing
         // Nothing unnamed, so the recognizer stays constrained and Lithuanian text still has to be one of the two.
         #expect(NLLanguageDetector().hypotheses(for: Self.unnamed[2].1, among: [.english, .german]).first?.language != .lithuanian)
         #expect(NLLanguageDetector().hypotheses(for: english, among: []).isEmpty)
+    }
+
+    @Test(arguments: [
+        (DictationLanguage.chinese, "明天早上我要去市场买面包、牛奶和几个苹果给全家人。"),
+        (.chinese, "明天早上我要去市場買麵包、牛奶和幾個蘋果給全家人。"),
+        (.norwegian, "I morgen tidlig går jeg på markedet og kjøper brød, melk og noen epler til hele familien."),
+    ])
+    func appleNamesComeBackAsTheListedLanguage(language: DictationLanguage, text: String) {
+        #expect(detect(text, [.english, language]) == language)
+        #expect(detect(text, [.english, language, .lithuanian]) == language)
     }
 }

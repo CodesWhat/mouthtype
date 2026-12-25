@@ -394,7 +394,7 @@ import UniformTypeIdentifiers
             case .auto: autoDetectLanguages + missingTranslationSources.languages.filter { !autoDetectLanguages.contains($0) }
             }
         let target = Locale.Language(identifier: translateTarget)
-        return spoken.filter { !AppleTakeTranslator.isSameLanguage(Locale.Language(identifier: $0.code), target) }
+        return spoken.filter { !AppleTakeTranslator.isSameLanguage(Locale.Language(identifier: $0.appleCode), target) }
     }
 
     /// Changes when the pairs to look up do.
@@ -454,7 +454,7 @@ import UniformTypeIdentifiers
         var states: [(source: DictationLanguage, state: TranslationPairState)] = []
         for source in translationSources {
             let state = await translationAvailability.state(
-                Locale.Language(identifier: source.code), Locale.Language(identifier: target))
+                Locale.Language(identifier: source.appleCode), Locale.Language(identifier: target))
             states.append((source, state))
         }
         // The choice may have moved on, or a newer lookup started, while this one ran.
@@ -465,7 +465,7 @@ import UniformTypeIdentifiers
     static func translationChoices(_ languages: [Locale.Language], locale: Locale = .current) -> [DesignChoice<String>] {
         var seen = Set<String>()
         return languages.map(\.minimalIdentifier)
-            .map { (id: $0, name: locale.localizedString(forIdentifier: $0) ?? $0) }
+            .map { (id: $0, name: DictationLanguage.name(forAppleIdentifier: $0, locale: locale) ?? $0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             .filter { seen.insert($0.name).inserted }
             .map { DesignChoice($0.name, $0.id) }

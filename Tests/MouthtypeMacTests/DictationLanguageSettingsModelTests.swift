@@ -32,12 +32,12 @@ import MouthtypeCore
 
     @Test func pickerListsAutoEnglishThenTheOtherLanguagesByName() {
         let choices = DictationLanguageSetting.pickerChoices
-        #expect(choices.count == 29)
+        #expect(choices.count == 39)
         #expect(choices[0].label == "Auto-detect" && choices[0].value == "auto")
         #expect(choices[1].label == "English" && choices[1].value == "en")
         let rest = choices.dropFirst(2).map(\.label)
         #expect(rest == rest.sorted())
-        #expect(Set(choices.map(\.value)).count == 29)
+        #expect(Set(choices.map(\.value)).count == 39)
         #expect(choices.allSatisfy { !$0.label.contains("\u{2014}") })
     }
 
@@ -119,10 +119,10 @@ import MouthtypeCore
     }
 
     @Test func anUnsupportedOrMissingLanguageGivesNothing() {
-        #expect(matcher(["zh-Hans"]).language() == nil)
+        #expect(matcher(["th"]).language() == nil)
         #expect(matcher([]).language() == nil)
         // Only the primary language counts, even when a later one is supported.
-        #expect(matcher(["zh-Hans", "en"]).language() == nil)
+        #expect(matcher(["th", "en"]).language() == nil)
     }
 
     @Test func offMeansNoMatchWhateverTheKeyboard() {
