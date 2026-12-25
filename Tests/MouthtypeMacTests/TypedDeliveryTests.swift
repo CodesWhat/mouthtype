@@ -313,7 +313,7 @@ private struct TypingRig {
             focus: focus, pasteboard: pasteboard, poster: poster, keys: FixedKeys(),
             schedule: { _, _ in },
             sleep: sleep ?? { delay in await MainActor.run { ticker.sleeps.append(delay) } },
-            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) })
+            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) }, isTrusted: { true })
     }
 
     /// Another element in the same app, as when focus moves to a different field.
@@ -697,7 +697,7 @@ private struct TypingRig {
         let focus = TypingFocus(FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)))
         let inserter = TextInserter(
             focus: focus, pasteboard: RecordingPasteboard(), poster: poster, keys: FixedKeys(), schedule: { _, _ in },
-            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true })
+            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true }, isTrusted: { true })
         poster.afterEvent = { count in if count == 1 { input.value += 1 } }
         let result = await inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
         #expect(result.outcome == .partialPaste && poster.events.count == 1)

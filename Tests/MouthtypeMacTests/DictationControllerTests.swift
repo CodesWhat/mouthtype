@@ -871,7 +871,8 @@ private func attachDesktop(to rig: Rig) -> FakeDesktop {
     let desktop = FakeDesktop()
     // The restricted pid matches nothing here, so a take that got as far as pasting would touch no clipboard.
     let inserter = TextInserter(
-        syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop))
+        syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop),
+        isTrusted: { true })
     let state = rig.screenState
     inserter.screenAway = { state.locked == true }
     inserter.liveScreenAway = { state.locked == true }

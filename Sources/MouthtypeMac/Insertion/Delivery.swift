@@ -50,6 +50,8 @@ struct DeliveryResult: Sendable {
     /// A secure discard whose card must not carry the text: the take was meant for, or ended up at, a password field, so
     /// no transcript and no Copy reach the user. Only meaningful with `.secureDiscard`.
     var withholdsTranscript: Bool = false
+    /// Left on the clipboard because Mouthtype has no Accessibility access, so the card asks for Command-V.
+    var needsAccessibility: Bool = false
     /// The clipboard held only a file promise (a copied Photos picture, a Mail attachment), which can't be put back
     /// once borrowed, so the transcript stays on the clipboard after the paste.
     var transcriptStaysOnClipboard: Bool = false

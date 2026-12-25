@@ -120,12 +120,12 @@ final class DeliveryCardPresenter: DictationCards {
         onCardChange?(card)
         // The pill's line under the card is laid out by now, which can have moved the edge the card hangs from.
         surface.reposition()
-        guard card.kind.isOffer else { return }
-        openOffer = card
+        guard card.kind.leavesByItself else { return }
+        if card.kind.isOffer { openOffer = card }
         let shown = generation
         Task { @MainActor [weak self, clock] in
             try? await clock.sleep(forSeconds: card.countdown ?? DeliveryCard.offerWindow)
-            guard let self, self.generation == shown, self.openOffer != nil else { return }
+            guard let self, self.generation == shown, !card.kind.isOffer || self.openOffer != nil else { return }
             self.resolveOffer(.timedOut)
             self.dismiss()
         }

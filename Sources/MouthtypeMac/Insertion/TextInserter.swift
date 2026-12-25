@@ -34,6 +34,8 @@ final class TextInserter {
     private let typesInsteadOfPaste: @MainActor (String) -> Bool
     /// Whether the user opted this app (by bundle ID) into "Paste with formatting".
     private let formatsPaste: @MainActor (String) -> Bool
+    /// Whether macOS lets us post keys (the Accessibility grant). Asked for each delivery, as it can change while running.
+    private let isTrusted: @MainActor () -> Bool
     /// True while the screen is locked or asleep. Typing stops before the next chunk.
     var screenAway: @MainActor () -> Bool = { false }
     /// Bumped on every lock or sleep, so a Return armed before one can tell it happened.
@@ -147,13 +149,17 @@ final class TextInserter {
     }
 
     /// `syntheticStamp` goes on every event we post (`eventSourceUserData`), so the app's own taps can recognise them.
-    init(syntheticStamp: Int64, inputGeneration: @escaping @MainActor () -> UInt64?, restrictedToPID: pid_t? = nil, focus: FocusReading? = nil) {
+    init(
+        syntheticStamp: Int64, inputGeneration: @escaping @MainActor () -> UInt64?, restrictedToPID: pid_t? = nil, focus: FocusReading? = nil,
+        isTrusted: @escaping @MainActor () -> Bool = { AXIsProcessTrusted() }
+    ) {
         self.observeBoundary = { Log.app.info("paste boundary: \($0.metadata, privacy: .public)") }
         self.sendsReturn = { SendAfterInsertSettings().isEnabled(bundleID: $0) }
         self.sendChord = { SendAfterInsertSettings().chord }
         self.typesInsteadOfPaste = { TypedDeliverySettings().isEnabled(bundleID: $0) }
         self.formatsPaste = { FormattedPasteSettings().isEnabled(bundleID: $0) }
         self.chunkedPaste = { PasteSettings.chunksEnabled($0) }
+        self.isTrusted = isTrusted
         self.now = { ContinuousClock.now }
         self.inputGeneration = inputGeneration
         self.restrictedToPID = restrictedToPID
@@ -176,8 +182,10 @@ final class TextInserter {
         typesInsteadOfPaste: @escaping @MainActor (String) -> Bool = { _ in false },
         formatsPaste: @escaping @MainActor (String) -> Bool = { _ in false },
         observeBoundary: @escaping @MainActor (PasteBoundaryDiagnostic) -> Void = { Log.app.info("paste boundary: \($0.metadata, privacy: .public)") },
-        snapshotLimits: PasteboardSnapshotLimits = .standard
+        snapshotLimits: PasteboardSnapshotLimits = .standard,
+        isTrusted: @escaping @MainActor () -> Bool = { AXIsProcessTrusted() }
     ) {
+        self.isTrusted = isTrusted
         self.observeBoundary = observeBoundary
         self.sendsReturn = sendsReturn
         self.sendChord = sendChord
@@ -469,6 +477,8 @@ final class TextInserter {
             }
             return heldResult(text, take: take, moved: false, target: nil)
         }
+        // Without the grant macOS drops every key we post, so the take is left on the clipboard instead.
+        let trusted = isTrusted()
         // Before the first Accessibility read, which can block: a key pressed during it must still count against typing.
         let inputAtStart = inputGeneration()
         let typingEpochAtStart = typingEpoch
@@ -484,10 +494,13 @@ final class TextInserter {
                     method: .none, outcome: .secureDiscard, focusMoved: true, target: nil, finalText: "", withholdsTranscript: true)
             }
             // The take is typed after the user went elsewhere: nothing is pasted, and the transcript waits on a Copy card.
-            setLast(text, take: take)
-            return DeliveryResult(
-                method: .none, outcome: .failed(DeliveryResult.focusChangedReason), focusMoved: true, target: nil,
-                finalText: text)
+            // With no grant nothing is typed anywhere, so it goes to the clipboard like any other.
+            if trusted {
+                setLast(text, take: take)
+                return DeliveryResult(
+                    method: .none, outcome: .failed(DeliveryResult.focusChangedReason), focusMoved: true, target: nil,
+                    finalText: text)
+            }
         }
         // Released in a password field and unreadable now: this can't be told from that field, and `hasChanged` passes a read
         // that found no element.
@@ -567,7 +580,7 @@ final class TextInserter {
                     secureInputBlocked: blockedBySecureInput)
             }
             setLast(text, take: take)
-            guard checked.pid == now.pid, checked.bundleID == now.bundleID, checked.element == now.element else {
+            guard !trusted || (checked.pid == now.pid && checked.bundleID == now.bundleID && checked.element == now.element) else {
                 return DeliveryResult(
                     method: .none, outcome: .failed("Focus changed before paste"),
                     focusMoved: true, target: checked, finalText: text)
@@ -584,6 +597,21 @@ final class TextInserter {
         let generation = deliveryGeneration
         lastVerdict = nil
         cancelVerification()
+
+        if !trusted {
+            // Before any clipboard write: a take meant for a password field never reaches it.
+            if meantSecure {
+                return DeliveryResult(
+                    method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "", withholdsTranscript: true)
+            }
+            // The screen can go away while waiting on an earlier paste, and this card leaves by itself.
+            if screenHeld() { return heldResult(text, take: take, moved: moved, target: now) }
+            setLast(text, take: take)
+            clipboard.copy(text)
+            Log.app.info("no Accessibility access; transcript left on the clipboard")
+            return DeliveryResult(
+                method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text, needsAccessibility: true)
+        }
 
         switch DeliveryDecision.decide(now: now, secureInput: secureInput) {
         case .discardSecure:
