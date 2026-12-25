@@ -138,6 +138,8 @@ protocol FocusReading: AnyObject {
     /// The cheap checks happen here, on the main actor; the Accessibility calls happen inside the returned closure.
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)?
     func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor
+    /// The font at the insertion point, for a formatted paste. Nil when the app doesn't say. Never call on a secure field.
+    func pasteStyle(of element: FocusedElement) -> PasteStyle?
     /// A bounded window of text around the cursor, for the cleanup pass. Nil when the app doesn't say.
     func insertionContext(of element: FocusedElement) -> InsertionContext?
     /// The value, length and selection a paste is verified against. Never call on a secure field.
@@ -172,6 +174,7 @@ extension FocusReading {
     func selectionSnapshot() -> FocusSnapshot { snapshot() }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func insertionContext(of element: FocusedElement) -> InsertionContext? { nil }
+    func pasteStyle(of element: FocusedElement) -> PasteStyle? { nil }
     func readField(of element: FocusedElement) -> FieldReading { FieldReading() }
     func readField(of element: FocusedElement, plan: FieldReadPlan) -> FieldReading { readField(of: element) }
     func identitySnapshot() -> FocusSnapshot { snapshot() }
@@ -511,6 +514,26 @@ final class AccessibilityFocusReader: FocusReading {
         let end = units.index(units.startIndex, offsetBy: range.location)
         let start = units.index(end, offsetBy: -length)
         return String(units[start..<end]).flatMap { $0.last }.map(TextBeforeCursor.character) ?? .unknown
+    }
+
+    /// The font of the selection's first character, else of the one before the caret, else of the one after it. An empty field
+    /// has none. The string read holds a character of the user's text: only its font leaves here.
+    func pasteStyle(of element: FocusedElement) -> PasteStyle? {
+        let previous = Self.deadline
+        let end = Date().addingTimeInterval(Self.prePasteBudget)
+        Self.deadline = previous.map { min($0, end) } ?? end
+        defer { Self.deadline = previous }
+        guard let selection = Self.selectedRange(bounded(element.ref), backend: backend), !timeouts.expired() else { return nil }
+        let at = selection.length > 0 || selection.location == 0 ? selection.location : selection.location - 1
+        var range = CFRange(location: at, length: 1)
+        guard let query = AXValueCreate(.cfRange, &range),
+            case let (status, value) = backend.copyParameterized(
+                bounded(element.ref), kAXAttributedStringForRangeParameterizedAttribute, query),
+            status == .success, let text = value as? NSAttributedString, text.length > 0,
+            let font = text.attribute(NSAttributedString.Key("AXFont"), at: 0, effectiveRange: nil) as? [String: Any],
+            let size = font["AXFontSize"] as? NSNumber
+        else { return nil }
+        return PasteStyle(name: font["AXFontName"] as? String, family: font["AXFontFamily"] as? String, size: size.doubleValue)
     }
 
     /// Characters read before and after the cursor. Held only for the one cleanup run; never stored or logged.

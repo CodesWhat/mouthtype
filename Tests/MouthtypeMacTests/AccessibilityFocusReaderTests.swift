@@ -18,6 +18,7 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
     var values: [Key: CFTypeRef] = [:]
     var errors: [Key: AXError] = [:]
     var ranged: [Key: String] = [:]
+    var attributed: [Key: NSAttributedString] = [:]
     var settable: [Key: Bool] = [:]
     var ownerPids: [pid_t: pid_t] = [:]
     /// Elements whose process can't be read.
@@ -79,6 +80,9 @@ private final class FakeAccessibility: AccessibilityBackend, @unchecked Sendable
             return true
         }
         if failing { return (.illegalArgument, nil) }
+        if attribute == kAXAttributedStringForRangeParameterizedAttribute, let text = attributed[key(element, attribute)] {
+            return (.success, text)
+        }
         guard let text = ranged[key(element, attribute)] else { return (.attributeUnsupported, nil) }
         return (.success, text as CFString)
     }
@@ -617,6 +621,54 @@ private func axRange(_ location: Int, _ length: Int = 0) -> CFTypeRef {
         snapshot.bundleID = "com.apple.Safari"
         fake.isSecureInputEnabled = true
         #expect(reader.websiteHostReader(for: snapshot) == nil)
+    }
+
+    // MARK: The font at the insertion point
+
+    private static func font(_ name: String, _ family: String, _ size: Double) -> NSAttributedString {
+        NSAttributedString(
+            string: "x",
+            attributes: [.init("AXFont"): ["AXFontName": name, "AXFontFamily": family, "AXFontSize": size] as [String: Any]])
+    }
+
+    @Test(arguments: [(7, 0, 6), (0, 0, 0), (7, 3, 7), (0, 5, 0)])
+    func theFontIsReadBeforeTheCaretOrAtTheStartOfTheSelection(location: Int, length: Int, read: Int) throws {
+        let (fake, reader) = make()
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(location, length))
+        fake.attributed[.init(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)] =
+            Self.font("Menlo-Regular", "Menlo", 15)
+        let style = reader.pasteStyle(of: FocusedElement(FakeAccessibility.element(field)))
+        #expect(style == PasteStyle(name: "Menlo-Regular", family: "Menlo", size: 15))
+        #expect(fake.ranges.map(\.location) == [read] && fake.ranges.map(\.length) == [1])
+    }
+
+    @Test func noRangeNoAttributedStringOrNoFontIsNoStyle() {
+        let element = FocusedElement(FakeAccessibility.element(field))
+        let key = FakeAccessibility.Key(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)
+        let (fake, reader) = make()
+        fake.attributed[key] = Self.font("Menlo-Regular", "Menlo", 15)
+        #expect(reader.pasteStyle(of: element) == nil)
+        #expect(fake.ranges.isEmpty)
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(0))
+        fake.attributed[key] = nil
+        #expect(reader.pasteStyle(of: element) == nil)
+        fake.attributed[key] = NSAttributedString()
+        #expect(reader.pasteStyle(of: element) == nil)
+        fake.attributed[key] = NSAttributedString(string: "x")
+        #expect(reader.pasteStyle(of: element) == nil)
+    }
+
+    @Test func aSlowFieldGetsNoFurtherCallOnceTheBudgetHasPassed() {
+        let (fake, reader) = make()
+        fake.set(field, kAXSelectedTextRangeAttribute, axRange(3))
+        fake.attributed[.init(pid: field, attribute: kAXAttributedStringForRangeParameterizedAttribute)] =
+            Self.font("Menlo-Regular", "Menlo", 15)
+        fake.delays[kAXSelectedTextRangeAttribute] = AccessibilityFocusReader.prePasteBudget + 0.05
+        let element = FocusedElement(FakeAccessibility.element(field))
+        #expect(reader.prePaste { reader.pasteStyle(of: element) } == nil)
+        #expect(fake.ranges.isEmpty)
+        #expect((fake.timeout(of: "\(field):\(kAXSelectedTextRangeAttribute)") ?? .infinity) <= AccessibilityFocusReader.prePasteTimeout)
+        #expect(AccessibilityFocusReader.deadline == nil)
     }
 }
 

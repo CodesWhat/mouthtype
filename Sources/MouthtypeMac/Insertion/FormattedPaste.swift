@@ -1,9 +1,56 @@
-import Foundation
+import AppKit
 import MouthtypeCore
 
-/// One paste with formatting: the same words as HTML, RTF and plain text. No fonts, sizes or colours are written, so the
-/// target fills in its own defaults. A Cocoa text view's are Helvetica 12 and black, whatever it was showing (see
-/// docs/KNOWN-LIMITS.md).
+/// The font at the insertion point, which a formatted paste writes into its RTF. Everything in it comes from another app.
+struct PasteStyle: Equatable, Sendable {
+    static let sizes: ClosedRange<Double> = 6...144
+    static let longestName = 100
+
+    /// A name the RTF reader resolves, or nil to write the size alone.
+    let font: String?
+    let size: Double
+
+    /// `name` and `family` are the face at the caret. A bold or italic one gives its family's regular face, so the whole
+    /// paste doesn't take it on.
+    init?(name: String?, family: String?, size: Double) {
+        guard Self.sizes.contains(size) else { return nil }
+        self.size = size
+        font = Self.face(name: Self.usable(name), family: Self.usable(family))
+    }
+
+    /// ";" ends a font table entry.
+    private static func usable(_ name: String?) -> String? {
+        guard let name, !name.isEmpty, name.utf16.count <= longestName, !name.contains(";"),
+            !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { return nil }
+        return name
+    }
+
+    private static func face(name: String?, family: String?) -> String? {
+        guard let known = family ?? name, !known.contains("Emoji") else { return nil }
+        let face = name ?? known
+        // The system fonts' dot names: only these are known to read back as themselves.
+        if known.hasPrefix(".") || face.hasPrefix(".") {
+            switch known {
+            case ".AppleSystemUIFont", ".SF NS": return ".AppleSystemUIFont"
+            case ".AppleSystemUIFontMonospaced", ".SF NS Mono": return ".AppleSystemUIFontMonospaced"
+            case ".New York": return ".NewYork-Regular"
+            default: return known.hasPrefix(".SFNS-") ? ".AppleSystemUIFont" : nil
+            }
+        }
+        // A font only the other app has: its family says the least about weight.
+        guard let font = NSFont(name: face, size: 12) else { return known }
+        let traits = font.fontDescriptor.symbolicTraits
+        guard traits.contains(.bold) || traits.contains(.italic) else { return face }
+        let regular = NSFontManager.shared.font(withFamily: font.familyName ?? known, traits: [], weight: 5, size: 12)
+        return regular?.fontName ?? known
+    }
+}
+
+/// One paste with formatting: the same words as HTML, RTF and plain text. The RTF names the font and size at the insertion
+/// point when the field says what they are; a Cocoa text view would otherwise fill in Helvetica 12. The HTML names none,
+/// since browsers and Electron apps fill in their own. No colour is written: a fixed one can turn unreadable when the
+/// appearance changes (see docs/KNOWN-LIMITS.md).
 struct FormattedPaste: Equatable, Sendable {
     /// The rendered words, with "• " or "1. " on list lines. What a plain-text field receives.
     var plain: String
@@ -15,8 +62,8 @@ struct FormattedPaste: Equatable, Sendable {
     var rtf: String
 
     /// `before` is what spacing is decided from, against the rendered words: "**a**" pastes as "a". Nil means paste as
-    /// plain text.
-    static func make(original: String, before: TextBeforeCursor) -> FormattedPaste? {
+    /// plain text. `style` is asked only when there is something to format.
+    static func make(original: String, before: TextBeforeCursor, style: () -> PasteStyle? = { nil }) -> FormattedPaste? {
         guard let document = MarkdownDocument.read(original) else { return nil }
         let words = document.plainText()
         var lead = ""
@@ -34,7 +81,7 @@ struct FormattedPaste: Equatable, Sendable {
         }
         return FormattedPaste(
             plain: plain, unmarked: unmarked == plain ? nil : unmarked, numbered: numbered, html: html(document.lines, lead: lead),
-            rtf: rtf(document.lines, lead: lead))
+            rtf: rtf(document.lines, lead: lead, style: style()))
     }
 
     // MARK: HTML
@@ -180,7 +227,7 @@ struct FormattedPaste: Equatable, Sendable {
     // MARK: RTF
 
     /// Each line is a paragraph, so the text reads line for line like `plain`. Lists use the list table Cocoa reads.
-    private static func rtf(_ lines: [Line], lead: String) -> String {
+    private static func rtf(_ lines: [Line], lead: String, style: PasteStyle?) -> String {
         var lists: [String] = []
         var body = lead == " " ? " " : lead == "\n" ? "\\par\n" : ""
         var listEndIndex = 0
@@ -209,10 +256,15 @@ struct FormattedPaste: Equatable, Sendable {
             if index < lines.count - 1 { body += "\\par\n" }
         }
         var head = "{\\rtf1\\ansi\\ansicpg1252\\uc0\n"
+        if let font = style?.font { head += "{\\fonttbl\\f0\\fnil\\fcharset0 \(rtfEscaped(font));}\n" }
         if !lists.isEmpty {
             head += "{\\*\\listtable" + lists.joined() + "}\n{\\*\\listoverridetable"
             for id in 1...lists.count { head += "{\\listoverride\\listid\(id)\\listoverridecount0\\ls\(id)}" }
             head += "}\n"
+        }
+        if let style {
+            // Character formatting, so it carries through every paragraph. \fs counts half points.
+            head += (style.font == nil ? "" : "\\f0") + "\\fs\(Int((style.size * 2).rounded())) "
         }
         return head + body + "}"
     }
