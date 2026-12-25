@@ -149,6 +149,30 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
         decodingLanguage(variant: variant, request: request) == nil ? request.possibleLanguages.map(\.code) : []
     }
 
+    /// Whisper invents lines on quiet stretches, so segments whose audio is silent are left out. A result that keeps every
+    /// segment keeps its own text. Otherwise its text is built again from the kept ones, the way WhisperKit builds it.
+    static func heard(
+        _ results: [TranscriptionResult], samples: [Float], firstSpecialToken: Int, decode: ([Int]) -> String
+    ) -> (text: String, segments: [TranscriptionSegment]) {
+        var silent = SilentSpans.silent(
+            results.flatMap(\.segments).map { (start: Double($0.start), end: Double($0.end)) }, in: samples
+        )[...]
+        var texts: [String] = []
+        var segments: [TranscriptionSegment] = []
+        for result in results {
+            let kept = zip(result.segments, silent.prefix(result.segments.count)).filter { !$0.1 }.map(\.0)
+            silent = silent.dropFirst(result.segments.count)
+            segments += kept
+            if kept.count == result.segments.count {
+                texts.append(result.text)
+            } else if !kept.isEmpty {
+                let tokens = kept.flatMap(\.tokens).filter { $0 < firstSpecialToken }
+                texts.append(decode(tokens).trimmingCharacters(in: .whitespaces))
+            }
+        }
+        return (texts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines), segments)
+    }
+
     public func transcribe(samples: [Float], language request: DictationLanguageRequest) async throws -> Transcription {
         guard let kit else { throw EngineError.notPrepared(id: id) }
         var tokens: [Int]?
@@ -164,14 +188,18 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             try await kit.transcribe(audioArray: samples, decodeOptions: options)
         }
         let elapsed = (clock.now - start).seconds
-        let words = results.flatMap(\.segments).flatMap { $0.words ?? [] }.map {
+        let heard = Self.heard(
+            results, samples: samples, firstSpecialToken: kit.tokenizer?.specialTokens.specialTokenBegin ?? .max,
+            decode: { kit.tokenizer?.decode(tokens: $0) ?? "" }
+        )
+        let words = heard.segments.flatMap { $0.words ?? [] }.map {
             WordTiming(
                 word: $0.word.trimmingCharacters(in: .whitespaces),
                 start: Double($0.start), end: Double($0.end), confidence: $0.probability
             )
         }
         return Transcription(
-            text: results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines),
+            text: heard.text,
             words: words,
             confidence: nil,
             processingSeconds: elapsed,

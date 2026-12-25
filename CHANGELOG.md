@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Whisper Turbo and small.en on Mac now drop lines they make up for silent parts of a recording, such as "thanks for watching" after the speech in a transcribed file.
 - Stats on Mac count a translated dictation by the words you said, not the words in the translation, so words per minute and time saved are right for new takes. Earlier takes keep their counts.
 - Dictate in Arabic, Catalan, Chinese, Hebrew, Indonesian, Korean, Malay, Norwegian, Turkish and Vietnamese on Mac, all in Beta through Whisper Turbo. They get Basic cleanup, and nobody fluent has checked them yet.
 - Auto-detect on Mac reads Estonian, Latvian, Lithuanian, Slovenian and Maltese takes as what they are instead of English when they're eight words or more. Shorter ones need Whisper to name the language, or one of its own letters. Apple's language recognizer can't name them, so a take in one got English cleanup.
