@@ -608,7 +608,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(
             syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration },
-            focus: UISmoke.focus())
+            focus: UISmoke.focus(), isTrusted: UISmoke.trust())
         let screenObserver = ScreenInterruptionObserver()
         inserter.screenAway = { screenObserver.isAway }
         inserter.screenEpoch = { screenObserver.awayEpoch }

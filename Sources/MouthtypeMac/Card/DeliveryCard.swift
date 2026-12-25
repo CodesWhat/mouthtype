@@ -101,7 +101,7 @@ struct DeliveryCard: Equatable, Sendable {
     static func needsAccessibility(_ text: String) -> DeliveryCard {
         DeliveryCard(
             kind: .needsAccessibility,
-            header: "Copied. Press ⌘V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you",
+            header: "Copied. Press Cmd+V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you",
             transcript: text, actions: [.copy], countdown: offerWindow)
     }
 

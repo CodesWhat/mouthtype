@@ -17,6 +17,8 @@ struct DictationSession: Sendable {
     var lockedPressEpoch: Int?
     /// The key came up in a password field.
     var releasedInPasswordField = false
+    /// Secure Input was on at the start or the release.
+    var sawSecureInput = false
     /// The take was meant for a password field, or started on the lock screen. Unless it is delivered, it keeps no text and
     /// no audio.
     var meantSecure: Bool { lockScreen == .counts || releasedInPasswordField || startFocus?.isSecure == true }

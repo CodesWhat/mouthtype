@@ -413,21 +413,25 @@ final class TextInserter {
     /// With `take`, the dictation `text` came from: it becomes the last transcript's take at the moment the text does, so a
     /// later delivery of identical text can't borrow or lose the id.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?) async -> DeliveryResult {
-        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, hold: nil)
+        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, sawSecureInput: false, hold: nil)
     }
 
+    /// With `sawSecureInput`, Secure Input was on at the take's start or release. Without the Accessibility grant that is the
+    /// only sign of a password field, so such a take never reaches the clipboard.
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool = false, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
-        await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, droppedIfForgotten: false, hold: hold)
+        await deliver(
+            text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, droppedIfForgotten: false,
+            sawSecureInput: sawSecureInput, hold: hold)
     }
 
     /// With `droppedIfForgotten`, text that Clear History, a delete or text retention forgot while this waited for the
     /// clipboard lease is dropped without a paste, a clipboard write or a card: the result is empty, like an empty delivery.
     private func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, droppedIfForgotten: Bool,
-        hold: (@MainActor () -> Bool)? = nil
+        sawSecureInput: Bool = false, hold: (@MainActor () -> Bool)? = nil
     ) async -> DeliveryResult {
         // Whether the take started or was released in a positively identified password field.
         let meantSecure = startFocus?.isSecure == true || releaseFocus?.isSecure == true
@@ -439,7 +443,7 @@ final class TextInserter {
         }
         var result = await performDelivery(
             text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, forgetEpochToHonor: droppedIfForgotten ? epoch : nil,
-            hold: hold, meantSecure: meantSecure)
+            hold: hold, meantSecure: meantSecure, sawSecureInput: sawSecureInput)
         // Such a take that didn't go into a field keeps nothing: not Copy Last, and no card with its words.
         if meantSecure, !result.wentIn {
             discardRemembered(text, take: take)
@@ -462,7 +466,7 @@ final class TextInserter {
 
     private func performDelivery(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, forgetEpochToHonor: Int? = nil,
-        hold: (@MainActor () -> Bool)? = nil, meantSecure: Bool
+        hold: (@MainActor () -> Bool)? = nil, meantSecure: Bool, sawSecureInput: Bool
     ) async -> DeliveryResult {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
@@ -478,7 +482,7 @@ final class TextInserter {
             return heldResult(text, take: take, moved: false, target: nil)
         }
         // Without the grant macOS drops every key we post, so the take is left on the clipboard instead.
-        let trusted = isTrusted()
+        var trusted = isTrusted()
         // Before the first Accessibility read, which can block: a key pressed during it must still count against typing.
         let inputAtStart = inputGeneration()
         let typingEpochAtStart = typingEpoch
@@ -525,6 +529,7 @@ final class TextInserter {
                 method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "",
                 secureInputBlocked: blockedBySecureInput)
         }
+        if !trusted, sawSecureInput { return secureInputRefusal(moved: moved, target: now) }
         guard !closing else {
             return DeliveryResult(
                 method: .none, outcome: .failed("Mouthtype is quitting"),
@@ -555,6 +560,9 @@ final class TextInserter {
             if let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
                 return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
             }
+            // The grant can go during that wait. Before the take is remembered below.
+            trusted = trusted && isTrusted()
+            if !trusted, sawSecureInput { return secureInputRefusal(moved: moved, target: now) }
             if Task.isCancelled {
                 setLast(text, take: take)
                 return DeliveryResult(
@@ -585,7 +593,8 @@ final class TextInserter {
                     method: .none, outcome: .failed("Focus changed before paste"),
                     focusMoved: true, target: checked, finalText: text)
             }
-            guard settled else {
+            // The copy drops the unsettled lease, so it can't restore over the text.
+            guard !trusted || settled else {
                 return DeliveryResult(
                     method: .none, outcome: .failed("The previous paste has not settled. Copy this result after the app responds."),
                     focusMoved: moved, target: checked, finalText: text)
@@ -599,18 +608,9 @@ final class TextInserter {
         cancelVerification()
 
         if !trusted {
-            // Before any clipboard write: a take meant for a password field never reaches it.
-            if meantSecure {
-                return DeliveryResult(
-                    method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "", withholdsTranscript: true)
-            }
-            // The screen can go away while waiting on an earlier paste, and this card leaves by itself.
-            if screenHeld() { return heldResult(text, take: take, moved: moved, target: now) }
-            setLast(text, take: take)
-            clipboard.copy(text)
-            Log.app.info("no Accessibility access; transcript left on the clipboard")
-            return DeliveryResult(
-                method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text, needsAccessibility: true)
+            return leaveForCommandV(
+                text, take: take, moved: moved, now: now, meantSecure: meantSecure, sawSecureInput: sawSecureInput,
+                forgetEpochToHonor: forgetEpochToHonor)
         }
 
         switch DeliveryDecision.decide(now: now, secureInput: secureInput) {
@@ -630,7 +630,8 @@ final class TextInserter {
             if let bundleID = now.bundleID, typesInsteadOfPaste(bundleID) {
                 return await typeDelivery(
                     text, take: take, meantSecure: meantSecure, moved: moved, target: now, startInput: inputAtStart, epoch: typingEpochAtStart,
-                    forgetEpochToHonor: forgetEpochToHonor, keyUpElement: keyUpElement, movedOnceAdopted: movedOnceAdopted)
+                    forgetEpochToHonor: forgetEpochToHonor, keyUpElement: keyUpElement, movedOnceAdopted: movedOnceAdopted,
+                    sawSecureInput: sawSecureInput)
             }
             if now.focusOwnerDiffersFromFrontmost {
                 return leaveOnClipboard(
@@ -655,11 +656,16 @@ final class TextInserter {
             // Saving the user's clipboard can wait on the app that copied it, so it is read off the main actor, under a time and
             // size budget, before anything below. Nothing has been written yet: a clipboard that can't be saved in time or
             // whole is left exactly as it is, and the transcript goes to the Copy card.
-            if let failed = await prepareClipboard(
-                text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor, meantSecure: meantSecure)
-            {
-                return failed
+            /// The copy path, when the grant went while the clipboard was read. A password field's discard stands.
+            func copiedIfTrustLost(_ failed: DeliveryResult?) -> DeliveryResult? {
+                guard !isTrusted(), failed?.outcome != .secureDiscard else { return failed }
+                return leaveForCommandV(
+                    text, take: take, moved: moved, now: now, meantSecure: meantSecure, sawSecureInput: sawSecureInput,
+                    forgetEpochToHonor: forgetEpochToHonor)
             }
+            let unsaved = await prepareClipboard(
+                text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor, meantSecure: meantSecure)
+            if let failed = copiedIfTrustLost(unsaved) { return failed }
             let reliableReadBack = PasteTargetPolicy.unchangedProvesFailure(bundleID: now.bundleID)
             // Read fresh here: the cleanup pass awaited since its read, and the field can change without any key or click.
             var before = now.element.map { element in focus.prePaste { focus.textBeforeCursor(of: element) } } ?? .unknown
@@ -710,11 +716,9 @@ final class TextInserter {
             // The clipboard can change between the read above and the chord (another app copying lazily provided data). The
             // fresh read goes through the same bounded off-main path, never a synchronous one on the main actor.
             if clipboard.needsFreshSnapshot {
-                if let failed = await prepareClipboard(
+                let unsaved = await prepareClipboard(
                     text: text, take: take, moved: moved, now: now, forgetEpochToHonor: forgetEpochToHonor, meantSecure: meantSecure)
-                {
-                    return failed
-                }
+                if let failed = copiedIfTrustLost(unsaved) { return failed }
                 // The read suspended: the field and Secure Input checks above are stale, so they run again.
                 if let failed = recheckAdopting() { return failed }
             }
@@ -929,7 +933,7 @@ final class TextInserter {
     /// is unconfirmed: no verification starts and `armReturn` sends nothing after it.
     private func typeDelivery(
         _ text: String, take: LastTranscriptTake?, meantSecure: Bool, moved: Bool, target: FocusSnapshot, startInput: UInt64?, epoch: Int,
-        forgetEpochToHonor: Int? = nil, keyUpElement: FocusedElement? = nil, movedOnceAdopted: Bool = false
+        forgetEpochToHonor: Int? = nil, keyUpElement: FocusedElement? = nil, movedOnceAdopted: Bool = false, sawSecureInput: Bool
     ) async -> DeliveryResult {
         var target = target
         var moved = moved
@@ -973,6 +977,12 @@ final class TextInserter {
                 method: .none, outcome: .failed("No app to type into"), focusMoved: moved, target: target, finalText: spaced)
         }
 
+        // The last look before the first key, while nothing has been typed.
+        if !isTrusted() {
+            return leaveForCommandV(
+                text, take: take, moved: moved, now: target, meantSecure: meantSecure, sawSecureInput: sawSecureInput,
+                forgetEpochToHonor: forgetEpochToHonor)
+        }
         let segments = TypedChunks.segments(spaced)
         let deadline = self.now().advanced(by: .seconds(Self.typedDeadline))
         var typed = 0
@@ -1150,6 +1160,42 @@ final class TextInserter {
         return nil
     }
 
+    /// The result for a take Secure Input keeps off the clipboard: the card says so and offers Copy.
+    private func secureInputRefusal(moved: Bool, target: FocusSnapshot) -> DeliveryResult {
+        DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: moved, target: target, finalText: "", secureInputBlocked: true)
+    }
+
+    /// Leaves the take on the clipboard for the user to paste, when there is no Accessibility grant. `now` is the last read
+    /// of the focus. Every protection is asked here, as the grant can go partway through a delivery.
+    private func leaveForCommandV(
+        _ text: String, take: LastTranscriptTake?, moved: Bool, now: FocusSnapshot, meantSecure: Bool, sawSecureInput: Bool,
+        forgetEpochToHonor: Int?
+    ) -> DeliveryResult {
+        if let forgetEpochToHonor, forgottenMatch(text, takeID: take?.id, since: forgetEpochToHonor) != nil {
+            return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
+        }
+        // Before any clipboard write: a take meant for a password field never reaches it.
+        if meantSecure {
+            return DeliveryResult(
+                method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "", withholdsTranscript: true)
+        }
+        let secureInput = focus.isSecureInputEnabled
+        if sawSecureInput || DeliveryDecision.decide(now: now, secureInput: secureInput) == .discardSecure {
+            // A step before this one may have remembered the take.
+            discardRemembered(text, take: take)
+            return DeliveryResult(
+                method: .none, outcome: .secureDiscard, focusMoved: moved, target: now, finalText: "",
+                secureInputBlocked: !now.isSecure)
+        }
+        // The system is asked too: a lock's notification can still be queued, and this card leaves by itself.
+        if screenHeldLive() { return heldResult(text, take: take, moved: moved, target: now) }
+        setLast(text, take: take)
+        clipboard.copy(text)
+        Log.app.info("no Accessibility access; transcript left on the clipboard")
+        return DeliveryResult(
+            method: .clipboardOnly, outcome: .unknown, focusMoved: moved, target: now, finalText: text, needsAccessibility: true)
+    }
+
     private func leaveOnClipboard(
         _ text: String, because reason: String, moved: Bool, target: FocusSnapshot, take: LastTranscriptTake?, meantSecure: Bool
     ) -> DeliveryResult {
@@ -1243,7 +1289,7 @@ final class TextInserter {
         /// The full, window-aware read, which runs before each chord and nowhere else. The cheap guards come first, and
         /// the ones an Accessibility read can outlast are checked again after it.
         func mayPost() -> Bool {
-            guard mayWait() else { return false }
+            guard mayWait(), isTrusted() else { return false }
             let current = focus.snapshot()
             return !Task.isCancelled && now() < deadline && inputGeneration() == input && !focus.isSecureInputEnabled
                 && !current.isSecure && !current.focusOwnerDiffersFromFrontmost

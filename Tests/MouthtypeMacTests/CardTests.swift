@@ -293,7 +293,7 @@ private final class FakeClipboard: ClipboardWriting {
 
     @Test func theNoAccessibilityCardIsQuietOffersCopyAndCountsDown() {
         let card = DeliveryCard.needsAccessibility("t")
-        #expect(card.header == "Copied. Press ⌘V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you")
+        #expect(card.header == "Copied. Press Cmd+V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you")
         #expect(card.kind.isQuiet && card.actions == [.copy] && card.transcript == "t" && card.countdown == DeliveryCard.offerWindow)
         #expect(card.pillMessage?.headline == "Allow Accessibility in System Settings and Mouthtype pastes for you")
         #expect(card.pillMessage?.isError == false)
