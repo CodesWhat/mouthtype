@@ -562,6 +562,7 @@ private final class FakePill: DictationPill {
     func showPreview(_ text: String) { previews.append(text) }
     /// A real pill that is shown what this one is, for tests of what's on screen while a take ends.
     var mirror: PillController?
+    var hasTimedMessage: Bool { mirror?.hasTimedMessage ?? false }
 
     init(log: CallLog) {
         self.log = log
@@ -1983,6 +1984,41 @@ private struct HeldDecoder: AudioFileDecoding {
         let rig = Rig()
         rig.cards.present(.cancelled())
         #expect(lastPill(rig) == nil)
+    }
+
+    @Test func aCardArrivingLeavesATimedMessageToRunOut() async {
+        let rig = Rig()
+        let pill = makePillController(skin: .classic)
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        rig.pill.mirror = pill
+        rig.pill.showMessage(PillMessage("Transcription failed", isError: true), duration: 30)
+        for card in [DeliveryCard.secure("words"), .pastedUnconfirmed] { rig.cards.present(card) }
+        #expect(lastPill(rig) == "pill.message:Transcription failed")
+        #expect(pill.state == .message(PillMessage("Transcription failed", isError: true)))
+    }
+
+    @Test(arguments: [PillSkinKind.matrix, .minimal])
+    func aFoldedCardKeepsAnotherTakesMessageInItsRow(kind: PillSkinKind) async {
+        let rig = Rig()
+        let pill = makePillController(skin: kind)
+        defer { pill.shrinkCard(); pill.hide(); pill.panel.orderOut(nil) }
+        rig.pill.mirror = pill
+        rig.pill.showMessage(PillMessage("Transcription failed", isError: true), duration: 30)
+        let view = DeliveryCardView(frame: .zero)
+        #expect(pill.growCard(view: view, face: CGSize(width: 224, height: 100), readout: CardReadout(label: "SAFE", tone: .alert)))
+        rig.cards.present(.secure("words"))
+        #expect(lastPill(rig) != "pill.hide")
+        #expect(pill.state == .message(PillMessage("Transcription failed", isError: true)))
+    }
+
+    @Test func aCardStillReplacesTheClickToCancelLine() async {
+        let rig = Rig()
+        let pill = makePillController(skin: .classic)
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        rig.pill.mirror = pill
+        pill.showCancellableMessage(PillMessage("Loading model"), duration: 30)
+        rig.cards.present(.secure("words"))
+        #expect(lastPill(rig) == "pill.hide")
     }
 
     @Test func aCardRaisedDuringARecordingDoesNotTakeTheRecordingPill() async {

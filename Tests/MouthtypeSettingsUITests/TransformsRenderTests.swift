@@ -79,4 +79,29 @@ import MouthtypeCore
         #expect(bitmap.pixelsWide >= Int(size.width))
         try SettingsRender.save(bitmap, name: "transforms-sheet-\(dark ? "dark" : "light")")
     }
+
+    /// Each tab at the panel size of the drawings (1350 by 850 window) and of the smallest window (900 by 620).
+    @Test(arguments: [false, true])
+    func eachTabRendersAtBothPanelSizes(dark: Bool) throws {
+        FontRegistry.registerBundledFonts()
+        let (_, phrases, dir) = try model(phrases: [
+            Snippet(trigger: "my email", expansion: "hello@example.com"), Snippet(trigger: "sign off", expansion: "Thanks, talk soon."),
+            Snippet(trigger: "standup", expansion: "Yesterday, today, blocked:"),
+        ])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = CustomTransformStore(url: dir.appendingPathComponent("custom-transforms.json"))
+        try store.save(name: "Bullet list", instruction: "Turn this into a bullet list.")
+        try store.save(name: "Spanish", instruction: "Translate to Spanish.")
+        try store.save(name: "Status update", instruction: "Rewrite as three short lines: done, next, blocked.")
+        let custom = CustomTransformEditor(store: store)
+        let settings = SettingsModel(defaults: TestDefaults.make("TransformsRenderTabs"), phrases: phrases, customTransforms: custom)
+        for tab in PhraseEditorView.Tab.allCases {
+            for (label, size) in [("wide", NSSize(width: 1126, height: 794)), ("small", NSSize(width: 676, height: 564))] {
+                let view = PhraseEditorView(editor: phrases, settings: settings, customTransforms: custom, startTab: tab)
+                let bitmap = try SettingsRender.render(view, dark: dark, size: size)
+                #expect(bitmap.pixelsWide >= Int(size.width))
+                try SettingsRender.save(bitmap, name: "transforms-tab-\(tab.rawValue)-\(label)-\(dark ? "dark" : "light")")
+            }
+        }
+    }
 }

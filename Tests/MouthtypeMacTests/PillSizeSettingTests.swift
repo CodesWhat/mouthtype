@@ -65,23 +65,59 @@ import Testing
 
     // MARK: Hi-Fi
 
-    @Test func hiFiPutsAWholeNumberOfDevicePixelsOnEveryArtPixel() throws {
-        let assets = try PillAssets.loadHiFi()
-        let cases: [(PillScale, CGFloat, CGFloat)] = [
-            (.small, 2, 1), (.standard, 2, 1.5), (.large, 2, 2), (.small, 1, 1), (.standard, 1, 1), (.large, 1, 2),
-        ]
-        for (scale, backing, art) in cases {
+    @Test func eachHiFiSizeLoadsItsOwnArtAtItsExactSize() throws {
+        let cases: [(PillScale, Int, Int, Int)] = [(.small, 146, 32, 11), (.standard, 219, 48, 17), (.large, 292, 64, 23)]
+        for (scale, width, height, cap) in cases {
+            let assets = try PillAssets.loadHiFi(scale)
+            #expect(assets.layout.size == PillLayout.Size(w: width, h: height), "\(scale)")
+            #expect(assets.chassis.width == width && assets.chassis.height == height)
+            #expect(assets.sprites["cancel"]?.width == cap && assets.sprites["stop"]?.height == cap)
+            for (name, sprite) in assets.layout.sprites {
+                #expect(assets.sprites[name]?.width == sprite.w && assets.sprites[name]?.height == sprite.h, "\(scale) \(name)")
+            }
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
-            let view = HiFiPillView(frame: frame, assets: assets, size: scale, backing: backing)
-            #expect(view.artScale == art && view.pillSize == CGSize(width: 146 * art, height: 32 * art))
-            let pixels = view.artScale * backing
-            #expect(pixels == pixels.rounded())
+            let view = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+            #expect(view.pillSize == CGSize(width: width, height: height))
         }
-        #expect(PillSkinKind.hifi.drawFactor(.standard, backing: 1) == 1)
-        #expect(PillSkinKind.classic.drawFactor(.standard, backing: 1) == 1.5)
     }
 
-    @Test func theHiFiPillFollowsTheDisplayItShowsOn() throws {
+    /// One art pixel is one point, so a frame on a whole point is on a whole device pixel at 1x and at 2x.
+    @Test(arguments: [PillScale.small, .standard, .large], [CGFloat(1), 2])
+    func everyHiFiFrameLandsOnWholeDevicePixels(scale: PillScale, backing: CGFloat) throws {
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
+        let view = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+        func check(_ layer: CALayer, _ state: String) {
+            if !layer.isHidden {
+                for value in [layer.frame.minX, layer.frame.minY, layer.frame.width, layer.frame.height] {
+                    #expect((value * backing) == (value * backing).rounded(), "\(state) \(layer.frame)")
+                }
+                // A sprite is shown at its own size, one art pixel per point.
+                if let contents = layer.contents, layer.bounds.width > 0, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+                    let image = contents as! CGImage
+                    #expect(layer.bounds.width == CGFloat(image.width) || layer.bounds.height == CGFloat(image.height), "\(state)")
+                }
+            }
+            layer.sublayers?.forEach { check($0, state) }
+        }
+        view.showRecording(locked: true)
+        view.showFractions([1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5])
+        view.setElapsed(7)
+        check(view.container, "recording")
+        view.setPaused(true)
+        check(view.container, "paused")
+        view.setPaused(false)
+        view.reduceMotionOverride = false
+        view.beginProcessing()
+        view.updateProcessing(time: 0.6)
+        check(view.container, "processing")
+        view.reduceMotionOverride = true
+        view.updateProcessing(time: 0.6)
+        check(view.container, "working")
+        view.showMessage("No mic", isError: true)
+        check(view.container, "error")
+    }
+
+    @Test func theHiFiPillKeepsItsSizeOnEveryDisplay() throws {
         let preferences = defaults()
         preferences.set("hifi", forKey: "pillSkin")
         preferences.set("standard", forKey: "pillSize")
@@ -95,10 +131,10 @@ import Testing
             ]
         }
         defer { pill.hide() }
-        for (next, width) in [(CGFloat(1), CGFloat(146)), (2, 219), (1, 146)] {
+        for next in [CGFloat(1), 2, 1] {
             backing = next
             pill.showRecording()
-            #expect((pill.skin as? HiFiPillView)?.pillSize.width == width)
+            #expect((pill.skin as? HiFiPillView)?.pillSize == CGSize(width: 219, height: 48))
             pill.hide()
         }
     }

@@ -65,7 +65,7 @@ enum PasteSelfTest {
 
         let cards = DeliveryCardController()
         let pill = PillController(level: { .silence })
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: SystemClipboard(), clock: SystemDictationClock())
         cards.onAction = { [weak presenter] action in presenter?.perform(action) }
         cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }

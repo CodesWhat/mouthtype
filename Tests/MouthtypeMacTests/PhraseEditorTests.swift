@@ -13,6 +13,23 @@ import MouthtypeCore
         return url
     }
 
+    @Test func aRowDeleteSelectsNothingWhetherItWorksOrNot() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = FilePhrases(url: dir.appendingPathComponent("phrases.json"))
+        try store.save(original: nil, phrase: Snippet(trigger: "my email", expansion: "me@example.com"))
+        try store.save(original: nil, phrase: Snippet(trigger: "sign off", expansion: "Thanks"))
+        let editor = PhraseEditor(store: store)
+        editor.delete(try #require(editor.items.first))
+        #expect(editor.items.map(\.trigger) == ["sign off"] && editor.error == nil && editor.original == nil && !editor.isDirty)
+
+        let stale = try #require(editor.items.first)
+        try store.save(original: stale, phrase: Snippet(trigger: "sign off", expansion: "Cheers"))
+        editor.delete(stale)
+        #expect(editor.error != nil && editor.original == nil && !editor.isDirty)
+        #expect(try store.all().count == 1)
+    }
+
     @Test func draftsSaveCancelRenameAndDelete() throws {
         let dir = try directory()
         defer { try? FileManager.default.removeItem(at: dir) }

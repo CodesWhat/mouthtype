@@ -74,7 +74,7 @@ import MouthtypeCore
         for needle in [
             "Send after inserting", "settings-send-chord", "settings-send-after-insert-add", "settings-send-after-insert-remove",
             "Boost saved words", "Learn from my corrections", "Remove fillers", "Spoken commands and lists",
-            "Format numbers", "Lowercase sentence starts", "Drop the final full stop", "Split long pastes", "Keep finished audio for",
+            "Format numbers", "Lowercase sentence starts", "Drop the final period", "Split long pastes", "Keep finished audio for",
             "Dictionary file", "Remap Fn to hide the emoji picker", "settings-audio-age", "settings-audio-size", "settings-remap-fn",
             "setBoostSavedWords", "setLearnCorrections", "setChunks", "toggleRemap", "editDictionary",
         ] {

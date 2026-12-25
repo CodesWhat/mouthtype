@@ -217,7 +217,7 @@ import MouthtypeCore
     nonisolated private static func toneName(_ tone: Tone) -> String {
         if let preset = tone.options?.preset { return preset.title }
         let starts = tone.capitalisation == Capitalisation.lowercase.rawValue ? "lowercase starts" : "sentence starts"
-        let stop = tone.endingPunctuation == EndingPunctuation.keep.rawValue ? "final full stop" : "no final full stop"
+        let stop = tone.endingPunctuation == EndingPunctuation.keep.rawValue ? "final period" : "no final period"
         return "Custom (\(starts), \(stop)\(tone.excited ? ", excited" : ""))"
     }
 
@@ -715,12 +715,12 @@ import MouthtypeCore
                     return nil
                 }),
             .make(
-                "pill.readoutColour", "Readout colour", keys: [PillReadoutPreference.key],
+                "pill.readoutColour", "Readout color", keys: [PillReadoutPreference.key],
                 read: { PillReadoutPreference.current($0).rawValue },
                 normalize: allowed { PillReadoutColour(rawValue: $0) != nil },
                 describe: { PillReadoutColour(rawValue: $0)?.title ?? $0 },
                 apply: { value, model in
-                    guard let colour = PillReadoutColour(rawValue: value) else { return "Unknown colour." }
+                    guard let colour = PillReadoutColour(rawValue: value) else { return "Unknown color." }
                     model.setReadoutColour(colour)
                     return nil
                 }),

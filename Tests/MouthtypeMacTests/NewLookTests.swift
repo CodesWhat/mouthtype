@@ -113,7 +113,7 @@ private func contrast(_ text: NSColor, on background: NSColor) -> Double {
         presenter.present(card)
         let line = try #require(card.pillMessage).headline
         #expect(announcer.spoken.count == 1 && announcer.spoken[0].contains(DeliveryCard.spoken(line)))
-        #expect(!announcer.spoken[0].contains(DeliveryCard.pasteKeys))
+        #expect(!announcer.spoken[0].contains(DeliveryCard.pasteShortcut))
         presenter.dismiss()
     }
 

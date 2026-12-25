@@ -251,7 +251,8 @@ final class DictationController {
             if let card, card.kind != .micDisconnected { self.dropInterruption() }
             // A card that has said it all leaves the bar quiet; the announcer still speaks its lines. A card raised during a
             // recording (the limit warning) must not take the recording's pill.
-            guard card?.pillMessage != nil, self.phase != .recording else { return }
+            // A message still on its timer, perhaps another take's error, runs out by itself.
+            guard card?.pillMessage != nil, self.phase != .recording, !self.pill.hasTimedMessage else { return }
             if self.phase == .processing, self.pendingJobs > (self.deliveringOwnCard ? 1 : 0) {
                 // A job is still working, so the pill goes on showing that.
                 self.pill.showProcessing(cancellable: true)
@@ -1326,7 +1327,7 @@ final class DictationController {
         // Held, partial and delivered results all pick their card in one place, the same one Paste Last uses.
         let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text)
         // A card with a line for VoiceOver takes the pill down as it is presented, so a folded card grows from the pill.
-        if card?.pillMessage == nil { hidePill() }
+        if card?.pillMessage == nil, !(card != nil && pill.hasTimedMessage) { hidePill() }
         if let card {
             deliveringOwnCard = true
             cards.present(card, takeID: session.id)

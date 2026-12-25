@@ -104,6 +104,8 @@ final class ClassicPillView: NSView, PillSkinView {
         let half = metrics.markSize / 2
         return CGRect(x: warning.layer.position.x - half, y: warning.layer.position.y - half, width: metrics.markSize, height: metrics.markSize)
     }
+    var pausedFrame: CGRect { pausedLabel.frame }
+    var pausedTextWidth: CGFloat { (pausedLabel.string as? NSAttributedString)?.size().width ?? 0 }
     var pausedText: String? { pausedLabel.opacity > 0 ? (pausedLabel.string as? NSAttributedString)?.string : nil }
     var pausedFont: NSFont? { (pausedLabel.string as? NSAttributedString)?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont }
     var showsBars: Bool { barsLayer.opacity > 0 }

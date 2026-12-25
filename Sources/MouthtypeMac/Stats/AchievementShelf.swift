@@ -298,7 +298,7 @@ struct AchievementShelfCard: View {
                     AchievementGroupView(title: group.title, entries: tiles, today: today).padding(.top, 18)
                 }
             }
-            Text("Turn trophies off in Settings, Mac. Cup colour is the tier: bronze, silver, gold.")
+            Text("Turn trophies off in Settings, Mac. Cup color is the tier: bronze, silver, gold.")
                 .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 16)
         }

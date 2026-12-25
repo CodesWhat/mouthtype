@@ -7,23 +7,26 @@ struct AppearanceStylePicker: View {
     let selection: PillSkinKind
     var readout: PillReadoutColour = .default
     var wallpaper: PreviewWallpaper = .dark
+    /// The pill size the thumbnails are drawn at.
+    var size: PillSize = .standard
     let onSelect: (PillSkinKind) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow("Style")
-            HStack(spacing: 12) {
-                ForEach(PillSkinKind.pickerKinds, id: \.rawValue) { skin in
-                    // The Classic tile draws whichever of Classic or Glass is in use.
-                    let drawn = skin == .classic && selection == .glass ? PillSkinKind.glass : skin
-                    AppearanceStyleTile(skin: skin, drawn: drawn, readout: readout, wallpaper: wallpaper, selected: skin == selection.pickerKind) { onSelect(skin) }
-                }
+        HStack(spacing: 12) {
+            ForEach(PillSkinKind.pickerKinds, id: \.rawValue) { skin in
+                // The Classic tile draws whichever of Classic or Glass is in use.
+                let drawn = skin == .classic && selection == .glass ? PillSkinKind.glass : skin
+                AppearanceStyleTile(
+                    skin: skin, drawn: drawn, readout: readout, wallpaper: wallpaper, size: size, selected: skin == selection.pickerKind
+                ) { onSelect(skin) }
             }
-            .onKeyPress(.leftArrow) { step(-1) }
-            .onKeyPress(.rightArrow) { step(1) }
-            .accessibilityElement(children: .contain).accessibilityLabel("Pill style")
-            .accessibilityIdentifier("settings-pill-style")
         }
+        // Room for the ring round the picked tile.
+        .padding(.top, 4)
+        .onKeyPress(.leftArrow) { step(-1) }
+        .onKeyPress(.rightArrow) { step(1) }
+        .accessibilityElement(children: .contain).accessibilityLabel("Pill style")
+        .accessibilityIdentifier("settings-pill-style")
     }
 
     private func step(_ offset: Int) -> KeyPress.Result {
@@ -36,35 +39,30 @@ struct AppearanceStylePicker: View {
 }
 
 private struct AppearanceStyleTile: View {
-    @Environment(\.colorScheme) private var scheme
     let skin: PillSkinKind
     let drawn: PillSkinKind
     let readout: PillReadoutColour
     let wallpaper: PreviewWallpaper
+    let size: PillSize
     let selected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                AppearanceStyleArt(skin: drawn, readout: readout, wallpaper: wallpaper)
+                AppearanceStyleArt(skin: drawn, readout: readout, wallpaper: wallpaper, size: size)
                     .frame(maxWidth: .infinity).frame(height: AppearanceStyleArt.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .accessibilityHidden(true)
-                HStack(spacing: 6) {
-                    Text(skin.title).font(DesignFont.sans(12.5, .medium)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
-                    if selected {
-                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DesignPalette.ink).accessibilityHidden(true)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DesignPalette.hair2, lineWidth: 1))
+                    .overlay {
+                        if selected { RoundedRectangle(cornerRadius: 13).strokeBorder(DesignPalette.ink, lineWidth: 2).padding(-4) }
                     }
-                }
-                .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+                Text(skin.title).font(DesignFont.sans(14, .medium)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 10)
-            .background(RoundedRectangle(cornerRadius: 12).fill(DesignPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DesignPalette.hair2, lineWidth: 1))
-            .overlay { if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(DesignPalette.ink, lineWidth: 1.5) } }
-            .shadow(color: DesignPalette.shadowColor(dark: scheme == .dark), radius: 0.5, y: 1)
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .frame(maxWidth: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(skin.title) pill style")
@@ -79,10 +77,10 @@ private struct AppearanceStyleTile: View {
 @MainActor enum PillTileImage {
     private static var cache: [String: NSImage] = [:]
 
-    static func image(skin: PillSkinKind, readout: PillReadoutColour, wallpaper: PreviewWallpaper) -> NSImage? {
-        let key = "\(skin.rawValue)-\(readout.rawValue)-\(wallpaper.rawValue)"
+    static func image(skin: PillSkinKind, readout: PillReadoutColour, wallpaper: PreviewWallpaper, size: PillSize = .standard) -> NSImage? {
+        let key = "\(skin.rawValue)-\(readout.rawValue)-\(wallpaper.rawValue)-\(size.rawValue)"
         if let cached = cache[key] { return cached }
-        guard let full = SettingsPillImage.make(skin: skin, size: .small, readout: readout, wallpaper: wallpaper),
+        guard let full = SettingsPillImage.make(skin: skin, size: size, readout: readout, wallpaper: wallpaper),
             let cg = full.cgImage(forProposedRect: nil, context: nil, hints: nil), let box = opaqueBounds(cg),
             let part = cg.cropping(to: box)
         else { return nil }
@@ -109,11 +107,10 @@ private struct AppearanceStyleTile: View {
             }
         }
         guard maxX >= minX, maxY >= minY else { return nil }
-        // The context's rows run bottom-up, CGImage cropping is top-down.
-        let top = height - 1 - maxY
+        // The context's rows are stored top first, as CGImage cropping counts them.
         return CGRect(
-            x: max(0, minX - 1), y: max(0, top - 1), width: min(width, maxX + 2) - max(0, minX - 1),
-            height: min(height, height - 1 - minY + 2) - max(0, top - 1))
+            x: max(0, minX - 1), y: max(0, minY - 1), width: min(width, maxX + 2) - max(0, minX - 1),
+            height: min(height, maxY + 2) - max(0, minY - 1))
     }
 }
 
@@ -122,21 +119,34 @@ private struct AppearanceStyleArt: View {
     let skin: PillSkinKind
     let readout: PillReadoutColour
     let wallpaper: PreviewWallpaper
+    let size: PillSize
 
-    static let height: CGFloat = 70
+    static let height: CGFloat = 62
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack {
-                if let swatch = PreviewSwatch.image(wallpaper, size: proxy.size) {
-                    Image(decorative: swatch, scale: 2).resizable().frame(width: proxy.size.width, height: proxy.size.height)
+            ZStack(alignment: skin == .notch ? .top : .center) {
+                if let swatch = PreviewSwatch.miniature(wallpaper) {
+                    Image(decorative: swatch, scale: 1).resizable().frame(width: proxy.size.width, height: proxy.size.height)
                 }
-                if let image = PillTileImage.image(skin: skin, readout: readout, wallpaper: wallpaper) {
-                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-                        .frame(maxWidth: min(image.size.width, proxy.size.width - 20), maxHeight: min(image.size.height, proxy.size.height - 16))
+                if let image = PillTileImage.image(skin: skin, readout: readout, wallpaper: wallpaper, size: size) {
+                    pill(image, in: proxy.size)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
+    /// Fitted inside the tile, never larger than drawn. Hi-Fi is pixel art, so it is shown at exactly half size (one device pixel
+    /// an art pixel on a Retina display) whenever that fits.
+    @ViewBuilder private func pill(_ image: NSImage, in tile: CGSize) -> some View {
+        let room = CGSize(width: tile.width - (skin == .notch ? 6 : 12), height: tile.height - 10)
+        let half = CGSize(width: image.size.width / 2, height: image.size.height / 2)
+        if skin == .hifi, half.width <= room.width, half.height <= room.height {
+            Image(nsImage: image).resizable().interpolation(.none).frame(width: half.width, height: half.height)
+        } else {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                .frame(maxWidth: min(image.size.width, room.width), maxHeight: min(image.size.height, room.height))
         }
     }
 }

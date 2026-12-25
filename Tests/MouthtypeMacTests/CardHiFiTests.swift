@@ -32,7 +32,7 @@ private final class HiFiRig {
         pill.cardSettle = 0
         presenter = DeliveryCardPresenter(surface: cards, clipboard: clipboard, clock: FakeClock(start: 0))
         cards.defaults = defaults
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         cards.onAction = { [weak presenter] in presenter?.perform($0) }
         cards.onDismiss = { [weak self] in
             self?.dismissed += 1
@@ -112,7 +112,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     }
 
     @Test func theHiFiSkinCanDrawTheNoAccessibilityCard() throws {
-        #expect(HiFiCardView.canRender(.needsAccessibility("Send the notes."), assets: try #require(HiFiCardAssets.shared)))
+        #expect(HiFiCardView.canRender(.needsAccessibility("Send the notes."), assets: try #require(HiFiCardAssets.shared(.standard))))
         let rig = HiFiRig()
         rig.presenter.present(.needsAccessibility("Send the notes."))
         #expect(rig.cards.view.showsHiFi)
@@ -132,26 +132,85 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
 
     // MARK: Layout
 
-    @Test func theCardIsAWholeNumberOfArtPixelsAndDoublesAtLarge() throws {
+    @Test func theCardIsAWholeNumberOfArtPixelsFromItsSizesOwnArt() throws {
         for card in [DeliveryCard.pasteFailed(longTranscript), .pasteFailed("Hi"), .cancelled(), .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean")), .micDisconnected(seconds: 4)] {
-            let standard = hifiView(card)
-            let large = hifiView(card, scale: .large)
-            let hs = try #require(standard.hifi), hl = try #require(large.hifi)
-            let frames = try #require(hs.frames)
-            #expect(frames.width == 224)
-            #expect(standard.faceSize == CGSize(width: 224, height: CGFloat(frames.height)))
-            #expect(large.faceSize == CGSize(width: 448, height: CGFloat(frames.height) * 2))
-            #expect(hl.frames == frames)
-            // Everything sits inside the window, buttons clear the VFD and each other.
-            let bounds = PillLayout.Rect(x: 0, y: 0, w: frames.width, h: frames.height)
-            for rect in [frames.plate, frames.close, frames.closeHit] + frames.buttons + [frames.vfd].compactMap({ $0 }) {
-                #expect(rect.x >= bounds.x && rect.y >= bounds.y && rect.x + rect.w <= bounds.w && rect.y + rect.h <= bounds.h)
+            for (scale, width, buttonHeight) in [(PillScale.small, 224, 22), (.standard, 336, 28), (.large, 448, 37)] {
+                let view = hifiView(card, scale: scale)
+                let hifi = try #require(view.hifi)
+                let frames = try #require(hifi.frames)
+                #expect(hifi.assets.size == scale && frames.width == width)
+                #expect(view.faceSize == CGSize(width: width, height: frames.height))
+                // Everything sits inside the window, buttons clear the VFD and each other.
+                let bounds = PillLayout.Rect(x: 0, y: 0, w: frames.width, h: frames.height)
+                for rect in [frames.close, frames.closeHit] + frames.buttons + [frames.vfd, frames.warning].compactMap({ $0 }) {
+                    #expect(rect.x >= bounds.x && rect.y >= bounds.y && rect.x + rect.w <= bounds.w && rect.y + rect.h <= bounds.h)
+                }
+                if let vfd = frames.vfd, let first = frames.buttons.first { #expect(first.y >= vfd.y + vfd.h) }
+                for (a, b) in zip(frames.buttons, frames.buttons.dropFirst()) { #expect(a.x + a.w < b.x) }
+                // Button views are one point per art pixel.
+                for button in hifi.buttonViews.values {
+                    #expect(button.frame.width == button.frame.width.rounded() && button.frame.height == CGFloat(buttonHeight))
+                }
             }
-            if let vfd = frames.vfd, let first = frames.buttons.first { #expect(first.y >= vfd.y + vfd.h) }
-            for (a, b) in zip(frames.buttons, frames.buttons.dropFirst()) { #expect(a.x + a.w < b.x) }
-            // Button views land on whole multiples of the art scale.
-            for view in hl.buttonViews.values {
-                #expect(view.frame.width.truncatingRemainder(dividingBy: 2) == 0 && view.frame.height == 34)
+        }
+    }
+
+    @Test func theTitleTheTextAndTheButtonsShareALeftEdge() throws {
+        for scale in [PillScale.small, .standard, .large] {
+            for card in [DeliveryCard.pasteFailed("Send the notes."), .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))] {
+                let hifi = try #require(hifiView(card, scale: scale).hifi)
+                let frames = try #require(hifi.frames)
+                let edge = Int(frames.textOrigin.x)
+                #expect(Int(frames.titleOrigin.x) == edge && frames.buttons.first?.x == edge, "\(scale)")
+            }
+        }
+    }
+
+    @Test func aFailuresWarningSignFollowsItsTitleClearOfTheCloseButton() throws {
+        for scale in [PillScale.small, .standard, .large] {
+            let failed = try #require(hifiView(.notLanded("Send the notes."), scale: scale).hifi)
+            let frames = try #require(failed.frames)
+            let warning = try #require(frames.warning)
+            let titleEnd = Int(frames.titleOrigin.x) + failed.assets.labelFont.width(of: failed.title)
+            #expect(warning.x == titleEnd + failed.assets.metrics.warnGap)
+            #expect(warning.x + warning.w < frames.closeHit.x)
+            let question = try #require(hifiView(.rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean")), scale: scale).hifi)
+            #expect(question.frames?.warning == nil)
+            #expect(try #require(hifiView(.cancelled(), scale: scale).hifi).frames?.warning == nil)
+        }
+    }
+
+    @Test func thePasteKeysAreDrawnWithTheCommandGlyphAndSpokenInWords() throws {
+        let card = DeliveryCard.needsAccessibility("Send the notes.")
+        for scale in [PillScale.small, .standard, .large] {
+            let view = hifiView(card, scale: scale)
+            let hifi = try #require(view.hifi)
+            #expect(view.showsHiFi && hifi.title.contains("\u{2318}V") && !hifi.title.uppercased().contains("CMD"))
+            let face = hifi.assets.labelFont
+            #expect(face.metrics.chars.contains("\u{2318}"))
+            let glyph = face.image(for: "\u{2318}", color: PillLayout.color(hex: "#ffffff"))
+            #expect(pixelCount(glyph, hex: "#ffffff") > 20)
+            #expect(hifi.accessibilityLabel()?.contains("Command V") == true)
+        }
+    }
+
+    @Test func littTextHasEnoughContrastOnTheWindowInEveryColour() throws {
+        func luminance(_ hex: String) -> Double {
+            let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+            let channels = [16, 8, 0].map { shift -> Double in
+                let c = Double((value >> shift) & 0xFF) / 255
+                return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        }
+        for scale in [PillScale.small, .standard, .large] {
+            let colors = try PillAssets.loadHiFi(scale).layout.colors
+            let window = luminance(colors.windowBackground)
+            for colour in PillReadoutColour.allCases {
+                let palette = colour.palette(base: colors)
+                for ink in [palette.text, palette.normal, palette.hot, palette.error] {
+                    #expect((luminance(ink) + 0.05) / (window + 0.05) >= 4.5, "\(colour) \(ink)")
+                }
             }
         }
     }
@@ -173,7 +232,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         let rig = HiFiRig()
         rig.presenter.present(.pasteFailed(text))
         let copy = try #require(rig.cards.view.hifi?.buttonViews[.copy])
-        #expect(rig.cards.view.hifi?.lines.map { HiFiCardText.text(of: $0) }.joined(separator: " ").contains("SEAN") == true)
+        #expect(rig.cards.view.hifi?.lines.map { HiFiCardText.text(of: $0) }.joined(separator: " ").contains("Sean") == true)
         try click(copy, window: rig.cards.panel)
         #expect(rig.clipboard.written == [text])
         #expect(rig.cards.view.hifi?.buttonViews[.copy]?.label == "COPIED")
@@ -218,7 +277,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         for colour in PillReadoutColour.allCases {
             let view = hifiView(.pasteFailed("Send the notes."), readout: colour)
             let hifi = try #require(view.hifi)
-            let palette = colour.palette(base: try #require(HiFiCardAssets.shared).pill.layout.colors)
+            let palette = colour.palette(base: try #require(HiFiCardAssets.shared(.standard)).pill.layout.colors)
             #expect(hifi.textColor == PillLayout.color(hex: palette.text))
             #expect(pixelCount(hifi.faceImage, hex: palette.text) > 40)
             if colour != .amber { #expect(pixelCount(hifi.faceImage, hex: "#ffb02e") == 0) }
@@ -232,10 +291,10 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
             let card = DeliveryCard.notLanded("Send the notes.")
             let view = hifiView(card, readout: colour)
             let hifi = try #require(view.hifi)
-            let palette = colour.palette(base: try #require(HiFiCardAssets.shared).pill.layout.colors)
+            let palette = colour.palette(base: try #require(HiFiCardAssets.shared(.standard)).pill.layout.colors)
             #expect(hifi.errorColor != hifi.textColor && palette.error != palette.text && palette.error != palette.normal)
-            #expect(hifi.accentColor(for: card.kind) == hifi.errorColor)
-            #expect(hifi.accentColor(for: .rememberSpelling) != hifi.errorColor)
+            #expect(hifi.titleColor(for: card) == hifi.errorColor)
+            #expect(hifi.titleColor(for: .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))) != hifi.errorColor)
             #expect(pixelCount(hifi.faceImage, hex: palette.error) > 20)
         }
     }
@@ -245,18 +304,18 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     @Test func aLongTranscriptWrapsByWordAndNeverTruncates() throws {
         let view = hifiView(.pasteFailed(longTranscript))
         let hifi = try #require(view.hifi)
-        let metrics = try #require(HiFiCardAssets.shared).font5.metrics
+        let metrics = try #require(HiFiCardAssets.shared(.standard)).bodyFont.metrics
         let drawn = hifi.lines.map { HiFiCardText.text(of: $0) }
-        let maxWidth = HiFiCardLayout.textMaxWidth(try #require(HiFiCardAssets.shared).metrics)
+        let maxWidth = HiFiCardLayout.textMaxWidth(try #require(HiFiCardAssets.shared(.standard)).metrics)
         #expect(drawn.allSatisfy { metrics.width(of: $0) <= maxWidth })
         #expect(!drawn.joined().contains("\u{2026}") && !drawn.joined().contains("..."))
         // Every character of the original is in there, in order, ignoring the spaces the wraps ate.
         let original = HiFiCardText.display(longTranscript.trimmingCharacters(in: .whitespaces), metrics: metrics).filter { $0 != " " }
         #expect(drawn.joined().filter { $0 != " " } == original)
         // Whole words stay whole: the over-long word is the only one split.
-        let words = Set(longTranscript.split(separator: " ").map { $0.uppercased() })
+        let words = Set(longTranscript.split(separator: " ").map(String.init))
         let split = drawn.flatMap { $0.split(separator: " ") }.filter { !words.contains(String($0)) }
-        #expect(split.allSatisfy { $0.contains("SUPERCALI") || "SUPERCALIFRAGILISTICEXPIALIDOCIOUS".contains($0) })
+        #expect(split.allSatisfy { $0.contains("Supercali") || "Supercalifragilisticexpialidocious".contains($0) })
         #expect(hifi.lines.count > 5 && hifi.vfdLinesVisible == 5)
     }
 
@@ -276,43 +335,42 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     }
 
     @Test func wrapSplitsAnOverLongWordAndKeepsParagraphs() throws {
-        let metrics = try #require(HiFiCardAssets.shared).font5.metrics
-        let lines = HiFiCardText.wrap([("AAAAAAAAAAAAAAAAAAAA B\nC", .normal)], metrics: metrics, maxWidth: 6 * 8 - 1)
+        let metrics = try #require(HiFiCardAssets.shared(.standard)).labelFont.metrics
+        let lines = HiFiCardText.wrap([("AAAAAAAAAAAAAAAAAAAA B\nC", .normal)], metrics: metrics, maxWidth: 9 * 8 - 1)
         #expect(lines.map { HiFiCardText.text(of: $0) } == ["AAAAAAAA", "AAAAAAAA", "AAAA B", "C"])
         #expect(HiFiCardText.wrap([("", .normal)], metrics: metrics, maxWidth: 100).map { HiFiCardText.text(of: $0) } == [""])
     }
 
-    @Test func displayTextIsCapsInTheFacesAlphabet() throws {
-        let metrics = try #require(HiFiCardAssets.shared).font5.metrics
-        #expect(HiFiCardText.display("Café “quoted” \u{2192} it\u{2019}s\u{2026}", metrics: metrics) == "CAFE \"QUOTED\" \u{2192} IT'S...")
-        #expect(HiFiCardText.display("日本", metrics: metrics) == "??")
+    @Test func displayTextKeepsItsCaseInTheMixedFaceAndCapitalisesForTheCapsFace() throws {
+        let assets = try #require(HiFiCardAssets.shared(.standard))
+        let caps = assets.labelFont.metrics, body = assets.bodyFont.metrics
+        let typed = "Café “quoted” \u{2192} it\u{2019}s\u{2026}"
+        #expect(HiFiCardText.display(typed, metrics: body) == "Cafe \"quoted\" \u{2192} it's...")
+        #expect(HiFiCardText.display(typed, metrics: caps) == "CAFE \"QUOTED\" \u{2192} IT'S...")
+        #expect(HiFiCardText.display("日本", metrics: body) == "??")
+        // A letter the mixed face has no glyph for is not swapped for other letters.
+        #expect(!HiFiCardText.canDraw("Straße", metrics: body))
     }
 
     @Test func lineEndingsAreNormalizedBeforeDrawing() throws {
-        let metrics = try #require(HiFiCardAssets.shared).font5.metrics
-        #expect(HiFiCardText.display("one\r\ntwo\rthree\nfour", metrics: metrics) == "ONE\nTWO\nTHREE\nFOUR")
+        let metrics = try #require(HiFiCardAssets.shared(.standard)).bodyFont.metrics
+        #expect(HiFiCardText.display("one\r\ntwo\rthree\nfour", metrics: metrics) == "one\ntwo\nthree\nfour")
         let hifi = try #require(hifiView(.pasteFailed("First line\r\nSecond line\r\n\r\nFourth")).hifi)
         let drawn = hifi.lines.map { HiFiCardText.text(of: $0) }
-        #expect(drawn == ["FIRST LINE", "SECOND LINE", "", "FOURTH"] && !drawn.joined().contains("?"))
+        #expect(drawn == ["First line", "Second line", "", "Fourth"] && !drawn.joined().contains("?"))
     }
 
-    @Test func theFaceHasTheArrowAndTheEarAndOnlyTheEarIsOffLimitsToTypedText() throws {
-        let assets = try #require(HiFiCardAssets.shared)
-        let metrics = assets.font5.metrics
-        #expect(metrics.chars.contains("\u{2192}") && metrics.chars.contains(HiFiCardText.ear))
-        #expect(HiFiCardText.canDraw("heard \u{2192} wrote", metrics: metrics) && !HiFiCardText.canDraw(String(HiFiCardText.ear), metrics: metrics))
-        #expect(assets.font5.image(for: "\u{2192}", color: PillLayout.color(hex: "#ffffff")) != nil)
-        let pair = try #require(hifiView(.rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))).hifi)
-        let drawn = pair.lines.map { HiFiCardText.text(of: $0) }.joined()
-        #expect(drawn == "SHAWN \u{2192} SEAN" && !drawn.contains("->"))
-        // The ear sits in the title plate, drawn in the plate's engraved ink.
-        let frames = try #require(pair.frames)
-        #expect(frames.ear.x >= frames.plate.x && frames.ear.x + frames.ear.w <= frames.plate.x + frames.plate.w)
-        #expect(frames.ear.y >= frames.plate.y && frames.ear.y + frames.ear.h <= frames.plate.y + frames.plate.h)
-        // Far left: the ear first, the title right after it, then the LED after the title text.
-        let titleWidth = try #require(HiFiCardAssets.shared).font3.metrics.width(of: pair.title)
-        #expect(frames.ear.x == frames.plate.x + (try #require(HiFiCardAssets.shared)).metrics.plate.padX && Int(frames.titleOrigin.x) == frames.ear.x + frames.ear.w + HiFiCardLayout.earGap)
-        #expect(frames.led.x == Int(frames.titleOrigin.x) + titleWidth + (try #require(HiFiCardAssets.shared)).metrics.plate.ledGap && frames.led.x + frames.led.w <= frames.plate.x + frames.plate.w)
+    @Test func theFacesHaveTheArrow() throws {
+        for scale in [PillScale.small, .standard, .large] {
+            let assets = try #require(HiFiCardAssets.shared(scale))
+            #expect(assets.labelFont.metrics.chars.contains("\u{2192}") && assets.bodyFont.metrics.chars.contains("\u{2192}"))
+            #expect(HiFiCardText.canDraw("heard \u{2192} wrote", metrics: assets.bodyFont.metrics))
+            #expect(assets.bodyFont.image(for: "\u{2192}", color: PillLayout.color(hex: "#ffffff")) != nil)
+            let pair = try #require(hifiView(.rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean")), scale: scale).hifi)
+            // The header's second line is in the panel too, above the pair, so the pair is the last line.
+            let drawn = try #require(pair.lines.last.map { HiFiCardText.text(of: $0) })
+            #expect(drawn == "Shawn \u{2192} Sean" && !drawn.contains("->"))
+        }
     }
 
     // MARK: Fallback
@@ -321,7 +379,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         let view = hifiView(.pasteFailed("Hello there."))
         #expect(view.showsHiFi && view.hifiCanDraw)
         let hifiSize = view.faceSize
-        for text in ["こんにちは、世界", "Привет мир", "50 \u{20AC} \u{2022} done", "emoji \u{1F600}"] {
+        for text in ["こんにちは、世界", "Привет мир", "Straße", "50 \u{20AC} \u{2022} done", "emoji \u{1F600}"] {
             let card = DeliveryCard.pasteFailed(text)
             view.render(CardViewState(card: card), typography: Typography.current())
             #expect(!view.showsHiFi && !view.hifiCanDraw && view.hifi?.isHidden == true, "\(text)")
@@ -425,7 +483,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         PillReadoutPreference.set(.coolWhite, in: rig.defaults)
         rig.cards.refreshReadoutColour()
         #expect(rig.cards.view.hifiReadout == .coolWhite && hifi.readout == .coolWhite && hifi.faceImage !== amber)
-        let palette = PillReadoutColour.coolWhite.palette(base: try #require(HiFiCardAssets.shared).pill.layout.colors)
+        let palette = PillReadoutColour.coolWhite.palette(base: try #require(HiFiCardAssets.shared(.standard)).pill.layout.colors)
         #expect(pixelCount(hifi.faceImage, hex: palette.text) > 40 && pixelCount(hifi.faceImage, hex: "#ffb02e") == 0)
         // A later redraw of the same card (a font change, say) keeps the new colour.
         rig.cards.render(CardViewState(card: .pasteFailed("Send the notes.")))
@@ -435,16 +493,43 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
 
     // MARK: Art
 
-    @Test func theCardArtLoadsWithItsSlicesAndTheSharedFaces() throws {
-        let assets = try #require(HiFiCardAssets.shared)
-        for name in ["frame", "button_up", "button_down", "vfd"] {
-            let slices = try #require(assets.slices(of: name))
-            let sprite = try #require(assets.spec.sprites[name])
-            #expect(slices.left + slices.right < sprite.w && slices.top + slices.bottom < sprite.h)
+    @Test func eachSizesCardArtLoadsWithItsSlicesAndThePillsFaces() throws {
+        for (scale, close, title, body) in [(PillScale.small, 13, 11, 14), (.standard, 19, 11, 14), (.large, 25, 15, 19)] {
+            let assets = try #require(HiFiCardAssets.shared(scale))
+            for name in ["frame", "button_up", "button_down", "vfd"] {
+                let slices = try #require(assets.slices(of: name))
+                let sprite = try #require(assets.spec.sprites[name])
+                #expect(slices.left + slices.right < sprite.w && slices.top + slices.bottom < sprite.h)
+            }
+            #expect(assets.frame.width == 48 && assets.closeUp.width == close && assets.closeDown.height == close)
+            #expect(assets.labelFont.metrics.cellHeight == title && assets.bodyFont.metrics.cellHeight == body)
+            #expect(assets.pill.sprites["warn"] != nil)
+            // Mixed case has both cases, the figures and every mark the capitals have.
+            let chars = Set(assets.bodyFont.metrics.chars)
+            #expect(Set("abcdefghijklmnopqrstuvwxyz").isSubset(of: chars))
+            #expect(Set(assets.labelFont.metrics.chars).isSubset(of: chars))
         }
-        #expect(assets.frame.width == 40 && assets.closeUp.width == HiFiCardLayout.closeSize && assets.closeDown.height == HiFiCardLayout.closeSize)
-        #expect(assets.font5.metrics.cellHeight == 7 && assets.font3.metrics.cellHeight == 5)
-        #expect(assets.pill.sprites["led_on"] != nil)
+    }
+
+    @Test func theLinuxArtStillRegeneratesByteForByte() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let script = root.appendingPathComponent("design/pill/export_linux.py")
+        let shipped = root.appendingPathComponent("tools/omarchy-plugin/assets/hifi")
+        guard FileManager.default.fileExists(atPath: script.path), FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else { return }
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("hifi-linux-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I", script.path, output.path]
+        process.standardOutput = FileHandle.nullDevice
+        _ = try await runProcess(process)
+        #expect(process.terminationStatus == 0)
+        let names = try FileManager.default.contentsOfDirectory(atPath: shipped.path).sorted()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).sorted() == names && !names.isEmpty)
+        for name in names {
+            #expect(try Data(contentsOf: output.appendingPathComponent(name)) == Data(contentsOf: shipped.appendingPathComponent(name)), "\(name)")
+        }
     }
 
     @Test func exportingTwiceChangesNoBytes() async throws {
@@ -471,6 +556,9 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         let first = try snapshot()
         try await export()
         let second = try snapshot()
-        #expect(first == before && first == second && first.keys.contains { $0.hasSuffix("card/frame.png") })
+        #expect(first == before && first == second)
+        for suffix in ["hifi/card/frame.png", "hifi/small/card/frame.png", "hifi/large/card/frame.png", "hifi/large/font-m.png"] {
+            #expect(first.keys.contains { $0.hasSuffix(suffix) }, "\(suffix)")
+        }
     }
 }

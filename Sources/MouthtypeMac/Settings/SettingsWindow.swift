@@ -229,7 +229,8 @@ import SwiftUI
     /// Closing with an unsaved spelling or phrase draft asks first, as the separate editor windows did.
     func windowShouldClose(_ sender: NSWindow) -> Bool { model.resolveDraft(.closing) }
 
-    /// Quit never reaches windowShouldClose, so the app asks here. With an unsaved draft the window comes forward on its page first.
+    /// Quit never reaches windowShouldClose, so the app asks here. With an unsaved draft the window comes forward first; Keep Editing
+    /// on instructions then opens Style on their row.
     /// Saying yes doesn't discard the draft: the quit may still be delayed or cancelled while the recording is preserved, so
     /// `discardDraftForQuit` runs once the quit is certain.
     func resolveDraftForQuit() -> Bool {

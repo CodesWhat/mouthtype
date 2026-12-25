@@ -191,6 +191,17 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
+    /// The trash on a word's row. The sheet stays shut, so a failure shows on the page.
+    func delete(_ word: SpellingWord) {
+        guard !isDirty, !loadFailed else { return }
+        do {
+            try store.removeAll(word.rules)
+            error = nil
+            reload()
+            onLibraryChanged()
+        } catch { self.error = error.localizedDescription }
+    }
+
     /// The star beside a word: favour it while recognising. Saves straight away, so it waits for a clean page.
     func toggleStar(_ word: SpellingWord) {
         guard !isDirty, !loadFailed else { return }

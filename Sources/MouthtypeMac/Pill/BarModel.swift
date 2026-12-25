@@ -116,10 +116,16 @@ struct BarModel {
 
     static func processingColumns(time: TimeInterval, columns: Int) -> ClosedRange<Int> {
         guard columns > 1 else { return 0...0 }
+        let centre = processingCentre(time: time, columns: columns)
+        return max(0, centre - 1)...min(columns - 1, centre + 1)
+    }
+
+    /// The column in the middle of the run at `time`, or the head of the Hi-Fi sweep.
+    static func processingCentre(time: TimeInterval, columns: Int) -> Int {
+        guard columns > 1 else { return 0 }
         let period = 2 * (columns - 1)
         let step = Int(max(0, time.isFinite ? time : 0) * processingStepsPerSecond) % period
-        let centre = step < columns ? step : period - step
-        return max(0, centre - 1)...min(columns - 1, centre + 1)
+        return step < columns ? step : period - step
     }
 }
 

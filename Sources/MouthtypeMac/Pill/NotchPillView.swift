@@ -75,6 +75,8 @@ final class NotchPillView: NSView, PillSkinView {
     var showsPauseGlyph: Bool { !pauseGlyph.isHidden }
     var showsBars: Bool { barsLayer.opacity > 0.5 }
     var showsDots: Bool { dotsLayer.opacity > 0.5 }
+    var pausedFrame: CGRect { pausedLabel.frame }
+    var pausedTextWidth: CGFloat { (pausedLabel.string as? NSAttributedString)?.size().width ?? 0 }
     var pausedText: String? { pausedLabel.opacity > 0.5 ? (pausedLabel.string as? NSAttributedString)?.string : nil }
 
     var messageScrollDistance: Int { Int(block.overflow.rounded(.up)) }

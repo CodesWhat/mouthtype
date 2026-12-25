@@ -443,7 +443,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let pill = PillController(level: { .silence })
             if let skin = demo.skin { pill.setSkin(skin) }
             let cards = DeliveryCardController()
-            cards.anchor = { [weak pill] in pill?.cardAnchor() }
+            cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
             let presenter = DeliveryCardPresenter(surface: cards, clipboard: SystemClipboard(), clock: SystemDictationClock())
             cards.onAction = { [weak presenter] action in presenter?.perform(action) }
             cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }
@@ -640,7 +640,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let sounds = ClickSoundPlayer()
         cueSounds = sounds
         let cards = DeliveryCardController()
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: SystemClipboard(), clock: SystemDictationClock())
         cards.onAction = { [weak presenter] action in presenter?.perform(action) }
         cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }

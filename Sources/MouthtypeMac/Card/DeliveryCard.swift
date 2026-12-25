@@ -40,9 +40,6 @@ struct DeliveryCard: Equatable, Sendable {
 
         /// A card that asks or reports something good rather than a failure, so it wears the quiet ink, not the error red.
         var isQuiet: Bool { isOffer || self == .recoverOffer || self == .recovered || self == .needsAccessibility }
-
-        /// A card the presenter takes down when its countdown runs out.
-        var leavesByItself: Bool { isOffer || self == .needsAccessibility }
     }
 
     /// How long Undo stays offered after a cancel.
@@ -63,6 +60,9 @@ struct DeliveryCard: Equatable, Sendable {
     /// A second line VoiceOver hears that the card doesn't draw.
     var spokenDetail: String? = nil
 
+    /// Whether the presenter takes the card down when its countdown runs out. The cancel card's countdown belongs to Undo.
+    var closesByItself: Bool { countdown != nil && kind != .cancelled }
+
     /// How the card reads: a failure, good news, or a question. A cancel is the user's own doing, not a failure.
     var tone: CardReadout.Tone {
         kind.isQuestion ? .question : kind.isQuiet || kind == .cancelled ? .quiet : .alert
@@ -72,8 +72,8 @@ struct DeliveryCard: Equatable, Sendable {
     var shownTranscript: String? { kind == .needsAccessibility ? nil : transcript }
 
     /// Command-V as the card writes it, and as it is read aloud.
-    static let pasteKeys = "\u{2318}V"
-    static func spoken(_ text: String) -> String { text.replacingOccurrences(of: pasteKeys, with: "Command V") }
+    static let pasteShortcut = "\u{2318}V"
+    static func spoken(_ text: String) -> String { text.replacingOccurrences(of: pasteShortcut, with: "Command V") }
 
     /// The line VoiceOver hears after the header, so it adds to the header instead of repeating it: the header's detail
     /// line when it has one, else that the transcript is safe, else nothing. The bar stays quiet under a card.
@@ -117,7 +117,7 @@ struct DeliveryCard: Equatable, Sendable {
     static func needsAccessibility(_ text: String) -> DeliveryCard {
         DeliveryCard(
             kind: .needsAccessibility,
-            header: "Copied. Press \(pasteKeys) to paste\nAllow Accessibility and Mouthtype pastes for you.",
+            header: "Copied. Press \(pasteShortcut) to paste\nAllow Accessibility and Mouthtype pastes for you.",
             transcript: text, actions: [.copy], countdown: offerWindow)
     }
 
@@ -262,4 +262,6 @@ struct CardViewState: Equatable, Sendable {
     var card: DeliveryCard
     /// Copy was clicked and the card is about to leave.
     var copied = false
+    /// Which showing of a card this is, so an identical card that replaces itself starts over.
+    var presentation = 0
 }

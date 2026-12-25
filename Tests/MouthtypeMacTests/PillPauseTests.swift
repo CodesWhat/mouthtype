@@ -64,10 +64,9 @@ import Testing
             return paused
         }
         let hifi = try #require(skin as? HiFiPillView)
-        if hifi.isLocked { return hifi.timerAlpha < 1 && !hifi.showsLED }
-        let up = !hifi.isTalkDown
-        if up { #expect(!hifi.showsLED) }
-        return up
+        let paused = hifi.windowWord == "PAUSED"
+        if paused { #expect(!hifi.showsLED && !hifi.isTalkDown && !hifi.showsPadlock) }
+        return paused
     }
 
     private func expectLook(_ skin: any PillSkinView, paused: Bool, sourceLocation: SourceLocation = #_sourceLocation) throws {

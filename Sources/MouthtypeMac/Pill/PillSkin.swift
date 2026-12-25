@@ -28,7 +28,7 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         switch self {
         case .classic, .glass: ClassicPillLayout.height
         case .matrix, .minimal: MatrixPillLayout.height
-        case .hifi: HiFiPillView.artSize.height
+        case .hifi: HiFiPillView.smallSize.height
         case .notch: NotchPillLayout.restingHeight(NotchGeometry.virtual)
         }
     }
@@ -37,12 +37,6 @@ enum PillSkinKind: String, CaseIterable, Sendable {
     func scale(for size: PillSize, visibleWidth: CGFloat) -> PillScale {
         self == .notch ? .small : size.resolved(visibleWidth: visibleWidth)
     }
-
-    /// The multiple this skin's pill is really drawn at on a display of `backing` pixels per point: Hi-Fi is pixel art, so
-    /// it only takes a scale that gives every art pixel a whole number of device pixels.
-    func drawFactor(_ scale: PillScale, backing: CGFloat) -> CGFloat {
-        self == .hifi ? scale.artFactor(backing: backing) : scale.factor
-    }
 }
 
 /// Builds the skin for a kind, shared by the live pill, the Settings preview and the tests.
@@ -50,7 +44,7 @@ enum PillSkinKind: String, CaseIterable, Sendable {
 enum PillSkinFactory {
     static func make(
         _ kind: PillSkinKind, frame: NSRect, scale: PillScale, readout: PillReadoutColour = .default,
-        glassEnvironment: GlassPillEnvironment = .system, backing: CGFloat? = nil
+        glassEnvironment: GlassPillEnvironment = .system
     ) throws -> any PillSkinView {
         switch kind {
         case .classic: return ClassicPillView(frame: frame, size: scale)
@@ -58,9 +52,7 @@ enum PillSkinFactory {
         case .matrix: return MatrixPillView(frame: frame, size: scale)
         case .minimal: return MinimalPillView(frame: frame, size: scale)
         case .hifi:
-            return HiFiPillView(
-                frame: frame, assets: try PillAssets.loadHiFi(), size: scale, readout: readout,
-                backing: backing ?? NSScreen.main?.backingScaleFactor ?? 2)
+            return HiFiPillView(frame: frame, assets: try PillAssets.loadHiFi(scale), readout: readout)
         case .notch: return NotchPillView(frame: frame, size: scale)
         }
     }
@@ -175,13 +167,6 @@ enum PillScale: Sendable {
         case .standard: 1.5
         case .large: 2
         }
-    }
-
-    /// The multiple pixel art is magnified by on a display of `backing` pixels per point: the factor when that makes every
-    /// art pixel a whole number of device pixels, else the whole number below it.
-    func artFactor(backing: CGFloat) -> CGFloat {
-        let pixels = factor * backing
-        return pixels == pixels.rounded() ? factor : factor.rounded(.down)
     }
 
     /// The setting that picks this scale outright.
@@ -334,6 +319,8 @@ protocol PillSkinView: NSView {
     var isLocked: Bool { get }
     /// How far the current message has to scroll, 0 when it sits still.
     var messageScrollDistance: Int { get }
+    /// How fast a sideways marquee crosses that distance, in points a second.
+    var messageScrollSpeed: Double { get }
     /// Drawn frames of the controls in this view's coordinates; empty unless a locked recording is showing.
     var controlFrames: [PillControl: CGRect] { get }
     /// The pill's own capsule in this view's coordinates, which a click cancels while a take is processing.
@@ -437,4 +424,8 @@ final class PillHostView: NSView {
     }
 
     func skinReplaced() { pressed = nil }
+}
+
+extension PillSkinView {
+    var messageScrollSpeed: Double { Marquee.pixelsPerSecond }
 }

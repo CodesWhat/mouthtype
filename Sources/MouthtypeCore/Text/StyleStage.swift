@@ -65,14 +65,26 @@ public struct StyleOptions: Sendable, Equatable {
 /// - `excited`: turns that same final `.` into `!` instead of removing it, under the same short-message rules. Ignored when
 ///   `endingPunctuation` already drops the stop.
 /// - `capitalisation == .lowercase`: lowercases a word that starts a sentence (start of the text, a line, a list
-///   item, or after `. ! ? …`) only when it is in `CommonWords` or the same word already appears in lowercase
-///   elsewhere in the text. Capitalised words in the middle of a sentence are left alone (the engine capitalised
+///   item, or after `. ! ? …`) only when it is in `CommonWords` or `messageOpeners`, or the same word already appears
+///   in lowercase elsewhere in the text. Capitalised words in the middle of a sentence are left alone (the engine capitalised
 ///   them as names), and so are `I` and its contractions, mixed-case and all-caps words, dictionary and snippet
 ///   output, URLs, emails, code-looking tokens, anything inside straight or curly quotes, and list markers.
-///   Misses: a name that is also an everyday word at a sentence start ("Will", "Bill" is not listed but "Will"
-///   is) is lowercased, and an unlisted ordinary word at a sentence start ("Congratulations") keeps its capital.
+///   Misses: a name that is also a listed word is lowercased at a sentence start, and an unlisted ordinary word there
+///   ("Gorgeous") keeps its capital.
 public struct StyleStage: Sendable {
     public static let stageName = BlendStage.stageName
+
+    /// Everyday words that open a message and aren't in `CommonWords`. Kept here because other passes read that list to
+    /// tell words from names. Nothing that is also a name, a month, a day or a brand belongs in it.
+    static let messageOpeners: Set<String> = [
+        "absolutely", "agreed", "amazing", "apologies", "attached", "attaching", "awesome", "brilliant", "checking", "cheers",
+        "circling", "confirmed", "confirming", "congratulations", "cool", "dear", "definitely", "evening", "excellent",
+        "exciting", "fantastic", "final", "flagging", "folks", "friendly", "gentle", "glad", "greetings", "happy", "heading",
+        "heads", "hiya", "hoping", "howdy", "looking", "looping", "lovely", "luckily", "morning", "afternoon", "noted",
+        "perfect", "quick", "reaching", "received", "regarding", "reminder", "running", "sending", "sharing", "following",
+        "sorted", "sounds", "super", "thinking", "totally", "touching", "understood", "unfortunately", "unsure", "urgent",
+        "wonderful", "wondering",
+    ]
 
     private let options: StyleOptions
     private let protectedWords: Set<String>
@@ -143,7 +155,7 @@ public struct StyleStage: Sendable {
             if original.dropFirst().contains(where: { $0.isUppercase }) { continue }
             if original == "I" || original.hasPrefix("I'") || original.hasPrefix("I\u{2019}") { continue }
             if protectedWords.contains(original) { continue }
-            guard CommonWords.set.contains(w.lower) || lowerForms.contains(w.lower) else { continue }
+            guard CommonWords.set.contains(w.lower) || Self.messageOpeners.contains(w.lower) || lowerForms.contains(w.lower) else { continue }
             spans.append(TextSpan(range: w.start..<w.end, replacement: w.lower))
         }
         return spans

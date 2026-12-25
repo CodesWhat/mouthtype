@@ -29,7 +29,7 @@ private final class CardRig {
         pill.cardSettle = 0
         pill.primaryButtonDown = { false }
         presenter = DeliveryCardPresenter(surface: cards, clipboard: StubClipboard(), clock: clock)
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         cards.onAction = { [weak presenter] in presenter?.perform($0) }
         cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }
         presenter.onCardChange = { [weak pill] card in
@@ -335,14 +335,15 @@ private final class CardRig {
     @Test func standardCardsAre336PointsWideForEverySkinWithAPanel() {
         for skin in ["classic", "glass", "hifi"] {
             let rig = CardRig(skin: skin, size: "standard")
-            // Hi-Fi's pixel window is measured in art pixels, so only the drawn cards have the classic face.
+            // Hi-Fi draws its own pixel window, so only the drawn cards have the classic face.
             rig.presenter.present(.pasteFailed("Send the notes."))
             if skin != "hifi" {
                 #expect(rig.cards.view.faceSize.width == 336)
                 #expect(rig.cards.panel.frame.width == 384)
             } else {
                 let art = rig.cards.view.hifi
-                #expect(art != nil && rig.cards.view.faceSize.width == CGFloat(art?.frames?.width ?? 0) * PillScale.standard.artFactor(backing: 2))
+                #expect(art != nil && rig.cards.view.faceSize.width == 336)
+                #expect(rig.cards.panel.frame.width == 384)
             }
             rig.finish()
         }
@@ -617,7 +618,7 @@ private final class CardRig {
         let rig = CardRig(skin: "matrix")
         rig.presenter.present(.pasteFailed("x"))
         #expect(rig.cards.isMerged)
-        rig.cards.anchor = { .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
+        rig.cards.anchor = { _ in .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
         rig.presenter.present(.pasteFailed("y"))
         #expect(!rig.cards.isMerged && !rig.pill.isGrown && rig.cards.panel.isVisible)
         rig.finish()
@@ -683,7 +684,7 @@ private final class RefusingMerger: CardMerging {
         let rig = CardRig(skin: "matrix")
         let visible = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let merger = RefusingMerger()
-        rig.cards.anchor = { .init(midX: 500, top: 100, visible: visible, style: .matrix, scale: .small, merger: merger) }
+        rig.cards.anchor = { _ in .init(midX: 500, top: 100, visible: visible, style: .matrix, scale: .small, merger: merger) }
         rig.presenter.present(.pasteFailed("x"))
         #expect(!rig.cards.isMerged && rig.cards.panel.isVisible)
         #expect(rig.cards.view.style == .classic && rig.cards.view.palette.bodyFill != nil)
@@ -820,7 +821,7 @@ private final class RefusingMerger: CardMerging {
         rig.presenter.present(.cancelled())
         let merged = try #require(rig.cards.mergedView.countdownStart)
         // Matrix to Classic while the card is up: the card moves to its own panel.
-        rig.cards.anchor = { .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
+        rig.cards.anchor = { _ in .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
         rig.cards.render(rig.presenter.state)
         #expect(!rig.cards.isMerged)
         #expect(rig.cards.view.countdownStart == merged)

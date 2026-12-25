@@ -75,7 +75,7 @@ You don't need a command to get a numbered list. If you count out loud, Mouthtyp
 - Each item goes on its own line as `N. Item`, with the first word capitalized and a trailing comma or semicolon dropped.
 - The last item ends with its sentence, and text after it moves to a new line.
 - Text before the first marker stays as a line above.
-- A full stop ending a lead-in that announces a count ("three things.") becomes a colon.
+- A period ending a lead-in that announces a count ("three things.") becomes a colon.
 - Lines that already start with `- ` or `1. ` are left alone.
 
 A first marker after a comma works when the lead-in announces a count. Say this:

@@ -77,7 +77,7 @@ Update an existing install with `--update`.
 
 When the login service exists, the menu's start and Quit go through `systemctl --user` so the restart policy does not undo a Quit.
 
-The complete ordered procedure with checks, written for people and coding agents, is at https://mouthtype.app/linux/agent-install.md. Keep backups outside `~/.config/omarchy/plugins`, because the shell loads every folder there. The Hi-Fi pill artwork under `assets/hifi` is copied from the Mac app's pill resources.
+The complete ordered procedure with checks, written for people and coding agents, is at https://mouthtype.app/linux/agent-install.md. Keep backups outside `~/.config/omarchy/plugins`, because the shell loads every folder there. The Hi-Fi pill artwork under `assets/hifi` comes from `design/pill/export_linux.py`.
 
 Settings are stored in `~/.local/share/mouthtype/speech-candidate/linux.json`, `~/.config/mouthtype/omarchy-plugin.json`, a managed user service, and a marked block in the Hyprland bindings file.
 

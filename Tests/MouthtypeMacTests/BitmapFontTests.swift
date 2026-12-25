@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Testing
 @testable import MouthtypeMac
@@ -44,11 +45,25 @@ import Testing
         }
         let f5 = try #require(assets.fonts["f5"])
         let image = try #require(f5.image(for: "too short", color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)))
-        #expect(image.width == f5.width(of: "TOO SHORT") && image.height == 7)
+        #expect(image.width == f5.width(of: "TOO SHORT") && image.height == 11)
         #expect(f5.image(for: "", color: CGColor(gray: 1, alpha: 1)) == nil)
 
-        let f3 = try #require(assets.fonts["f3"])
-        #expect(f3.width(of: "1:24") == 13)
-        #expect(f3.width(of: "0:00") == 13)
+        // The clock's digits keep one width, so a running reading never shifts.
+        let clock = try #require(assets.fonts["fd"])
+        #expect(clock.width(of: "1:24") == clock.width(of: "0:00"))
+    }
+
+    @Test(arguments: [PillScale.small, .standard, .large]) func aCommaHangsBelowThePeriod(scale: PillScale) throws {
+        let face = try #require(try PillAssets.loadHiFi(scale).fonts["fm"])
+        func lowestInk(_ text: String) throws -> Int {
+            let image = try #require(face.image(for: text, color: CGColor(gray: 1, alpha: 1)))
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            let rows = (0..<bitmap.pixelsHigh).filter { y in
+                (0..<bitmap.pixelsWide).contains { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0 }
+            }
+            return try #require(rows.max())
+        }
+        #expect(try lowestInk(",") > lowestInk("."))
+        #expect(try lowestInk(";") > lowestInk(":"))
     }
 }

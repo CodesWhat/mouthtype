@@ -135,14 +135,15 @@ final class MouthtypeSmokeTests: XCTestCase {
         try openMouthtypeWindow(page: "home")
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: Self.uiTimeout), "the Mouthtype window did not open")
 
-        // The sidebar pages and what each one shows: a heading (SettingsPage.headline), or for Home and Stats, whose headings are
-        // the user's shortcut and a word the sidebar also says, the heading's identifier.
+        // The sidebar pages and what each one shows: a heading (SettingsPage.headline), or the heading's identifier where the
+        // heading is the user's shortcut (Home) or a word the sidebar also says.
         let pages: [(id: String, heading: String?, identifier: String?)] = [
             ("home", nil, "home-title"),
             ("stats", nil, "stats-title"),
-            ("dictionary", "Your names, spelled right.", nil),
-            ("transforms", "Say this, get that.", nil),
-            ("style", "Your words. Your way.", nil),
+            ("dictionary", nil, "dictionary-title"),
+            ("transforms", nil, "transforms-title"),
+            ("style", nil, "style-title"),
+            ("appearance", nil, "appearance-title"),
         ]
         // Reversed so the first click leaves Home and every later click really changes the page.
         var shown = 0

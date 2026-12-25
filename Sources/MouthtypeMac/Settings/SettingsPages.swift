@@ -34,10 +34,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .home: "Home"
         case .stats: "Stats"
-        case .dictionary: "Names, spelled your way."
-        case .transforms: "Say this, get that."
-        case .style: "Your words. Your way."
-        case .appearance: "Clean by default. Personal by choice."
+        case .dictionary: "Dictionary"
+        case .transforms: "Transforms"
+        case .style: "Style"
+        case .appearance: "Appearance"
         }
     }
     var summary: String {

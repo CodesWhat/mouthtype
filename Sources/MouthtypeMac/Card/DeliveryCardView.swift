@@ -243,6 +243,8 @@ final class DeliveryCardView: NSView {
     private(set) var hifiReadout = PillReadoutColour.default
     /// The Hi-Fi card's window, built when the skin first asks for it; nil without its art.
     private(set) var hifi: HiFiCardView?
+    /// Where a size's art comes from. Tests make it fail.
+    var hifiAssets: @MainActor (PillScale) -> HiFiCardAssets? = HiFiCardAssets.shared
     private(set) var palette = CardPalette.classic
     private(set) var glassDecision: GlassPillPolicy.Decision = .solid(.materialUnavailable)
     /// The face size, without the shadow margin.
@@ -352,12 +354,18 @@ final class DeliveryCardView: NSView {
         pillScale = scale
         self.embedded = embedded
         hifiReadout = readout
-        if style == .hifi, hifi == nil, let assets = HiFiCardAssets.shared {
-            let window = HiFiCardView(assets: assets)
-            window.onAction = { [weak self] in self?.onAction?($0) }
-            window.onDismiss = { [weak self] in self?.onDismiss?() }
-            content.addSubview(window)
-            hifi = window
+        // Each size has its own art, so a change of size takes a new window.
+        if style == .hifi, hifi?.assets.size != scale {
+            // With no art for this size the old window goes too, and the Classic card draws.
+            hifi?.removeFromSuperview()
+            hifi = nil
+            if let assets = hifiAssets(scale) {
+                let window = HiFiCardView(assets: assets)
+                window.onAction = { [weak self] in self?.onAction?($0) }
+                window.onDismiss = { [weak self] in self?.onDismiss?() }
+                content.addSubview(window)
+                hifi = window
+            }
         }
         resolvePalette()
     }
@@ -411,7 +419,7 @@ final class DeliveryCardView: NSView {
     /// Fills the card for `state` and returns the whole size the view needs: shadow margin included, unless embedded.
     @discardableResult
     func render(_ new: CardViewState, typography: Typography, countdownStart sharedStart: CFTimeInterval? = nil) -> CGSize {
-        let isNewCard = state?.card != new.card
+        let isNewCard = state?.card != new.card || state?.presentation != new.presentation
         state = new
         self.typography = typography
         if isNewCard { countdownStart = new.card.countdown == nil ? nil : (sharedStart ?? CACurrentMediaTime()) }
@@ -592,7 +600,7 @@ final class DeliveryCardView: NSView {
     private func renderHiFi(_ new: CardViewState) -> CGSize {
         guard let hifi else { return .zero }
         let k = self.k
-        let size = hifi.render(new, scale: pillScale, readout: hifiReadout, remaining: remaining, fraction: countdownFraction, backing: backing)
+        let size = hifi.render(new, readout: hifiReadout, remaining: remaining, fraction: countdownFraction)
         frames = nil
         let margin = CardLayout.shadowMargin * k
         let panelSize = CGSize(width: size.width + 2 * margin, height: size.height + 2 * margin)
