@@ -7,7 +7,7 @@ struct DictationHookSection: View {
     var body: some View {
         let hook = model.dictationHook
         SettingsSection(
-            footer: "Runs your script when a recording starts, stops and finishes. Mouthtype doesn\u{2019}t wait for it.", continues: true
+            footer: SettingsFootnote.hook, continues: true
         ) {
             SettingsRow(.runScript) {
                 Button("Choose\u{2026}", action: model.chooseDictationScript).buttonStyle(.settings).fixedSize()

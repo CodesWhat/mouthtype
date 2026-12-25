@@ -290,7 +290,7 @@ struct DesignSwitchStyle: ToggleStyle {
                     Capsule().fill(DesignPalette.accentMark)
                     Capsule().fill(DesignPalette.accent).padding(1)
                 } else {
-                    Capsule().fill(DesignPalette.track)
+                    Capsule().fill(DesignPalette.switchOff)
                 }
                 Circle().fill(Color.white).frame(width: knob, height: knob).shadow(color: .black.opacity(0.25), radius: 0.5, y: 1).padding(2)
             }

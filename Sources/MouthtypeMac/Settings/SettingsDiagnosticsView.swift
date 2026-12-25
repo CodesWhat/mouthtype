@@ -48,7 +48,7 @@ struct SettingsDiagnosticsView: View {
                     ModalCardNote(text: "Another app keeps changing the Fn key mapping, so Remap Fn was turned off for this session. Dictation is using the plain Fn key.")
                 }
                 SettingsRow(.globeKey) {
-                    Button("Open Advanced", action: model.revealAdvanced).buttonStyle(.settings).fixedSize()
+                    Button("Open Advanced") { model.revealAdvanced(.remapFn) }.buttonStyle(.settings).fixedSize()
                         .accessibilityIdentifier("health-open-advanced")
                     Button("Keyboard Settings…", action: actions.openKeyboardSettings).buttonStyle(.settings).fixedSize()
                 }

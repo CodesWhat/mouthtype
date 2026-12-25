@@ -11,8 +11,6 @@ enum AdvancedSection: String, CaseIterable {
     case typed = "Type instead of paste"
     case formatted = "Paste with formatting"
     case files = "Files and automation"
-    case automation = "Automation"
-    case settingsFile = "Settings file"
 }
 
 extension SettingsView {
@@ -37,7 +35,7 @@ extension SettingsView {
             title: "Tone details",
             footer: sharedControlsEnabled
                 ? nil
-                : "Cleanup is Off, so these options don\u{2019}t apply yet."
+                : SettingsFootnote.tone
         ) {
             SettingsToggleRow(.fillers, isOn: Binding(get: { model.cleanup.fillers }, set: { model.setFillers($0) }), identifier: "settings-fillers")
             SettingsToggleRow(
@@ -83,8 +81,8 @@ extension SettingsView {
                     .disabled(!state.canRemapFn)
                 }
             }.id(AdvancedSection.files)
-            DictationHookSection(model: model).id(AdvancedSection.automation)
-            SettingsFileSection(transfer: model.transfer).id(AdvancedSection.settingsFile)
+            DictationHookSection(model: model)
+            SettingsFileSection(transfer: model.transfer)
         }
     }
 

@@ -8,8 +8,7 @@ struct TypedDeliverySection: View {
     var body: some View {
         SettingsSection(
             title: "Type instead of paste",
-            footer:
-                "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't confirm typed text landed, so Send after inserting doesn't follow it."
+            footer: SettingsFootnote.typed
         ) {
             ForEach(model.typedDeliveryBundleIDs, id: \.self) { bundleID in
                 appRow(bundleID)

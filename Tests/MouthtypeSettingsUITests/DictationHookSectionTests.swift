@@ -67,8 +67,7 @@ import Testing
     }
 
     @Test func theJumpMenuOffersTheSection() {
-        #expect(AdvancedSection.allCases.contains(.automation))
-        #expect(AdvancedSection.automation.rawValue == "Automation")
+        #expect(AdvancedSection.files.rawValue == "Files and automation", "the hook sits under this heading")
     }
 
     @Test func theChoiceAndTheTextSwitchStayOutOfASettingsFile() throws {

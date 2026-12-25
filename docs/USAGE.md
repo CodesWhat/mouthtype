@@ -108,7 +108,7 @@ To send a message as soon as you stop talking, open **Settings > Advanced > Send
 
 ## Match keyboard language
 
-If you switch keyboards to write in different languages, tick **Match keyboard** next to the Language picker in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
+If you switch keyboards to write in different languages, turn on the **Match keyboard** switch in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
 
 ## Type instead of paste
 
@@ -215,7 +215,7 @@ History, settings, dictionary and audio stay on this Mac. The default store is `
 
 ## Move your settings to another Mac
 
-Open **Settings > Advanced > Settings file** and choose **Export…**. On the other Mac, choose **Import…**, check the list and click **Import**. The file carries your settings, dictionary and phrases, never your history or audio. [What's in the file](SETTINGS.md#settings-file).
+Open **Settings > Advanced > Files and automation** and choose **Export…**. On the other Mac, choose **Import…**, check the list and click **Import**. The file carries your settings, dictionary and phrases, never your history or audio. [What's in the file](SETTINGS.md#settings-file).
 
 ## Website
 

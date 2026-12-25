@@ -501,6 +501,9 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
+    /// Whether the empty list is one nothing has been added to yet, rather than a failed read or a search.
+    var showsFirstTimeOutline: Bool { error == nil && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     /// What the page says when there are no takes to list.
     var emptyMessage: String {
         if let error { return error }

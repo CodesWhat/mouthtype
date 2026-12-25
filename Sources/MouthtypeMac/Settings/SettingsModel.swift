@@ -68,6 +68,10 @@ import UniformTypeIdentifiers
     private(set) var settingsHighlight = 0
     /// The row search last took the user to.
     private(set) var settingsRevealed: SettingID?
+    /// Speaks search results to VoiceOver, whose focus stays in the search field.
+    @ObservationIgnored var announcer: any Announcer = SystemAnnouncer()
+    @ObservationIgnored var announcementDelay = Duration.milliseconds(700)
+    @ObservationIgnored private var searchAnnouncement: Task<Void, Never>?
     var previewWallpaper = PreviewWallpaper.dark
     var previewStatus: PreviewStatus?
     var websiteDomain = ""
@@ -268,10 +272,11 @@ import UniformTypeIdentifiers
         settingsOpen = true
     }
 
-    /// Turns the Advanced switch on and opens the Settings modal on it, for hints that point there.
-    func revealAdvanced() {
+    /// Turns the Advanced switch on and opens the Settings modal at `row` there, for hints that point at it.
+    func revealAdvanced(_ row: SettingID) {
         setAdvancedOptions(true)
         openSettings(.advanced)
+        settingsRevealed = row
     }
 
     func closeSettings() {
@@ -285,8 +290,25 @@ import UniformTypeIdentifiers
         if settingsQuery.isEmpty { closeSettings() } else { settingsQuery = "" }
     }
 
-    func moveSettingsHighlight(by offset: Int, count: Int) {
-        settingsHighlight = min(max(settingsHighlight + offset, 0), max(count - 1, 0))
+    func moveSettingsHighlight(by offset: Int, among matches: [SettingEntry]) {
+        let target = min(max(settingsHighlight + offset, 0), max(matches.count - 1, 0))
+        guard target != settingsHighlight, matches.indices.contains(target) else { return }
+        settingsHighlight = target
+        // The match moved to is worth more than a count still waiting to be read.
+        searchAnnouncement?.cancel()
+        announcer.announce("\(matches[target].title), \(matches[target].place)")
+    }
+
+    /// Reads out how many settings match, once the typing has settled.
+    func announceSearch(matches: Int) {
+        searchAnnouncement?.cancel()
+        guard !settingsQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let text = matches == 0 ? "No settings match" : matches == 1 ? "1 setting" : "\(matches) settings"
+        searchAnnouncement = Task { [announcementDelay, announcer] in
+            try? await Task.sleep(for: announcementDelay)
+            guard !Task.isCancelled else { return }
+            announcer.announce(text)
+        }
     }
 
     /// Opens the page a search result is on and shows its row, turning Advanced on for a result that lives there.

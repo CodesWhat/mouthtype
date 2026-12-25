@@ -32,7 +32,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Type instead of paste | Off (no apps listed) | Settings > Advanced |
 | Paste with formatting | Off (no apps listed) | Settings > Advanced |
 | Say a phrase at the end to send | Off | Settings > Advanced |
-| Run a script (unreleased) | No script, Include the text off | Settings > Advanced > Automation |
+| Run a script (unreleased) | No script, Include the text off | Settings > Advanced > Files and automation |
 | Switch tone by voice | Off | Style > Cleanup |
 | Tone shortcuts (Formal, Casual, Very casual) | Off | Style > Cleanup |
 | Translate to, Translate shortcut | Not set, Off | Style > Cleanup |
@@ -86,7 +86,7 @@ See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation beha
 
 Home shows how to start a take with your own shortcut, then lists your recent dictations in one list grouped by day (Today, Yesterday, then dated), newest first, with the full text wrapped (nothing is cut off). It shows the newest 50 takes, and **Show older takes** at the bottom adds 50 more each time. The page goes back to 50 when you close the window. **Search saved takes** filters across your whole retained history by words in the text or the app name. **Transcribe a file…** is at the top.
 
-Beside the list are your words this week and today, your streak and the time saved, the same numbers as Stats. In a narrow window they're one line under the heading. A number with nothing behind it isn't shown.
+Beside the list are your words this week and today, your streak and the time saved, the same numbers as Stats. In a narrow window they're one line under the heading. A number with nothing behind it isn't shown. With nothing to show, the card keeps its place and says why, such as before your first take.
 
 When something needs repair, a line at the top says what, with a **Fix** button that opens Settings on Health. The reasons are the same ones Health shows: microphone or Accessibility access, the speech or cleanup model, the dictation input, saved spellings or phrases, and history that can't be opened, isn't saving or was reset after damage.
 
@@ -117,7 +117,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language (with a Match keyboard checkbox beside it that starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 
@@ -339,7 +339,7 @@ Superwhisper, Wispr Flow, Handy, MacWhisper and Spokenly history isn't supported
 
 **Boost saved words** in Settings > Advanced is off by default. It makes the speech model favour the spellings in your dictionary, so a name you saved comes out right while recognising instead of being fixed afterwards.
 
-You can also turn it on from the Names model row on the Setup Models card, which turns on Names on screen too and uses the same download and status line.
+You can also turn it on from the Names model row on the Setup Models step, which turns on Names on screen too and uses the same download and status line.
 
 The first time you turn it on, Mouthtype downloads an extra speech model of about 100 MB (Parakeet CTC 110M, CC BY 4.0, see the third-party notices). The line under the switch shows the download, then ready.
 
@@ -393,7 +393,7 @@ Nothing is stored: the names live in memory for that one dictation, aren't logge
 
 ### Settings file
 
-**Settings file** is the last section of Advanced, with **Export…** and **Import…**. Export writes one JSON file named `Mouthtype Settings YYYY-MM-DD.json`, so you can set up another Mac or keep a copy.
+**Settings file** is the last pair of rows under Files and automation in Advanced, with **Export…** and **Import…**. Export writes one JSON file named `Mouthtype Settings YYYY-MM-DD.json`, so you can set up another Mac or keep a copy.
 
 The file holds:
 
@@ -594,11 +594,17 @@ On the first ordinary launch with missing Microphone or Accessibility access, **
 - Existing users with both grants do not get an upgrade window.
 - Reopen it from **Settings > Health > Set Up Mouthtype**. A permission attention item in the menu also opens setup.
 
-Setup presents one focused card at a time: microphone access and preparation, Accessibility, speech model, shortcut readiness, Models, then a last card with the optional test take. It advances automatically only when the current prerequisite passes, skips components already ready and returns to an earlier prerequisite if it becomes unavailable. Denials and failures remain on their card with the appropriate settings or retry action. No permission is requested merely by advancing a card.
+Setup opens in a window the size of the Mouthtype window and goes one step at a time: Welcome, Microphone, Accessibility, a microphone check, the speech model, a shortcut check, a test take and its result, the optional models and Done. **Continue** and **Back** move one step, and Back never undoes a permission, download or setting. A step that needs something (Microphone access, Accessibility, the speech model or a working shortcut) keeps later steps from showing until it has it, and losing it takes you back there. A permission granted while its step is showing moves on by itself. **Set up later** is on every step but the last. Welcome shows on a first run and when you open Setup from Settings. A permission item in the menu opens it at the step that's missing. No permission is requested merely by moving between steps.
 
-The **Models** card lists every model download in one place, each as the same row: name and size, one line on why you'd want it, and its state (Ready, a Download button, or a progress bar). Speech model is required and shows its status there. Fast cleanup, Thorough cleanup and Names model are optional: **Download** starts the same download as in Settings, **Cancel** stops a cleanup download, and **Continue** skips whatever you left alone. Optional downloads keep going in the background if you close setup. Names model is the Boost saved words model of about 100 MB (see Boost saved words in Settings > Advanced). Its Download button turns on Boost saved words and Names on screen, exactly as the switches in Settings > Advanced do, then shows the same progress and ready line. Nothing here touches settings unless you press that button, and the Models card shows up again each time you reopen setup.
+The **microphone check** shows the live input level and names the microphone. Nothing is recorded, saved or pasted, and it stops when you leave the step or the window, or the Mac sleeps or locks. **Microphone Settings…** opens Settings > Microphone.
 
-The last card offers an optional **Try a test take**: it records about four seconds (or until you press Stop), shows the transcript and the input's peak level, and names the microphone. It never pastes, never touches the clipboard and saves no transcript or audio. If nothing came in, it says so and links to Sound settings. It won't start while a dictation is running.
+The **shortcut check** lights the key when you press your shortcut and turns Continue on. While that step is showing, the press starts no dictation. Other steps and other windows behave normally.
+
+The **Models** step lists every model download in one place, each as the same row: name and size, one line on why you'd want it, and its state (Ready, a Download button, or a progress bar). Speech model is required and shows its status there. Fast cleanup, Thorough cleanup and Names model are optional: **Download** starts the same download as in Settings, **Cancel** stops a cleanup download, and **Continue** skips whatever you left alone. Optional downloads keep going in the background if you close setup. Names model is the Boost saved words model of about 100 MB (see Boost saved words in Settings > Advanced). Its Download button turns on Boost saved words and Names on screen, exactly as the switches in Settings > Advanced do, then shows the same progress and ready line. Nothing here touches settings unless you press that button, and the Models step shows up again each time you reopen setup.
+
+The **test take** step is optional: **Try a test take** records until you press Stop (at most 15 seconds), shows the transcript, and if nothing was heard shows the input's peak level and names the microphone. It never pastes, never touches the clipboard and saves no transcript or audio. If nothing came in, it says so and links to Sound settings. It won't start while a dictation is running.
+
+After a take that heard speech, the next step says how fast you spoke next to typing, using the same typing speed, word count and speaking time as Stats, rounded down. A take under five words or three seconds of speech is too short to measure, and one no faster than typing just shows the text. **Try again** goes back to the test take. The result isn't saved and doesn't count toward Stats, streaks or trophies. Skipping the test take goes straight to the models.
 
 Setup shows real speech download/preparation/warm-up status and a retry after failure. The speech engine's existing download is reused.
 

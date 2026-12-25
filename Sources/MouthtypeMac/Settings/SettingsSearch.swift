@@ -4,7 +4,7 @@ import SwiftUI
 /// Every row the Settings panel can show. A row can only be drawn through one of these, so whatever is on a page is also searchable.
 enum SettingID: Hashable {
     case shortcut, recordingBehavior, language, autoDetect, matchKeyboard, mouseButton, sounds, liveWords, quietAudio
-    case microphone, inputs, bluetoothReady, microphoneTest, microphonePriority
+    case microphone, inputs, bluetoothReady, microphoneTest, microphonePriority, priorityFallback
     case launchAtLogin, showInDock, autoUpdates, updates, achievements
     case microphonePermission, accessibilityPermission, speechModel, cleanupModel, shortcutListener, howDictationWorks, globeKey
     case savedSpellings, phraseReplacements, speed, setup, status
@@ -21,7 +21,7 @@ enum SettingID: Hashable {
     static var all: [SettingID] {
         let head: [SettingID] = [
             .shortcut, .recordingBehavior, .language, .autoDetect, .matchKeyboard, .mouseButton, .sounds, .liveWords, .quietAudio,
-            .microphone, .inputs, .bluetoothReady, .microphoneTest, .microphonePriority,
+            .microphone, .inputs, .bluetoothReady, .microphoneTest, .microphonePriority, .priorityFallback,
             .launchAtLogin, .showInDock, .autoUpdates, .updates, .achievements,
             .microphonePermission, .accessibilityPermission, .speechModel, .cleanupModel, .shortcutListener, .howDictationWorks,
             .globeKey, .savedSpellings, .phraseReplacements, .speed, .setup, .status,
@@ -54,6 +54,19 @@ struct SettingEntry: Identifiable {
         guard let page else { return "Bottom of this panel" }
         return section.isEmpty ? page.title : "\(page.title) \u{00B7} \(section)"
     }
+}
+
+/// The notes under the sections and lists. The page draws each one and search reads it, so they can't drift apart.
+enum SettingsFootnote {
+    static let priority = "A device change during recording still cancels that take."
+    static let tone = "Cleanup is Off, so these options don\u{2019}t apply yet."
+    static let sendAfterInsert =
+        "Mouthtype checks that the text landed before sending. In terminals, it waits for the app to read the clipboard. It never sends in password fields."
+    static let typed =
+        "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't confirm typed text landed, so Send after inserting doesn't follow it."
+    static let formatted =
+        "Markdown like bold, links and lists pastes as formatted text in these apps. Terminals and split pastes stay plain. Type instead of paste wins if an app is on both lists."
+    static let hook = "Runs your script when a recording starts, stops and finishes. Mouthtype doesn\u{2019}t wait for it."
 }
 
 /// The words of every setting that applies right now. Rows take their title and detail from here, so search can't drift from the pages.
@@ -105,8 +118,6 @@ struct SettingsCatalog {
         let diagnostics = actions.diagnostics
         let tone = "Tone details"
         let needsBoost = "Requires Boost saved words."
-        let sendFootnote =
-            "Mouthtype checks that the text landed before sending. In terminals, it waits for the app to read the clipboard. It never sends in password fields."
         switch id {
         case .shortcut:
             return make(
@@ -149,7 +160,14 @@ struct SettingsCatalog {
                 .microphone, "", "Microphone test", "Say something and see what Mouthtype hears. Nothing is pasted or saved.",
                 keywords: "Test microphone")
         case .microphonePriority:
-            return make(.microphone, "", "Microphone priority list", "Rank your inputs. The first one that\u{2019}s connected wins the take.")
+            return make(
+                .microphone, "", "Microphone priority list", "Rank your inputs. The first one that\u{2019}s connected wins the take.",
+                keywords: "Add microphone " + SettingsFootnote.priority)
+        case .priorityFallback:
+            let listed = model.microphone.choice == .priorityList && model.microphone.priority != nil
+            return make(
+                .microphone, "", "Use System Default if no listed microphone is available", keywords: "priority fallback",
+                anchor: listed ? nil : .microphonePriority)
         case .launchAtLogin:
             return make(
                 .mac, "Startup", "Launch at login",
@@ -221,13 +239,13 @@ struct SettingsCatalog {
             return make(
                 .advanced, "History and storage", "Keep text for",
                 "Older takes lose their text, search entry and word timings. Their recordings follow the audio limit below.",
-                keywords: "retention")
+                keywords: "retention " + AudioRetentionSection.footnote)
         case .keepAudio:
-            return make(.advanced, "History and storage", "Keep finished audio for", "Recovery audio is kept 30 days first.", keywords: "retention recordings")
+            return make(.advanced, "History and storage", "Keep finished audio for", "Recovery audio is kept 30 days first.", keywords: "retention recordings " + AudioRetentionSection.footnote)
         case .audioSize:
             return make(
                 .advanced, "History and storage", "Completed audio size limit", "Oldest recordings are removed first.",
-                keywords: "storage GB")
+                keywords: "storage GB " + AudioRetentionSection.footnote)
         case .importHistory:
             return make(.advanced, "History and storage", "Import history", "Bring in past takes from another app. Audio isn\u{2019}t imported.")
         case .importedHistory:
@@ -253,7 +271,9 @@ struct SettingsCatalog {
                 model.boostSavedWords ? "Favours file and function names in your editor." : needsBoost)
         case .screenNames:
             return make(.advanced, "Recognition", "Names on screen", model.boostSavedWords ? "Favours names on screen in any app." : needsBoost)
-        case .fillers: return make(.advanced, tone, "Remove fillers")
+        case .fillers:
+            let off = !model.cleanup.enabled && !model.appStyles.enablesCleanup
+            return make(.advanced, tone, "Remove fillers", keywords: off ? SettingsFootnote.tone : "")
         case .spokenCommands:
             return make(
                 .advanced, tone, "Spoken commands and lists",
@@ -280,7 +300,7 @@ struct SettingsCatalog {
             let none = model.sendAfterInsertBundleIDs.isEmpty
             return make(
                 .advanced, "Send after inserting", "Apps", none ? "No apps send automatically after a paste." : "",
-                keywords: "Add App send after inserting " + sendFootnote)
+                keywords: "Add App send after inserting " + SettingsFootnote.sendAfterInsert)
         case .spokenSend:
             return make(
                 .advanced, "Send by voice", "Say a phrase at the end to send",
@@ -293,12 +313,12 @@ struct SettingsCatalog {
         case .typedApps:
             return make(
                 .advanced, "Type instead of paste", "Apps", model.typedDeliveryBundleIDs.isEmpty ? "No apps yet. Every app gets a paste." : "",
-                keywords: "Add App typed key events clipboard Chromium Electron remote desktop")
+                keywords: "Add App typed key events " + SettingsFootnote.typed)
         case .formattedApps:
             return make(
                 .advanced, "Paste with formatting", "Apps",
                 model.formattedPasteBundleIDs.isEmpty ? "No apps yet. Every paste is plain text." : "",
-                keywords: "Add App Markdown bold links lists formatted rich text")
+                keywords: "Add App rich text " + SettingsFootnote.formatted)
         case .dictionaryFile:
             return make(
                 .advanced, "Files and automation", "Dictionary file", diagnostics?.dictionaryError ?? "The saved spellings file, as plain text.",
@@ -311,7 +331,7 @@ struct SettingsCatalog {
         case .runScript:
             return make(
                 .advanced, "Files and automation", "Run a script", model.dictationHook.scriptName ?? "No script chosen.",
-                keywords: "automation hook recording starts, stops and finishes")
+                keywords: "automation hook " + SettingsFootnote.hook)
         case .includeText:
             return make(
                 .advanced, "Files and automation", "Include the text",

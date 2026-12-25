@@ -35,27 +35,40 @@ import MouthtypeCore
     }
 
     var canRemapFn: Bool { shortcut == nil }
-    var attentionText: String? {
-        if microphoneStatus != .authorized { return "Microphone access needed…" }
-        if !accessibilityGranted { return "Accessibility access needed…" }
-        if engineFailed { return "Speech model needs attention…" }
+    /// What is wrong with dictation right now, and how badly. Serious problems come first, so a minor one never hides them.
+    struct Attention: Equatable {
+        /// Serious: dictation or saving it doesn't work. Minor: worth a look.
+        enum Severity: Equatable { case serious, minor }
+        let text: String
+        let severity: Severity
+
+        static func serious(_ text: String) -> Attention { Attention(text: text, severity: .serious) }
+        static func minor(_ text: String) -> Attention { Attention(text: text, severity: .minor) }
+    }
+
+    var attention: Attention? {
+        if microphoneStatus != .authorized { return .serious("Microphone access needed…") }
+        if !accessibilityGranted { return .serious("Accessibility access needed…") }
+        if engineFailed { return .serious("Speech model needs attention…") }
+        if hotkeyHealth == .off { return .serious("Dictation input is off…") }
+        if historyOpenFailure != nil { return .serious("History couldn't be opened…") }
+        if historyWriteFailure { return .serious("History isn't saving…") }
         switch hotkeyHealth {
-        case .off: return "Dictation input is off…"
-        case .recovering: return "Dictation input is recovering…"
-        case .secureInputOn: return "Dictation is paused by Secure Input…"
-        case .listening: break
+        case .recovering: return .minor("Dictation input is recovering…")
+        case .secureInputOn: return .minor("Dictation is paused by Secure Input…")
+        case .off, .listening: break
         }
-        if canRemapFn, remapConflict { return "Another app keeps changing the Fn key mapping…" }
-        if canRemapFn, !remapChecked, globe?.hasConflict == true { return "Globe key conflicts with dictation…" }
-        if cleanupNeedsAttention { return "Cleanup model needs attention…" }
-        if dictionaryError != nil { return "Saved spellings need attention…" }
-        if phrasesError != nil { return "Phrase replacements need attention…" }
-        if historyOpenFailure != nil { return "History couldn't be opened…" }
-        if historyWriteFailure { return "History isn't saving…" }
-        if historyError != nil { return "Recent takes unavailable…" }
-        if historyNotice != nil { return "History was reset after damage…" }
+        if canRemapFn, remapConflict { return .minor("Another app keeps changing the Fn key mapping…") }
+        if canRemapFn, !remapChecked, globe?.hasConflict == true { return .minor("Globe key conflicts with dictation…") }
+        if cleanupNeedsAttention { return .minor("Cleanup model needs attention…") }
+        if dictionaryError != nil { return .minor("Saved spellings need attention…") }
+        if phrasesError != nil { return .minor("Phrase replacements need attention…") }
+        if historyError != nil { return .minor("Recent takes unavailable…") }
+        if historyNotice != nil { return .minor("History was reset after damage…") }
         return nil
     }
+
+    var attentionText: String? { attention?.text }
 
     /// The Health row: "Speed (last 50 takes): speech 0.21 s · cleanup 0.48 s · insert 0.03 s". Stages without a number are left out.
     var latencyReadout: String? {

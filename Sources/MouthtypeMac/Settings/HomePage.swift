@@ -119,6 +119,39 @@ struct HomeStats: Equatable {
     static let emptyText = "No stats yet. Dictate something and your numbers show up here."
 }
 
+/// What the stats card beside the Home list holds. The card is always there, so the list keeps one width.
+enum HomeStatsCard: Equatable {
+    case numbers(HomeStats)
+    case firstTime, loading, unavailable, nothingRecent
+
+    @MainActor init(_ stats: StatsModel?) {
+        guard let stats, stats.store != nil else {
+            self = .unavailable
+            return
+        }
+        if let numbers = HomeStats(snapshot: stats.snapshot) {
+            self = numbers.isEmpty ? .firstTime : .numbers(numbers)
+        } else if stats.snapshot != nil {
+            self = .nothingRecent
+        } else {
+            self = stats.error == nil ? .loading : .unavailable
+        }
+    }
+
+    /// The words under the outline. Loading has none.
+    var message: String? {
+        switch self {
+        case .numbers, .loading: nil
+        case .firstTime: HomeStats.emptyText
+        case .unavailable: "Stats aren’t available right now."
+        case .nothingRecent: "Nothing this week yet."
+        }
+    }
+}
+
+/// Parts of the Home page, for the layout tests.
+enum HomePart: Hashable { case page, title, list, card }
+
 /// The Home page scrolling in the window: the list, with the stats beside it when there is room.
 struct HomeScreen: View {
     /// The narrowest panel that has room for the stats column.
@@ -149,7 +182,7 @@ struct HomePage: View {
 
     var model: HomeLogModel
     /// Why dictation needs attention, the same line the menu shows. Nil hides the banner.
-    var attention: String?
+    var attention: SettingsDiagnostics.Attention?
     var fix: () -> Void = {}
     var resumeHistory: (() -> Void)?
     var title = HomeTitle()
@@ -159,6 +192,8 @@ struct HomePage: View {
     var isWide = false
     /// Renders set this to draw selection mode, which otherwise starts from the menu.
     var startsSelecting = false
+    /// Where the parts of the page ended up, for the layout tests.
+    var onFrame: (HomePart, CGRect) -> Void = { _, _ in }
 
     private struct RerunSelection: Identifiable { let id: String }
     @State private var selection: RerunSelection?
@@ -173,21 +208,24 @@ struct HomePage: View {
     }
 
     private var numbers: HomeStats? { HomeStats(snapshot: stats?.snapshot) }
-    /// The room kept for the stats column, so the list doesn't change width when the numbers arrive.
-    private var sideSpace: CGFloat { isWide && stats != nil ? Self.sideWidth + Self.sideGap : 0 }
+    /// The room kept for the stats column, the same whatever the card holds.
+    private var sideSpace: CGFloat { isWide ? Self.sideWidth + Self.sideGap : 0 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            top.padding(.trailing, sideSpace)
-            content
-                .frame(minHeight: sideSpace > 0 && numbers != nil ? 220 : nil, alignment: .top)
-                .padding(.trailing, sideSpace)
-                .overlay(alignment: .topTrailing) {
-                    if sideSpace > 0, let numbers {
-                        HomeStatsPanel(numbers: numbers)
-                    }
-                }
+        // A stack, so the page is as tall as whichever of the list and the card is taller.
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                top
+                content.modifier(HomeFrameReport(part: .list, report: onFrame))
+            }
+            .padding(.trailing, sideSpace)
+            if isWide {
+                HomeStatsPanel(card: HomeStatsCard(stats))
+                    .modifier(HomeFrameReport(part: .card, report: onFrame))
+            }
         }
+        .modifier(HomeFrameReport(part: .page, report: onFrame))
+        .coordinateSpace(.named("home-page"))
         .sheet(item: $selection) { item in
             TakeRerunSheet(id: item.id, home: model)
         }
@@ -222,13 +260,14 @@ struct HomePage: View {
                     .padding(.trailing, -9)
             }
             .frame(minHeight: DesignFrame.titleRow)
+            .modifier(HomeFrameReport(part: .title, report: onFrame))
             if !isWide, let line = numbers?.line {
                 Text(line).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 14)
                     .accessibilityIdentifier("home-stats-line")
             }
             if let attention {
-                HomeAttentionBanner(text: attention, fix: fix).padding(.top, 20)
+                HomeAttentionBanner(attention: attention, fix: fix).padding(.top, 20)
             }
             if let resumeHistory {
                 HomeNotice {
@@ -343,12 +382,7 @@ struct HomePage: View {
 
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            Text(model.emptyMessage)
-                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 56)
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
+            HomeEmptyList(message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline)
         } else {
             let items = HomeListItem.items(HomeDayGroup.group(model.takes))
             VStack(alignment: .leading, spacing: 20) {
@@ -401,6 +435,73 @@ struct HomePage: View {
         } else {
             row
         }
+    }
+}
+
+private struct HomeFrameReport: ViewModifier {
+    let part: HomePart
+    let report: (HomePart, CGRect) -> Void
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named("home-page"))
+        } action: {
+            report(part, $0)
+        }
+    }
+}
+
+/// A shape standing where text will go.
+private struct HomeOutlineBar: View {
+    var width: CGFloat
+    var height: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(DesignPalette.hair2).frame(width: width, height: height)
+    }
+}
+
+/// The list with no takes in it: the message where a first row would be, then, before the first take ever, the outline of
+/// three rows.
+private struct HomeEmptyList: View {
+    let message: String
+    let showsOutline: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(message)
+                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 14)
+                .frame(minHeight: 53, alignment: .top)
+            if showsOutline {
+                ForEach(Array([0.9, 0.65, 0.8].enumerated()), id: \.offset) { _, share in
+                    row(share)
+                }
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
+    }
+
+    /// The columns of a take row: time, text and the copy button's place.
+    private func row(_ share: Double) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            HomeOutlineBar(width: 48, height: 10)
+                .frame(width: HomeTakeRow.whenWidth, alignment: .leading).padding(.top, 5)
+            GeometryReader { proxy in
+                HomeOutlineBar(width: proxy.size.width * share, height: 10)
+            }
+            .frame(height: 10).padding(.top, 11)
+            HomeOutlineBar(width: 14, height: 14)
+                .frame(width: 30, height: 30)
+                .frame(width: HomeTakeRow.actionsWidth, alignment: .trailing)
+                .padding(.top, 3)
+        }
+        .padding(.init(top: 8, leading: 16, bottom: 8, trailing: 10))
+        .frame(minHeight: 53, alignment: .top)
+        .overlay(alignment: .top) { DesignHairline() }
+        .accessibilityHidden(true)
     }
 }
 
@@ -483,13 +584,11 @@ struct HomeQuietButtonStyle: ButtonStyle {
 
 /// The stats column beside the list.
 struct HomeStatsPanel: View {
-    let numbers: HomeStats
+    let card: HomeStatsCard
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if numbers.isEmpty {
-                note(HomeStats.emptyText)
-            } else {
+            if case let .numbers(numbers) = card {
                 ForEach(numbers.figures, id: \.label) { figure in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(figure.value).font(DesignFont.serif(30)).foregroundStyle(DesignPalette.ink)
@@ -502,6 +601,9 @@ struct HomeStatsPanel: View {
                     if !numbers.figures.isEmpty { DesignHairline().padding(.vertical, 6) }
                     note(saved)
                 }
+            } else {
+                outline
+                if let message = card.message { note(message).padding(.top, 4) }
             }
         }
         .padding(.horizontal, 22).padding(.vertical, 20)
@@ -511,6 +613,22 @@ struct HomeStatsPanel: View {
         .accessibilityIdentifier("home-stats")
     }
 
+    /// Where the numbers go: three figures, a line and a sentence. Still, so it never looks like it is loading for good.
+    private var outline: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array([96.0, 80, 70].enumerated()), id: \.offset) { _, label in
+                HStack(spacing: 8) {
+                    HomeOutlineBar(width: 44, height: 22)
+                    HomeOutlineBar(width: label, height: 10)
+                }
+                .frame(height: 36)
+            }
+            DesignHairline().padding(.vertical, 6)
+            HomeOutlineBar(width: 160, height: 10)
+        }
+        .accessibilityHidden(true)
+    }
+
     private func note(_ text: String) -> some View {
         Text(text).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
     }
@@ -518,26 +636,50 @@ struct HomeStatsPanel: View {
 
 /// A line above the list with its button on the right.
 struct HomeNotice<Content: View>: View {
+    /// Red instead of grey, from the danger red.
+    var serious = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         HStack(spacing: 12) { content() }
             .padding(.init(top: 10, leading: 16, bottom: 10, trailing: 10))
-            .background(RoundedRectangle(cornerRadius: 10).fill(DesignPalette.soft))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DesignPalette.hair, lineWidth: 1))
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(serious ? DesignPalette.danger.opacity(HomeAttentionBanner.fillOpacity) : DesignPalette.soft)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(serious ? DesignPalette.danger.opacity(0.45) : DesignPalette.hair, lineWidth: 1))
     }
 }
 
-/// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health.
+/// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health. A serious problem is red, with
+/// a warning triangle and "Problem" for VoiceOver, so the colour isn't the only sign.
 struct HomeAttentionBanner: View {
-    let text: String
+    static let fillOpacity = 0.1
+
+    let attention: SettingsDiagnostics.Attention
     let fix: () -> Void
 
+    private var serious: Bool { attention.severity == .serious }
+
+    /// The menu's line without its ellipsis: the Fix button is right here.
+    var text: String { attention.text.hasSuffix("…") ? String(attention.text.dropLast()) : attention.text }
+
+    var spoken: String { serious ? "Problem: \(text)" : text }
+
     var body: some View {
-        HomeNotice {
-            Text(text).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        HomeNotice(serious: serious) {
+            HStack(spacing: 8) {
+                if serious {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).accessibilityHidden(true)
+                }
+                Text(text).font(DesignFont.sans(14.5))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(spoken)
+            }
+            .foregroundStyle(serious ? DesignPalette.sideDanger : DesignPalette.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button("Fix", action: fix)
                 .buttonStyle(.designSecondary).fixedSize()
                 .accessibilityLabel("Fix: open Health in Settings")
