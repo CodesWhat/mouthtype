@@ -185,14 +185,16 @@ import Testing
         let held = skin.capsuleRect.size
         #expect(held.height == m.height)
         #expect(held.width >= m.labelX + m.recSlot + m.padRight)
-        #expect(held.width == ClassicPillLayout.evenCeil(m.labelX + max(m.recSlot, ceil(skin.recTextWidth)) + m.padRight, scale: NSScreen.main?.backingScaleFactor ?? 2))
+        // The scale the view rounds to: it has no window here.
+        let backing = NSScreen.main?.backingScaleFactor ?? 2
+        #expect(held.width == ClassicPillLayout.evenCeil(m.labelX + max(m.recSlot, ceil(skin.recTextWidth)) + m.padRight, scale: backing))
         // The approved drawing's widths at Standard, within AppKit's text measurement.
         if scale == .standard { #expect(abs(held.width - (kind == .matrix ? 152 : 160)) <= 4, "\(held.width)") }
         #expect(skin.controlFrames.isEmpty)
         skin.showRecording(locked: true)
         #expect(skin.capsuleRect.size == CGSize(width: m.lockedWidth, height: m.height))
         let frames = skin.controlFrames
-        #expect(frames == MatrixPillLayout.controlFrames(capsule: skin.capsuleRect, metrics: m))
+        #expect(frames == MatrixPillLayout.controlFrames(capsule: skin.capsuleRect, metrics: m, scale: backing))
         #expect(frames.values.allSatisfy { $0.width == m.controlSize })
         #expect(skin.bounds.contains(skin.capsuleRect))
     }
