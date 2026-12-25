@@ -199,6 +199,18 @@ private final class FakeClipboard: ClipboardWriting {
         #expect(surface.visible?.card.transcript == "second" && surface.visible?.copied == false)
     }
 
+    @Test func theNoAccessibilityCardLeavesWhenItsCountdownEnds() async {
+        let (presenter, surface, _, clock) = rig()
+        presenter.present(.needsAccessibility("hello"))
+        await until { clock.sleeperCount == 1 }
+        clock.advance(by: DeliveryCard.offerWindow - 0.1)
+        await settle()
+        #expect(surface.visible?.card.kind == .needsAccessibility)
+        clock.advance(by: 0.2)
+        await until { surface.visible == nil }
+        #expect(surface.visible == nil && presenter.state == nil)
+    }
+
     @Test func undoHandsOffAndTakesTheCardDown() {
         let (presenter, surface, _, _) = rig()
         var undone = 0
@@ -279,6 +291,14 @@ private final class FakeClipboard: ClipboardWriting {
         #expect(limit.header == "One minute left\nRecording stops at 20 minutes" && limit.actions.isEmpty)
     }
 
+    @Test func theNoAccessibilityCardIsQuietOffersCopyAndCountsDown() {
+        let card = DeliveryCard.needsAccessibility("t")
+        #expect(card.header == "Copied. Press Cmd+V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you")
+        #expect(card.kind.isQuiet && card.actions == [.copy] && card.transcript == "t" && card.countdown == DeliveryCard.offerWindow)
+        #expect(card.pillMessage?.headline == "Allow Accessibility in System Settings and Mouthtype pastes for you")
+        #expect(card.pillMessage?.isError == false)
+    }
+
     @Test func eachCardCaseHasItsHeaderAndActions() {
         #expect(DeliveryCard.secure("t").header == "Secure field, not pasted")
         #expect(DeliveryCard.nowhere("t").header == "Nothing to paste into")
@@ -296,6 +316,20 @@ private final class FakeClipboard: ClipboardWriting {
     init() { FontRegistry.registerBundledFonts() }
 
     private let words = (0..<70).map { "word\($0)" }.joined(separator: " ")
+
+    @Test(arguments: [TextFontChoice.system, .mono, .systema, .serif]) func theNoAccessibilityHeaderWrapsInsideItsBox(choice: TextFontChoice) throws {
+        _ = NSApplication.shared
+        let view = DeliveryCardView(frame: .zero)
+        let typography = Typography(choice: choice)
+        let card = DeliveryCard.needsAccessibility("Move the standup to three thirty.")
+        view.render(CardViewState(card: card), typography: typography)
+        let frames = try #require(view.frames)
+        let measured = NSAttributedString(string: card.header, attributes: [.font: typography.font(.header, scale: 1)])
+            .boundingRect(with: CGSize(width: frames.header.width, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        #expect(measured.width <= frames.header.width + 0.5 && frames.header.height >= measured.height - 0.5)
+        #expect(frames.header.maxY <= (frames.transcript?.minY ?? 0))
+        #expect(frames.buttons.count == 1)
+    }
 
     @Test func aLongTranscriptScrollsInsideAndAShortOneGrows() {
         _ = NSApplication.shared

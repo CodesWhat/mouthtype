@@ -591,6 +591,7 @@ final class DictationController {
             await fail(current, startError)
             return
         }
+        current.sawSecureInput = startSecureInput
         session = current
         if shuttingDown { return }
         if screenAwayDuringStart {
@@ -968,7 +969,9 @@ final class DictationController {
         // its field counts even when the start field was an ordinary one.
         let endsLocked =
             current.lockedPressEpoch != nil && current.lockedPressEpoch == awayEpoch && screenInterruptions?.presence() == false
+        let secureInputBefore = inserter.isSecureInputEnabled
         let releaseFocus = readFocus(noting: current.report, lockScreen: endsLocked ? .counts : current.lockScreen)
+        current.sawSecureInput = current.sawSecureInput || secureInputBefore || inserter.isSecureInputEnabled
         current.releasedInPasswordField = releaseFocus.isSecure
         reportStopped()
         enqueue { [self, current] previous in
@@ -1213,7 +1216,7 @@ final class DictationController {
             withheldFromTranslation = meantSecure ?? inserter.secureDestination(lockScreen: lockRule(session, since: awayEpoch))
             if withheldFromTranslation == nil {
                 do {
-                    let source = Locale.Language(identifier: (transcribed.language ?? .english).code)
+                    let source = Locale.Language(identifier: (transcribed.language ?? .english).appleCode)
                     let translation = try await translator.translate(cleaned.text, from: source, to: target)
                     if translation != cleaned.text {
                         translated = true
@@ -1278,7 +1281,7 @@ final class DictationController {
             result = await inserter.deliver(
                 cleaned.text, startFocus: session.startFocus, releaseFocus: releaseFocus,
                 take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text),
-                hold: { [weak self] in self?.screenHeld(since: awayEpoch) == true })
+                sawSecureInput: session.sawSecureInput, hold: { [weak self] in self?.screenHeld(since: awayEpoch) == true })
         }
         // The screen may have gone away inside the delivery, after the check above: nothing was sent, so the cut phrase goes
         // back into the remembered take, the card and History the same way. A split paste that stopped partway adds it to the
@@ -1457,7 +1460,7 @@ final class DictationController {
     /// Esc: stops the capture but keeps the audio in memory and offers Undo. The row is written as cancelled at
     /// once, so nothing is lost if the app quits during the window.
     private func cancelled() async {
-        guard phase == .recording, let current = session else { return }
+        guard phase == .recording, var current = session else { return }
         captureFinalizations += 1
         defer { captureFinalizations -= 1 }
         session = nil
@@ -1465,6 +1468,7 @@ final class DictationController {
         // The stop goes first: the read below can wait on an app that isn't answering.
         let stop = await stopCaptureFirst()
         // Undo can run this take later, so where it was cancelled counts as much as where a release would.
+        current.sawSecureInput = current.sawSecureInput || inserter.isSecureInputEnabled
         noteFocus(for: current.report)
         reportStopped()
         var kept: CapturedAudio?
@@ -1565,7 +1569,7 @@ final class DictationController {
             interruptedDuringStart = true
             return
         }
-        guard let current = session else { return }
+        guard var current = session else { return }
         captureFinalizations += 1
         defer { captureFinalizations -= 1 }
         session = nil
@@ -1574,6 +1578,7 @@ final class DictationController {
         // As on a release, the stop is under way before the focus read.
         let stop = capture.beginStopSalvaging()
         // Insert can run this take later, so where it was cut off counts as much as where a release would.
+        current.sawSecureInput = current.sawSecureInput || inserter.isSecureInputEnabled
         noteFocus(for: current.report)
         reportStopped()
         let keyUpAt = clock.nowNanos()

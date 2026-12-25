@@ -93,7 +93,8 @@ private final class Rig {
         inserter = TextInserter(
             focus: field, pasteboard: SystemPasteboard(board), poster: poster, keys: Keys(),
             schedule: { [unowned self] _, work in scheduled.append(work) }, now: { instant }, chunkedPaste: { _ in chunks },
-            sendsReturn: { _ in sends }, typesInsteadOfPaste: { types.contains($0) }, formatsPaste: { formats.contains($0) })
+            sendsReturn: { _ in sends }, typesInsteadOfPaste: { types.contains($0) }, formatsPaste: { formats.contains($0) },
+            isTrusted: { true })
     }
 
     func seed() throws {

@@ -17,6 +17,8 @@ struct DictationSession: Sendable {
     var lockedPressEpoch: Int?
     /// The key came up in a password field.
     var releasedInPasswordField = false
+    /// Secure Input was on at the start or the release.
+    var sawSecureInput = false
     /// The take was meant for a password field, or started on the lock screen. Unless it is delivered, it keeps no text and
     /// no audio.
     var meantSecure: Bool { lockScreen == .counts || releasedInPasswordField || startFocus?.isSecure == true }
@@ -425,7 +427,7 @@ struct DictationPipeline: Sendable {
         }
         takeSignposter.endInterval("engine", engineInterval)
         // Auto with several candidates is settled from the transcript, once per take. Live preview never detects.
-        let resolvedLanguage = transcription.language ?? languageResolver.resolve(language, text: transcription.text)
+        let resolvedLanguage = languageResolver.resolve(language, text: transcription.text, engine: transcription.language)
         transcription.language = resolvedLanguage
         // Editor names help this take and nothing else: they never reach the stored record.
         transcription.boostTermsApplied = VocabularyBoostSetting.withoutEditorTerms(

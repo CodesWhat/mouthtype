@@ -708,10 +708,12 @@ struct AcceptRecheck {
         return leading + result.trimmingCharacters(in: .whitespacesAndNewlines) + String(trailing)
     }
 
-    /// Detects across every supported language, primary first so a short or unsure selection falls back to it.
+    /// Detects across every language Apple can name, primary first so a short or unsure selection falls back to it.
+    /// The others stay out unless one is primary: the first of them would take every selection that isn't clear.
     private func detectLanguage(of text: String) -> DictationLanguage {
         let primary = primaryLanguage()
-        return languageResolver.detect(text, candidates: [primary] + DictationLanguage.allCases.filter { $0 != primary })
+        let others = DictationLanguage.allCases.filter { $0 != primary && NLLanguageDetector.nameable.contains($0) }
+        return languageResolver.detect(text, candidates: [primary] + others)
     }
 
     /// The deterministic stages plus the tone pass. Formal also softens swearing; the other tones leave it as written.

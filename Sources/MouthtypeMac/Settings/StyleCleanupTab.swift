@@ -227,7 +227,7 @@ struct StyleCleanupTab: View {
     private var targetChoices: [DesignChoice<String>] {
         var choices = [DesignChoice("Not set", "")] + model.translationLanguages
         if !choices.contains(where: { $0.value == model.translateTarget }) {
-            let name = Locale.current.localizedString(forIdentifier: model.translateTarget) ?? model.translateTarget
+            let name = DictationLanguage.name(forAppleIdentifier: model.translateTarget) ?? model.translateTarget
             choices.append(DesignChoice(name, model.translateTarget))
         }
         return choices
@@ -235,7 +235,7 @@ struct StyleCleanupTab: View {
 
     private func startDownload(_ source: DictationLanguage) {
         download = Self.nextDownload(
-            after: download, from: Locale.Language(identifier: source.code),
+            after: download, from: Locale.Language(identifier: source.appleCode),
             to: Locale.Language(identifier: model.translateTarget))
     }
 

@@ -194,7 +194,7 @@ protocol DictationInserting: AnyObject {
     /// stops there and the text waits on a Copy card.
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
@@ -236,7 +236,7 @@ extension DictationInserting {
     }
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }

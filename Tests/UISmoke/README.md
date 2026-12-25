@@ -22,7 +22,7 @@ Settings window that doesn't open, or a dictation that doesn't get through to it
   (`MOUTHTYPE_UI_SMOKE_INSERT=1`), so delivery reads the real Accessibility focus and pastes with a real Cmd-V instead of landing
   on the Copy card. It sends `mouthtype://smoke/dictate` and waits up to 60 s for the document's text to contain
   "Mouthtype smoke test take.". If that never happens it says whether the "Nothing to paste into" card showed, which means
-  Mouthtype read no focus because Accessibility isn't trusted for it. The document is an untitled throwaway and TextEdit is
+  Mouthtype found no paste target, or the "Copied. Press Cmd+V to paste" card, which means Accessibility isn't trusted for it. The document is an untitled throwaway and TextEdit is
   terminated afterwards.
 
 Apart from the insertion test, none of it touches the microphone, a speech model or the cleanup model, and Mouthtype asks

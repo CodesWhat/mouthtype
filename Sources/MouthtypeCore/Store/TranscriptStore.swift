@@ -336,7 +336,7 @@ public final class TranscriptStore: Sendable {
                 ("asr_confidence", t.confidence.map { Double($0) }), ("language", record.language),
                 ("word_timings_json", timings), ("boost_terms_applied_json", boost),
                 ("asr_done_ms", record.asrDoneMs), ("speech_onset_ms", record.speechOnsetMs),
-                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.wordCount(record.rawText)),
+                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.spokenWordCount(record.rawText)),
             ])
     }
 
@@ -346,10 +346,16 @@ public final class TranscriptStore: Sendable {
 
     private static func insertionColumns(_ record: InsertionRecord) -> [(String, (any DatabaseValueConvertible)?)] {
         let cleanup = record.cleanup
+        // Stats times these words against the audio, so a translated take counts what was said.
+        var wordsFinal = TextMetrics.spokenWordCount(record.finalText)
+        if record.translatedTo != nil, !record.finalText.isEmpty, let spoken = record.detText {
+            let count = TextMetrics.spokenWordCount(spoken)
+            if count > 0 { wordsFinal = count }
+        }
         var columns: [(String, (any DatabaseValueConvertible)?)] = [
             ("status", DictationStatus.inserted),
             ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
-            ("words_final", TextMetrics.wordCount(record.finalText)), ("chars_final", record.finalText.count),
+            ("words_final", wordsFinal), ("chars_final", record.finalText.count),
             // Written with final_text, so it only ever describes the text kept there.
             ("translated_to", record.keepsText && !record.finalText.isEmpty ? record.translatedTo : nil),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),
@@ -684,9 +690,25 @@ public final class TranscriptStore: Sendable {
                 arguments += [DictationStatus.inserted]
             }
         } else {
-            guard let pattern = FTS5Pattern(matchingAllPrefixesIn: trimmed) else { return [] }
-            search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
-            arguments += [pattern.rawPattern]
+            // The index splits words at spaces and punctuation, so it can't find a word inside Chinese, Japanese or Thai.
+            // Those words are looked for in the text itself, and every other word stays with the index, which folds case
+            // and accents beyond ASCII.
+            let terms = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            let unspaced = terms.filter { $0.contains(where: TextScript.isSpaceless) }
+            let indexed = terms.filter { !$0.contains(where: TextScript.isSpaceless) }.joined(separator: " ")
+            if let pattern = FTS5Pattern(matchingAllPrefixesIn: indexed) {
+                search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
+                arguments += [pattern.rawPattern]
+            } else if unspaced.isEmpty {
+                return []
+            }
+            for term in unspaced {
+                search += """
+                     AND (instr(lower(final_text), lower(?)) > 0 OR instr(lower(raw_text), lower(?)) > 0
+                        OR instr(lower(app_name), lower(?)) > 0)
+                    """
+                arguments += [term, term, term]
+            }
         }
         arguments += [limit]
         return try TakeRecord.fetchAll(

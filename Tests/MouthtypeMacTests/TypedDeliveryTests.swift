@@ -306,14 +306,15 @@ private struct TypingRig {
     let inserter: TextInserter
 
     init(
-        listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), input: @escaping @MainActor () -> UInt64? = { 0 }, sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil
+        listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), input: @escaping @MainActor () -> UInt64? = { 0 }, sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil,
+        isTrusted: @escaping @MainActor () -> Bool = { true }
     ) {
         self.ticker = ticker
         inserter = TextInserter(
             focus: focus, pasteboard: pasteboard, poster: poster, keys: FixedKeys(),
             schedule: { _, _ in },
             sleep: sleep ?? { delay in await MainActor.run { ticker.sleeps.append(delay) } },
-            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) })
+            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) }, isTrusted: isTrusted)
     }
 
     /// Another element in the same app, as when focus moves to a different field.
@@ -470,6 +471,19 @@ private struct TypingRig {
         let card = DeliveryCard.forDelivery(result, transcript: text)
         #expect(card?.transcript == rest && card?.actions == [.copy])
         #expect(rig.pasteboard.touches == 0)
+    }
+
+    @Test func theGrantGoingMidTypeStopsAnAppThatNeverExposedAnElement() async {
+        var granted = true
+        let rig = TypingRig(isTrusted: { granted })
+        rig.focus.current.element = nil
+        rig.poster.afterEvent = { count in if count == 2 { granted = false } }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(rig.poster.events.count == 2)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+        #expect(DeliveryCard.forDelivery(result, transcript: text)?.header == "Typing stopped\nThe rest is here to copy")
     }
 
     @Test func aSecureFieldTakingFocusMidTypeStops() async {
@@ -697,7 +711,7 @@ private struct TypingRig {
         let focus = TypingFocus(FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)))
         let inserter = TextInserter(
             focus: focus, pasteboard: RecordingPasteboard(), poster: poster, keys: FixedKeys(), schedule: { _, _ in },
-            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true })
+            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true }, isTrusted: { true })
         poster.afterEvent = { count in if count == 1 { input.value += 1 } }
         let result = await inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
         #expect(result.outcome == .partialPaste && poster.events.count == 1)

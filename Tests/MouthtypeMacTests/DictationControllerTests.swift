@@ -447,15 +447,19 @@ private final class FakeInserter: DictationInserting {
         if let desktop { return desktop.secureDestination() }
         return secureNow
     }
+    /// Whether each delivery was told Secure Input had been on.
+    private(set) var secureInputSeen: [Bool] = []
     /// The hold check the controller handed the last delivery.
     private(set) var holdCheck: (@MainActor () -> Bool)?
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
         holdCheck = hold
+        secureInputSeen.append(sawSecureInput)
         if let desktop {
-            return await desktop.deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, hold: hold)
+            return await desktop.deliver(
+                text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, sawSecureInput: sawSecureInput, hold: hold)
         }
         return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
@@ -871,7 +875,8 @@ private func attachDesktop(to rig: Rig) -> FakeDesktop {
     let desktop = FakeDesktop()
     // The restricted pid matches nothing here, so a take that got as far as pasting would touch no clipboard.
     let inserter = TextInserter(
-        syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop))
+        syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop),
+        isTrusted: { true })
     let state = rig.screenState
     inserter.screenAway = { state.locked == true }
     inserter.liveScreenAway = { state.locked == true }
@@ -7499,6 +7504,28 @@ private struct RewritingSmart: SmartCleaning {
         #expect(events.shape == shape("kept"))
         #expect(events.all.map(\.app) == [Self.notes, Self.notes, nil])
         #expect(events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["start", "release", "neither"])
+    func deliveryIsToldSecureInputWasOn(at moment: String) async {
+        let rig = Rig()
+        rig.inserter.isSecureInputEnabled = moment == "start"
+        await rig.controller.handle(.pressed(at: keyDown))
+        // The start read is over once the press returns.
+        rig.inserter.isSecureInputEnabled = moment == "release"
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.secureInputSeen == [moment != "neither"])
+    }
+
+    @Test(arguments: ["undo", "insert"])
+    func aTakeRunAgainRemembersSecureInputFromWhereItEnded(path: String) async {
+        let rig = Rig()
+        await endForLater(rig, path) { rig.inserter.isSecureInputEnabled = true }
+        rig.inserter.isSecureInputEnabled = false
+        await runAgain(rig, path)
+        #expect(rig.inserter.secureInputSeen == [true])
     }
 
     /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or

@@ -90,7 +90,7 @@ Use `127.0.0.1` in the base URL. `localhost` is accepted, but some programs try 
 | --- | --- |
 | `file` | Required. The same [types and limits](FILE-TRANSCRIPTION.md#limits) as in the app, and the file name has to end in one of them |
 | `model` | Required, because OpenAI clients send it. Any value is accepted and ignored. Mouthtype uses the model you chose |
-| `language` | A two letter code Mouthtype supports, such as `de`. Left out, your dictation language applies |
+| `language` | A two letter code Mouthtype supports, such as `de`. Norwegian is `no` or `nb`. Left out, your dictation language applies |
 | `response_format` | `json` (default), `text`, `srt`, `vtt` or `verbose_json` |
 | `timestamp_granularities[]` | `segment` or `word`, with `verbose_json` only |
 | `stream` | `true` is refused. Streaming isn't supported |

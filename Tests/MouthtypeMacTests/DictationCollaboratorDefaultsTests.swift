@@ -216,7 +216,7 @@ private final class BarePill: DictationPill {
         let take = LastTranscriptTake(id: "t", startedAt: Date(timeIntervalSince1970: 0), text: "hi")
         let viaTake = await inserter.deliver("a", startFocus: nil, releaseFocus: moved, take: take)
         #expect(viaTake.outcome == .failed("Focus changed before the text was typed"))
-        let viaHold = await inserter.deliver("b", startFocus: nil, releaseFocus: inserter.focus, take: take, hold: { true })
+        let viaHold = await inserter.deliver("b", startFocus: nil, releaseFocus: inserter.focus, take: take, sawSecureInput: false, hold: { true })
         #expect(viaHold.finalText == "delivered")
         #expect(inserter.delivered == ["b"])
         #expect(inserter.remembered == ["a"])

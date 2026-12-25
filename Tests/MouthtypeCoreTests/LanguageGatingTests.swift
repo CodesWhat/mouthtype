@@ -135,8 +135,8 @@ import Testing
     @Test func codesParse() {
         #expect(DictationLanguage(code: "de-AT") == .german)
         #expect(DictationLanguage(code: "pt_BR") == .portuguese)
-        #expect(DictationLanguage(code: "zh") == nil)
-        #expect(DictationLanguage.allCases.count == 28)
+        #expect(DictationLanguage(code: "th") == nil)
+        #expect(DictationLanguage.allCases.count == 38)
         #expect(DictationLanguage.isEnglish(nil))
         #expect(!DictationLanguage.isEnglish(.polish))
     }

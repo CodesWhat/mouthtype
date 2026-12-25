@@ -62,14 +62,9 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             tokenizerFolder = try await Self.verifiedTokenizerFolder(variant: variant)
         }
         let loadStart = clock.now
-        let config = WhisperKitConfig(
-            modelFolder: folder.path,
-            tokenizerFolder: tokenizerFolder,
-            computeOptions: Self.computeOptions(variant: variant, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, chip: Self.chip),
-            verbose: false,
-            logLevel: .none,
-            load: true,
-            download: false
+        let config = Self.kitConfig(
+            folder: folder, tokenizerFolder: tokenizerFolder,
+            computeOptions: Self.computeOptions(variant: variant, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, chip: Self.chip)
         )
         kit = try await WhisperKit(config)
         let loadTime = clock.now - loadStart
@@ -77,6 +72,19 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
             downloadSeconds: alreadyPresent ? 0 : downloadTime.seconds,
             loadSeconds: loadTime.seconds,
             downloaded: !alreadyPresent
+        )
+    }
+
+    static func kitConfig(folder: URL, tokenizerFolder: URL, computeOptions: ModelComputeOptions) -> WhisperKitConfig {
+        WhisperKitConfig(
+            modelFolder: folder.path,
+            tokenizerFolder: tokenizerFolder,
+            computeOptions: computeOptions,
+            textDecoder: CandidateTextDecoder(),
+            verbose: false,
+            logLevel: .none,
+            load: true,
+            download: false
         )
     }
 
@@ -136,6 +144,88 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
         variant.hasSuffix(".en") ? "en" : request.whisperLanguage
     }
 
+    /// The codes Whisper's detection may pick from for this take. Empty when the language is already decided.
+    static func detectionCandidates(variant: String, request: DictationLanguageRequest) -> [String] {
+        decodingLanguage(variant: variant, request: request) == nil ? request.possibleLanguages.map(\.code) : []
+    }
+
+    /// Whisper invents lines on quiet stretches, so segments whose audio is silent are left out. A result that keeps every
+    /// segment keeps its own text and words. Otherwise both are built again from the kept segments' tokens, the text the way
+    /// WhisperKit builds it.
+    static func heard(
+        _ results: [TranscriptionResult], samples: [Float], firstSpecialToken: Int, decode: ([Int]) -> String
+    ) -> (text: String, words: [WordTiming]) {
+        var silent = SilentSpans.silent(
+            results.flatMap(\.segments).map { (start: Double($0.start), end: Double($0.end)) }, in: samples
+        )[...]
+        var texts: [String] = []
+        var words: [WordTiming] = []
+        for result in results {
+            let dropped = silent.prefix(result.segments.count)
+            silent = silent.dropFirst(result.segments.count)
+            let spoken: [SpokenWord] = result.segments.flatMap { $0.words ?? [] }.map {
+                let timing = WordTiming(
+                    word: $0.word.trimmingCharacters(in: .whitespaces),
+                    start: Double($0.start), end: Double($0.end), confidence: $0.probability
+                )
+                return (timing, $0.tokens)
+            }
+            guard dropped.contains(true) else {
+                texts.append(result.text)
+                words += spoken.map(\.timing)
+                continue
+            }
+            let tokens = zip(result.segments, dropped).flatMap { segment, dropped in
+                segment.tokens.filter { $0 < firstSpecialToken }.map { (id: $0, kept: !dropped) }
+            }
+            let kept = tokens.filter(\.kept).map(\.id)
+            let text = cleaned(decode(kept))
+            if !text.isEmpty { texts.append(text) }
+            words += keptWords(spoken, tokens: tokens, decode: decode)
+        }
+        return (texts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines), words)
+    }
+
+    /// Text decoded from only some of a result's tokens: without the U+FFFD left by a character split at a dropped boundary,
+    /// and without the double space a removed piece can leave.
+    private static func cleaned(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{FFFD}", with: "").split(separator: " ").joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private typealias SpokenWord = (timing: WordTiming, tokens: [Int])
+
+    /// `words` cut down to the kept tokens. A segment's `words` can't be used for this: WhisperKit merges punctuation into the
+    /// word beside it across segments, then deals whole words out by token count, so a segment can hold its neighbor's word.
+    private static func keptWords(_ words: [SpokenWord], tokens: [(id: Int, kept: Bool)], decode: ([Int]) -> String) -> [WordTiming] {
+        let wordTokens = words.flatMap(\.tokens)
+        // Pairs each word token with the same token in the segments, which say whether it was kept.
+        var unmatchedSegment = Set<Int>()
+        var unmatchedWord = Set<Int>()
+        for change in wordTokens.difference(from: tokens.map(\.id)) {
+            switch change {
+            case let .remove(offset, _, _): unmatchedSegment.insert(offset)
+            case let .insert(offset, _, _): unmatchedWord.insert(offset)
+            }
+        }
+        var next = 0
+        let kept = wordTokens.indices.map { index in
+            if unmatchedWord.contains(index) { return false }
+            while unmatchedSegment.contains(next) { next += 1 }
+            defer { next += 1 }
+            return tokens[next].kept
+        }
+        var offset = 0
+        return words.compactMap { word in
+            let own = zip(word.tokens, kept[offset..<offset + word.tokens.count]).filter(\.1).map(\.0)
+            offset += word.tokens.count
+            guard !own.isEmpty else { return nil }
+            var timing = word.timing
+            timing.word = cleaned(own.count == word.tokens.count ? timing.word : decode(own))
+            return timing.word.isEmpty ? nil : timing
+        }
+    }
+
     public func transcribe(samples: [Float], language request: DictationLanguageRequest) async throws -> Transcription {
         guard let kit else { throw EngineError.notPrepared(id: id) }
         var tokens: [Int]?
@@ -147,17 +237,17 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
         let options = Self.decodingOptions(promptTokens: tokens, language: Self.decodingLanguage(variant: variant, request: request))
         let clock = ContinuousClock()
         let start = clock.now
-        let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
-        let elapsed = (clock.now - start).seconds
-        let words = results.flatMap(\.segments).flatMap { $0.words ?? [] }.map {
-            WordTiming(
-                word: $0.word.trimmingCharacters(in: .whitespaces),
-                start: Double($0.start), end: Double($0.end), confidence: $0.probability
-            )
+        let results = try await CandidateTextDecoder.$candidates.withValue(Self.detectionCandidates(variant: variant, request: request)) {
+            try await kit.transcribe(audioArray: samples, decodeOptions: options)
         }
+        let elapsed = (clock.now - start).seconds
+        let heard = Self.heard(
+            results, samples: samples, firstSpecialToken: kit.tokenizer?.specialTokens.specialTokenBegin ?? .max,
+            decode: { kit.tokenizer?.decode(tokens: $0) ?? "" }
+        )
         return Transcription(
-            text: results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines),
-            words: words,
+            text: heard.text,
+            words: heard.words,
             confidence: nil,
             processingSeconds: elapsed,
             engineID: id,

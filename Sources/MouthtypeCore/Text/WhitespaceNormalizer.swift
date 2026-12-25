@@ -42,7 +42,7 @@ struct WhitespaceNormalizer: Sendable {
         if previous == "(" { return true }
         let next: Character? = i + 1 < chars.count ? chars[i + 1] : nil
         switch c {
-        case ",", "?", "!", ")", "\u{2026}":
+        case ",", "?", "!", ")", "\u{2026}", "،", "؛", "؟", "。", "，", "、", "？", "！":
             return true
         case ";", ":":
             if let next, next == ")" || next == "(" { return false }

@@ -308,7 +308,7 @@ import MouthtypeCore
                 "translation.target", "Translate to", keys: [TranslateShortcut.targetKey],
                 read: { TranslateShortcut.targetIdentifier($0) ?? "" },
                 normalize: allowed { $0.isEmpty || ($0.count <= 35 && $0.wholeMatch(of: /[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*/) != nil) },
-                describe: { $0.isEmpty ? "Not set" : Locale.current.localizedString(forIdentifier: $0) ?? $0 },
+                describe: { $0.isEmpty ? "Not set" : DictationLanguage.name(forAppleIdentifier: $0) ?? $0 },
                 apply: { identifier, model in
                     model.setTranslateTarget(identifier)
                     return nil
