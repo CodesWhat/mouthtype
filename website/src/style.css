@@ -373,6 +373,31 @@ h1 em {
   padding: 105px 0 75px;
   align-items: start;
 }
+.home-shot {
+  padding: 80px 0 20px;
+  border-top: 1px solid var(--line);
+}
+.home-shot h2 {
+  font-size: clamp(34px, 9.4vw, 76px);
+}
+.home-shot .section-heading > p {
+  max-width: none;
+}
+.home-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 32px;
+}
+@media (max-width: 600px) {
+  .home-shot {
+    padding-top: 48px;
+  }
+  .home-shot img {
+    max-width: 402px;
+    margin: 24px auto 0;
+  }
+}
 .story > * {
   min-width: 0;
 }

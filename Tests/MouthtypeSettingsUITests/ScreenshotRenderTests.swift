@@ -15,6 +15,8 @@ struct ScreenshotRenderTests {
     private static let margin: CGFloat = 40
     private static let scale: CGFloat = 2
     private static let radius: CGFloat = 16
+    /// Letter tiles stand in for the icons of whichever apps this Mac has installed.
+    private static let noApps = AppIconResolver { _ in nil }
 
     @Test func renderTheSet() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -23,12 +25,21 @@ struct ScreenshotRenderTests {
         try #require(version.first?.isNumber == true, "the version must be a number such as 1.2.0, not \(version)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         FontRegistry.registerBundledFonts()
+        // The same pictures on any Mac: US English times and numbers whatever this Mac is set to. It lives only in this test
+        // process.
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(
+            arguments.merging(["AppleLocale": "en_US", "AppleICUForce12HourTime": true, "AppleICUForce24HourTime": false]) { $1 },
+            forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
+        let afternoon = try at(15, 22).formatted(date: .omitted, time: .shortened)
+        try #require(afternoon.hasPrefix("3:22") && afternoon.hasSuffix("PM"), "times are not in US English: \(afternoon)")
 
         let scratch = TestScratch.folder("screenshots")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         let defaults = TestDefaults.make("Screenshots")
         let home = try await homeLog(in: scratch)
-        let stats = try await statsModel(home.store, defaults: defaults)
+        let stats = try await statsModel(home.store, today: home.today, defaults: defaults)
         let words = try dictionary(in: scratch)
         let transforms = try transforms(in: scratch)
         var styles = AppCleanupStyles()
@@ -58,11 +69,16 @@ struct ScreenshotRenderTests {
         ]
         for dark in [false, true] {
             let theme = dark ? "dark" : "light"
+            // The numbers and the list alone, where the whole window would be too small to read on a phone.
+            let narrow = try phoneCrop(home.model, stats: stats)
+            let fitting = NSHostingView(rootView: narrow).fittingSize
+            try save(
+                try card(try await draw(narrow, dark: dark, size: fitting), dark: dark), to: directory, name: "home-phone-\(theme)")
             var homeWindow: CGImage?
             for (name, page, tab) in pages {
                 model.page = page
                 let view = SettingsView(
-                    model: model, actions: actions, solid: true, favicons: SettingsRender.favicons, version: version, styleTab: tab)
+                    model: model, actions: actions, solid: true, favicons: SettingsRender.favicons, appIcons: Self.noApps, version: version, styleTab: tab)
                 let shot = try await draw(view, dark: dark, size: Self.size)
                 if page == .home { homeWindow = shot }
                 try save(try window(shot, dark: dark), to: directory, name: "\(name)-\(theme)")
@@ -84,7 +100,13 @@ struct ScreenshotRenderTests {
         return try #require(Calendar.current.date(byAdding: .day, value: -daysAgo, to: today))
     }
 
-    private func homeLog(in directory: URL) async throws -> (model: HomeLogModel, store: TranscriptStore) {
+    private struct Take {
+        var at: Date
+        var text: String
+        var app: String
+    }
+
+    private func homeLog(in directory: URL) async throws -> (model: HomeLogModel, store: TranscriptStore, today: [Take]) {
         let store = try TranscriptStore(url: directory.appendingPathComponent("takes.sqlite"))
         let takes: [(Date, String, String)] = [
             (try at(15, 22), "Can you move the review to Thursday afternoon? I have the planning call until two.", "Slack"),
@@ -98,19 +120,20 @@ struct ScreenshotRenderTests {
             (try at(11, 5), "Add a test for the empty list before we merge, then tag me for review.", "Slack"),
             (try at(17, 48, daysAgo: 1), "Thanks for the notes. I'll have the second draft to you on Friday.", "Mail"),
         ]
+        let today = takes.filter { Calendar.current.isDateInToday($0.0) }.map { Take(at: $0.0, text: $0.1, app: $0.2) }
         for (started, text, app) in takes {
             let id = try store.begin(DictationStart(startedAt: started, target: DictationTarget(appName: app)))
             try store.recordInsertion(id, InsertionRecord(finalText: text))
         }
         let model = HomeLogModel(store: store, copy: { _ in }, observing: false)
         await model.loadText()
-        return (model, store)
+        return (model, store, today)
     }
 
-    /// The numbers on Home and Stats, over fixed October dates.
-    private func statsModel(_ store: TranscriptStore, defaults: UserDefaults) async throws -> StatsModel {
+    /// The numbers on Home and Stats, over fixed October dates. Today's words and tape are the takes Home lists, at the same
+    /// times of day.
+    private func statsModel(_ store: TranscriptStore, today: [Take], defaults: UserDefaults) async throws -> StatsModel {
         var snapshot = StatsPagesRenderTests.snapshot
-        snapshot.report.wordsToday = 534
         snapshot.report.wordsThisWeek = 5_539
         snapshot.report.wordsAllTime = 11_296
         snapshot.report.dictationCount = 49
@@ -126,11 +149,16 @@ struct ScreenshotRenderTests {
         var hours = [Int](repeating: 0, count: 24)
         (hours[9], hours[12], hours[13], hours[15]) = (96, 100, 17, 92)
         snapshot.hourlyWords = hours
-        snapshot.todayTakes = [(8.5, 40, 12), (11.0, 90, 30), (12.0, 180, 68)].map { hour, words, seconds in
-            TodayTake(
-                startedAt: Date(timeIntervalSince1970: StatsPagesRenderTests.midnight + hour * 3_600), secondsIntoDay: Int(hour * 3_600),
-                words: words, durationMs: seconds * 1_000, appName: "Slack")
+        snapshot.todayTakes = today.sorted { $0.at < $1.at }.map { take in
+            let time = Calendar.current.dateComponents([.hour, .minute], from: take.at)
+            let seconds = (time.hour ?? 0) * 3_600 + (time.minute ?? 0) * 60
+            let words = TextMetrics.spokenWordCount(take.text)
+            // 380 ms a word is the 158 words a minute shown above.
+            return TodayTake(
+                startedAt: Date(timeIntervalSince1970: StatsPagesRenderTests.midnight + Double(seconds)), secondsIntoDay: seconds,
+                words: words, durationMs: words * 380, appName: take.app)
         }
+        snapshot.report.wordsToday = snapshot.todayTakes.reduce(0) { $0 + $1.words }
         snapshot.records = ArcadeRecords(
             wpm: Record(value: 202, setOn: "2026-10-12"), biggestDay: Record(value: 1_900, setOn: "2026-10-12"),
             longestStreak: Record(value: 10, setOn: "2026-10-04"),
@@ -138,7 +166,9 @@ struct ScreenshotRenderTests {
 
         let stats = StatsModel(store: store, observing: false, defaults: defaults)
         let fixed = snapshot
-        let (instant, zone) = (StatsPagesRenderTests.now, StatsPagesRenderTests.zone)
+        // Half past three, after the last take.
+        let instant = Date(timeIntervalSince1970: StatsPagesRenderTests.midnight + 15.5 * 3_600)
+        let zone = StatsPagesRenderTests.zone
         stats.fetch = { _, _, _ in fixed }
         stats.now = { instant }
         stats.timeZoneProvider = { zone }
@@ -206,11 +236,39 @@ struct ScreenshotRenderTests {
 
     // MARK: Drawing
 
+    /// Home's numbers card above the first of its takes, cut off after the text so the row buttons and empty space go.
+    private func phoneCrop(_ home: HomeLogModel, stats: StatsModel) throws -> some View {
+        let numbers = try #require(HomeStats(snapshot: stats.snapshot))
+        let takes = Array(home.takes.prefix(4))
+        // 400 pt wide shows at nearly full size on a 390 pt phone. A row keeps 196 pt right of its text for its buttons.
+        let width: CGFloat = 368
+        return VStack(alignment: .leading, spacing: 16) {
+            // The panel keeps the width it has beside the list, so its ground is carried across.
+            HomeStatsPanel(card: .numbers(numbers))
+                .frame(width: width, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.soft))
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Today").font(DesignFont.sans(13, .semibold)).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+                ForEach(Array(takes.enumerated()), id: \.element.id) { index, take in
+                    HomeTakeRow(take: take, model: home, separated: index > 0).frame(width: width + 184)
+                }
+            }
+            .padding(.bottom, 6)
+            .frame(width: width, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(DesignPalette.hair2))
+        }
+        .padding(16)
+        .foregroundStyle(DesignPalette.ink)
+        .background(DesignPalette.panel)
+    }
+
     /// `content` drawn at 2x in a window that is never put on screen.
     private func draw<Content: View>(_ content: Content, dark: Bool, size: NSSize) async throws -> CGImage {
         let view = NSHostingView(
             rootView: content.frame(width: size.width, height: size.height)
                 .environment(\.siteFavicons, SettingsRender.favicons)
+                .environment(\.appIcons, Self.noApps)
                 .environment(\.colorScheme, dark ? .dark : .light))
         let window = RetinaWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -237,14 +295,7 @@ struct ScreenshotRenderTests {
     /// The content with a window's corners, shadow, edge and traffic lights on a transparent ground. A `sheet` sits centred over
     /// the dimmed window, as the Settings sheet does, which AppKit can't draw offscreen.
     private func window(_ content: CGImage, dark: Bool, sheet: CGImage? = nil) throws -> CGImage {
-        let canvas = NSSize(width: Self.size.width + 2 * Self.margin, height: Self.size.height + 2 * Self.margin)
-        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try #require(
-            CGContext(
-                data: nil, width: Int(canvas.width * Self.scale), height: Int(canvas.height * Self.scale), bitsPerComponent: 8,
-                bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.scaleBy(x: Self.scale, y: Self.scale)
+        let context = try canvas(NSSize(width: Self.size.width + 2 * Self.margin, height: Self.size.height + 2 * Self.margin))
         let frame = CGRect(origin: CGPoint(x: Self.margin, y: Self.margin), size: Self.size)
         panel(context, content, in: frame, dark: dark, shadow: 0.3)
         // Buttons are laid out from the top left; this context starts at the bottom left.
@@ -272,6 +323,24 @@ struct ScreenshotRenderTests {
             panel(context, sheet, in: place, dark: dark, shadow: 0.35)
         }
         return try #require(context.makeImage())
+    }
+
+    /// A piece of the window on its own, with the same corners and edge. No shadow: on a phone it has no room around it.
+    private func card(_ content: CGImage, dark: Bool) throws -> CGImage {
+        let width = CGFloat(content.width) / Self.scale + 2, height = CGFloat(content.height) / Self.scale + 2
+        let context = try canvas(NSSize(width: width, height: height))
+        panel(context, content, in: CGRect(x: 1, y: 1, width: width - 2, height: height - 2), dark: dark, shadow: 0)
+        return try #require(context.makeImage())
+    }
+
+    private func canvas(_ size: NSSize) throws -> CGContext {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(
+            CGContext(
+                data: nil, width: Int(size.width * Self.scale), height: Int(size.height * Self.scale), bitsPerComponent: 8,
+                bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.scaleBy(x: Self.scale, y: Self.scale)
+        return context
     }
 
     private func rounded(_ rect: CGRect) -> CGPath {

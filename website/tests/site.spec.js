@@ -76,6 +76,17 @@ for (const width of [1440, 768, 390, 320]) {
           ),
       );
     expect(brokenLinks).toEqual([]);
+    // Lazy pictures below the fold aren't fetched yet in every browser.
+    await page
+      .locator("img")
+      .evaluateAll((images) =>
+        Promise.all(
+          images.map((image) => {
+            image.loading = "eager";
+            return image.decode().catch(() => {});
+          }),
+        ),
+      );
     expect(
       await page
         .locator("img")
@@ -531,5 +542,38 @@ for (const [path, width] of [
     const results = await page.locator("body").evaluate(textContrast);
     expect(results.length).toBeGreaterThan(10);
     expect(results.filter(({ ratio, needed }) => ratio < needed)).toEqual([]);
+  });
+}
+
+for (const [width, picture] of [
+  [1440, /home-window-(1430|2860)\.webp$/],
+  [390, /home-phone\.webp$/],
+]) {
+  test(`the Home picture sits under the hero and can be read at ${width}px`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator(".hero + #takes")).toHaveCount(1);
+    const heading = page.locator("#takes-title");
+    await expect(heading).toHaveText(/Your takes, saved\s*on your Mac\./);
+    const lines = await heading.evaluate(
+      (element) => Math.round(element.getBoundingClientRect().height / parseFloat(getComputedStyle(element).lineHeight)),
+    );
+    expect(lines).toBe(2);
+    const image = page.locator("#takes img");
+    await expect(image).toHaveAttribute("loading", "lazy");
+    await expect(image).toHaveAttribute("alt", /Home page: recent takes/);
+    await image.scrollIntoViewIfNeeded();
+    await expect.poll(() => image.evaluate((element) => element.currentSrc)).toMatch(picture);
+    await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
+    // The space is held from width and height, so the loaded picture has the shape the page reserved.
+    const shape = await image.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return { drawn: box.width / box.height, file: element.naturalWidth / element.naturalHeight, width: box.width };
+    });
+    expect(Math.abs(shape.drawn - shape.file)).toBeLessThan(0.01);
+    expect(shape.width).toBeGreaterThan(width < 600 ? 300 : 1200);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }

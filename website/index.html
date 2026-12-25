@@ -144,6 +144,34 @@
             </fieldset>
           </div>
         </section>
+        <section class="home-shot" id="takes" aria-labelledby="takes-title">
+          <div class="section-heading">
+            <h2 id="takes-title">Your takes, saved<br />on your Mac.</h2>
+            <p>Find one later, copy it or play it back.</p>
+          </div>
+          <picture>
+            <source
+              media="(max-width: 600px)"
+              type="image/webp"
+              srcset="/assets/home-phone.webp"
+              width="804"
+              height="1322"
+            />
+            <source
+              type="image/webp"
+              srcset="/assets/home-window-1430.webp 1430w, /assets/home-window-2860.webp 2860w"
+              sizes="(max-width: 1376px) calc(100vw - 64px), 1312px"
+            />
+            <img
+              src="/assets/home-window.png"
+              alt="Mouthtype’s Home page: recent takes from Slack, Mail, Notes and Messages, each with its time, and counts of words this week and today and a day streak"
+              width="1430"
+              height="930"
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
+        </section>
         <section class="wpm-a" id="speed" aria-labelledby="wpm-title">
           <div class="section-heading">
             <p class="eyebrow">HOW FAST ARE YOU?</p>
