@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The Mac installer window has a new background: the lips and **Drag Mouthtype to Applications** on lime, above an arrow from the app to Applications.
 - Settings on Mac is redrawn with a search field that finds any setting by name or description and takes you to its row. <kbd>Escape</kbd> clears a search, then closes Settings. Advanced’s Storage and History sections are now one, **History and storage**, and Files & keys is **Files and automation**.
 - Setup on Mac is redrawn at the size of the main window, with Back and Continue on each step, a live microphone check and a shortcut check that starts no dictation.
 - The Mouthtype window on Mac opens bigger, 1350 by 850 or as much as your screen holds, with the page in its own panel and a sidebar you can hide with its button, ⌃⌘S or the View menu.
