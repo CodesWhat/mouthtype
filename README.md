@@ -111,8 +111,8 @@ See the [install notes](https://docs.mouthtype.app/getting-started/install-notes
 <td width="50%" align="center"><strong>Dark</strong></td>
 </tr>
 <tr>
-<td align="center"><img src="docs/assets/mouthtype-home-light.png" alt="Mouthtype's Home page in light mode, listing recent takes" width="440"></td>
-<td align="center"><img src="docs/assets/mouthtype-home-dark.png" alt="Mouthtype's Home page in dark mode, listing recent takes" width="440"></td>
+<td align="center"><img src="docs/assets/mouthtype-home-light.png" alt="Mouthtype's Home window in light mode, listing recent takes beside this week's word count and day streak" width="440"></td>
+<td align="center"><img src="docs/assets/mouthtype-home-dark.png" alt="Mouthtype's Home window in dark mode, listing recent takes beside this week's word count and day streak" width="440"></td>
 </tr>
 </table>
 

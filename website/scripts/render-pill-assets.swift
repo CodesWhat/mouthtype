@@ -48,7 +48,9 @@ struct RenderPills {
     @MainActor
     static func save(_ view: NSView, to url: URL) throws {
         let scale = 4
-        let width = Int(view.bounds.width) * scale, height = Int(view.bounds.height) * scale
+        // The app's pause button sits beside the pill's body in every recording, so the canvas has room for it.
+        let extra = PillPauseButton.extraWidth(scale: 1)
+        let width = Int(view.bounds.width + extra) * scale, height = Int(view.bounds.height) * scale
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
@@ -63,6 +65,18 @@ struct RenderPills {
         let layer = view.layer!
         settle(layer)
         layer.render(in: context)
+        if let skin = view as? PillSkinView {
+            let button = PillPauseButton(frame: PillPauseButton.frame(beside: skin.bodyFrame, scale: 1))
+            button.configure(paused: false)
+            context.saveGState()
+            context.setShouldAntialias(true)
+            context.translateBy(x: button.frame.minX, y: button.frame.minY)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            button.draw(button.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+            context.restoreGState()
+        }
         let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
         var left = width, right = 0, top = height, bottom = 0
         for y in 0..<height {

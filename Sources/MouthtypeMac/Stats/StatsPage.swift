@@ -10,11 +10,13 @@ struct StatsHostPage: View {
 
     var body: some View {
         // Once a minute, so the Now marker on the tape keeps up without a reload.
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            // The model's clock and zone, which are the system's unless a test or the screenshot renders set them.
+            let (date, zone) = (model.now(), model.timeZoneProvider())
             // One typing speed card under whatever is above it, so an open test survives history appearing, being cleared or
             // failing to read.
             VStack(alignment: .leading, spacing: 0) {
-                if let page = page(at: context.date) {
+                if let page = page(at: date) {
                     page.overview
                 } else {
                     VStack(alignment: .leading, spacing: StatsPage.groupGap) {
@@ -24,14 +26,14 @@ struct StatsHostPage: View {
                         if let snapshot = model.snapshot, Self.showsTape(snapshot) {
                             StatsTapeSection(
                                 takes: snapshot.todayTakes,
-                                nowSeconds: StatsTimeline.secondsIntoDay(of: context.date, in: .autoupdatingCurrent),
+                                nowSeconds: StatsTimeline.secondsIntoDay(of: date, in: zone),
                                 typingWPM: snapshot.report.typingWPM)
                         }
                     }
                 }
                 TypingCalibrationCard(model: model.calibration)
-                    .padding(.top, page(at: context.date) == nil ? StatsPage.groupGap : StatsPage.calibrationGap)
-                if let page = page(at: context.date) {
+                    .padding(.top, page(at: date) == nil ? StatsPage.groupGap : StatsPage.calibrationGap)
+                if let page = page(at: date) {
                     page.footer
                 } else {
                     AchievementShelfCard(
@@ -46,7 +48,7 @@ struct StatsHostPage: View {
     /// The page with numbers, once there is history to show.
     private func page(at date: Date) -> StatsPage? {
         guard let snapshot = model.snapshot, snapshot.hasHistory else { return nil }
-        return StatsPage(snapshot: snapshot, now: date, achievements: model.achievements, calibration: model.calibration)
+        return StatsPage(snapshot: snapshot, now: date, timeZone: model.timeZoneProvider(), achievements: model.achievements, calibration: model.calibration)
     }
 }
 

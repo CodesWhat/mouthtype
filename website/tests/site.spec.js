@@ -35,7 +35,7 @@ test("real pill assets and prepared cleanup example work", async ({ page }) => {
   );
   await expect(page.locator("#pill-preview")).toHaveJSProperty(
     "naturalWidth",
-    876,
+    1020,
   );
   await page.getByRole("button", { name: "As spoken", exact: true }).click();
   await expect(page.locator("#example-text")).toContainText("um send");
