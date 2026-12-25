@@ -10,7 +10,13 @@ import SwiftUI
     private let favicons: SiteFaviconStore
     private let notifications: NotificationCenter
     private let visibleFrame: @MainActor (NSWindow?) -> NSRect?
+    private let isDragging: @MainActor () -> Bool
     private nonisolated(unsafe) var transparencyObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var screenObserver: NSObjectProtocol?
+    private let screenNotifications: NotificationCenter
+    /// The visible frame the window was last fitted to. The size is the user's until that changes.
+    private var fittedVisible: NSRect?
+    private var pendingFit: Task<Void, Never>?
     private var presentedThisTurn = false
     var isObservingTransparency: Bool { transparencyObserver != nil }
 
@@ -20,7 +26,9 @@ import SwiftUI
         fullKeyboardAccess: @escaping @MainActor () -> Bool = SettingsView.systemFullKeyboardAccess,
         notifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
         favicons: SiteFaviconStore = .shared,
-        visibleFrame: @escaping @MainActor (NSWindow?) -> NSRect? = { ($0?.screen ?? NSScreen.main)?.visibleFrame }
+        visibleFrame: @escaping @MainActor (NSWindow?) -> NSRect? = { ($0?.screen ?? NSScreen.main)?.visibleFrame },
+        screenNotifications: NotificationCenter = .default,
+        isDragging: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     ) {
         self.model = model
         self.fullKeyboardAccess = fullKeyboardAccess
@@ -29,6 +37,8 @@ import SwiftUI
         self.reduceTransparency = reduceTransparency
         self.notifications = notifications
         self.visibleFrame = visibleFrame
+        self.screenNotifications = screenNotifications
+        self.isDragging = isDragging
         refreshDiagnostics = actions.refreshDiagnostics
         let fit = SettingsWindowFit(visible: visibleFrame(nil)?.size)
         let window = SettingsNSWindow(
@@ -47,16 +57,42 @@ import SwiftUI
         window.observeTrafficLights()
         window.delegate = self
         window.center()
+        // A new resolution or Dock position changes the visible frame without the window changing screen.
+        screenObserver = screenNotifications.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.fitToScreen() } }
     }
 
     required init?(coder: NSCoder) { nil }
 
-    /// Keeps the window no larger than its screen, and the resize limit reachable on it.
+    /// Keeps the window no larger than its screen, and the resize limit reachable on it, when it is first shown and when its
+    /// screen or that screen's visible frame changes. A window the user stretched past one screen is left alone otherwise.
     func fitToScreen() {
-        guard let window, !window.styleMask.contains(.fullScreen), let visible = visibleFrame(window) else { return }
+        guard let window, !window.styleMask.contains(.fullScreen), let visible = visibleFrame(window), visible != fittedVisible else { return }
+        // Resizing under a drag would pull the window from the pointer, so wait for the button to come up.
+        if isDragging() {
+            fitAfterDrag()
+            return
+        }
+        fittedVisible = visible
         window.contentMinSize = SettingsWindowFit(visible: visible.size).minimum
         guard window.frame.width > visible.width || window.frame.height > visible.height else { return }
         window.setFrame(SettingsWindowFit.frame(window.frame, within: visible), display: true)
+    }
+
+    private func fitAfterDrag() {
+        guard pendingFit == nil else { return }
+        pendingFit = Task { @MainActor [weak self] in
+            // Ends when the button comes up, when the window goes, or after a minute.
+            for _ in 0..<600 {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard let self else { return }
+                if !self.isDragging() { break }
+            }
+            guard let self else { return }
+            self.pendingFit = nil
+            if !self.isDragging() { self.fitToScreen() }
+        }
     }
 
     func windowDidResize(_ notification: Notification) { (window as? SettingsNSWindow)?.placeTrafficLights() }
@@ -69,6 +105,7 @@ import SwiftUI
 
     deinit {
         if let transparencyObserver { notifications.removeObserver(transparencyObserver) }
+        if let screenObserver { screenNotifications.removeObserver(screenObserver) }
     }
 
     /// Installs the glass or solid sidebar to match Reduce Transparency. Called at init and again whenever the setting changes.
@@ -134,10 +171,12 @@ import SwiftUI
     }
 
     /// Drops first responder when a sidebar row or the sidebar list holds it, which is what draws the ring. Focus in a text field or
-    /// page control is left alone. The next Tab or arrow key starts keyboard navigation again.
+    /// page control, or the sidebar toggle, is left alone. The next Tab or arrow key starts keyboard navigation again.
     func clearSidebarFocus() {
         guard let window, let responder = window.firstResponder as? NSView, !(responder is NSText) else { return }
-        guard responder.convert(responder.bounds, to: nil).minX < SettingsTheme.sidebarWidth, responder !== window.contentView else { return }
+        guard responder.convert(responder.bounds, to: nil).minX < SettingsView.sidebarEdge(in: window), responder !== window.contentView,
+            !(responder is SidebarToggleButton)
+        else { return }
         _ = window.makeFirstResponder(nil)
     }
 

@@ -81,6 +81,8 @@ final class WindowDragView: NSView {
     var doubleClickAction: () -> String? = { UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    /// The header drags the window even while another window is key, as a titlebar does.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
         guard event.clickCount == 2 else {

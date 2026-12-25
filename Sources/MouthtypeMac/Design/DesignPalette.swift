@@ -137,11 +137,15 @@ extension NSAppearance {
 /// The frosted sidebar ground (`--side`): a 165deg wash of two translucent tints. `solid` lays it over the opaque base, for Reduce
 /// Transparency and offscreen renders where glass cannot draw; otherwise the window's glass shows through the tint.
 struct DesignSidebarBackground: View {
+    /// How much of the opaque ground stays under the wash on glass. Enough that sidebar text holds 4.5:1 with anything, black or
+    /// white, behind the window.
+    static let glassVeil = 0.88
+
     var solid: Bool
 
     var body: some View {
         ZStack {
-            if solid { Color(nsColor: DesignPalette.NS.sideBase) }
+            Color(nsColor: DesignPalette.NS.sideBase).opacity(solid ? 1 : Self.glassVeil)
             LinearGradient(
                 colors: [Color(nsColor: DesignPalette.NS.sideTop), Color(nsColor: DesignPalette.NS.sideBottom)],
                 startPoint: UnitPoint(x: 0.37, y: 0), endPoint: UnitPoint(x: 0.63, y: 1))
