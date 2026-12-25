@@ -47,7 +47,23 @@ struct StylePage: View {
             case .cleanup: StyleCleanupTab(model: model, actions: actions, open: { tab = .context($0) })
             }
         }
-        .onChange(of: tab) { addingSite = false }
+        .onChange(of: tab) {
+            // Leaving the tab puts the domain box away like Cancel does, a refused domain's error with it.
+            if addingSite { model.reloadAppStyles() }
+            addingSite = false
+        }
+        .onChange(of: model.revealedInstructions, initial: true) { reveal() }
+    }
+
+    /// Shows the tab of the draft Keep Editing came back for. The list on that tab opens the row.
+    private func reveal() {
+        guard let editor = model.revealedInstructions else { return }
+        if let context = model.instructionsContext(editor) {
+            tab = .context(context)
+        } else {
+            tab = .cleanup
+            model.revealedInstructions = nil
+        }
     }
 
     private func addMenu(_ context: StyleContextID) -> some View {
@@ -115,8 +131,8 @@ private extension StylePreset {
     var blurb: String {
         switch self {
         case .formal: "Sentence case, your punctuation, softened swearing (English only)."
-        case .casual: "Sentence case. No full stop at the end."
-        case .veryCasual: "Lowercase starts. No full stop at the end."
+        case .casual: "Sentence case. No period at the end."
+        case .veryCasual: "Lowercase starts. No period at the end."
         case .excited: "Sentence case. Exclamation marks, more with Thorough."
         }
     }
@@ -240,7 +256,11 @@ struct StyleSiteField: View {
         .onAppear { focused = true }
     }
 
-    private func cancel() { adding = false; domain = "" }
+    private func cancel() {
+        adding = false
+        domain = ""
+        model.reloadAppStyles()
+    }
 
     private func commit() {
         model.addContextSite(context, domain: domain)
@@ -302,7 +322,10 @@ struct StyleMembersCard: View {
     /// The row whose instructions box is open.
     @State private var editingInstructions: String?
 
-    private var rows: [StyleRows.Row] { _ = installRevision; return StyleRows.rows(for: context, in: model.appStyles) }
+    private var rows: [StyleRows.Row] {
+        _ = installRevision
+        return StyleRows.rows(for: context, in: model.appStyles, installed: model.appInstalled)
+    }
 
     var body: some View {
         DesignList {
@@ -317,6 +340,11 @@ struct StyleMembersCard: View {
             }
         }
         .accessibilityElement(children: .contain).accessibilityLabel("Counts as \(context.noun)")
+        .onChange(of: model.revealedInstructions, initial: true) {
+            guard let row = rows.first(where: { StyleInstructionsEditor.prefix + $0.id == model.revealedInstructions }) else { return }
+            editingInstructions = row.id
+            model.revealedInstructions = nil
+        }
         .onAppear {
             AppIconResolver.invalidateMisses(); installRevision += 1
         }
@@ -332,6 +360,7 @@ struct StyleMembersCard: View {
         let contextTone = model.appStyles.contexts.tone(context)
         return StyleRuleRow(
             member: member, detail: row.isBuiltIn ? "Built in" : "Added by you", instructionsSet: row.ruleInstructions != nil,
+            instructionsUnsaved: model.unsavedInstructions.contains("style-instructions-" + row.id),
             instructionsOpen: editingInstructions == row.id, removeLabel: "Remove \(member.name) from \(context.noun)",
             toggleInstructions: { editingInstructions = editingInstructions == row.id ? nil : row.id },
             remove: {
@@ -350,11 +379,10 @@ struct StyleMembersCard: View {
                     get: { row.ruleStyle.map { $0.preset?.rawValue ?? "custom" } ?? "same" },
                     set: { value in
                         let tone = StylePreset(rawValue: value)
-                        let empties = row.ownRule && tone == nil && row.ruleLevel == nil && row.ruleInstructions == nil
-                        model.removeRow(withInstructions: "style-instructions-" + row.id, if: empties) {
+                        model.removeRow(withInstructions: "style-instructions-" + row.id) {
                             if isApp { model.setAppStyle(bundleIDs: row.targets, appName: member.name, tone: tone) } else { model.setWebsiteStyle(domain: key, tone: tone) }
                         }
-                    }), choices: toneChoices(row, contextTone: contextTone), width: StyleRuleRow<EmptyView>.toneWidth(narrow: narrow), large: true
+                    }), choices: toneChoices(row, contextTone: contextTone), width: StyleRuleRow<EmptyView>.toneWidth(narrow: narrow, site: !isApp), large: true
             )
             .accessibilityIdentifier("style-member-tone")
             DesignPopup(
@@ -362,8 +390,7 @@ struct StyleMembersCard: View {
                 selection: Binding(
                     get: { row.ruleLevel },
                     set: { level in
-                        let empties = row.ownRule && level == nil && row.ruleStyle == nil && row.ruleInstructions == nil
-                        model.removeRow(withInstructions: "style-instructions-" + row.id, if: empties) {
+                        model.removeRow(withInstructions: "style-instructions-" + row.id) {
                             if isApp { model.setAppCleanupLevel(bundleIDs: row.targets, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
                         }
                     }), choices: levelChoices(for: row), width: StyleRuleRow<EmptyView>.levelWidth, large: true
@@ -378,7 +405,7 @@ struct StyleMembersCard: View {
         let key = member.keys.first ?? member.name
         return StyleInstructionsEditor(
             saved: row.ruleInstructions, placeholder: context.instructionsExample, label: "Instructions for \(member.name)",
-            identifier: "style-instructions-" + row.id, model: model
+            identifier: "style-instructions-" + row.id, model: model, name: member.name
         ) { text in
             if member.kind == .app {
                 model.setAppInstructions(bundleIDs: row.targets, appName: member.name, instructions: text)
@@ -494,6 +521,11 @@ struct StyleOwnRules: View {
                 }
             }
             PageNote("Your own app or website rules win over its list. A website wins over its browser.")
+                .onChange(of: model.revealedInstructions, initial: true) {
+                    guard let rule = rules.first(where: { StyleInstructionsEditor.prefix + $0.id == model.revealedInstructions }) else { return }
+                    editingInstructions = rule.id
+                    model.revealedInstructions = nil
+                }
         }
     }
 
@@ -503,6 +535,7 @@ struct StyleOwnRules: View {
         let key = member.keys.first ?? member.name
         return StyleRuleRow(
             member: member, detail: isApp ? key : "Website", instructionsSet: rule.instructions != nil,
+            instructionsUnsaved: model.unsavedInstructions.contains("style-instructions-" + rule.id),
             instructionsOpen: editingInstructions == rule.id, removeLabel: "Remove rule for \(member.name)",
             toggleInstructions: { editingInstructions = editingInstructions == rule.id ? nil : rule.id },
             remove: {
@@ -517,18 +550,16 @@ struct StyleOwnRules: View {
                     get: { rule.style.map { $0.preset?.rawValue ?? "custom" } ?? "default" },
                     set: { value in
                         let tone = StylePreset(rawValue: value)
-                        let empties = tone == nil && rule.level == nil && rule.instructions == nil
-                        model.removeRow(withInstructions: "style-instructions-" + rule.id, if: empties) {
+                        model.removeRow(withInstructions: "style-instructions-" + rule.id) {
                             if isApp { model.setAppStyle(bundleID: key, appName: member.name, tone: tone) } else { model.setWebsiteStyle(domain: key, tone: tone) }
                         }
-                    }), choices: toneChoices(rule), width: StyleRuleRow<EmptyView>.toneWidth(narrow: narrow), large: true)
+                    }), choices: toneChoices(rule), width: StyleRuleRow<EmptyView>.toneWidth(narrow: narrow, site: !isApp), large: true)
             DesignPopup(
                 title: "Cleanup for \(member.name)",
                 selection: Binding(
                     get: { rule.level },
                     set: { level in
-                        let empties = level == nil && rule.style == nil && rule.instructions == nil
-                        model.removeRow(withInstructions: "style-instructions-" + rule.id, if: empties) {
+                        model.removeRow(withInstructions: "style-instructions-" + rule.id) {
                             if isApp { model.setAppCleanupLevel(bundleID: key, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
                         }
                     }), choices: levelChoices, width: StyleRuleRow<EmptyView>.levelWidth, large: true)
@@ -541,7 +572,7 @@ struct StyleOwnRules: View {
         let key = member.keys.first ?? member.name
         return StyleInstructionsEditor(
             saved: rule.instructions, placeholder: StyleContextID.other.instructionsExample, label: "Instructions for \(member.name)",
-            identifier: "style-instructions-" + rule.id, model: model
+            identifier: "style-instructions-" + rule.id, model: model, name: member.name
         ) { text in
             if member.kind == .app {
                 model.setAppInstructions(bundleIDs: [key], appName: member.name, instructions: text)
@@ -569,14 +600,16 @@ struct StyleOwnRules: View {
 /// One app or website: who it is, its tone and cleanup popups, then instructions and remove. Those two are drawn on hover or
 /// while the row holds keyboard focus, and instructions that are set stay drawn; they keep their place either way.
 struct StyleRuleRow<Popups: View>: View {
-    /// Wide enough for "Default \u{00B7} Very casual" either way.
-    static func toneWidth(narrow: Bool) -> CGFloat { narrow ? 170 : 176 }
+    /// Wide enough for "Default \u{00B7} Very casual", which only an app says. A website's narrow row takes less, to stay on one line.
+    static func toneWidth(narrow: Bool, site: Bool) -> CGFloat { narrow ? (site ? 150 : 170) : 176 }
     /// Room for "Cleanup: use default".
     static var levelWidth: CGFloat { 170 }
 
     let member: StyleMember
     let detail: String
     let instructionsSet: Bool
+    /// Text typed in this row's box and not saved.
+    var instructionsUnsaved = false
     let instructionsOpen: Bool
     let removeLabel: String
     let toggleInstructions: () -> Void
@@ -598,14 +631,19 @@ struct StyleRuleRow<Popups: View>: View {
     private func actions(shown: Bool, focus: FocusState<Int?>.Binding) -> some View {
         HStack(spacing: 6) {
             Button(action: toggleInstructions) { Image(systemName: "text.alignleft") }
-                .buttonStyle(WordsIconButtonStyle(shown: shown || instructionsSet || instructionsOpen))
+                .buttonStyle(WordsIconButtonStyle(shown: shown || instructionsSet || instructionsUnsaved || instructionsOpen))
                 .background(RoundedRectangle(cornerRadius: 8).fill(instructionsOpen ? DesignPalette.sel : Color.clear))
                 .overlay(alignment: .topTrailing) {
-                    if instructionsSet { Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4) }
+                    // A pencil for unsaved and a dot for set, so the two differ by shape.
+                    if instructionsUnsaved {
+                        Image(systemName: "pencil").font(.system(size: 10, weight: .bold)).foregroundStyle(DesignPalette.ink).padding(2)
+                    } else if instructionsSet {
+                        Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4)
+                    }
                 }
                 .focused(focus, equals: 3)
                 .accessibilityLabel("Instructions for \(member.name)")
-                .accessibilityValue(instructionsSet ? "Set" : "None")
+                .accessibilityValue(instructionsUnsaved ? "Unsaved" : instructionsSet ? "Set" : "None")
                 .accessibilityIdentifier("style-member-instructions")
             Button(action: remove) { Image(systemName: "xmark") }
                 .buttonStyle(WordsIconButtonStyle(shown: shown))

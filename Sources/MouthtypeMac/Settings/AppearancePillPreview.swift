@@ -128,7 +128,7 @@ enum PreviewFit {
 
     /// The line under the preview of the Notch style, which has no size of its own.
     static func notchCaption(scale: CGFloat) -> String {
-        var text = "Hangs from the top centre of the screen at the size of your notch. Pill size and position don\u{2019}t apply."
+        var text = "Hangs from the top center of the screen at the size of your notch. Pill size and position don\u{2019}t apply."
         if scale < 0.995 { text += " Shown at \(Int((scale * 100).rounded()))% to fit." }
         return text
     }

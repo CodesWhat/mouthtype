@@ -14,11 +14,17 @@ struct StyleInstructionsEditor: View {
     let identifier: String
     /// Holds what is typed, so it outlives the box.
     let model: SettingsModel
+    /// The app or website this box is for; nil for every app.
+    var name: String? = nil
     let save: (String?) -> Void
+
+    /// Every editor's identifier is this and its row's ID.
+    static let prefix = "style-instructions-"
+    static let global = prefix + "global"
 
     private var draft: String {
         get { model.instructionDrafts[identifier]?.text ?? saved ?? "" }
-        nonmutating set { model.keepInstructions(identifier, newValue, saved: saved) }
+        nonmutating set { model.keepInstructions(identifier, newValue, saved: saved, name: name) }
     }
 
     private func commit(_ text: String?) { model.commitInstructions(identifier, text, save: save) }
@@ -64,6 +70,10 @@ struct StyleInstructionsEditor: View {
                     }.buttonStyle(.designSecondary).fixedSize()
                         .accessibilityIdentifier(identifier + "-clear")
                 }
+                if model.instructionDrafts[identifier] != nil {
+                    Button("Revert") { model.keepInstructions(identifier, nil, saved: saved) }.buttonStyle(.designSecondary).fixedSize()
+                        .accessibilityIdentifier(identifier + "-revert")
+                }
                 Button("Save") { commit(CleanupInstructions.normalize(draft)) }.buttonStyle(.designPrimary).fixedSize()
                     .disabled(!changed).accessibilityIdentifier(identifier + "-save")
             }
@@ -72,6 +82,7 @@ struct StyleInstructionsEditor: View {
             let limited = CleanupInstructions.limited(value)
             if limited != value { draft = limited }
         }
+        .onDisappear { model.dropUnchangedDrafts(identifier) }
         // Saved or cleared, here or elsewhere: the box follows what is saved.
         .onChange(of: saved) { _, value in model.keepInstructions(identifier, nil, saved: value) }
     }

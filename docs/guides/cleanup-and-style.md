@@ -31,7 +31,7 @@ The default level is Fast. Models download only when you ask:
 
 Tone changes capitalization and ending punctuation. Each context tab shows four cards, **Formal**, **Casual**, **Very casual** and **Excited**, with the same sample sentence run through the real rules, so you can see the difference before you pick. The characters a tone adds are highlighted.
 
-**Excited** ends a short message with an exclamation mark instead of a full stop, and Thorough also uses exclamation marks where you sound enthusiastic (English takes only). It never adds, drops or changes a word. Questions keep their question mark.
+**Excited** ends a short message with an exclamation mark instead of a period, and Thorough also uses exclamation marks where you sound enthusiastic (English takes only). It never adds, drops or changes a word. Questions keep their question mark.
 
 Formal also removes or softens swearing at Basic, Fast and Thorough. Exclamations and emphasis are dropped, and swear nouns and verbs become a plain word. Tone doesn't otherwise rewrite your sentences.
 

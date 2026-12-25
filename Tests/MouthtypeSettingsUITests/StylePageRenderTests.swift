@@ -97,7 +97,7 @@ import MouthtypeCore
         let advanced = try ["SettingsAdvancedPage", "SettingsSearch"]
             .map { try String(contentsOf: settings.appendingPathComponent("\($0).swift"), encoding: .utf8) }.joined()
         for title in [
-            "Remove fillers", "Spoken commands and lists", "Format numbers", "Lowercase sentence starts", "Drop the final full stop",
+            "Remove fillers", "Spoken commands and lists", "Format numbers", "Lowercase sentence starts", "Drop the final period",
             "Learn from my corrections", "Edit dictionary file…",
         ] {
             #expect(advanced.contains("\"\(title)\""), "missing \(title)")

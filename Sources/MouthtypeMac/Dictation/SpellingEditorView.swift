@@ -117,7 +117,7 @@ struct SpellingEditorView: View {
             WordsEmptyNote(text: "Add a name or term that Mouthtype gets wrong.", identifier: "spelling-list-empty")
         } else {
             countRow
-            WordsIntro(text: "The grey words are what Mouthtype hears. It writes the word on the left instead.")
+            WordsIntro(text: "The gray words are what Mouthtype hears. It writes the word on the left instead.")
                 .padding(.vertical, 16)
             if visibleWords.isEmpty {
                 WordsEmptyNote(text: "No words match “\(needle)”.", identifier: "spelling-search-empty")
@@ -189,7 +189,7 @@ struct SpellingEditorView: View {
                     shown: word.starred || shown, tint: word.starred ? DesignPalette.warningText : DesignPalette.sideGlyph)
             )
             .focused(focus, equals: 0).disabled(locked)
-            .accessibilityLabel(word.starred ? "Favoured while recognising: \(word.written)" : "Favour \(word.written) while recognising")
+            .accessibilityLabel(word.starred ? "Favored while recognizing: \(word.written)" : "Favor \(word.written) while recognizing")
             .accessibilityAddTraits(word.starred ? .isSelected : [])
             Button {
                 editor.select(word)
@@ -349,7 +349,7 @@ struct SpellingWordSheet: View {
             }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Favour while recognising").font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink)
+                    Text("Favor while recognizing").font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink)
                     Text("Needs Boost saved words, under Advanced.")
                         .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
                 }
@@ -359,7 +359,7 @@ struct SpellingWordSheet: View {
                         .buttonStyle(HomeQuietButtonStyle()).fixedSize()
                         .accessibilityIdentifier("spelling-open-advanced")
                 }
-                Toggle("Favour while recognising", isOn: $editor.starred).labelsHidden().toggleStyle(.designSwitch)
+                Toggle("Favor while recognizing", isOn: $editor.starred).labelsHidden().toggleStyle(.designSwitch)
                     .accessibilityIdentifier("spelling-favour")
             }
             messages

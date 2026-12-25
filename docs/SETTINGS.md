@@ -236,7 +236,7 @@ Updates are in **Mac**, and **Check for Updates…** is also in the menu.
 
 Tone changes capitalization and ending punctuation. Formal removes or softens swearing at Basic, Fast and Thorough (Off bypasses cleanup): exclamations, emphasis and dismissals like "fuck off" are dropped, and swear nouns and verbs become a plain word ("asshole" becomes "jerk", "fucking around" becomes "messing around"). It does not otherwise authorize paraphrasing.
 
-Excited ends a short message with an exclamation mark instead of a full stop, and Thorough also uses exclamation marks where you sound enthusiastic (English takes only). It never adds or changes a word.
+Excited ends a short message with an exclamation mark instead of a period, and Thorough also uses exclamation marks where you sound enthusiastic (English takes only). It never adds or changes a word.
 
 **Switch tone by voice** on the Cleanup tab is off by default. With it on, a take that starts with "formal mode", "casual mode" or "very casual mode" and a pause is cleaned in that tone, and the phrase is cut from the text. The same tab has an optional shortcut for each of Formal, Casual and Very casual. One press starts a take in that tone and the next press ends it. Hold mode isn't supported for these, and a spoken tone phrase wins. Your saved tones don't change. See [usage](USAGE.md#choose-cleanup-strength-and-writing-style).
 
@@ -300,7 +300,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 **Jump to…** stays at the top of Advanced as you scroll. Pick a section to go straight there. **Send after inserting** sends automatically in the apps you choose. **Send by voice** listens for your phrase in any app. You can use either one on its own.
 
 - Boost saved words, Learn from my corrections, Code names from your editor and Names on screen. When Boost is off, saved switches that depend on it show **Inactive**. You can still change them.
-- Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final full stop.
+- Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final period.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - **Send shortcut** applies to both automatic and voice sends. Choose Return (the default), Command–Return or Control–Return. Changing the shortcut alone never turns on sending.
 - Send after inserting, a list of apps that get the send shortcut after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype uses the send shortcut only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It never uses the send shortcut in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype uses the send shortcut after the terminal reads the clipboard. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
@@ -337,7 +337,7 @@ Superwhisper, Wispr Flow, Handy, MacWhisper and Spokenly history isn't supported
 
 ### Boost saved words
 
-**Boost saved words** in Settings > Advanced is off by default. It makes the speech model favour the spellings in your dictionary, so a name you saved comes out right while recognising instead of being fixed afterwards.
+**Boost saved words** in Settings > Advanced is off by default. It makes the speech model favor the spellings in your dictionary, so a name you saved comes out right while recognizing instead of being fixed afterwards.
 
 You can also turn it on from the Names model row on the Setup Models card, which turns on Names on screen too and uses the same download and status line.
 
@@ -383,7 +383,7 @@ Nothing is stored: the names live in memory for that one dictation, aren't logge
 
 ### Names on screen
 
-**Names on screen** in Settings > Advanced is on by default (stays off if you turned it off) but needs the boost above, which is off by default, so it does nothing until you turn that on. In any app except a terminal, it reads up to 2000 characters of the focused text field around your cursor (1500 before, 500 after) and the window title, picks out capitalised names such as people and projects, and adds up to 30 of them to the boost for that one take. A name you were just reading in the message you're replying to comes out spelled right. The same names are also offered to project-name joining in Fast and Thorough cleanup.
+**Names on screen** in Settings > Advanced is on by default (stays off if you turned it off) but needs the boost above, which is off by default, so it does nothing until you turn that on. In any app except a terminal, it reads up to 2000 characters of the focused text field around your cursor (1500 before, 500 after) and the window title, picks out capitalized names such as people and projects, and adds up to 30 of them to the boost for that one take. A name you were just reading in the message you're replying to comes out spelled right. The same names are also offered to project-name joining in Fast and Thorough cleanup.
 
 - Names nearest the cursor come first, then the window title. Words that only start a sentence, everyday words ("Thanks", "Monday"), all-caps acronyms and words under four letters are dropped.
 - The read has the same 150 ms limit as editor names. A field that answers late is skipped and the title alone is used, so recording never waits for it.
@@ -401,7 +401,7 @@ The file holds:
 - Cleanup settings and default tone, app and website rules, contexts, Switch tone by voice and the translate target.
 - The send shortcut and Send after inserting apps, Say a phrase at the end to send and its phrases, Type instead of paste apps, Paste with formatting apps and split-paste terminals.
 - Live words, Boost saved words, Learn from my corrections, Names on screen, Code names from your editor, recording sounds, Quiet other audio, Keep Bluetooth mic ready and Identify speakers.
-- Pill style, size, position and readout colour, text fonts, Show in Dock, Easy Reader, Advanced options and the two achievement switches.
+- Pill style, size, position and readout color, text fonts, Show in Dock, Easy Reader, Advanced options and the two achievement switches.
 - Your dictionary, with stars, and your phrases.
 
 It doesn't hold these, and importing a file that names them changes nothing:
@@ -430,11 +430,11 @@ History, audio, transcripts, stats, device names and file paths are never in the
 
 ## Appearance
 
-**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout colour and text fonts. A live preview uses the app's actual pill drawing, with its pause button, over a Light or Dark swatch, and each style has a thumbnail drawn the same way, scaled to fit. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
+**Appearance** contains the pill style (Classic, Hi-Fi, Glass, Matrix, Minimal or Notch), Pill size, Pill position, a Hi-Fi readout color and text fonts. A live preview uses the app's actual pill drawing, with its pause button, over a Light or Dark swatch, and each style has a thumbnail drawn the same way, scaled to fit. Glass uses the system glass material and goes solid only under Reduce Transparency or when the material is unavailable.
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card.
 
-While a card is up, the pill doesn't repeat its message. VoiceOver still reads it. A card that closes by itself counts down with a ring around its close button, or with a segmented bar on Hi-Fi, and a failure shows a warning triangle by its title. A paused take reads "Paused" where the level meter was. Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
+While a card is up, the pill doesn't repeat its message. VoiceOver still reads it. A card that closes by itself counts down with a ring around its close button, or with a segmented bar on Hi-Fi, and a failure shows a warning triangle by its title. A paused take reads "Paused" where the level meter was. Readout color is Amber, Cool white or Red and applies to Hi-Fi only.
 
 ### Pill size
 
@@ -452,8 +452,8 @@ Pill size is Automatic, Small, Standard or Large and applies to every style exce
 
 Pill position is Bottom (the default) or Top and applies to every style.
 
-- Bottom is the bottom centre of the screen the pointer is on, just above the Dock.
-- Top is the top centre of that screen, just under the menu bar and the notch area. A message grows downward from it, and a delivery card opens below the pill.
+- Bottom is the bottom center of the screen the pointer is on, just above the Dock.
+- Top is the top center of that screen, just under the menu bar and the notch area. A message grows downward from it, and a delivery card opens below the pill.
 - A top pill never folds the delivery card into itself, so Matrix and Minimal show the card in a separate panel under the pill, as Classic does.
 - A position change applies the next time the live pill appears. The Appearance preview always draws the pill at the bottom.
 
@@ -463,8 +463,8 @@ Notch is a black tab that sits flush with the top of the screen and grows out of
 
 - The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
 - While Mouthtype transcribes, three dots light in turn on the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card at the Standard size.
-- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centred on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
-- Pill size and Pill position don't apply. Both rows are greyed out while Notch is selected, and the pill is always at the top, sized to your notch.
+- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centerd on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
+- Pill size and Pill position don't apply. Both rows are grayed out while Notch is selected, and the pill is always at the top, sized to your notch.
 - The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.
 - The Appearance preview draws the tab inside the preview frame rather than flush with a screen edge.
 
@@ -475,8 +475,8 @@ Only the controls that apply to the selected style show:
 | Style | Controls |
 | --- | --- |
 | Classic, Glass, Matrix, Minimal | Pill size, Pill position, Text font and Override individual fonts |
-| Hi-Fi | Pill size, Pill position and Readout colour |
-| Notch | Text font and Override individual fonts. Pill size and Pill position are greyed out |
+| Hi-Fi | Pill size, Pill position and Readout color |
+| Notch | Text font and Override individual fonts. Pill size and Pill position are grayed out |
 
 A sample in the selected font shows under the font rows once you pick a font other than Default or turn overrides on; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
 

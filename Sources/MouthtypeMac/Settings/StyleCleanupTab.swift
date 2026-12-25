@@ -29,6 +29,7 @@ struct StyleCleanupTab: View {
             differences
             spokenTone
             translation
+            stranded
             instructions
         }
     }
@@ -237,6 +238,22 @@ struct StyleCleanupTab: View {
     }
 
     // MARK: Instructions
+
+    /// Drafts whose app or website is no longer listed, so there is no row left to open.
+    @ViewBuilder private var stranded: some View {
+        let drafts = model.strandedInstructions
+        if !drafts.isEmpty {
+            PageSection(title: "Unsaved instructions") {
+                ForEach(drafts, id: \.editor) { entry in
+                    let name = entry.draft.name ?? "Removed row"
+                    PageRow(title: name, detail: entry.draft.text) {
+                        Button("Discard") { model.keepInstructions(entry.editor, nil, saved: nil) }.buttonStyle(.designSecondary)
+                            .accessibilityLabel("Discard unsaved instructions for \(name)")
+                    }
+                }
+            }
+        }
+    }
 
     private var instructions: some View {
         PageSection(title: "Instructions, Thorough only") {

@@ -30,7 +30,7 @@ A size change applies the next time the pill shows up.
 
 ## Pill position
 
-**Bottom** (the default) puts the pill at the bottom centre of the screen the pointer is on. **Top** puts it at the top centre, just under the menu bar, with messages growing downward and delivery cards opening below it. A change applies the next time the pill shows up.
+**Bottom** (the default) puts the pill at the bottom center of the screen the pointer is on. **Top** puts it at the top center, just under the menu bar, with messages growing downward and delivery cards opening below it. A change applies the next time the pill shows up.
 
 ## Fonts and colors
 
@@ -40,7 +40,7 @@ Classic, Glass, Matrix, Minimal and Notch get a **Text font** choice. **Override
 | --- | --- | --- |
 | **Text font** | Classic, Glass, Matrix, Minimal, Notch | Your font choice. |
 | **Override individual fonts** | Classic, Glass, Matrix, Minimal, Notch | Heading, Body and Readout separately. Off by default. |
-| **Readout colour** | Hi-Fi | Amber, Cool white or Red. |
+| **Readout color** | Hi-Fi | Amber, Cool white or Red. |
 
 Hi-Fi's bitmap readouts keep their own artwork.
 

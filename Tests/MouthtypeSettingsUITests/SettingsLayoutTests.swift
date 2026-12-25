@@ -300,7 +300,7 @@ import MouthtypeCore
         let titles = [
             "Microphone", "Shortcut", "Recording behavior", "Cleanup", "Quiet other audio", "Live words",
             "Recording sounds", "Launch at login", "Updates", "Remove fillers", "Spoken commands and lists", "Format numbers", "Learn from my corrections",
-            "Lowercase sentence starts", "Drop the final full stop", "Edit dictionary file…", "Pill style", "Pill size",
+            "Lowercase sentence starts", "Drop the final period", "Edit dictionary file…", "Pill style", "Pill size",
             "Text font", "Choose Font…", "Override individual fonts", "Keep completed recordings",
             "Completed audio size limit", "Download…", "Check for Updates…", "Set Up Mouthtype…", "Transcribe a file…",
         ]

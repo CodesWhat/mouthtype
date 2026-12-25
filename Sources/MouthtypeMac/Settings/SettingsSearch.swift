@@ -250,9 +250,9 @@ struct SettingsCatalog {
         case .editorNames:
             return make(
                 .advanced, "Recognition", "Code names from your editor",
-                model.boostSavedWords ? "Favours file and function names in your editor." : needsBoost)
+                model.boostSavedWords ? "Favors file and function names in your editor." : needsBoost)
         case .screenNames:
-            return make(.advanced, "Recognition", "Names on screen", model.boostSavedWords ? "Favours names on screen in any app." : needsBoost)
+            return make(.advanced, "Recognition", "Names on screen", model.boostSavedWords ? "Favors names on screen in any app." : needsBoost)
         case .fillers: return make(.advanced, tone, "Remove fillers")
         case .spokenCommands:
             return make(
@@ -266,7 +266,7 @@ struct SettingsCatalog {
             return make(.advanced, tone, "Say an emoji by name", "English only. \u{201C}thumbs up emoji\u{201D} types \u{1F44D}.")
         case .numbers: return make(.advanced, tone, "Format numbers")
         case .lowercaseStarts: return make(.advanced, tone, "Lowercase sentence starts", "Shows as a Custom tone on the Style page.")
-        case .finalStop: return make(.advanced, tone, "Drop the final full stop", "Shows as a Custom tone on the Style page.")
+        case .finalStop: return make(.advanced, tone, "Drop the final period", "Shows as a Custom tone on the Style page.", keywords: "full stop")
         case .splitPastes:
             return make(
                 .advanced, "Delivery", "Split long pastes in these terminals",

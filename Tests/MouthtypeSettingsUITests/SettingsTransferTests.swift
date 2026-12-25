@@ -981,14 +981,17 @@ import Testing
         #expect(!fixture.model.easyReader)
         fixture.model.setInstructions("Be brief.")
         fixture.model.keepInstructions("style-instructions-global", nil, saved: "Be brief.")
+        // Spaces alone don't block it, and the import drops them.
+        fixture.model.keepInstructions("style-instructions-global", "Be brief. ", saved: "Be brief.")
         fixture.model.transfer.confirmImport()
         #expect(fixture.model.easyReader)
+        #expect(fixture.model.instructionDrafts.isEmpty)
     }
 
     // MARK: Key coverage
 
     /// Quoted text that the scan below matches but that isn't a defaults key.
-    private static let notDefaultsKeys: Set<String> = ["--hotkey-log", "MOUTHTYPE_API_KEY", "mouthtype.OffPool.flag", "key:"]
+    private static let notDefaultsKeys: Set<String> = ["", "--hotkey-log", "MOUTHTYPE_API_KEY", "mouthtype.OffPool.flag", "key:"]
 
     /// Every defaults key the app declares, read out of its source, and the fixed part of each computed one.
     private func declaredKeys() throws -> (keys: Set<String>, prefixes: Set<String>) {

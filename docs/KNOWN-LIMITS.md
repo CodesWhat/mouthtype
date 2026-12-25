@@ -49,7 +49,7 @@
 - A field that only takes plain text gets a link's words without its address.
 - Each app decides what to keep. Apps that take rich text (RTF) rather than HTML show inline code as ordinary text and headings as bold.
 - In Mac apps that take rich text (RTF), the pasted text uses the font and size of the text by the cursor when the field reports them. An empty field, an empty line after large text (over 18 points), or a field that doesn't report its font gets Helvetica 12, and what you type next may keep it. Taking the app off the list stops that.
-- No text colour is pasted, so some dark text fields may show the pasted text in black. A field reports the colour it's showing, not whether that changes with light and dark mode, and a fixed copy can turn unreadable. Taking the app off the list stops it.
+- No text color is pasted, so some dark text fields may show the pasted text in black. A field reports the color it's showing, not whether that changes with light and dark mode, and a fixed copy can turn unreadable. Taking the app off the list stops it.
 - A paste with a numbered list isn't watched by Learn from my corrections, because an app that draws the list itself doesn't keep the numbers as text.
 - An editor that turns a formatted paste back into Markdown, or rewrites it in some other way, can't be confirmed, so Send after inserting and the spoken send phrase don't send there.
 

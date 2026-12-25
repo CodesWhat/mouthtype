@@ -84,9 +84,9 @@ extension SettingsView {
             .accessibilityIdentifier("settings-pill-position")
         }
         if model.skin.hasReadoutColour {
-            PageRow(title: "Readout colour", detail: "The meter, timer and message text on the chassis.") {
+            PageRow(title: "Readout color", detail: "The meter, timer and message text on the chassis.") {
                 DesignSegmented(
-                    title: "Readout colour", selection: Binding(get: { model.readoutColour }, set: { model.setReadoutColour($0) }),
+                    title: "Readout color", selection: Binding(get: { model.readoutColour }, set: { model.setReadoutColour($0) }),
                     choices: PillReadoutColour.allCases.map {
                         DesignChoice($0.title, $0, dot: Color(cgColor: PillLayout.color(hex: $0.swatchHex)))
                     }, large: true
