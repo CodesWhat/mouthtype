@@ -513,6 +513,7 @@ public final class TranscriptStore: Sendable {
                     words_raw = NULL, words_final = 0, chars_final = 0, is_secure = 1
                 WHERE id = ?
                 """, arguments: [id])
+        if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
         try db.execute(sql: "DELETE FROM edit_op WHERE dictation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM correction WHERE dictation_id = ?", arguments: [id])
     }

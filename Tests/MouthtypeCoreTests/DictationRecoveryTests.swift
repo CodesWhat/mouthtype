@@ -180,6 +180,30 @@ import Testing
         }
     }
 
+    @Test func anOldUnfinishedPasswordRowIsScrubbedAndAnOrdinaryOneIsLeftAlone() throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let secure = try rig.row(.started, ago: 30 * 86_400, now: now, audioSeconds: 1, partialSeconds: 1)
+        // Marked, then given its recognized text, as a take cut off between recognition and its end is.
+        try rig.store.scrubSecureTake(secure)
+        try rig.store.recordTranscription(
+            secure,
+            TranscriptionRecord(
+                transcription: Transcription(text: "hunter2", words: [], processingSeconds: 0.1, engineID: "t"), rawText: "hunter2"))
+        let ordinary = try rig.row(.transcribed, ago: 30 * 86_400, now: now, audioSeconds: 1)
+
+        let scan = try DictationRecovery.scan(store: rig.store, archive: rig.archive, now: now, launchedAt: now)
+
+        #expect(scan.newest == nil && scan.olderCount == 0 && scan.lostCount == 0)
+        let scrubbed = try #require(try rig.store.dictation(id: secure))
+        #expect(scrubbed.status == .failed && scrubbed.rawText == nil && scrubbed.isSecure == true)
+        #expect(!FileManager.default.fileExists(atPath: rig.archive.url(for: secure).path))
+        #expect(!FileManager.default.fileExists(atPath: rig.archive.partialURL(for: secure).path))
+        let kept = try #require(try rig.store.dictation(id: ordinary))
+        #expect(kept.status == .transcribed && kept.rawText == "hi")
+        #expect(FileManager.default.fileExists(atPath: rig.archive.url(for: ordinary).path))
+    }
+
     @Test func onlyRowsThatNeverEndedAreFound() throws {
         let rig = try Rig()
         defer { rig.cleanUp() }

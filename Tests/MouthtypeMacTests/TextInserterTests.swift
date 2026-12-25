@@ -5093,3 +5093,119 @@ extension TextInserterTests {
         #expect(rig.inserter.snapshotIdentity().isSecure)
     }
 }
+
+// MARK: - A password take that doesn't go in
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct PasswordTakeRefusalTests {
+    private static let field = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextArea", element: element(100))
+    private static let password = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextField", subrole: kAXSecureTextFieldSubrole as String,
+        isSecure: true, element: element(101))
+
+    /// With `secure`, the take started in a password field and was moved to an ordinary one.
+    @Test(
+        arguments: [
+            "another paste", "quitting", "nothing frontmost", "can't take text", "owner differs", "no paste key",
+            "paste event not posted", "focus changed",
+        ], [true, false])
+    func aRefusedPasswordTakeLeavesNothingToCopy(refusal: String, secure: Bool) async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.focus.current = Self.field
+        let start = secure ? Self.password : Self.field
+        let gate = SnapshotGate()
+        var earlier: Task<DeliveryResult, Never>?
+        switch refusal {
+        case "another paste":
+            rig.pasteboard.snapshotGate = gate
+            earlier = Task { await rig.inserter.deliver("earlier", startFocus: Self.field) }
+            await pollUntil { gate.parked }
+        case "quitting": await rig.inserter.prepareForTermination()
+        case "nothing frontmost": rig.focus.current = FocusSnapshot()
+        case "can't take text": rig.focus.current.role = "AXButton"
+        case "owner differs": (rig.focus.current.focusedOwnerPID, rig.focus.current.focusedApplicationPID) = (101, 101)
+        case "no paste key": rig.keys.code = nil
+        case "paste event not posted": rig.poster.succeeds = false
+        default: rig.focus.afterBeforeRead = { rig.focus.current.element = element(102) }
+        }
+
+        let result = await rig.inserter.deliver("hunter2", startFocus: start)
+
+        #expect(!result.wentIn)
+        if secure {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+            #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+            #expect(rig.inserter.lastDelivered != "hunter2")
+            #expect(rig.pasteboard.publishedText?.contains("hunter2") != true)
+        } else {
+            #expect(result.outcome != .secureDiscard && result.finalText.contains("hunter2"))
+        }
+        gate.open()
+        _ = await earlier?.value
+        rig.inserter.cancelVerification()
+    }
+
+    @Test func aPasswordStartTakeThatWentInIsRememberedAsBefore() async {
+        let rig = Rig()
+        rig.focus.current = Self.field
+        let result = await rig.inserter.deliver("hunter2", startFocus: Self.password)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && result.outcome == .unknown && result.finalText == "hunter2")
+        #expect(rig.poster.posts == 1 && rig.inserter.lastDelivered == "hunter2")
+    }
+
+    /// A read with no element passes `hasChanged`, so it must not be taken for the field the key came up in.
+    @Test(arguments: ["no element", "lookup failed", "secure status unread"], [true, false])
+    func aPasswordReleaseThatCantBeReadIsNotPasted(read: String, secure: Bool) async {
+        let rig = Rig()
+        let release = secure ? Self.password : Self.field
+        var now = release
+        (now.isSecure, now.subrole, now.role) = (false, nil, "AXTextArea")
+        switch read {
+        case "no element": now.element = nil
+        case "lookup failed": (now.element, now.lookupFailed) = (nil, true)
+        default: now.secureUnread = true
+        }
+        rig.focus.current = now
+
+        let result = await rig.inserter.deliver("hunter2", startFocus: Self.field, releaseFocus: release)
+        rig.inserter.cancelVerification()
+
+        if secure {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+            #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.inserter.lastDelivered == nil)
+        } else if read == "secure status unread" {
+            #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into") && result.finalText == "hunter2")
+        } else {
+            #expect(result.method == .paste && rig.poster.posts == 1 && rig.inserter.lastDelivered == "hunter2")
+        }
+    }
+
+    @Test(arguments: [true, false]) func aSplitPasteThatSentNothingIsARefusal(secure: Bool) async {
+        let rig = Rig(chunks: true)
+        rig.focus.current = Self.field
+        rig.poster.succeeds = false
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: secure ? Self.password : Self.field)
+        if secure {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty && rig.inserter.lastDelivered == nil)
+            #expect(rig.pasteboard.publishedText?.contains("word") != true)
+        } else {
+            #expect(result.outcome == .partialPaste && result.untypedText == passage)
+        }
+    }
+
+    @Test(arguments: [true, false]) func aPasswordTakeThatNeverLandedIsNotLeftForCopyLast(secure: Bool) async {
+        let rig = Rig()
+        rig.focus.current = Self.field
+        rig.focus.readings = [FieldReading(value: "Hello", length: 5, selection: NSRange(location: 5, length: 0))]
+        var seen: [PasteVerification] = []
+        rig.inserter.observeVerification { seen.append($0) }
+        _ = await rig.inserter.deliver("hunter2", startFocus: secure ? Self.password : Self.field)
+        await rig.inserter.waitForVerification()
+        #expect(seen.map(\.verdict) == [.notLanded])
+        #expect(rig.inserter.lastDelivered == (secure ? nil : "hunter2"))
+    }
+}

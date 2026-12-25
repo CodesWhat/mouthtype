@@ -13,6 +13,8 @@ struct DictationSession: Sendable {
     var startFocus: FocusSnapshot?
     /// Settled at the press and at the release.
     var lockScreen = LockScreenRule.whenAway
+    /// The screen's away epoch at a press made with the session locked. Nil otherwise.
+    var lockedPressEpoch: Int?
     /// The key came up in a password field.
     var releasedInPasswordField = false
     /// The take was meant for a password field, or started on the lock screen. Unless it is delivered, it keeps no text and
@@ -688,8 +690,9 @@ struct DictationPipeline: Sendable {
     func recordInsertion(_ result: DeliveryResult, session: DictationSession, cleaned: CleanedDictation? = nil) async {
         let insertDoneMs = clock.milliseconds(from: session.keyDownAt, to: clock.nowNanos())
         // A secure field keeps nothing of the take: the row is written with no text and scrubbed in one transaction, then its audio goes.
-        // Secure Input alone (the field isn't confirmed secure) is an ordinary take that didn't land, text kept.
-        if result.outcome == .secureDiscard, !result.secureInputBlocked {
+        // So does a take meant for one that never went into a field. Otherwise Secure Input alone (the field isn't confirmed
+        // secure) is an ordinary take that didn't land, text kept.
+        if result.outcome == .secureDiscard && !result.secureInputBlocked || session.meantSecure && !result.wentIn {
             await write(session, "finishSecureTake") { store in
                 try await store.finishSecureTake(
                     session.id,

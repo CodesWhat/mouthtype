@@ -437,7 +437,10 @@ final class DictationController {
         // doesn't make this look like one; the start read settles it below.
         let presence: Bool? = if let screen = screenInterruptions { screen.presence() } else { true }
         let epochAtStart = screenInterruptions?.awayEpoch
-        if presence == false { current.lockScreen = .counts }
+        if presence == false {
+            current.lockScreen = .counts
+            current.lockedPressEpoch = epochAtStart
+        }
         current.shortcutTone = pendingShortcutTone
         pendingShortcutTone = nil
         current.translationTarget = pendingTranslationTarget
@@ -511,8 +514,11 @@ final class DictationController {
             }
             startSecureInput = inserter.isSecureInputEnabled || startSecureInput
             if current.lockScreen == .counts {
-                // Pressed with the session locked: only a confirmed ordinary field may be delivered.
-                if inserter.isConfirmedOrdinary(startFocus) { current.lockScreen = .whenAway }
+                // Pressed with the session locked: only a confirmed ordinary field may be delivered. A Touch ID or Watch
+                // unlock can reach the press before the session says so, so it is asked again after the start read.
+                if inserter.isConfirmedOrdinary(startFocus) || screenInterruptions?.presence() == true && !startFocus.isSecure {
+                    current.lockScreen = .whenAway
+                }
             } else if inserter.isLockScreenStart(startFocus, awaySince: screenInterruptions?.awayEpoch != epochAtStart) {
                 if presence == true {
                     // Somebody was there at the press, so the lock landed during the read, which says nothing about the take.
@@ -955,7 +961,11 @@ final class DictationController {
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
         // Before `stopped`, so a take released in a password field names no app there.
-        let releaseFocus = readFocus(noting: current.report, lockScreen: current.lockScreen)
+        // Pressed and released with the session locked and no lock or sleep in between: the take ends on the lock screen, so
+        // its field counts even when the start field was an ordinary one.
+        let endsLocked =
+            current.lockedPressEpoch != nil && current.lockedPressEpoch == awayEpoch && screenInterruptions?.presence() == false
+        let releaseFocus = readFocus(noting: current.report, lockScreen: endsLocked ? .counts : current.lockScreen)
         current.releasedInPasswordField = releaseFocus.isSecure
         reportStopped()
         enqueue { [self, current] previous in
@@ -1248,9 +1258,10 @@ final class DictationController {
             let discarding =
                 meantSecure ?? (hold ? current : nil)
                 ?? (withheldFromTranslation ?? current).flatMap { releaseFocus?.hasChanged(to: $0) == true ? nil : $0 }
-            if let secure = discarding {
+            if session.meantSecure || discarding != nil {
                 result = DeliveryResult(
-                    method: .none, outcome: .secureDiscard, focusMoved: false, target: secure, finalText: "", withholdsTranscript: true)
+                    method: .none, outcome: .secureDiscard, focusMoved: false, target: discarding, finalText: "",
+                    withholdsTranscript: true)
             } else {
                 inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
                 result = DeliveryResult(
@@ -1400,10 +1411,18 @@ final class DictationController {
         }
         verifying[verification.id] = nil
         let session = pending.session
-        Task { await pipeline.recordVerdict(session, verification) }
+        Task {
+            await pipeline.recordVerdict(session, verification)
+            // A take meant for a password field that turns out not to have landed keeps no text and no audio.
+            if verification.verdict == .notLanded, session.meantSecure {
+                await pipeline.markSecure(session)
+                pipeline.removeAudio(of: session.id)
+            }
+        }
         guard verification.verdict == .notLanded else { return }
         corrections?.pasteDidNotLand(dictationID: session.id)
-        guard let card = DeliveryCard.forVerdict(verification.verdict, transcript: pending.text) else { return }
+        let verdictCard = DeliveryCard.forVerdict(verification.verdict, transcript: pending.text)
+        guard let card = session.meantSecure ? .secureDiscarded : verdictCard else { return }
         // A newer take owns the screen. The miss waits for it to end.
         if wasDiscarded(session.id) { return }
         if phase == .recording || pendingJobs > 0 { deferredVerdictCard = (card, session.id); return }

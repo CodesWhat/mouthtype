@@ -63,6 +63,10 @@ struct DeliveryResult: Sendable {
     /// Typing stopped partway because the screen locked or the Mac slept. Only meaningful with a typed `.partialPaste`.
     var stoppedByScreenAway: Bool = false
 
+    /// Text reached a field, or may have: a paste or typing, whether confirmed, unconfirmed or partial. Held, refused,
+    /// clipboard-only and discarded results put nothing in one.
+    var wentIn: Bool { method == .paste || method == .typed }
+
     /// The store's `insert_method` vocabulary.
     var storeMethod: String {
         switch method {
