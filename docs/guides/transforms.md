@@ -12,7 +12,7 @@ A phrase is something you say plus the exact text Mouthtype types instead. For e
 
 Matching ignores capitalization, uses whole phrases, and picks the longest match. Duplicate triggers are rejected. The library starts empty and lives in `~/Library/Application Support/Mouthtype/phrases.json`.
 
-Each row shows its trigger, a one-line preview and a tag: TEXT, n LINES, CLIPBOARD or DATE.
+Each row shows its trigger, a preview of up to two lines and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
 
 ### Placeholders
 

@@ -2,7 +2,7 @@ import MouthtypeCore
 import SwiftUI
 
 /// Suggestions at the top of the Dictionary page: one card of rows, then a collapsed Maybe row for the weaker guesses.
-/// One short note when there is nothing to offer.
+/// One short note when there is nothing to offer and no words yet; with words and nothing to say, the section takes no room.
 struct SpellingSuggestionsSection: View {
     var model: SpellingSuggestionsModel
     var editor: SpellingEditor
@@ -11,13 +11,14 @@ struct SpellingSuggestionsSection: View {
     @State private var showMaybe = false
 
     var body: some View {
+        if !model.suggestions.isEmpty || editor.items.isEmpty || model.undo != nil || model.error != nil {
+            content.padding(.bottom, 22)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if model.suggestions.isEmpty {
-                Text("No suggestions yet. Mouthtype looks at your recent takes for names it keeps mishearing.")
-                    .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("spelling-suggestions-empty")
-            } else {
+            if !model.suggestions.isEmpty {
                 Text("Suggestions, heard a lot lately").font(DesignFont.sans(14.5, .semibold)).foregroundStyle(DesignPalette.ink)
                     .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 DesignList {
@@ -27,6 +28,11 @@ struct SpellingSuggestionsSection: View {
                         if showMaybe { ForEach(model.maybe) { row($0, expanded: false) } }
                     }
                 }
+            } else if editor.items.isEmpty {
+                Text("No suggestions yet. Mouthtype looks at your recent takes for names it keeps mishearing.")
+                    .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("spelling-suggestions-empty")
             }
             if let undo = model.undo {
                 HStack(spacing: 8) {

@@ -12,6 +12,26 @@ import MouthtypeCore
         return (dir, FileVocabulary(url: dir.appendingPathComponent("dictionary.json")))
     }
 
+    @Test func aRowDeleteLeavesTheSheetShutAndReportsAFailureOnThePage() throws {
+        let (dir, store) = try library()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try store.save(heard: "shawn", written: "Sean")
+        try store.save(heard: "mouth type", written: "Mouthtype")
+        let editor = SpellingEditor(store: store)
+        var changes = 0
+        editor.onLibraryChanged = { changes += 1 }
+        editor.delete(try #require(editor.words.first))
+        #expect(editor.words.map(\.written) == ["Mouthtype"] && editor.error == nil && changes == 1)
+        #expect(!editor.isEditing && !editor.isDirty)
+
+        // The file changes behind the page, so the row on screen is no longer there to remove.
+        let stale = try #require(editor.words.first)
+        try store.saveWord(original: stale.rules, rules: [DictionaryRule(heard: "mouth type", written: "Mouthtype", starred: true)])
+        editor.delete(stale)
+        #expect(editor.error != nil && !editor.isEditing && !editor.isDirty && editor.original.isEmpty && changes == 1)
+        #expect(try store.allRules().count == 1)
+    }
+
     @Test func draftsCanSaveCancelRenameAndDeleteWithoutExamples() throws {
         let (dir, store) = try library()
         defer { try? FileManager.default.removeItem(at: dir) }

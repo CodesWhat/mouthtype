@@ -68,6 +68,32 @@ import MouthtypeCore
         try SettingsRender.save(bitmap, name: "dictionary-search-empty-\(dark ? "dark" : "light")")
     }
 
+    @Test func escapeClosesTheOpenSearch() async throws {
+        let f = try fixture(words: sample)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: SpellingEditorView(editor: f.editor, suggestions: f.suggestions, startQuery: "tahoe"))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 676, height: 564), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        func searchField(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(searchField).first
+        }
+        #expect(await awaitCondition(timeout: .seconds(3)) { searchField(host) != nil }, "search is open")
+        let field = try #require(searchField(host))
+        #expect(field.stringValue == "tahoe")
+        #expect(window.makeFirstResponder(field))
+        let text = try #require(window.firstResponder as? NSTextView)
+        // SwiftUI learns of the focus on a later turn of the run loop, and only then answers Escape.
+        try await Task.sleep(for: .milliseconds(600))
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(await awaitCondition(timeout: .seconds(3)) { searchField(host) == nil }, "Escape closes search")
+    }
+
     @Test func emptyLibraryRendersItsNote() throws {
         let f = try fixture(words: [])
         defer { try? FileManager.default.removeItem(at: f.dir) }

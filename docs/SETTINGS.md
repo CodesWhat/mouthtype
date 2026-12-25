@@ -568,7 +568,7 @@ Phrases has **Export CSV…**, which saves `trigger,expansion` with multiline ex
 - Split compounds like "dry doc" for Drydock.
 - Saved spellings that backfire: an everyday word like "win" that rewrites to a name, or a rule that has matched nothing in a long history.
 
-With nothing to offer it shows one line saying so. Each suggestion shows what it would save, and **Examples** with how many times it was heard and short fragments of the takes.
+While you have no words yet and there's nothing to offer, it shows one line saying so. Each suggestion shows what it would save, and **Examples** with how many times it was heard and short fragments of the takes.
 
 - **Add** saves it through the same path as New Spelling (a hazard shows **Remove** instead and deletes the rule), and a brief **Undo** appears under the list.
 - **Dismiss** is remembered in `dismissed-suggestions.json` next to `dictionary.json`, and the suggestion only comes back if its count doubles.

@@ -60,8 +60,7 @@ struct PhraseEditorView: View {
             titleVisibility: .visible, presenting: deleting
         ) { phrase in
             Button("Delete Transform", role: .destructive) {
-                editor.select(phrase)
-                editor.delete()
+                editor.delete(phrase)
             }
         } message: { _ in
             Text("Your other saved transforms will stay in the library.")
@@ -127,9 +126,7 @@ struct PhraseEditorView: View {
         if let error = editor.error, !sheetOpen {
             HStack(alignment: .center, spacing: 10) {
                 WordsErrorLine(text: error).frame(maxWidth: .infinity, alignment: .leading)
-                if editor.loadFailed {
-                    Button("Reload") { editor.reload() }.buttonStyle(.designSecondary).accessibilityLabel("Reload transform library")
-                }
+                Button("Reload") { editor.reload() }.buttonStyle(.designSecondary).accessibilityLabel("Reload transform library")
             }
             .padding(.bottom, 12)
         }

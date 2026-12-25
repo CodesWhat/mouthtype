@@ -23,7 +23,6 @@ struct SpellingEditorView: View {
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 SpellingSuggestionsSection(model: suggestions, editor: editor, expandFirst: expandFirstSuggestion)
-                    .padding(.bottom, 22)
                 library
                 footer
             }
@@ -47,8 +46,7 @@ struct SpellingEditorView: View {
             titleVisibility: .visible, presenting: deleting
         ) { word in
             Button("Delete Spelling", role: .destructive) {
-                editor.select(word)
-                editor.delete()
+                editor.delete(word)
             }
         } message: { _ in
             Text("Your other saved spellings will stay in the library.")

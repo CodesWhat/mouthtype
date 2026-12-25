@@ -236,7 +236,6 @@ import Testing
         try expectTabReachesPageControl(window, sidebarStops: SettingsPage.allCases.count + 2, "keyboard navigation off")
     }
 
-    /// Every view `nextKeyView` links from the first proxy, in order, until the loop closes.
     /// A word row draws its star and trash only on hover or while it holds focus. Focusing the word from the keyboard must draw
     /// the trash, without moving anything.
     @Test func keyboardFocusInAWordRowDrawsItsHiddenActions() async throws {
@@ -283,6 +282,7 @@ import Testing
         #expect(frame(word) == before)
     }
 
+    /// Every view `nextKeyView` links from the first proxy, in order, until the loop closes.
     private func keyViewChain(_ window: NSWindow) throws -> [NSView] {
         var proxies: [NSView] = []
         func collect(_ view: NSView) {

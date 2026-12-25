@@ -81,7 +81,7 @@ Open **Dictionary** in the Mouthtype window sidebar to add, edit or delete words
 - **Edit dictionary file…** under Settings > Advanced > Files and keys still opens the file for manual repair.
 - Cleanup Off leaves words unchanged.
 
-Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on one line (long text fades out at the edge), and a tag: TEXT, n LINES, CLIPBOARD or DATE.
+Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on up to two lines, and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
 
 - **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
 - The **On selected text** tab lists the menu bar transforms and whether the Thorough model they need is ready.

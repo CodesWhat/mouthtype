@@ -13,9 +13,7 @@ struct CustomTransformsList: View {
             if let error = editor.error, !sheetOpen {
                 HStack(alignment: .center, spacing: 10) {
                     WordsErrorLine(text: error).frame(maxWidth: .infinity, alignment: .leading)
-                    if editor.loadFailed {
-                        Button("Reload") { editor.reload() }.buttonStyle(.designSecondary).accessibilityLabel("Reload your transforms")
-                    }
+                    Button("Reload") { editor.reload() }.buttonStyle(.designSecondary).accessibilityLabel("Reload your transforms")
                 }
                 .padding(.bottom, 12)
             }
@@ -47,8 +45,7 @@ struct CustomTransformsList: View {
             titleVisibility: .visible, presenting: deleting
         ) { transform in
             Button("Delete Transform", role: .destructive) {
-                editor.select(transform)
-                editor.delete()
+                editor.delete(transform)
             }
         } message: { _ in
             Text("Your other custom transforms will stay.")
