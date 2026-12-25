@@ -12,6 +12,10 @@ struct SettingsView: View {
     var fullKeyboardAccess: @MainActor () -> Bool = SettingsView.systemFullKeyboardAccess
     /// Where website rows load favicons from. Tests inject a store with no network.
     var favicons: SiteFaviconStore = .shared
+    /// The version under the sidebar. The screenshot renders pass one in, since a test run has no app bundle to read it from.
+    var version = AppInfo.version
+    /// The tab the Style page opens on.
+    var styleTab = StyleTab.context(.personal)
     @State private var keyboardNavigation: Bool?
     @State var previewWidth: CGFloat = 0
     @FocusState private var sidebarFocus: SettingsPage?
@@ -56,7 +60,8 @@ struct SettingsView: View {
         .onChange(of: model.sidebarHidden) { _, hidden in if hidden { sidebarFocus = nil } }
         .sheet(isPresented: $model.settingsOpen) {
             SettingsModalView(
-                model: model, actions: actions, fullKeyboardAccess: fullKeyboardAccess, panelSize: SettingsModalView.size(in: contentSize))
+                model: model, actions: actions, fullKeyboardAccess: fullKeyboardAccess, panelSize: SettingsModalView.size(in: contentSize),
+                version: version)
         }
         .onChange(of: model.page) { _, page in
             // The stats are watched only on their own page.
@@ -150,7 +155,7 @@ struct SettingsView: View {
                 symbolColour: DesignPalette.sideGlyph
             ) { model.openSettings() }
             .accessibilityIdentifier("settings-open")
-            Text(AppInfo.version.first?.isNumber == true ? "Version \(AppInfo.version)" : AppInfo.version)
+            Text(version.first?.isNumber == true ? "Version \(version)" : version)
                 .font(DesignFont.sans(12.5)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10).padding(.top, 14)

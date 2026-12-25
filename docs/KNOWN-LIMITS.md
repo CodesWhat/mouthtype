@@ -36,7 +36,7 @@
 | The Matrix padlock sprite is low-detail at its 9 px size. It's a pixel-art sprite. | Choose Pill size Large (Settings → Appearance) for more room. |
 | The Hi-Fi ears and 4 px gap were positioned by eye and haven't had a physical display check. | Use Classic if the spacing looks wrong on your display. |
 | The Notch style's wing widths come from the notch measurements macOS reports, and the tab's top-flush placement under AppKit and its fallback in a scaled display mode (such as Scale to Fit Below Built-in Camera) were only checked with stubbed screen metrics. None of it has had a physical check on a notched Mac or after a display change. | Use another style if the tab doesn't line up with your notch. |
-| The Hi-Fi card falls back to the Classic card for text its pixel font can't draw. Characters outside the font's range would turn into question marks. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
+| The Hi-Fi card falls back to the Classic card for text its pixel font can't draw, including any accented letter. The font would drop the accent or show a question mark. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
 
 ## Paste with formatting
 

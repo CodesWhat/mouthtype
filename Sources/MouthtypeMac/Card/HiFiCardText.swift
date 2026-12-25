@@ -17,15 +17,16 @@ enum HiFiCardText {
         "\u{2026}": "...", "\u{2192}": "->", "\u{00A0}": " ", "\t": " ",
     ]
 
-    /// Line endings as `\n`, typographic marks reduced to the face's ASCII (the arrow stays when the face has it),
-    /// diacritics folded, and caps for a face with no lower case. Characters the face can't draw are left as they are.
+    /// Line endings as `\n`, typographic marks reduced to the face's ASCII (the arrow stays when the face has it), and
+    /// caps for a face with no lower case. Characters the face can't draw are left as they are: an accent is never
+    /// dropped, since "cafe" is not what was said.
     private static func normalized(_ text: String, metrics: BitmapFont.Metrics) -> String {
         let known = Set(metrics.chars)
         var swapped = ""
         for character in text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") {
             swapped += known.contains(character) ? String(character) : swaps[character] ?? String(character)
         }
-        let folded = swapped.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        let folded = swapped.folding(options: .widthInsensitive, locale: nil)
         return known.contains("a") ? folded : folded.uppercased()
     }
 

@@ -18,6 +18,7 @@ struct SettingsModalView: View {
     var actions = SettingsActions()
     var fullKeyboardAccess: @MainActor () -> Bool = SettingsView.systemFullKeyboardAccess
     var panelSize = SettingsModalView.size
+    var version = AppInfo.version
     var rowLog: SettingsRowLog?
     @State private var keyboardNavigation: Bool?
     @FocusState private var navFocus: SettingsModalPage?
@@ -95,7 +96,7 @@ struct SettingsModalView: View {
             }
             .padding(.top, 12).padding(.bottom, 10)
             .overlay(alignment: .top) { DesignHairline() }
-            Text("Mouthtype \(AppInfo.version)").font(DesignFont.sans(reading.enlarged ? 14 : 12.5)).foregroundStyle(reading.secondary)
+            Text("Mouthtype \(version)").font(DesignFont.sans(reading.enlarged ? 14 : 12.5)).foregroundStyle(reading.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
         }
         .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 14)
