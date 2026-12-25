@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Run your own script when a recording starts, stops and finishes on Mac. Choose it under Settings > Advanced > Automation. It gets the event as JSON, and your words only if you turn **Include the text** on. A password field never sends its text or app name.
 - Import past dictations on Mac from a VoiceInk CSV, a FluidVoice backup or a TypeWhisper export, under Settings > Advanced > History. You see a preview first and can remove imported history later. Audio isn't imported and imported takes don't count in Stats.
 - Import word lists from more apps on Mac. Dictionary > More… now reads FluidVoice and TypeWhisper dictionary exports, Aqua Voice files and plain word lists, with the same preview before anything is saved.
 - Paste Markdown as formatted text on Mac. Add an app under Settings > Advanced > Paste with formatting and bold, italic, code, links, headings and lists in your text paste as formatting there. It's off by default, and terminals stay plain.

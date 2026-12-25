@@ -28,6 +28,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Type instead of paste | Off (no apps listed) | Settings > Advanced |
 | Paste with formatting | Off (no apps listed) | Settings > Advanced |
 | Say a phrase at the end to send | Off | Settings > Advanced |
+| Run a script (unreleased) | No script, Include the text off | Settings > Advanced > Automation |
 | Switch tone by voice | Off | Style > Cleanup |
 | Tone shortcuts (Formal, Casual, Very casual) | Off | Style > Cleanup |
 | Translate to, Translate shortcut | Not set, Off | Style > Cleanup |
@@ -304,6 +305,7 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - **History > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
 - **History > Remove imported history…** shows once you've imported something. It deletes the imported takes after a confirmation and leaves your own.
 - **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
+- **Automation > Run a script** (unreleased) runs a script you pick when a recording starts, stops and finishes. **Choose…** picks the file and **Remove** clears it. **Include the text** is off by default, needs a script, and turns off again when you remove the script or choose another. Mouthtype doesn't wait for the script. If it can't run it, the row says so. See [run a script](AUTOMATION.md#run-a-script-unreleased).
 
 ### Import history
 
@@ -399,6 +401,7 @@ It doesn't hold these, and importing a file that names them changes nothing:
 | Stays on this Mac | Why |
 | --- | --- |
 | The automation switch | A file mustn't open the app to other programs. |
+| Run a script and Include the text | A file mustn't choose a program for the app to run, or send your words to one. |
 | Audio and history retention, Pause history | Importing them could delete history or stop saving it. |
 | Remap Fn to hide the emoji picker | It changes the keyboard for the whole system. |
 | Microphone choice and priority | It's this Mac's hardware. |

@@ -12,6 +12,7 @@ enum AdvancedSection: String, CaseIterable {
     case storage = "Storage"
     case history = "History"
     case files = "Files & keys"
+    case automation = "Automation"
     case settingsFile = "Settings file"
 }
 
@@ -88,6 +89,7 @@ extension SettingsView {
                 .disabled(!state.canRemapFn)
             }
         }.id(AdvancedSection.files)
+        DictationHookSection(model: model).id(AdvancedSection.automation)
         SettingsFileSection(transfer: model.transfer).id(AdvancedSection.settingsFile)
     }
 

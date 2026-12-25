@@ -342,11 +342,25 @@ private final class FakeInserter: DictationInserting {
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
         log.add("inserter.identity")
-        return FocusSnapshot(
-            pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element)
+        defer { duringSnapshotIdentity?() }
+        var read = FocusSnapshot(
+            pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element,
+            secureUnread: identityUnread)
+        if identityLookupFails {
+            read.element = nil
+            read.lookupFailed = true
+        }
+        return read
     }
     /// Whether the key-up read found a password field.
     var identitySecure = false
+    /// Whether the key-up read couldn't tell.
+    var identityUnread = false
+    /// Whether the key-up element lookup errored.
+    var identityLookupFails = false
+    var isSecureInputEnabled = false
+    /// Runs inside the key-up read.
+    var duringSnapshotIdentity: (@MainActor () -> Void)?
 
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
@@ -4041,6 +4055,8 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented == [.limitWarning(stopsAfter: 5)])
         #expect(rig.cards.presented.first?.header == "One minute left\nRecording stops at 5 seconds")
         #expect(rig.controller.phase == .recording)
+        // The second wait is registered off the main actor; moving the clock first would push its deadline past the test.
+        await rig.until { rig.clock.sleeperCount == 1 }
 
         rig.clock.advance(by: 1.9)
         await rig.settle()
@@ -6307,5 +6323,605 @@ private struct RewritingSmart: SmartCleaning {
         await rig.controller.automationTail?.value
         await rig.controller.waitForProcessing()
         #expect(rig.translator.calls.map(\.to) == ["fr"])
+    }
+}
+
+/// What `onTakeEvent` says for every way a take can start and end.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TakeEventTests {
+    private final class Events {
+        var all: [TakeEvent] = []
+        var shape: [String] { all.map { $0.name.rawValue + ($0.outcome.map { ":\($0.rawValue)" } ?? "") } }
+        func shape(of take: String) -> [String] {
+            all.filter { $0.take == take }.map { $0.name.rawValue + ($0.outcome.map { ":\($0.rawValue)" } ?? "") }
+        }
+        var takes: [String] { all.filter { $0.name == .started }.map(\.take) }
+    }
+
+    private static let notes = "com.apple.Notes"
+
+    private func watch(_ rig: Rig) -> Events {
+        let events = Events()
+        rig.controller.onTakeEvent = { events.all.append($0) }
+        return events
+    }
+
+    private func shape(_ outcome: String) -> [String] { ["started", "stopped", "finished:\(outcome)"] }
+
+    @Test func aNormalTakeSendsEachEventOnce() async throws {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.map(\.text) == [nil, nil, "Hello world."])
+        let take = try #require(events.all.first?.take)
+        #expect(events.all.allSatisfy { $0.take == take && $0.time == FakeClock.wall })
+        #expect(rig.store.start?.id == take)
+    }
+
+    @Test func aPausedHistoryStillGivesTheText() async {
+        let rig = Rig(historyPaused: true)
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    @Test func aHandsFreeTakeSendsEachEventOnceThroughAPause() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.lockIn()
+        rig.controller.togglePause()
+        rig.controller.togglePause()
+        #expect(events.shape == ["started"])
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+    }
+
+    @Test func aShortTapEndsEmpty() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.discarded(reason: .tooShort))
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["silent", "nothing heard", "only fillers"])
+    func aTakeWithNoWordsEndsEmpty(how: String) async {
+        let silent = CapturedAudio(
+            samples: [Float](repeating: 0, count: 32_000), sampleRate: 16_000, deviceUID: "uid", deviceName: "Test Mic",
+            deviceTransport: "built-in", firstSampleMs: 30, firstNonzeroMs: 45, captureStartMs: 12, audioMs: 2_000)
+        let rig = Rig(audio: how == "silent" ? silent : capturedTone())
+        if how == "nothing heard" { rig.engine.result.text = ""; rig.engine.result.words = [] }
+        if how == "only fillers" { rig.engine.result.text = "Um."; rig.engine.result.words = [] }
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.text == nil)
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test func aTakeThatWasOnlyTheSendPhraseEndsEmpty() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.result.text = "Send it."
+        rig.engine.result.words = []
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+    }
+
+    @Test(arguments: [true, false])
+    func aCancelledTakeEndsCancelled(audioComesBack: Bool) async {
+        let rig = Rig()
+        if !audioComesBack { rig.capture.stopError = Boom() }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    @Test func undoingACancelFinishesTheSameTakeAgain() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await rig.controller.undoCancel()
+        #expect(events.shape == shape("cancelled") + ["finished:inserted"])
+        #expect(Set(events.all.map(\.take)).count == 1)
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    @Test func cancellingAnUndoneTakeFinishesItAsCancelledAgain() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        rig.engine.holds = 1
+        let undo = Task { await rig.controller.undoCancel() }
+        await rig.engine.waitForHeld()
+        rig.controller.cancelProcessing()
+        rig.engine.releaseHeld()
+        await undo.value
+        #expect(events.shape == shape("cancelled") + ["finished:cancelled"])
+    }
+
+    /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or
+    /// cancelling, ends the take before delivery would have looked.
+    @Test(arguments: ["start", "release"], ["focus moved", "cancelled"])
+    func noElementUnderSecureInputNamesNoAppAndNoText(at moment: String, ending: String) async {
+        let rig = Rig()
+        #expect(rig.inserter.focus.element == nil)
+        rig.engine.holds = 1
+        let events = watch(rig)
+        rig.inserter.isSecureInputEnabled = moment == "start"
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.isSecureInputEnabled = moment == "release"
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.engine.waitForHeld()
+        if ending == "cancelled" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.inserter.focus.pid = 8
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape(ending == "cancelled" ? "cancelled" : "kept"))
+        #expect(events.all.map(\.app) == [moment == "start" ? nil : Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    /// Dictates with Secure Input as given at each key, then lets the take end as `ending` says.
+    private func take(
+        _ rig: Rig, ending: String, secureAtPress: Bool = false, secureAtRelease: Bool = false,
+        beforeRelease: () -> Void = {}
+    ) async -> Events {
+        rig.engine.holds = 1
+        let events = watch(rig)
+        rig.inserter.isSecureInputEnabled = secureAtPress
+        await rig.controller.handle(.pressed(at: keyDown))
+        beforeRelease()
+        rig.inserter.isSecureInputEnabled = secureAtRelease
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.engine.waitForHeld()
+        if ending == "cancelled" { await rig.controller.handle(.cancelled(reason: .escape)) }
+        if ending == "focus moved" { rig.inserter.focus.pid = 8 }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        let outcome = ["inserted": "inserted", "focus moved": "kept", "cancelled": "cancelled"][ending] ?? ""
+        #expect(events.shape == shape(outcome))
+        return events
+    }
+
+    private static func element(_ pid: pid_t) -> FocusedElement { FocusedElement(AXUIElementCreateApplication(pid)) }
+
+    private static let endings = ["inserted", "focus moved", "cancelled"]
+
+    /// An app may report a container, its web page or its window in place of the password field.
+    @Test(arguments: ["AXGroup", "AXWebArea", "AXWindow", "AXUnknown"], ["start", "release"])
+    func anUnconfirmedFieldUnderSecureInputNamesNoAppAndNoText(role: String, at moment: String) async {
+        for ending in Self.endings {
+            let rig = Rig()
+            rig.inserter.focus.element = Self.element(7)
+            rig.inserter.focus.role = role
+            let events = await take(rig, ending: ending, secureAtPress: moment == "start", secureAtRelease: moment == "release")
+            #expect(events.all.map(\.app) == [moment == "start" ? nil : Self.notes, nil, nil], "\(ending)")
+            #expect(events.all.allSatisfy { $0.text == nil }, "\(ending)")
+        }
+    }
+
+    @Test(arguments: ["AXTextField", "AXTextArea"], ["inserted", "focus moved", "cancelled"])
+    func aFoundElementUnderSecureInputIsStillAnOrdinaryField(role: String, ending: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = role
+        let events = await take(rig, ending: ending, secureAtPress: true, secureAtRelease: true)
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.last?.text == (ending == "cancelled" ? nil : "Hello world."))
+    }
+
+    @Test(arguments: ["inserted", "focus moved", "cancelled"])
+    func aReleaseInAnotherElementUnderSecureInputNamesNoApp(ending: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        let events = await take(rig, ending: ending, secureAtRelease: true) { rig.inserter.focus.element = Self.element(9) }
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: ["AXGroup", "AXWindow"])
+    func withSecureInputOffAnUnconfirmedFieldIsOrdinary(role: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = role
+        let events = await take(rig, ending: "inserted") { rig.inserter.focus.element = Self.element(9) }
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    /// Secure Input can come or go while a focus read is under way.
+    @Test(arguments: ["start", "release"], ["before", "after"])
+    func secureInputOnEitherSideOfAFocusReadCounts(read: String, side: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = "AXGroup"
+        let inserter = rig.inserter
+        let flip: @MainActor () -> Void = {
+            inserter.isSecureInputEnabled = side == "after"
+        }
+        if read == "start" { inserter.duringSnapshotFocus = flip } else { inserter.duringSnapshotIdentity = flip }
+        let events = watch(rig)
+        inserter.isSecureInputEnabled = read == "start" && side == "before"
+        await rig.controller.handle(.pressed(at: keyDown))
+        inserter.duringSnapshotFocus = nil
+        inserter.isSecureInputEnabled = read == "release" && side == "before"
+        await rig.controller.handle(.released(at: keyUp))
+        inserter.isSecureInputEnabled = false
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [read == "start" ? nil : Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test func escapeDuringProcessingEndsCancelled() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        #expect(events.shape == ["started", "stopped"])
+        await rig.controller.handle(.cancelled(reason: .escape))
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    @Test(arguments: ["engine", "capture stop", "model load"])
+    func aFailureEndsFailed(where part: String) async {
+        let rig = Rig()
+        switch part {
+        case "engine": rig.engine.error = Boom()
+        case "capture stop": rig.capture.stopError = Boom()
+        default: rig.engine.readiness = .loading
+        }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        if part == "model load" {
+            await rig.until { rig.clock.sleeperCount >= 1 }
+            rig.engine.readiness = .failed
+            rig.clock.advance(by: 1)
+        }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("failed"))
+        #expect(events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["insert", "discard", "close"])
+    func aLostMicrophoneEndsFailedAndOnlyInsertFinishesAgain(answer: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("failed"))
+        switch answer {
+        case "insert": await rig.controller.insertInterrupted()
+        case "discard": await rig.controller.discardInterrupted()
+        default: rig.cards.onDismissed?(.micDisconnected(seconds: 2))
+        }
+        #expect(events.shape == shape("failed") + (answer == "insert" ? ["finished:inserted"] : []))
+        #expect(Set(events.all.map(\.take)).count == 1)
+    }
+
+    @Test func aLostMicrophoneWithNoAudioEndsFailed() async {
+        let rig = Rig()
+        rig.capture.stopError = Boom()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("failed"))
+    }
+
+    @Test(arguments: [false, true])
+    func aScreenLockKeepsTheTake(handsFree: Bool) async {
+        let rig = Rig()
+        let events = watch(rig)
+        if handsFree { await rig.lockIn() } else { await rig.controller.handle(.pressed(at: keyDown)) }
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    /// The standard limits, on the fake clock: 60 minutes, or 20 for a take Whisper reads.
+    @Test(arguments: [nil, WhisperEngine.turboID])
+    func theLengthLimitEndsTheTakeOnce(engine: String?) async {
+        let rig = Rig()
+        rig.engine.readingID = engine
+        let limit = DictationController.Limits.standard.take(readBy: engine ?? "parakeet")
+        #expect(limit.stopAfter == (engine == nil ? 60 * 60 : 20 * 60))
+        let events = watch(rig)
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: limit.warningAfter)
+        await rig.until { rig.cards.presented.contains(.limitWarning(stopsAfter: limit.stopAfter)) && rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: limit.stopAfter - limit.warningAfter - 1)
+        await rig.settle()
+        #expect(events.shape == ["started"])
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+    }
+
+    @Test func twoQueuedTakesEachGetTheirOwnEventsInOrder() async throws {
+        let rig = Rig()
+        rig.engine.holds = 1
+        rig.engine.texts = ["First.", "Second."]
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        await rig.controller.handle(.pressed(at: keyUp + 1_000_000_000))
+        await rig.controller.handle(.released(at: keyUp + 3_000_000_000))
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        try #require(events.takes.count == 2)
+        for take in events.takes { #expect(events.shape(of: take) == shape("inserted")) }
+        #expect(events.all.filter { $0.name == .finished }.map(\.take) == events.takes)
+        #expect(events.all.map(\.name) == [.started, .stopped, .started, .stopped, .finished, .finished])
+    }
+
+    @Test(arguments: ["start failure", "busy", "microphone lost", "screen locked", "quit"])
+    func aRecordingThatNeverGotGoingSendsNothing(how: String) async {
+        let rig = Rig()
+        var quitting: Task<Bool, Never>?
+        switch how {
+        case "start failure": rig.capture.startError = Boom()
+        case "busy": rig.capture.startError = CaptureError.busy(.voiceEdit)
+        default:
+            rig.capture.duringStart = {
+                switch how {
+                case "microphone lost": rig.capture.interrupt()
+                case "screen locked": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+                default: quitting = Task { await rig.controller.prepareForTermination() }
+                }
+                for _ in 0..<5 { await Task.yield() }
+            }
+        }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        _ = await quitting?.value
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(events.all.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func quittingDuringARecordingEndsIt(audioComesBack: Bool) async {
+        let rig = Rig()
+        if !audioComesBack { rig.capture.stopError = Boom() }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(await rig.controller.prepareForTermination())
+        #expect(events.shape == shape("failed"))
+    }
+
+    @Test func quittingDuringProcessingEndsTheTake() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        #expect(await rig.controller.prepareForTermination())
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("failed"))
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test(arguments: [
+        (DeliveryResult.Method.paste, DeliveryResult.Outcome.unknown, "inserted"),
+        (.typed, .unknown, "inserted"),
+        (.clipboardOnly, .unknown, "kept"),
+        (.paste, .partialPaste, "kept"),
+        (.typed, .partialPaste, "kept"),
+        (.none, .failed("no"), "kept"),
+        (.paste, .failed(DeliveryResult.screenAwayReason), "kept"),
+        (.none, .unknown, "empty"),
+    ])
+    func theOutcomeFollowsTheDeliveryResult(method: DeliveryResult.Method, outcome: DeliveryResult.Outcome, expected: String) async {
+        let rig = Rig()
+        rig.inserter.result = DeliveryResult(method: method, outcome: outcome, focusMoved: false, target: nil, finalText: "Hello world.")
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape(expected))
+        #expect(events.all.last?.text == (expected == "empty" ? nil : "Hello world."))
+    }
+
+    @Test func aTakeForgottenPartwayThroughTypingIsKeptWithNoText() async {
+        let rig = Rig()
+        rig.inserter.result = DeliveryResult(method: .typed, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("kept") && events.all.last?.text == nil)
+    }
+
+    @Test func aTakeDeletedFromHistoryWhileInFlightGivesNoText() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        rig.controller.discardPending(for: events.takes[0])
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted") && events.all.last?.text == nil)
+    }
+
+    // MARK: Password fields
+
+    private static func discard(blocked: Bool, target: FocusSnapshot? = nil) -> DeliveryResult {
+        DeliveryResult(
+            method: .none, outcome: .secureDiscard, focusMoved: false, target: target, finalText: "", secureInputBlocked: blocked,
+            withholdsTranscript: !blocked)
+    }
+
+    @Test func aTakeStartedInAPasswordFieldNamesNoAppAndNoText() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        // Even a result claiming the text went in gives nothing away.
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    /// The key-up read comes before `stopped`, so only `started` went before the field was known.
+    @Test func aTakeReleasedInAPasswordFieldNamesNoAppFromTheStopOn() async {
+        let rig = Rig()
+        rig.inserter.identitySecure = true
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: [false, true])
+    func aReleaseInAPasswordFieldHoldsWhenTheTakeNeverReachesDelivery(engineFails: Bool) async {
+        let rig = Rig()
+        rig.inserter.identitySecure = true
+        if engineFails { rig.engine.error = Boom() } else { rig.engine.result.text = ""; rig.engine.result.words = [] }
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.app == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aDeliveryDiscardedForAPasswordFieldNamesNoAppAndNoText(secureInputOnly: Bool) async {
+        let rig = Rig()
+        rig.inserter.result = Self.discard(blocked: secureInputOnly)
+        let events = watch(rig)
+        await rig.dictate()
+        // Secure Input alone leaves the text on a card, but the field can't be ruled out as a password field.
+        #expect(events.shape == shape(secureInputOnly ? "kept" : "empty"))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+        #expect(events.all.first?.app == Self.notes)
+    }
+
+    @Test func aSecureDeliveryTargetIsEnough() async {
+        let rig = Rig()
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7, isSecure: true), finalText: "Hello world.")
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    @Test func aHeldTakeBackAtAPasswordFieldNamesNoAppAndNoText() async {
+        let rig = Rig()
+        rig.inserter.secureNow = FocusSnapshot(pid: 7, bundleID: Self.notes, isSecure: true)
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["field unread", "lookup failed", "another app answered", "read missed its budget"])
+    func anUnclearStartFieldNamesNoAppAndNoText(how: String) async {
+        let rig = Rig()
+        let gate = DispatchSemaphore(value: 0)
+        switch how {
+        case "field unread": rig.inserter.focus.secureUnread = true
+        case "lookup failed": rig.inserter.focus.lookupFailed = true
+        case "another app answered":
+            rig.inserter.duringSnapshotFocus = { rig.inserter.focus.pid = 99 }
+        default:
+            rig.inserter.detailGate = gate
+            rig.controller.startFocusBudget = 0.05
+        }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.duringSnapshotFocus = nil
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        gate.signal()
+        // The outcome is still told: nothing says it was a password field.
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    @Test(arguments: ["secure status", "element lookup"])
+    func anUnreadKeyUpFieldNamesNoAppAndNoTextFromTheStopOn(unread: String) async {
+        let rig = Rig()
+        if unread == "secure status" { rig.inserter.identityUnread = true } else { rig.inserter.identityLookupFails = true }
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: ["short tap", "cancel", "undo", "failure", "microphone lost", "quit"])
+    func everyEndingOfAPasswordTakeSaysEmpty(how: String) async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        if how == "failure" { rig.engine.error = Boom() }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        switch how {
+        case "short tap": await rig.controller.handle(.discarded(reason: .tooShort))
+        case "cancel": await rig.controller.handle(.cancelled(reason: .escape))
+        case "undo":
+            await rig.controller.handle(.cancelled(reason: .escape))
+            await rig.controller.undoCancel()
+        case "microphone lost":
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+            await rig.controller.insertInterrupted()
+        case "quit": _ = await rig.controller.prepareForTermination()
+        default:
+            await rig.controller.handle(.released(at: keyUp))
+            await rig.controller.waitForProcessing()
+        }
+        let twice = how == "undo" || how == "microphone lost"
+        #expect(events.shape == shape("empty") + (twice ? ["finished:empty"] : []))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    // MARK: A hung script
+
+    @Test func aHungScriptDelaysNeitherDeliveryNorQuit() async throws {
+        let folder = try ScriptFolder()
+        defer { folder.remove() }
+        let script = try folder.script("hang.sh", "echo $$ > pid\necho $1 >> ran\nexec sleep 30")
+        let store = HookDefaults(script: script)
+        defer { store.tearDown() }
+        // Long enough that the script is still running below unless something waited for it.
+        let hook = DictationHook(defaults: store.defaults, runner: ScriptRunner(timeout: 20, killGrace: 0.2))
+        let rig = Rig()
+        rig.controller.onTakeEvent = { hook.send($0) }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(await rig.controller.prepareForTermination())
+        hook.quit()
+        await rig.until { folder.read("ran") != nil }
+        let pid = try #require(folder.read("pid").flatMap { pid_t($0) })
+        // Delivery and quit are done and the first run is still going: neither waited for it.
+        #expect(kill(pid, 0) == 0)
+        #expect(folder.read("ran") == "started")
+        kill(pid, SIGKILL)
     }
 }

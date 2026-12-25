@@ -314,6 +314,8 @@ final class TextInserter {
         focus.identitySnapshot()
     }
 
+    var isSecureInputEnabled: Bool { focus.isSecureInputEnabled }
+
     /// The detailed start read for `base`, to run off the main actor within `budget`. Nil when the reader can't.
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)? {
         focus.detailedSnapshotReader(for: base, budget: budget)

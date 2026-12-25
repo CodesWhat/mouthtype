@@ -45,6 +45,11 @@ final class DictationController {
     private(set) var phase: Phase = .idle
     private(set) var isHandsFree = false
 
+    /// Fired when a recording starts and stops and when its take is over: one `started`, one `stopped`, one `finished`, and
+    /// another `finished` if Undo or the microphone card's Insert runs the take again. It must do nothing slow.
+    @ObservationIgnored var onTakeEvent: (@MainActor (TakeEvent) -> Void)?
+    /// The report of the recording in progress, until its `stopped` has gone.
+    @ObservationIgnored private var recordingReport: TakeReport?
     /// Fired after each attempt ends, whatever the outcome.
     @ObservationIgnored var onAttemptFinished: (@MainActor () -> Void)?
     @ObservationIgnored var canStartRecording: @MainActor () -> Bool = { true }
@@ -310,6 +315,7 @@ final class DictationController {
                 } else {
                     await pipeline.finish(current, .failed, errorMessage: "microphone disconnected; no audio could be recovered")
                 }
+                reportFinished(current, .failed)
                 phase = pendingJobs > 0 ? .processing : .idle
             }
             if let pending = terminationCapture {
@@ -434,6 +440,8 @@ final class DictationController {
 
         // The capture goes first: nothing else waits ahead of it.
         var startError: Error?
+        var startFocusRead = false
+        var startSecureInput = false
         var websiteRead: Task<String?, Never>?
         do {
             try await capture.start(keyDownAtNanos: nanos)
@@ -473,6 +481,8 @@ final class DictationController {
             // read. After the await, the frontmost app is checked again: if it is no longer the key-down app, the user
             // switched while the read ran and the detail may belong to the other one.
             var detailedFocus: FocusSnapshot?
+            // Secure Input is sampled on both sides of the read, for the take's events only.
+            startSecureInput = inserter.isSecureInputEnabled
             if let read = inserter.detailedFocusReader(for: startFocus, budget: startFocusBudget) {
                 detailedFocus = await BoundedBackgroundRead.run(budget: startFocusBudget, timedOut: nil) { _ in read() }
                 if detailedFocus == nil {
@@ -486,7 +496,9 @@ final class DictationController {
             }
             if let detailedFocus, detailedFocus.pid == startFocus.pid, detailedFocus.bundleID == startFocus.bundleID {
                 startFocus = detailedFocus
+                startFocusRead = true
             }
+            startSecureInput = inserter.isSecureInputEnabled || startSecureInput
             if let clipboardRead {
                 current.startClipboard = await clipboardRead.value
                 current.clipboardCaptured = true
@@ -559,6 +571,10 @@ final class DictationController {
             await captureInterrupted()
         } else {
             startTimers(for: current)
+            let report = TakeReport(take: current.id, startFocus: startFocus, focusRead: startFocusRead, secureInput: startSecureInput)
+            session?.report = report
+            recordingReport = report
+            onTakeEvent?(report.event(.started, at: clock.now()))
         }
     }
 
@@ -811,7 +827,8 @@ final class DictationController {
     }
 
     /// Stops the timers and returns the save in progress, which finishes before anything else writes the audio.
-    private func endTimers() -> Task<Void, Never>? {
+    private func endTimers(reportingStopped: Bool = true) -> Task<Void, Never>? {
+        if reportingStopped { reportStopped() }
         letDisplaySleep()
         isPaused = false
         onPauseChanged?(nil)
@@ -831,6 +848,14 @@ final class DictationController {
         return saving
     }
 
+    /// Once for a recording that reported `started`. `endTimers` sends it, except on a release, which first reads where the
+    /// key came up.
+    private func reportStopped() {
+        guard let report = recordingReport else { return }
+        recordingReport = nil
+        onTakeEvent?(report.event(.stopped, at: clock.now()))
+    }
+
     private func endHandsFree() {
         guard isHandsFree else { return }
         isHandsFree = false
@@ -844,7 +869,7 @@ final class DictationController {
     private func released(at nanos: UInt64, holdDelivery: Bool = false) {
         guard phase == .recording, let current = session else { return }
         session = nil
-        let saving = endTimers()
+        let saving = endTimers(reportingStopped: false)
         endHandsFree()
         // The stop starts now so the next press can follow it; the rest waits its turn behind earlier dictations.
         let stopped = Task {
@@ -859,7 +884,11 @@ final class DictationController {
         let awayEpoch = screenInterruptions?.awayEpoch
         // A take may be typed long after the key came up (a model still loading, a cleanup model reloading, a queue of earlier
         // takes), so where it was meant to go is noted now and checked again right before anything is pasted.
+        let secureInputBefore = inserter.isSecureInputEnabled
         let releaseFocus = inserter.snapshotIdentity()
+        // Before `stopped`, so a take released in a password field names no app there.
+        current.report?.note(releaseFocus, secureInput: inserter.isSecureInputEnabled || secureInputBefore)
+        reportStopped()
         enqueue { [self] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }
             await process(
@@ -1008,7 +1037,7 @@ final class DictationController {
             releasePrewarm(session)
             if !shuttingDown { unsavedQueuedAudio[session.id] = nil }
         }
-        guard await continueProcessing() else { return }
+        guard await continueProcessing(session) else { return }
         try Task.checkCancellation()
         try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
         // Only a normal take, the kind that may press Return, can ask for a send. A saved spelling or rule that overlaps a
@@ -1027,6 +1056,7 @@ final class DictationController {
             } else {
                 hidePill()
             }
+            reportFinished(session, .empty)
             return
         }
 
@@ -1046,9 +1076,10 @@ final class DictationController {
                 cleanup: CleanupRecord(cleanerID: DictationPipeline.cleanerID, level: CleanupLevel.off.rawValue, outcome: "skipped"))
             await pipeline.finishEmpty(nothing, session: session)
             hidePill()
+            reportFinished(session, .empty)
             return
         }
-        guard await continueProcessing() else { return }
+        guard await continueProcessing(session) else { return }
         try Task.checkCancellation()
         // A spoken tone phrase wins over a tone shortcut, and either wins over the app's tone, for this take only.
         let inputs = pipeline.cleanupInputs(
@@ -1075,10 +1106,11 @@ final class DictationController {
         guard !cleaned.text.isEmpty, !sendRequested || SpokenSend.hasContent(cleaned.text) else {
             await pipeline.finishEmpty(cleaned, session: session)
             hidePill()
+            reportFinished(session, .empty)
             return
         }
 
-        guard await continueProcessing() else { return }
+        guard await continueProcessing(session) else { return }
         // The take's own fields first, then wherever focus is now.
         let meantSecure = [session.startFocus, releaseFocus].compactMap { $0 }.first { $0.isSecure }
         var translated = false
@@ -1103,13 +1135,13 @@ final class DictationController {
                     translationFailure = error as? TakeTranslationError ?? .failed
                     if translationFailure == .notInstalled { missingTranslationSources.note(transcribed.language ?? .english) }
                 }
-                guard await continueProcessing() else { return }
+                guard await continueProcessing(session) else { return }
                 try Task.checkCancellation()
             }
         }
         await session.sendReadiness?.waitUntilReady()
         // Quit may have begun while the wait was suspended.
-        guard await continueProcessing() else { return }
+        guard await continueProcessing(session) else { return }
         try Task.checkCancellation()
         // Delivery compares its own first read of the focus with where the key came up; a take typed after the user went
         // elsewhere is pasted nowhere and waits on a Copy card.
@@ -1178,6 +1210,8 @@ final class DictationController {
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
         await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
+        session.report?.note(result)
+        reportFinished(session, TakeEvent.Outcome(result), text: result.finalText)
         // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
         // A numbered list isn't either: a field that drew it has no numbers, and fixing a word would read as fixing "2 word".
         if result.method == .paste, result.outcome == .unknown, !session.historyPaused, !translated, !result.fieldMayDropNumbers {
@@ -1253,10 +1287,18 @@ final class DictationController {
         pipeline.smart?.releasePrewarm(for: session.id)
     }
 
-    private func continueProcessing() async -> Bool {
+    private func continueProcessing(_ session: DictationSession) async -> Bool {
         guard shuttingDown else { return true }
         // Left unfinished so the next launch's scan offers the take; its audio was archived at capture time.
+        reportFinished(session, .failed)
         return false
+    }
+
+    /// The take is over. A take deleted from History meanwhile gives no text.
+    private func reportFinished(_ session: DictationSession, _ outcome: TakeEvent.Outcome, text: String? = nil) {
+        let kept = wasDiscarded(session.id) ? nil : text
+        guard let event = session.report?.finish(outcome, text: kept, at: clock.now()) else { return }
+        onTakeEvent?(event)
     }
 
     // MARK: Read-back
@@ -1297,6 +1339,7 @@ final class DictationController {
         pipeline.discardPartial(current)
         releasePrewarm(current)
         await pipeline.finish(current, .tooShort)
+        reportFinished(current, .empty)
         pill.hide()
         finished()
     }
@@ -1321,6 +1364,7 @@ final class DictationController {
         let cancelledAt = clock.nowNanos()
         releasePrewarm(current)
         await pipeline.finish(current, .cancelled)
+        reportFinished(current, .cancelled)
         pill.hide()
         if let kept {
             offerUndo(current, audio: kept, cancelledAt: cancelledAt)
@@ -1367,6 +1411,7 @@ final class DictationController {
         undo = nil
         captureFinalizations += 1
         insertingIDs.insert(pending.session.id)
+        pending.session.report?.reopen()
         enqueue { [self] previous in
             // Like process(): the audio is reopened and archived before waiting on the earlier take, so Quit behind a
             // long one finds it already saved.
@@ -1425,6 +1470,7 @@ final class DictationController {
         releasePrewarm(current)
         guard let audio = salvaged, !audio.samples.isEmpty else {
             await pipeline.finish(current, .failed, errorMessage: "microphone disconnected")
+            reportFinished(current, .failed)
             pill.showMessage(PillMessage("Microphone disconnected", detail: "No audio could be recovered", isError: true), duration: 3)
             finished()
             return
@@ -1432,6 +1478,8 @@ final class DictationController {
         let keyUpMs = clock.milliseconds(from: current.keyDownAt, to: keyUpAt)
         let features = await captureForProcessing(audio, session: current, keyUpMs: keyUpMs)
         await pipeline.finish(current, .failed, errorMessage: DictationRecovery.interruptedMessage)
+        // Sent now, not when the card is answered: the card can sit unanswered for good.
+        reportFinished(current, .failed)
         interrupted = PendingInterruption(session: current, audio: audio, features: features, keyUpAt: keyUpAt)
         Log.app.info("microphone lost mid-recording; kept \(audio.samples.count, privacy: .public) samples")
         guard !shuttingDown else { finished(); return }
@@ -1502,6 +1550,7 @@ final class DictationController {
         guard !shuttingDown, canStartRecording(), let pending = interrupted else { return }
         interrupted = nil
         insertingIDs.insert(pending.session.id)
+        pending.session.report?.reopen()
         enqueue { [self] previous in
             defer {
                 archivedTakes.remove(pending.session.id)
@@ -1555,12 +1604,14 @@ final class DictationController {
         if Self.isCancellation(error) {
             releasePrewarm(session)
             await pipeline.finish(session, .cancelled)
+            reportFinished(session, .cancelled)
             if phase != .recording { pill.showMessage("Cancelled", duration: 2.5) }
             return
         }
         Log.app.error("dictation failed: \(String(describing: error), privacy: .public)")
         releasePrewarm(session)
         await pipeline.finish(session, .failed, errorMessage: String(describing: error))
+        reportFinished(session, .failed)
         sounds.playError()
         if phase != .recording {
             pill.showMessage(Self.pillMessage(for: error, audio: savedAudio(for: session)), duration: 3)

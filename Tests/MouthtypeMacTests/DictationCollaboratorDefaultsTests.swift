@@ -61,6 +61,7 @@ private struct BareArchive: DictationArchiving {
 
 @MainActor
 private final class BareInserter: DictationInserting {
+    let isSecureInputEnabled = false
     var focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Notes", appName: "Notes", role: "AXTextArea")
     var result = DeliveryResult(method: .paste, outcome: .unknown, focusMoved: false, target: nil, finalText: "delivered")
     private(set) var delivered: [String] = []

@@ -24,6 +24,7 @@ import UniformTypeIdentifiers
     private var capsLockShortcut = false
     private var escapeShortcut = false
     let microphone: MicrophoneSettingsModel
+    let dictationHook: DictationHook
     let home: HomeLogModel
     let stats: StatsModel
     /// The editors behind the Saved spellings and Phrases pages. Nil where a model is built without a library, as in most tests.
@@ -135,6 +136,7 @@ import UniformTypeIdentifiers
         isDictationBusy: @escaping @MainActor () -> Bool = { false },
         isEditingSelection: @escaping @MainActor () -> Bool = { false },
         playAchievementCue: @escaping @MainActor () -> Void = {},
+        dictationHook: DictationHook? = nil,
         microphone: MicrophoneSettingsModel? = nil, onMicrophoneChanged: @escaping @MainActor () -> Void = {},
         onMicrophoneReadyChanged: @escaping @MainActor () -> Void = {},
         onQuietOtherAudioChanged: @escaping @MainActor (QuietAudioMode) -> Void = { _ in },
@@ -169,6 +171,7 @@ import UniformTypeIdentifiers
             spellings.onLibraryChanged = { [weak spellingSuggestions] in spellingSuggestions?.libraryChanged() }
         }
         self.defaults = defaults
+        self.dictationHook = dictationHook ?? DictationHook(defaults: defaults)
         self.microphone =
             microphone ?? MicrophoneSettingsModel(defaults: defaults, onChanged: onMicrophoneChanged, onReadyChanged: onMicrophoneReadyChanged)
         self.loginItem = loginItem
@@ -492,6 +495,8 @@ import UniformTypeIdentifiers
         refreshPending = false
         refreshCount += 1
         microphone.refresh()
+        // The window becoming key lands here, after the script may have been fixed in another app.
+        dictationHook.recheck()
         easyReader = defaults.bool(forKey: Self.easyReaderKey)
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
         audioRetention = AudioRetentionPreference.load(defaults)
@@ -865,6 +870,19 @@ import UniformTypeIdentifiers
         }
         formattedPasteError = nil
         addFormattedPaste(bundleID: bundleID)
+    }
+
+    func chooseDictationScript() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a script"
+        panel.prompt = "Choose"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.dictationHook.choose(url)
+        }
     }
 
     func setSpokenToneEnabled(_ enabled: Bool) {
