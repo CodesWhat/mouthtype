@@ -87,6 +87,12 @@ public enum FileTranscriptionCommand {
     static func transcribe(_ url: URL, speakers: Bool) async throws -> AudioFileTranscript {
         let language = DictationLanguageSetting.load().request()
         let engine = try EngineCatalog.make(id: language.speechEngineID)
+        return try await transcribe(url, speakers: speakers, language: language, engine: engine)
+    }
+
+    static func transcribe(
+        _ url: URL, speakers: Bool, language: DictationLanguageRequest, engine: any Transcriber
+    ) async throws -> AudioFileTranscript {
         let job = AudioFileTranscription(
             decoder: MacAudioFileDecoder(), engine: engine,
             beforeTranscribing: { try await engine.prepare() }, language: { language })

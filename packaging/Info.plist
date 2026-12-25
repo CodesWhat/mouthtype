@@ -7,6 +7,8 @@
 	<true/>
 	<key>MouthtypeFileCLI</key>
 	<true/>
+	<key>MouthtypeServe</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>

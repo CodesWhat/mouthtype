@@ -52,7 +52,7 @@ Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://m
 
 ## Automation: URL scheme and CLI
 
-`Info.plist` registers the `mouthtype://` scheme. `AutomationURL` parses a URL and `AutomationRouter` maps it to the same actions the menu and hotkeys use (start, stop, toggle, cancel, copy-last, paste-last, open a page). Verbs that record, copy or insert are refused unless the `automationEnabled` default is on, because any web page can open a `mouthtype://` link. `scripts/mouthtype` uses `open -g mouthtype://...` for URL commands. The `mcp` and `transcribe` commands run the executable directly before AppKit launches. MCP checks the automation switch on every request. There's no network listener. Details: [AUTOMATION.md](AUTOMATION.md).
+`Info.plist` registers the `mouthtype://` scheme. `AutomationURL` parses a URL and `AutomationRouter` maps it to the same actions the menu and hotkeys use (start, stop, toggle, cancel, copy-last, paste-last, open a page). Verbs that record, copy or insert are refused unless the `automationEnabled` default is on, because any web page can open a `mouthtype://` link. `scripts/mouthtype` uses `open -g mouthtype://...` for URL commands. The `mcp`, `transcribe` and `serve` commands run the executable directly before AppKit launches. MCP and `serve` check the automation switch on every request. The app opens no port. `serve` (`Sources/MouthtypeMac/LocalAPI/`) is the only network listener, bound to 127.0.0.1 while you run it. Details: [AUTOMATION.md](AUTOMATION.md).
 
 ## Fn remap
 

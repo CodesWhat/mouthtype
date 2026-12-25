@@ -1,6 +1,6 @@
 # Automation
 
-Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription and an opt-in MCP server over stdio. Neither starts a network listener.
+Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription, an opt-in MCP server over stdio and an opt-in [local API](#local-api-unreleased). The Mouthtype app never opens a port. Only `mouthtype serve` listens on one, on 127.0.0.1, while you run it.
 
 Mouthtype can also [run your own script](#run-a-script-unreleased) when you dictate.
 
@@ -37,6 +37,83 @@ History excludes secure fields. File transcription uses the same limits and lang
 The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
 
 A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
+
+## Local API (unreleased)
+
+`mouthtype serve` is a transcription API in OpenAI's format for programs on this Mac. It runs in the foreground until you press Ctrl-C or close the terminal, and listens on 127.0.0.1 only. There's no option for another address.
+
+Enable automation as shown above. Then run it:
+
+```sh
+mouthtype serve
+mouthtype serve --port 9000
+```
+
+It prints where it listens and a key made for this run, on standard error:
+
+```
+Listening on http://127.0.0.1:8787/v1. Press Ctrl-C to stop.
+API key for this run: <64 characters>
+```
+
+Every request needs that key. To use the same one each time, set `MOUTHTYPE_API_KEY` to at least 16 characters with no spaces. There's no command-line option for the key, because other programs can read a command's arguments.
+
+With `curl`, and `MOUTHTYPE_API_KEY` set in both terminals:
+
+```sh
+curl http://127.0.0.1:8787/v1/audio/transcriptions \
+  -H "Authorization: Bearer $MOUTHTYPE_API_KEY" \
+  -F file=@recording.wav -F model=mouthtype -F response_format=srt
+```
+
+With the `openai` Python package:
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key=os.environ["MOUTHTYPE_API_KEY"])
+with open("recording.wav", "rb") as audio:
+    print(client.audio.transcriptions.create(model="mouthtype", file=audio).text)
+```
+
+Use `127.0.0.1` in the base URL. `localhost` is accepted, but some programs try it over IPv6 first, where this server doesn't listen.
+
+### Requests
+
+| Request | Result |
+| --- | --- |
+| `POST /v1/audio/transcriptions` | Transcribes the uploaded file. The body is `multipart/form-data` |
+| `GET /v1/models` | Lists one model, the one your dictation language uses |
+
+| Field | What Mouthtype does with it |
+| --- | --- |
+| `file` | Required. The same [types and limits](FILE-TRANSCRIPTION.md#limits) as in the app, and the file name has to end in one of them |
+| `model` | Required, because OpenAI clients send it. Any value is accepted and ignored. Mouthtype uses the model you chose |
+| `language` | A two letter code Mouthtype supports, such as `de`. Left out, your dictation language applies |
+| `response_format` | `json` (default), `text`, `srt`, `vtt` or `verbose_json` |
+| `timestamp_granularities[]` | `segment` or `word`, with `verbose_json` only |
+| `stream` | `true` is refused. Streaming isn't supported |
+| `prompt`, `temperature`, `include`, `chunking_strategy` | Accepted and ignored, as is any other field |
+
+`verbose_json` holds `task`, `language`, `duration`, `text` and `segments`, plus `words` when you ask for `word`. Segments are always there and hold `id`, `start`, `end` and `text` only. Mouthtype doesn't have OpenAI's other segment fields.
+
+`srt` and `vtt` need word timings, so a file with no speech gets a `400` for those two.
+
+Errors use OpenAI's shape, `{"error":{"message","type","param","code"}}`.
+
+### How it behaves
+
+- It loads its own copy of the speech model, separate from the app, as the MCP server and `mouthtype transcribe` do. That takes memory of its own, and a first run can download the model. The model stays loaded until the language calls for another one.
+- One file is transcribed at a time, in the order the uploads finish. A client that disconnects cancels its own file. A client that closes its sending side counts as disconnected, so keep the connection open until the answer arrives.
+- The automation switch is read on every request. With it off, requests are refused and results already being worked on are withheld.
+- An upload is written to a private temporary folder as it arrives and deleted when the request ends, also after an error, a disconnect, Ctrl-C or SIGTERM. Anything a crash left behind is removed at the next start, unless the old run's process ID is in use again by then. Each upload can be as large as the file limit, so 8 at once can use up to 8 times that on disk.
+- Nothing goes in History, and no text, file name or audio is logged.
+- Up to 8 requests with the key can be open at once, `GET /v1/models` included, and the next one gets `503`. Each connection closes after its answer.
+- Connections that haven't shown the key don't count toward those 8. Up to 64 of them are held, and a full set drops one to take the next. Headers have 5 seconds to arrive, and an upload that stops moving for 30 seconds is dropped.
+- Uploads need a `Content-Length`. Chunked uploads get `411`.
+- Requests with an `Origin` header, or with a `Host` other than `127.0.0.1` or `localhost` with this port, are refused. Web pages can't use this API.
+- If the port is taken, it says so and exits with 1. It does the same if it stops listening later.
 
 ## URLs
 

@@ -1,2 +1,5 @@
 # Verbatim upstream OFL license text keeps its original trailing spaces.
 tools/omarchy-plugin/design/fonts/OFL-*.txt -whitespace
+# Raw request bytes for the fuzz targets. The CRLF line ends are part of the input.
+Tests/Fuzzing/Corpus/http-head/* -text -whitespace
+Tests/Fuzzing/Corpus/multipart/* -text -whitespace

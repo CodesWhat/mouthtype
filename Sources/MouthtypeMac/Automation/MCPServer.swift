@@ -38,11 +38,7 @@ public final class MCPServer {
         let output = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         guard dup2(STDERR_FILENO, STDOUT_FILENO) >= 0 else { return EX_IOERR }
         let server = MCPServer(
-            enabled: {
-                let domain = (Bundle.main.bundleIdentifier ?? "com.codeswhat.mouthtype") as CFString
-                CFPreferencesAppSynchronize(domain)
-                return CFPreferencesGetAppBooleanValue(AutomationRouter.enabledKey as CFString, domain, nil)
-            },
+            enabled: { AutomationRouter.enabledOutsideApp() },
             store: { try TranscriptStore() }, vocabulary: { FileVocabulary() },
             transcribe: { url in
                 let result = try await FileTranscriptionCommand.transcribe(url, speakers: false)
