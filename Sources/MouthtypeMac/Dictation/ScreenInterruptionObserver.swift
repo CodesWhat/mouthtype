@@ -64,6 +64,10 @@ final class ScreenInterruptionObserver {
     /// asleep. For the last check before an event, which a notification still queued on the main actor hasn't reached.
     func liveIsAway() -> Bool { state.sessionIsLocked() == true || state.displayIsAsleep() }
 
+    /// Whether the session is unlocked now, nil when it can't say. Its answer alone, whatever the notifications left behind:
+    /// with the session unlocked nobody is entering a login password, even while the display is asleep.
+    func presence() -> Bool? { state.sessionIsLocked().map { !$0 } }
+
     /// Clears the away state when the session says it is unlocked and the display is awake.
     private func reconcile() {
         guard state.sessionIsLocked() == false, !state.displayIsAsleep() else { return }

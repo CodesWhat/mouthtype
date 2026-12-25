@@ -34,6 +34,8 @@ struct FocusSnapshot: Sendable {
     /// failed or the budget ran out first. Such a read can't rule out a password field.
     var secureUnread: Bool
     var secureUnknown: Bool { element != nil && secureUnread }
+    /// This read with everything about focus below the app dropped, as if the element lookup had never answered.
+    var unread: FocusSnapshot { FocusSnapshot(pid: pid, bundleID: bundleID, appName: appName, lookupFailed: true) }
 
     /// What the focused-element lookup established: an element, an answer that there is none, or no answer.
     enum ElementLookup: Sendable { case element, absent, unknown }
@@ -150,6 +152,8 @@ protocol FocusReading: AnyObject {
     /// Accessibility call started once `budget` seconds have passed. Nil when the reader can't read off the main actor.
     func detailedSnapshotReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)?
     var isSecureInputEnabled: Bool { get }
+    /// Whether `element` belongs to the process that draws the lock screen. False when its owner can't be read.
+    func isLockScreenField(_ element: FocusedElement) -> Bool
     /// The cheap read right before the paste: only what the focus guards compare (app, element, owner, secure).
     /// Skips role, settable and window title, which the guards never look at.
     func recheck() -> FocusSnapshot
@@ -162,6 +166,7 @@ protocol FocusReading: AnyObject {
 extension FocusReading {
     func recheck() -> FocusSnapshot { snapshot() }
     func boundedSnapshot(budget: TimeInterval) -> FocusSnapshot { snapshot() }
+    func isLockScreenField(_ element: FocusedElement) -> Bool { false }
     func prePaste<T>(_ body: () -> T) -> T { body() }
     func snapshotApplication() -> FocusSnapshot { snapshot() }
     func selectionSnapshot() -> FocusSnapshot { snapshot() }
@@ -447,7 +452,17 @@ final class AccessibilityFocusReader: FocusReading {
         return pid
     }
 
-    /// Diagnostic ownership only. Event delivery still uses the frontmost application.
+    /// Where the process that draws the lock screen runs from. /System is sealed, so no other app can run from there,
+    /// whatever bundle ID it takes. `com.apple.SecurityAgent` isn't counted: it also shows ordinary admin prompts.
+    nonisolated static let lockScreenExecutable = "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"
+
+    /// By the element's own process: the frontmost app can be a different one.
+    func isLockScreenField(_ element: FocusedElement) -> Bool {
+        guard let owner = ownerPID(of: element) else { return false }
+        return backend.executablePath(of: owner) == Self.lockScreenExecutable
+    }
+
+    /// Diagnostic ownership and `isLockScreenField`. Event delivery still uses the frontmost application.
     nonisolated func ownerPID(of element: FocusedElement) -> pid_t? {
         let (status, pid) = backend.pid(of: bounded(element.ref))
         guard status == .success, pid > 0 else { return nil }
@@ -724,6 +739,12 @@ protocol AccessibilityBackend: Sendable {
     func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?)
     func pid(of element: AXUIElement) -> (AXError, pid_t)
     func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool)
+    /// The file a process is running from, nil when that can't be read.
+    func executablePath(of pid: pid_t) -> String?
+}
+
+extension AccessibilityBackend {
+    func executablePath(of pid: pid_t) -> String? { nil }
 }
 
 struct LiveAccessibilityBackend: AccessibilityBackend {
@@ -755,6 +776,12 @@ struct LiveAccessibilityBackend: AccessibilityBackend {
         var pid: pid_t = 0
         let status = AXUIElementGetPid(element, &pid)
         return (status, pid)
+    }
+
+    func executablePath(of pid: pid_t) -> String? {
+        var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &path, UInt32(path.count))
+        return length > 0 ? String(decoding: path.prefix(Int(length)), as: UTF8.self) : nil
     }
 
     func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool) {

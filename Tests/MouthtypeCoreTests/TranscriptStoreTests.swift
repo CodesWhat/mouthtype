@@ -520,6 +520,7 @@ import Testing
         #expect(try store.recent(limit: 10).isEmpty)
         #expect(throws: TranscriptStoreError.notTerminal(.inserted)) { try store.finish(cancelled, status: .inserted) }
         #expect(throws: TranscriptStoreError.unknownDictation("nope")) { try store.finish("nope", status: .empty) }
+        #expect(throws: TranscriptStoreError.unknownDictation("nope")) { try store.scrubSecureTake("nope") }
     }
 
     @Test func editOpsCascadeOnDelete() throws {

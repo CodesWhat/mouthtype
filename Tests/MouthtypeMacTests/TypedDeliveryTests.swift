@@ -271,6 +271,8 @@ private final class TypingFocus: FocusReading {
     }
     var onSnapshot: (() -> Void)?
     var onRecheck: (() -> Void)?
+    var lockScreenElements: [FocusedElement] = []
+    func isLockScreenField(_ element: FocusedElement) -> Bool { lockScreenElements.contains(element) }
     /// What the next rechecks answer, first to last, before falling back to `current`.
     var recheckQueue: [FocusSnapshot] = []
     var afterBeforeRead: (() -> Void)?
@@ -337,6 +339,33 @@ private struct TypingRig {
         #expect(rig.poster.pids.allSatisfy { $0 == 100 })
         // A short pause between chunks, none after the last.
         #expect(rig.ticker.sleeps == [TextInserter.typedChunkDelay, TextInserter.typedChunkDelay])
+    }
+
+    /// Read 1 is the check before typing, 2 the one before the first chunk and 3 the one before the second.
+    @Test(arguments: [1, 2, 3], [false, true])
+    func theLockScreensFieldStopsTypingAsTheScreenGoingAway(read: Int, startedInAPasswordField: Bool) async {
+        let rig = TypingRig()
+        let away = AwayBox()
+        rig.inserter.screenAway = { away.value }
+        rig.focus.lockScreenElements = [axElement(88)]
+        var start = rig.focus.current
+        rig.focus.onRecheck = {
+            guard rig.focus.rechecks == read else { return }
+            away.value = true
+            rig.focus.current = FocusSnapshot(
+                pid: 100, bundleID: typedApp, appName: "Remote", role: "AXTextField", isSecure: true, element: axElement(88))
+        }
+        start.isSecure = startedInAPasswordField
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: start)
+        if read == 3 {
+            #expect(result.outcome == .partialPaste && result.stoppedByScreenAway != startedInAPasswordField)
+        } else if startedInAPasswordField {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        } else {
+            #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == text)
+        }
+        #expect(rig.poster.typed.count < text.count)
     }
 
     @Test func anUnlistedAppStillPastes() async {

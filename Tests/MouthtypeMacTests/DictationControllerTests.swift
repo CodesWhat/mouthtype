@@ -261,6 +261,7 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func recordInsertVerdict(_ id: String, outcome: String, pasteReceiptMs: Int?) async throws {
         try run("recordInsertVerdict") { storedVerdicts.append((outcome, pasteReceiptMs)) }
     }
+    func markSecure(_ id: String) async throws { try run("markSecure") {} }
     func recordLock(_ id: String, mode: DictationMode, trigger: DictationTrigger) async throws {
         try run("recordLock") { handsFreeLock = (mode, trigger) }
         await duringLock?()
@@ -275,6 +276,10 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
         try run("finishSecure") { storedSecureFinishes.append(status) }
     }
+    private(set) var scrubbed: [String] = []
+    func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {
+        try run("finishSecureTake") { scrubbed.append(id) }
+    }
 }
 
 private struct FakeArchive: DictationArchiving {
@@ -288,6 +293,7 @@ private struct FakeArchive: DictationArchiving {
 
     func appendPartial(samples: [Float], id: String) throws { log.add("archive.partial:\(samples.count)") }
     func discardPartial(id: String) { log.add("archive.discardPartial") }
+    func remove(id: String) { log.add("archive.remove") }
 }
 
 private final class RetryArchive: DictationArchiving, @unchecked Sendable {
@@ -335,13 +341,28 @@ private final class FakeInserter: DictationInserting {
         self.log = log
     }
 
+    /// When set, the focus reads and delivery are a real inserter's, over a fake desktop.
+    var desktop: TextInserter?
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot {
+        desktop?.snapshotIdentity(lockScreen: lockScreen) ?? snapshotIdentity()
+    }
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? {
+        desktop.map { $0.secureDestination(lockScreen: lockScreen) } ?? secureDestination()
+    }
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool { desktop?.isConfirmedOrdinary(read) ?? read.isConfirmedNormalField }
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool {
+        desktop?.isLockScreenStart(read, awaySince: awaySince) ?? false
+    }
+
     func snapshotApplication() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotApplication() }
         log.add("inserter.application")
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotIdentity() }
         log.add("inserter.identity")
         defer { duringSnapshotIdentity?() }
         var read = FocusSnapshot(
@@ -403,6 +424,7 @@ private final class FakeInserter: DictationInserting {
     /// Runs inside the detailed focus read, to stand in for something that changes while it stalls.
     var duringSnapshotFocus: (@MainActor () -> Void)?
     func snapshotFocus() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotFocus() }
         log.add("inserter.snapshot")
         duringSnapshotFocus?()
         return focus
@@ -420,7 +442,10 @@ private final class FakeInserter: DictationInserting {
     var afterDeliver: (@MainActor () -> Void)?
     /// What the focus is when a held take asks whether it is back at a password field.
     var secureNow: FocusSnapshot?
-    func secureDestination() -> FocusSnapshot? { secureNow }
+    func secureDestination() -> FocusSnapshot? {
+        if let desktop { return desktop.secureDestination() }
+        return secureNow
+    }
     /// The hold check the controller handed the last delivery.
     private(set) var holdCheck: (@MainActor () -> Bool)?
     func deliver(
@@ -428,6 +453,9 @@ private final class FakeInserter: DictationInserting {
         hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
         holdCheck = hold
+        if let desktop {
+            return await desktop.deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, hold: hold)
+        }
         return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
@@ -773,6 +801,81 @@ final class FakeScreenState: ScreenStateReading {
     var asleep = false
     func sessionIsLocked() -> Bool? { locked }
     func displayIsAsleep() -> Bool { asleep }
+}
+
+/// What Accessibility shows: one focused field in one process. Elements are application refs for made-up pids.
+private final class FakeDesktop: AccessibilityBackend, @unchecked Sendable {
+    private static let app: (pid: pid_t, bundleID: String?, name: String?) = (500, "com.apple.Notes", "Notes")
+    private static let appPath = "/System/Applications/Notes.app/Contents/MacOS/Notes"
+    var frontmostApplication: (pid: pid_t, bundleID: String?, name: String?)? = app
+    var isSecureInputEnabled = false
+    private var field: pid_t = 501
+    private var secure = false
+    var path = appPath
+    var ownerUnreadable = false
+    /// Accessibility answers that nothing has focus.
+    private var noField = false
+    /// Runs once, inside the next focused-element lookup.
+    var onFocusLookup: (@MainActor () -> Void)?
+
+    func showOrdinaryField() {
+        (frontmostApplication, field, secure, path, noField) = (Self.app, 501, false, Self.appPath, false)
+    }
+    func showNoField() {
+        showOrdinaryField()
+        noField = true
+    }
+    func showPasswordField() {
+        (frontmostApplication, field, secure, path, noField) = (Self.app, 502, true, Self.appPath, false)
+    }
+    func showLockScreen() {
+        frontmostApplication = (88, "com.apple.loginwindow", "loginwindow")
+        (field, secure, path, noField) = (88, true, AccessibilityFocusReader.lockScreenExecutable, false)
+    }
+
+    private func pidOf(_ element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid
+    }
+    func systemWide() -> AXUIElement { AXUIElementCreateApplication(1) }
+    func application(pid: pid_t) -> AXUIElement { AXUIElementCreateApplication(pid) }
+    func setTimeout(_ element: AXUIElement, _ seconds: Float) {}
+    func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
+        if attribute == kAXFocusedUIElementAttribute {
+            if let hook = onFocusLookup {
+                onFocusLookup = nil
+                MainActor.assumeIsolated { hook() }
+            }
+            return noField ? (.noValue, nil) : (.success, AXUIElementCreateApplication(field))
+        }
+        guard pidOf(element) == field else { return (.noValue, nil) }
+        if attribute == kAXRoleAttribute { return (.success, "AXTextField" as CFString) }
+        if attribute == kAXSubroleAttribute, secure { return (.success, kAXSecureTextFieldSubrole as CFString) }
+        return (.noValue, nil)
+    }
+    func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?) {
+        (.noValue, nil)
+    }
+    func pid(of element: AXUIElement) -> (AXError, pid_t) {
+        ownerUnreadable && pidOf(element) == field ? (.cannotComplete, 0) : (.success, pidOf(element))
+    }
+    func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool) { (.success, false) }
+    func executablePath(of pid: pid_t) -> String? { pid == field ? path : nil }
+}
+
+/// Puts a real inserter over a fake desktop behind the rig's focus reads and delivery.
+@MainActor
+private func attachDesktop(to rig: Rig) -> FakeDesktop {
+    let desktop = FakeDesktop()
+    // The restricted pid matches nothing here, so a take that got as far as pasting would touch no clipboard.
+    let inserter = TextInserter(
+        syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop))
+    let state = rig.screenState
+    inserter.screenAway = { state.locked == true }
+    inserter.liveScreenAway = { state.locked == true }
+    rig.inserter.desktop = inserter
+    return desktop
 }
 
 @MainActor
@@ -2875,7 +2978,8 @@ private final class FakeCorrections: CorrectionObserving {
         rig.inserter.focus.isSecure = true
         rig.engine.error = Boom()
         await rig.dictate()
-        #expect(rig.pill.messages == [Self.audioKeptMessage])
+        // Its audio is gone, so the pill doesn't say it was saved.
+        #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
     }
 
     @Test func aQueuedFailureWithArchivedAudioPointsAtSavedRecordings() async {
@@ -5471,6 +5575,231 @@ private final class SlowCapture: DictationCapturing {
         }
     }
 
+    // MARK: The lock screen's password field
+
+    private func desktop(_ rig: Rig) -> FakeDesktop { attachDesktop(to: rig) }
+
+    /// Posting the notification releases a recording at once, so whatever the release should read is set first.
+    private func lock(_ rig: Rig, _ desktop: FakeDesktop, then change: () -> Void = {}) {
+        desktop.showLockScreen()
+        change()
+        rig.screenState.locked = true
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+    }
+
+    private func finishLockedTake(_ rig: Rig) async {
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test(arguments: ["release", "release ahead of the session's flag", "during delivery"])
+    func theLockScreensFieldKeepsTheTake(at moment: String) async throws {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        switch moment {
+        case "release":
+            await rig.controller.handle(.pressed(at: keyDown))
+            lock(rig, desktop)
+        case "release ahead of the session's flag":
+            // The notification is here and the session still says unlocked, which the observer takes for a missed unlock.
+            await rig.controller.handle(.pressed(at: keyDown))
+            desktop.showLockScreen()
+            rig.screenState.locked = false
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        default:
+            rig.engine.holds = 1
+            await rig.controller.handle(.pressed(at: keyDown))
+            let release = Task { await rig.controller.handle(.released(at: keyDown + 2_000_000_000)) }
+            await rig.engine.waitForHeld()
+            desktop.onFocusLookup = { lock(rig, desktop) }
+            rig.engine.releaseHeld()
+            await release.value
+        }
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+        #expect(rig.log.contains("archive.write") && !rig.log.contains("archive.remove"))
+        let card = try #require(rig.cards.presented.last)
+        #expect(card.kind == .pasteFailed && card.transcript == "Hello world." && card.actions == [.copy])
+        #expect(card.header == DeliveryCard.screenAway("Hello world.").header)
+    }
+
+    /// Accepted: nothing read the password field, so the lock can't tell this take from one that stayed in the ordinary
+    /// field, and losing every take held by a lock would be worse.
+    @Test func aPasswordFieldReachedUnseenBeforeTheLockDoesNotDiscard() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        desktop.showPasswordField()
+        lock(rig, desktop)
+        await finishLockedTake(rig)
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    /// Such a take may be the login password. No later read of the lock screen rescues it, whether the start read saw the
+    /// field or not.
+    @Test(arguments: [
+        "held to the release", "unlocked before release", "start read missed the field", "start read found no field",
+        "launched while locked", "lock learned during the start read",
+    ])
+    func aTakeStartedOnTheLockScreenIsDiscarded(how: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        switch how {
+        case "launched while locked":
+            // No notification: only the session says so.
+            desktop.showLockScreen()
+            rig.screenState.locked = true
+        case "lock learned during the start read":
+            desktop.showLockScreen()
+            desktop.onFocusLookup = { rig.screenState.locked = true }
+        default:
+            lock(rig, desktop)
+        }
+        // The read can name an ordinary field while the lock screen is up. One that ends on the lock screen's field still counts it.
+        let missed = how.hasPrefix("start read")
+        if how == "start read missed the field" { desktop.showOrdinaryField() }
+        if how == "start read found no field" { desktop.showNoField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        if missed { desktop.showLockScreen() }
+        if how != "held to the release" && !missed {
+            desktop.showOrdinaryField()
+            rig.screenState.locked = false
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        }
+        await rig.controller.handle(.released(at: keyDown + 2_000_000_000))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.count == 1)
+        #expect(rig.log.contains("archive.remove"))
+        #expect(rig.inserter.remembered.isEmpty && rig.inserter.delivered.isEmpty)
+    }
+
+    @Test(arguments: ["flag caught up", "flag lagging"])
+    func aLockDuringTheStartReadKeepsTheTake(session: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        rig.screenState.locked = false
+        desktop.onFocusLookup = {
+            if session == "flag caught up" {
+                lock(rig, desktop)
+            } else {
+                desktop.showLockScreen()
+                rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            }
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty && !rig.log.contains("archive.remove"))
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    @Test func aTakeThatStaysInAnOrdinaryFieldBehindTheLockIsKept() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        lock(rig, desktop)
+        desktop.showOrdinaryField()
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty && !rig.log.contains("archive.remove"))
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    @Test func aLockedPressInAConfirmedOrdinaryFieldIsNotDiscarded() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        desktop.showOrdinaryField()
+        rig.screenState.locked = true
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.screenState.locked = false
+        await rig.controller.handle(.released(at: keyUp))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty && !rig.log.contains("archive.remove"))
+        #expect(rig.store.insertion != nil)
+    }
+
+    @Test func anEarlierTakeIsKeptWhenTheLockLandsAheadOfTheSessionsFlag() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        rig.screenState.locked = false
+        rig.engine.holds = 1
+        defer { rig.engine.releaseHeld() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        desktop.showLockScreen()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.engine.releaseHeld()
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    @Test(arguments: ["cancel then Undo", "lost microphone then Insert"], ["lock screen field", "no field read"])
+    func aCardRunningATakeStartedOnTheLockScreenDiscardsIt(path: String, start: String) async throws {
+        let dir = TestScratch.folder("mouthtype-lock-card")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        let desktop = desktop(rig)
+        lock(rig, desktop)
+        if start == "no field read" { desktop.showNoField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        if path == "cancel then Undo" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        desktop.showOrdinaryField()
+        rig.screenState.locked = false
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        if path == "cancel then Undo" {
+            await rig.controller.undoCancel()
+        } else {
+            await rig.controller.insertInterrupted()
+        }
+        await finishLockedTake(rig)
+
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.isSecure == true && row.rawText == nil && row.finalText == nil)
+        #expect(row.insertOutcome == "secure discard")
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        #expect(rig.inserter.remembered.isEmpty && rig.inserter.delivered.isEmpty)
+    }
+
+    @Test(arguments: ["own password field", "owner unreadable", "same bundle ID elsewhere", "started in a password field"])
+    func anyOtherPasswordFieldAtALockStillDiscardsTheTake(field: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        if field == "started in a password field" { desktop.showPasswordField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        lock(rig, desktop) {
+            switch field {
+            case "own password field": desktop.showPasswordField()
+            case "owner unreadable": desktop.ownerUnreadable = true
+            case "same bundle ID elsewhere": desktop.path = "/Applications/loginwindow.app/Contents/MacOS/loginwindow"
+            default: break
+            }
+        }
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.count == 1)
+        #expect(rig.store.insertion == nil)
+        #expect(rig.log.contains("archive.remove"))
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+    }
+
     @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])
     func anActiveRecordingIsKeptButNeverDelivered(name: String) async throws {
         let rig = Rig()
@@ -5924,6 +6253,354 @@ private final class SlowCapture: DictationCapturing {
         await rig.dictate()
         let take = try #require(rig.inserter.rememberedTakes.first ?? nil)
         #expect(take.id == rig.store.start?.id && take.text == "Hello world.")
+    }
+}
+
+/// The audio of a take meant for a password field leaves the disk once the take can't be delivered. Every other take keeps
+/// its audio on the same paths.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct SecureTakeAudioTests {
+    private func arrange(_ rig: Rig, _ kind: String) {
+        switch kind {
+        case "started in a password field": rig.inserter.focus.isSecure = true
+        case "released in a password field": rig.inserter.identitySecure = true
+        case "started on the lock screen":
+            rig.screenState.locked = true
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "secure unknown":
+            rig.inserter.focus.secureUnread = true
+            rig.inserter.identityUnread = true
+        default: break
+        }
+    }
+
+    @Test(
+        arguments: [
+            "transcription fails", "cancelled while processing", "microphone lost", "microphone lost, card discarded",
+            "microphone lost, Insert fails", "cancelled, Undo fails", "quit while recording", "quit while transcribing",
+            "crash while transcribing",
+        ],
+        ["started in a password field", "released in a password field", "started on the lock screen", "ordinary", "secure unknown"])
+    func endingATakeThatIsNeverDelivered(ending: String, kind: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        defer { rig.engine.releaseHeld() }
+        arrange(rig, kind)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+
+        switch ending {
+        case "transcription fails":
+            rig.engine.error = Boom()
+            await rig.controller.handle(.released(at: keyUp))
+        case "cancelled while processing":
+            rig.engine.holds = 1
+            await rig.controller.handle(.released(at: keyUp))
+            await rig.until { rig.log.contains("engine.transcribe") }
+            rig.controller.cancelProcessing()
+            rig.engine.releaseHeld()
+        case "microphone lost", "microphone lost, card discarded", "microphone lost, Insert fails":
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+            if ending == "microphone lost, card discarded" { await rig.controller.discardInterrupted() }
+            if ending == "microphone lost, Insert fails" {
+                rig.engine.error = Boom()
+                await rig.controller.insertInterrupted()
+            }
+        case "cancelled, Undo fails":
+            await rig.controller.handle(.cancelled(reason: .escape))
+            rig.engine.error = Boom()
+            await rig.controller.undoCancel()
+        case "quit while recording":
+            #expect(await rig.controller.prepareForTermination())
+        default:
+            rig.engine.holds = 1
+            await rig.controller.handle(.released(at: keyUp))
+            await rig.until { rig.log.contains("engine.transcribe") }
+            #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == true)
+            if ending == "quit while transcribing" { #expect(await rig.controller.prepareForTermination()) }
+        }
+        var offered: String?
+        if ending == "crash while transcribing" {
+            let relaunch = FakeClock.wall.addingTimeInterval(60)
+            offered = try DictationRecovery.scan(store: store, archive: archive, now: relaunch, launchedAt: relaunch).newest?.id
+        } else {
+            if ending != "quit while transcribing" { await rig.controller.waitForProcessing() }
+        }
+
+        // Only a read at the release can put the release field in a password field.
+        let released = ["transcription fails", "cancelled while processing", "quit while transcribing", "crash while transcribing"]
+        let secure =
+            kind == "started in a password field" || kind == "started on the lock screen"
+            || (kind == "released in a password field" && released.contains(ending))
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !secure)
+        #expect(!FileManager.default.fileExists(atPath: archive.partialURL(for: id).path))
+        if secure {
+            #expect(try store.dictation(id: id)?.isSecure == true)
+            #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: .distantFuture).isEmpty)
+        }
+        if ending == "crash while transcribing" { #expect(offered == (secure ? nil : id)) }
+    }
+
+    /// The session alone says whether a press could have been a login password. The fake field has no element, as in an app
+    /// that exposes none, so nothing confirms it as ordinary.
+    @Test(arguments: [
+        "display asleep, woken by release", "display asleep at release", "stale lock flag", "stale lock flag, display asleep",
+        "session locked",
+    ])
+    func aPressIsJudgedByWhatTheSessionSays(screen: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        let locked = screen == "session locked"
+        rig.screenState.locked = locked
+        // A lock notification whose unlock was missed.
+        if screen.hasPrefix("stale lock flag") {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        rig.screenState.asleep = screen.contains("display asleep") || locked
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        if screen != "display asleep at release" { rig.screenState.asleep = false }
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try store.dictation(id: id))
+        #expect((row.isSecure == true) == locked)
+        #expect((row.finalText == nil) == locked)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !locked)
+    }
+
+    /// A take released in a password field has its recognized text in the row by now, which goes with the audio.
+    @Test(arguments: ["released in a password field", "ordinary"])
+    func cancellingAfterRecognitionKeepsNothingOfAPasswordTake(kind: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let rig = Rig(
+            archive: archive, storeWriter: TranscriptStoreWriter(store: store), listedElectron: true, readinessGate: gate)
+        arrange(rig, kind)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { (try? store.dictation(id: id))?.rawText != nil }
+        rig.controller.cancelProcessing()
+        gate.signal()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try store.dictation(id: id))
+        let secure = kind != "ordinary"
+        #expect(row.status == .cancelled)
+        #expect((row.rawText == nil) == secure)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !secure)
+    }
+
+    /// A rig over a real history and archive in a scratch folder.
+    private struct Stored {
+        let rig: Rig
+        let store: TranscriptStore
+        let archive: AudioArchive
+        let dir: URL
+
+        /// The id of the take now recording.
+        func press() async throws -> String {
+            await rig.controller.handle(.pressed(at: keyDown))
+            return try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        }
+        func hasAudio(_ id: String) -> Bool { FileManager.default.fileExists(atPath: archive.url(for: id).path) }
+    }
+
+    private func stored() throws -> Stored {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        return Stored(rig: rig, store: store, archive: archive, dir: dir)
+    }
+
+    /// A Touch ID or Watch unlock can reach the press before the session says so, in an app that exposes no field.
+    @Test(arguments: ["unlocked during the start read", "still locked"])
+    func aPressAheadOfTheSessionsUnlockIsAskedAboutAgain(session: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        desktop.showNoField()
+        rig.screenState.locked = true
+        let unlocked = session == "unlocked during the start read"
+        if unlocked { desktop.onFocusLookup = { rig.screenState.locked = false } }
+        rig.engine.holds = 1
+        let id = try await take.press()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        // The reads were the fake desktop's. Delivery is the fake inserter's, so the take has somewhere to land.
+        rig.inserter.desktop = nil
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try take.store.dictation(id: id))
+        #expect((row.isSecure == true) != unlocked)
+        #expect(row.finalText == (unlocked ? "Hello world." : nil))
+        #expect(take.hasAudio(id) == unlocked)
+    }
+
+    /// The lock flag at the press was stale. A real lock then lands, and the take ends before its notification is handled.
+    @Test(arguments: ["no field", "ordinary field"])
+    func aTakePressedOnAStaleLockFlagIsNotDiscardedByALaterLock(field: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        if field == "no field" { desktop.showNoField() }
+        rig.screenState.locked = true
+        desktop.onFocusLookup = { rig.screenState.locked = false }
+        rig.engine.holds = 1
+        let id = try await take.press()
+        desktop.showLockScreen()
+        rig.screenState.locked = true
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try take.store.dictation(id: id))
+        #expect(row.isSecure != true && row.rawText != nil)
+        #expect(take.hasAudio(id))
+    }
+
+    /// Only a take that went into a field, or may have, keeps anything of one meant for a password field.
+    @Test(
+        arguments: ["refused", "left on the clipboard", "blocked by Secure Input", "pasted", "partly pasted", "partly typed"],
+        ["started in a password field", "released in a password field", "ordinary"])
+    func aPasswordTakeThatDoesNotGoInKeepsNothing(delivery: String, kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        arrange(rig, kind)
+        let (method, outcome): (DeliveryResult.Method, DeliveryResult.Outcome) =
+            switch delivery {
+            case "refused": (.none, .failed("Another paste is still in progress"))
+            case "left on the clipboard": (.clipboardOnly, .unknown)
+            case "blocked by Secure Input": (.none, .secureDiscard)
+            case "pasted": (.paste, .unknown)
+            case "partly pasted": (.paste, .partialPaste)
+            default: (.typed, .partialPaste)
+            }
+        rig.inserter.result = DeliveryResult(
+            method: method, outcome: outcome, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            secureInputBlocked: delivery == "blocked by Secure Input")
+        let id = try await take.press()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        let keeps = kind == "ordinary" || rig.inserter.result.wentIn
+        let row = try #require(try take.store.dictation(id: id))
+        #expect(row.finalText == (keeps ? "Hello world." : nil))
+        #expect((row.rawText != nil) == keeps)
+        #expect(take.hasAudio(id) == keeps)
+        if !keeps { #expect(row.isSecure == true) }
+    }
+
+    /// Released in a password field that then can't be read, with a real inserter's checks.
+    @Test(arguments: [true, false], ["released in a password field", "ordinary"])
+    func aPasswordReleaseThatCantBeReadAtDeliveryKeepsNothing(secureInput: Bool, kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        rig.engine.holds = 1
+        let id = try await take.press()
+        if kind != "ordinary" { desktop.showPasswordField() }
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        desktop.showNoField()
+        desktop.isSecureInputEnabled = secureInput
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let secure = kind != "ordinary"
+        let row = try #require(try take.store.dictation(id: id))
+        #expect((row.rawText == nil) == secure)
+        #expect(take.hasAudio(id) == !secure)
+        if secure {
+            #expect(row.finalText == nil && row.isSecure == true)
+            #expect(rig.inserter.desktop?.lastDelivered == nil)
+            #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+        }
+    }
+
+    /// The read-back is the first to say the paste never landed.
+    @Test(arguments: ["started in a password field", "ordinary"])
+    func aPasswordTakeThatNeverLandedLosesItsTextAndAudio(kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        arrange(rig, kind)
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            verificationID: 1)
+        let id = try await take.press()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(try take.store.dictation(id: id)?.finalText == "Hello world." && take.hasAudio(id))
+
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        let secure = kind != "ordinary"
+        await rig.until {
+            (try? take.store.dictation(id: id))?.insertOutcome == "not landed" && take.hasAudio(id) != secure
+                && !rig.cards.presented.isEmpty
+        }
+        #expect(try take.store.dictation(id: id)?.finalText == (secure ? nil : "Hello world."))
+        #expect(rig.cards.presented == [secure ? DeliveryCard.secureDiscarded : DeliveryCard.notLanded("Hello world.")])
+    }
+
+    /// The row is scrubbed and the audio gone before the verdict is written, so a crash in between leaves no text. A mark
+    /// that fails still removes the audio and records the verdict.
+    @Test(arguments: [false, true])
+    func aPasswordTakeIsScrubbedBeforeItsVerdictIsWritten(markFails: Bool) async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            verificationID: 1)
+        await rig.dictate()
+        if markFails { rig.store.failing = ["markSecure"] }
+        let before = rig.log.all.count
+
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.until { rig.store.verdicts.count == 1 }
+
+        let steps = rig.log.all.dropFirst(before).filter {
+            ["store.markSecure", "archive.remove", "store.recordInsertVerdict"].contains($0)
+        }
+        #expect(steps == ["store.markSecure", "archive.remove", "store.recordInsertVerdict"])
+        #expect(rig.cards.presented == [.secureDiscarded])
+    }
+
+    /// A row deleted mid-take can't be marked, so none of a password take's audio is written.
+    @Test(arguments: ["started in a password field", "ordinary"])
+    func aDeletedRowGetsNoRecordingOfAPasswordTake(kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        arrange(rig, kind)
+        let id = try await take.press()
+        try take.store.delete(id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        #expect(take.hasAudio(id) == (kind == "ordinary"))
     }
 }
 

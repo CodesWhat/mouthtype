@@ -185,6 +185,9 @@ private final class FakeFocus: FocusReading {
     var contexts = 0
     var context: InsertionContext? = InsertionContext(before: "Hello", after: "")
 
+    var lockScreenElements: [FocusedElement] = []
+    func isLockScreenField(_ element: FocusedElement) -> Bool { lockScreenElements.contains(element) }
+
     var onSnapshot: (() -> Void)?
     func snapshot() -> FocusSnapshot {
         snapshots += 1
@@ -4920,5 +4923,335 @@ extension TextInserterTests {
         let result = await delivery.value
         #expect(result.outcome == .failed("Paste canceled"))
         #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.pasteboard.contents == original)
+    }
+}
+
+// MARK: - The lock screen's password field
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct LockScreenDeliveryTests {
+    private static let field = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextArea", element: element(100))
+    private static let lockScreen = FocusSnapshot(
+        pid: 88, bundleID: "com.apple.loginwindow", role: "AXTextField", subrole: kAXSecureTextFieldSubrole as String, isSecure: true,
+        element: element(88))
+    private static let ownPassword = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextField", subrole: kAXSecureTextFieldSubrole as String,
+        isSecure: true, element: element(101))
+
+    private final class Screen {
+        var away = false
+    }
+
+    private func rig(_ screen: Screen) -> Rig {
+        let rig = Rig()
+        rig.focus.current = Self.field
+        rig.focus.lockScreenElements = [element(88)]
+        rig.inserter.screenAway = { screen.away }
+        return rig
+    }
+
+    @Test(arguments: ["first read", "recheck before paste", "read after the last paste"], ["lock screen", "own password field"])
+    func aLockInsideADeliveryRead(at moment: String, found: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        let lock = {
+            screen.away = true
+            rig.focus.current = found == "lock screen" ? Self.lockScreen : Self.ownPassword
+        }
+        switch moment {
+        case "first read": rig.focus.onSnapshot = lock
+        case "recheck before paste": rig.focus.onRecheck = lock
+        default:
+            // The last paste is still unread, so this delivery waits for it and then reads the focus again.
+            _ = await rig.inserter.deliver("earlier", startFocus: Self.field)
+            var reads = 0
+            rig.focus.onSnapshot = {
+                reads += 1
+                if reads == 2 { lock() }
+            }
+        }
+        let posts = rig.poster.posts, writes = rig.pasteboard.writes.count
+        let result = await rig.inserter.deliver("world", startFocus: Self.field)
+        #expect(screen.away)
+        if found == "lock screen" {
+            #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == "world")
+            #expect(rig.inserter.lastDelivered == "world")
+        } else {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+            #expect(rig.inserter.lastDelivered != "world")
+        }
+        #expect(rig.poster.posts == posts && rig.pasteboard.writes.count == writes)
+    }
+
+    @Test(arguments: ["first read", "recheck before paste"])
+    func aTakeStartedInAPasswordFieldIsStillDiscarded(at moment: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        let lock = {
+            screen.away = true
+            rig.focus.current = Self.lockScreen
+        }
+        if moment == "first read" { rig.focus.onSnapshot = lock } else { rig.focus.onRecheck = lock }
+        let result = await rig.inserter.deliver("world", startFocus: Self.ownPassword)
+        #expect(result.outcome == .secureDiscard && result.withholdsTranscript && result.finalText.isEmpty)
+        #expect(rig.inserter.lastDelivered == nil)
+        #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty)
+    }
+
+    @Test(arguments: ["release read", "recheck before paste", "read after the last paste"])
+    func anUnlockDuringTheReadStillLeavesTheLockScreensFieldUnread(at moment: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        // Away as the read starts, unlocked by the time it answers.
+        let unlock = {
+            screen.away = false
+            rig.focus.current = Self.lockScreen
+        }
+        switch moment {
+        case "release read":
+            screen.away = true
+            rig.focus.onSnapshot = unlock
+            let read = rig.inserter.snapshotIdentity()
+            #expect(!screen.away && !read.isSecure && read.element == nil)
+            return
+        case "recheck before paste":
+            rig.focus.afterBeforeRead = { screen.away = true }
+            rig.focus.onRecheck = unlock
+        default:
+            _ = await rig.inserter.deliver("earlier", startFocus: Self.field)
+            var reads = 0
+            rig.focus.onSnapshot = {
+                reads += 1
+                // Away from the first read on, which sees an ordinary field, so the read after the wait starts away.
+                if reads == 1 { screen.away = true }
+                if reads == 2 { unlock() }
+            }
+        }
+        let posts = rig.poster.posts
+        let result = await rig.inserter.deliver("world", startFocus: Self.field)
+        #expect(!screen.away)
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == "world")
+        #expect(rig.poster.posts == posts)
+    }
+
+    @Test func ownPasswordFieldThenTheLockScreensInOneRecheckIsDiscarded() async {
+        let screen = Screen()
+        let rig = rig(screen)
+        // The cheap read sees the user's own field; the full read that follows sees the lock screen.
+        rig.focus.onRecheck = {
+            screen.away = true
+            rig.focus.recheckResult = Self.ownPassword
+            rig.focus.current = Self.lockScreen
+        }
+        let result = await rig.inserter.deliver("world", startFocus: Self.field)
+        #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        #expect(rig.inserter.lastDelivered == nil && rig.poster.posts == 0)
+    }
+
+    /// The take's hold has seen the lock while the screen state still reads as present.
+    @Test(arguments: ["before delivery", "first read", "recheck before paste", "read after the last paste"])
+    func aLockTheHoldHasSeenCountsAsAwayForTheTake(at moment: String) async {
+        let screen = Screen()
+        let rig = rig(screen)
+        var held = false
+        let lock = {
+            held = true
+            rig.focus.current = Self.lockScreen
+        }
+        switch moment {
+        case "before delivery": lock()
+        case "first read": rig.focus.onSnapshot = lock
+        case "recheck before paste": rig.focus.onRecheck = lock
+        default:
+            _ = await rig.inserter.deliver("earlier", startFocus: Self.field)
+            var reads = 0
+            rig.focus.onSnapshot = {
+                reads += 1
+                if reads == 2 { lock() }
+            }
+        }
+        let posts = rig.poster.posts
+        let result = await rig.inserter.deliver("world", startFocus: Self.field, releaseFocus: nil, take: nil, hold: { held })
+        #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == "world")
+        #expect(rig.poster.posts == posts)
+    }
+
+    /// The last check reads the system, for a lock whose notification is still queued.
+    @Test(arguments: [false, true])
+    func theLockScreensFieldIsNoAnswerOnlyWithTheScreenAway(onlyTheSystemSays: Bool) {
+        let screen = Screen()
+        let rig = rig(screen)
+        rig.focus.current = Self.lockScreen
+        #expect(rig.inserter.snapshotIdentity().isSecure)
+        #expect(rig.inserter.secureDestination() != nil)
+        if onlyTheSystemSays { rig.inserter.liveScreenAway = { true } } else { screen.away = true }
+        let read = rig.inserter.snapshotIdentity()
+        #expect(!read.isSecure && read.element == nil && read.elementLookup == .unknown && read.pid == 88)
+        #expect(rig.inserter.secureDestination() == nil)
+        rig.focus.current = Self.ownPassword
+        #expect(rig.inserter.snapshotIdentity().isSecure)
+    }
+}
+
+// MARK: - A password take that doesn't go in
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct PasswordTakeRefusalTests {
+    private static let field = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextArea", element: element(100))
+    private static let password = FocusSnapshot(
+        pid: 100, bundleID: "com.example.app", appName: "Example", role: "AXTextField", subrole: kAXSecureTextFieldSubrole as String,
+        isSecure: true, element: element(101))
+
+    /// With `secure`, the take started in a password field and was moved to an ordinary one.
+    @Test(
+        arguments: [
+            "another paste", "quitting", "nothing frontmost", "can't take text", "owner differs", "no paste key",
+            "paste event not posted", "focus changed",
+        ], [true, false])
+    func aRefusedPasswordTakeLeavesNothingToCopy(refusal: String, secure: Bool) async {
+        let rig = Rig()
+        rig.pasteboard.contents = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.focus.current = Self.field
+        let start = secure ? Self.password : Self.field
+        let gate = SnapshotGate()
+        var earlier: Task<DeliveryResult, Never>?
+        switch refusal {
+        case "another paste":
+            rig.pasteboard.snapshotGate = gate
+            earlier = Task { await rig.inserter.deliver("earlier", startFocus: Self.field) }
+            await pollUntil { gate.parked }
+        case "quitting": await rig.inserter.prepareForTermination()
+        case "nothing frontmost": rig.focus.current = FocusSnapshot()
+        case "can't take text": rig.focus.current.role = "AXButton"
+        case "owner differs": (rig.focus.current.focusedOwnerPID, rig.focus.current.focusedApplicationPID) = (101, 101)
+        case "no paste key": rig.keys.code = nil
+        case "paste event not posted": rig.poster.succeeds = false
+        default: rig.focus.afterBeforeRead = { rig.focus.current.element = element(102) }
+        }
+
+        let result = await rig.inserter.deliver("hunter2", startFocus: start)
+
+        #expect(!result.wentIn)
+        if secure {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+            #expect(DeliveryCard.forDelivery(result, transcript: "hunter2") == DeliveryCard.secureDiscarded)
+            #expect(rig.inserter.lastDelivered != "hunter2")
+            #expect(rig.pasteboard.publishedText?.contains("hunter2") != true)
+        } else {
+            #expect(result.outcome != .secureDiscard && result.finalText.contains("hunter2"))
+        }
+        gate.open()
+        _ = await earlier?.value
+        rig.inserter.cancelVerification()
+    }
+
+    @Test func aPasswordStartTakeThatWentInIsRememberedAsBefore() async {
+        let rig = Rig()
+        rig.focus.current = Self.field
+        let result = await rig.inserter.deliver("hunter2", startFocus: Self.password)
+        rig.inserter.cancelVerification()
+        #expect(result.method == .paste && result.outcome == .unknown && result.finalText == "hunter2")
+        #expect(rig.poster.posts == 1 && rig.inserter.lastDelivered == "hunter2")
+    }
+
+    /// A read with no element passes `hasChanged`, so it must not be taken for the field the key came up in.
+    @Test(arguments: ["no element", "lookup failed", "secure status unread"], [true, false])
+    func aPasswordReleaseThatCantBeReadIsNotPasted(read: String, secure: Bool) async {
+        let rig = Rig()
+        let release = secure ? Self.password : Self.field
+        var now = release
+        (now.isSecure, now.subrole, now.role) = (false, nil, "AXTextArea")
+        switch read {
+        case "no element": now.element = nil
+        case "lookup failed": (now.element, now.lookupFailed) = (nil, true)
+        default: now.secureUnread = true
+        }
+        rig.focus.current = now
+
+        let result = await rig.inserter.deliver("hunter2", startFocus: Self.field, releaseFocus: release)
+        rig.inserter.cancelVerification()
+
+        if secure {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+            #expect(rig.poster.posts == 0 && rig.pasteboard.writes.isEmpty && rig.inserter.lastDelivered == nil)
+        } else if read == "secure status unread" {
+            #expect(result.outcome == .failed("Couldn't confirm the field is safe to paste into") && result.finalText == "hunter2")
+        } else {
+            #expect(result.method == .paste && rig.poster.posts == 1 && rig.inserter.lastDelivered == "hunter2")
+        }
+    }
+
+    @Test(arguments: [true, false]) func aSplitPasteThatSentNothingIsARefusal(secure: Bool) async {
+        let rig = Rig(chunks: true)
+        rig.focus.current = Self.field
+        rig.poster.succeeds = false
+        let passage = String(repeating: "word ", count: 600)
+        let result = await rig.inserter.deliver(passage, startFocus: secure ? Self.password : Self.field)
+        if secure {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty && rig.inserter.lastDelivered == nil)
+            #expect(rig.pasteboard.publishedText?.contains("word") != true)
+        } else {
+            #expect(result.outcome == .partialPaste && result.untypedText == passage)
+        }
+    }
+
+    /// A clipboard holding only a file promise can't be put back, so the transcript stays after the paste. One that never
+    /// landed is taken back, but only while the clipboard still holds our write.
+    @Test(
+        arguments: ["still our promise", "written out as data", "copied over since", "something to put back"], [true, false])
+    func aPasswordTakeThatNeverLandedDoesNotStayOnTheClipboard(clipboard: String, secure: Bool) async {
+        let rig = Rig()
+        rig.pasteboard.contents =
+            clipboard == "something to put back"
+            ? PasteboardSnapshot(items: [[text("original clipboard")]])
+            : PasteboardSnapshot(items: [], droppedFilePromise: true)
+        rig.focus.current = Self.field
+        rig.focus.readings = [FieldReading(value: "Hello", length: 5, selection: NSRange(location: 5, length: 0))]
+        var seen: [PasteVerification] = []
+        rig.inserter.observeVerification { seen.append($0) }
+        _ = await rig.inserter.deliver("hunter2", startFocus: secure ? Self.password : Self.field)
+        if clipboard != "still our promise" { rig.pending.runAll() }
+        if clipboard == "copied over since" { rig.pasteboard.externalCopy("hunter2") }
+        await rig.inserter.waitForVerification()
+        #expect(seen.map(\.verdict) == [.notLanded])
+
+        let left: String? =
+            switch clipboard {
+            case "something to put back": "original clipboard"
+            case "copied over since": "hunter2"
+            default: secure ? nil : "hunter2"
+            }
+        #expect(rig.pasteboard.publishedText == left)
+    }
+
+    @Test(arguments: [true, false]) func aLaterPartThatFailsPutsTheClipboardBack(secure: Bool) async {
+        let rig = Rig(chunks: true)
+        let original = PasteboardSnapshot(items: [[text("original clipboard")]])
+        rig.pasteboard.contents = original
+        rig.focus.current = Self.field
+        let passage = String(repeating: "word ", count: 600)
+        rig.poster.onPost = {
+            if rig.poster.posts == 1 { Task { @MainActor in rig.pasteboard.read() } } else { rig.poster.succeeds = false }
+        }
+
+        let result = await rig.inserter.deliver(passage, startFocus: secure ? Self.password : Self.field)
+        rig.pending.runAll()
+
+        #expect(rig.poster.posts == 2 && result.method == .paste && result.outcome == .partialPaste)
+        #expect(rig.pasteboard.contents == original)
+    }
+
+    @Test(arguments: [true, false]) func aPasswordTakeThatNeverLandedIsNotLeftForCopyLast(secure: Bool) async {
+        let rig = Rig()
+        rig.focus.current = Self.field
+        rig.focus.readings = [FieldReading(value: "Hello", length: 5, selection: NSRange(location: 5, length: 0))]
+        var seen: [PasteVerification] = []
+        rig.inserter.observeVerification { seen.append($0) }
+        _ = await rig.inserter.deliver("hunter2", startFocus: secure ? Self.password : Self.field)
+        await rig.inserter.waitForVerification()
+        #expect(seen.map(\.verdict) == [.notLanded])
+        #expect(rig.inserter.lastDelivered == (secure ? nil : "hunter2"))
     }
 }
