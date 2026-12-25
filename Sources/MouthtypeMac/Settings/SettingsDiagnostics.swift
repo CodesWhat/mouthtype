@@ -48,11 +48,13 @@ import MouthtypeCore
 
     var attention: Attention? {
         if microphoneStatus != .authorized { return .serious("Microphone access needed…") }
-        if !accessibilityGranted { return .serious("Accessibility access needed…") }
+        // A held hot key still dictates without the grant, so that is worth a look and not an outage.
+        if !accessibilityGranted, hotkeyHealth != .listening { return .serious("Accessibility access needed…") }
         if engineFailed { return .serious("Speech model needs attention…") }
         if hotkeyHealth == .off { return .serious("Dictation input is off…") }
         if historyOpenFailure != nil { return .serious("History couldn't be opened…") }
         if historyWriteFailure { return .serious("History isn't saving…") }
+        if !accessibilityGranted { return .minor("Accessibility access needed…") }
         switch hotkeyHealth {
         case .recovering: return .minor("Dictation input is recovering…")
         case .secureInputOn: return .minor("Dictation is paused by Secure Input…")

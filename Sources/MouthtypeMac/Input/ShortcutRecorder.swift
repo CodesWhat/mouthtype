@@ -92,7 +92,7 @@ enum ShortcutKeyNames {
         63: "Fn / Globe", 71: "Clear", 76: "Keypad Enter", 114: "Help", 115: "Home", 116: "Page Up", 117: "Forward Delete",
         119: "End", 121: "Page Down", 123: "Left Arrow", 124: "Right Arrow", 125: "Down Arrow", 126: "Up Arrow",
     ]
-    private static let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+    static let functions: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
 
     /// The name of a key that is called the same on every layout. Other keys are named after what the layout types.
     private static func fixedName(for code: UInt16) -> String? {

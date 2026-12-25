@@ -1,0 +1,465 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+import MouthtypeCore
+import Testing
+@testable import MouthtypeMac
+
+/// Stands in for Carbon: no real key is ever registered.
+@MainActor
+final class FakeHotKeys: HotKeyRegistering {
+    private struct Held {
+        let shortcut: GlobalShortcuts.Shortcut
+        let action: @MainActor () -> Void
+        let release: (@MainActor () -> Void)?
+    }
+
+    private var held: [Held] = []
+    var refuses = false
+    var shortcuts: [GlobalShortcuts.Shortcut] { held.map(\.shortcut) }
+
+    func register(_ shortcut: GlobalShortcuts.Shortcut, action: @escaping @MainActor () -> Void, release: (@MainActor () -> Void)?) -> Bool {
+        guard !refuses else { return false }
+        held.append(Held(shortcut: shortcut, action: action, release: release))
+        return true
+    }
+
+    func unregisterAll() { held = [] }
+
+    func press(modifiers: Int? = nil) {
+        held.first { modifiers == nil || $0.shortcut.modifiers == modifiers }?.action()
+    }
+
+    func release() { held.first?.release?() }
+}
+
+private final class UnusedTap: TapHandle {
+    var isEnabled = true
+    func enable() {}
+    func teardown() {}
+}
+
+/// Counts every call that would make a tap or read the keyboard.
+@MainActor
+final class UntrustedSystem: HotkeySystem {
+    var isProcessTrusted = false
+    var isSecureInputEnabled = false
+    private(set) var tapRoles: [TapRole] = []
+    private(set) var keyStateReads = 0
+    var currentFlags: UInt64 {
+        keyStateReads += 1
+        return 0
+    }
+
+    func isKeyDown(_ keyCode: UInt16) -> Bool {
+        keyStateReads += 1
+        return false
+    }
+
+    func makeTap(role: TapRole, context: TapContext, runLoop: CFRunLoop, countsInput: Bool) -> (any TapHandle)? {
+        tapRoles.append(role)
+        return UnusedTap()
+    }
+}
+
+@MainActor @Suite struct TapFreeHotkeyTests {
+    private nonisolated static let command = CGEventFlags.maskCommand.rawValue
+    private nonisolated static let commandD = DictationShortcut(keyCode: 2, modifiers: command, keyName: "D")
+
+    private final class Rig {
+        let system = UntrustedSystem()
+        let keys = FakeHotKeys()
+        let escape = FakeHotKeys()
+        var time: UInt64 = 1_000_000_000
+        var probes = 0
+        private(set) var service: HotkeyService!
+        private var iterator: AsyncStream<HotkeyEvent>.AsyncIterator!
+
+        @MainActor init(_ source: HotkeySource, mode: RecordingMode = .hold, mouse: MouseTrigger = .none) {
+            service = HotkeyService(
+                options: .init(source: source, configuration: .init(recordingMode: mode), mouseTrigger: mouse),
+                otherKeysHeld: { [unowned self] _ in
+                    probes += 1
+                    return false
+                },
+                system: system, keys: keys, escapeKeys: escape, now: { [unowned self] in time })
+            iterator = service.events.makeAsyncIterator()
+        }
+
+        @MainActor func press() { keys.press() }
+
+        @MainActor func release(after seconds: Double = 1) {
+            time += UInt64(seconds * 1_000_000_000)
+            keys.release()
+        }
+
+        /// The next event's name. Only call for events already sent.
+        @MainActor func next() async -> String {
+            guard let event = await iterator.next(isolation: #isolation) else { return "finished" }
+            return switch event {
+            case .pressed: "pressed"
+            case .released: "released"
+            case .locked: "locked"
+            case .cancelled(let reason): "cancelled \(reason)"
+            case .discarded(let reason): "discarded \(reason)"
+            }
+        }
+    }
+
+    private func started(_ mode: RecordingMode = .hold, mouse: MouseTrigger = .none) throws -> Rig {
+        let rig = Rig(.shortcut(Self.commandD), mode: mode, mouse: mouse)
+        try rig.service.start()
+        return rig
+    }
+
+    @Test func holdsTheKeyWithoutATapOrAKeyStateRead() async throws {
+        let mouse = try #require(MouseTrigger.allCases.first { $0 != .none })
+        let rig = try started(mouse: mouse)
+        #expect(rig.keys.shortcuts == [.init(keyCode: 2, modifiers: cmdKey)])
+        #expect(rig.escape.shortcuts.isEmpty)
+        #expect(rig.service.health == .listening)
+        rig.press()
+        rig.release()
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "released")
+        rig.service.setProcessing(true)
+        rig.service.setProcessing(false)
+        #expect(rig.system.tapRoles.isEmpty)
+        #expect(rig.system.keyStateReads == 0)
+        #expect(rig.probes == 0)
+        #expect(rig.service.userInputGeneration == nil)
+        #expect(rig.service.mouseTrigger == mouse)
+        rig.service.stop()
+        #expect(rig.keys.shortcuts.isEmpty)
+        #expect(rig.service.health == .off)
+    }
+
+    @Test func aShortHoldIsDiscarded() async throws {
+        let rig = try started()
+        rig.press()
+        rig.release(after: 0.01)
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "discarded tooShort")
+    }
+
+    @Test func toggleModeStopsOnTheSecondPress() async throws {
+        let rig = try started(.toggle)
+        rig.press()
+        rig.release(after: 0.05)
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "locked")
+        #expect(!rig.escape.shortcuts.isEmpty)
+        rig.press()
+        rig.release(after: 0.05)
+        #expect(await rig.next() == "released")
+        #expect(rig.escape.shortcuts.isEmpty)
+    }
+
+    /// Carbon matches modifiers exactly, so Esc during a hold arrives as ⌘Esc.
+    @Test(arguments: [0, cmdKey])
+    func escapeCancelsATakeAndItsReleaseIsIgnored(modifiers: Int) async throws {
+        let rig = try started()
+        rig.press()
+        #expect(Set(rig.escape.shortcuts.map(\.modifiers)) == [0, cmdKey])
+        rig.escape.press(modifiers: modifiers)
+        #expect(rig.escape.shortcuts.isEmpty)
+        rig.release()
+        rig.press()
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "cancelled escape")
+        #expect(await rig.next() == "pressed")
+    }
+
+    @Test(arguments: [0, CGEventFlags.maskShift.rawValue])
+    func forceQuitIsNeverTaken(shift: UInt64) async throws {
+        let flags = Self.command | CGEventFlags.maskAlternate.rawValue | shift
+        let rig = Rig(.shortcut(DictationShortcut(keyCode: 2, modifiers: flags, keyName: "D")))
+        try rig.service.start()
+        defer { rig.service.stop() }
+        rig.press()
+        #expect(rig.escape.shortcuts == [.init(keyCode: kVK_Escape, modifiers: 0)])
+    }
+
+    @Test func escapeIsNotHeldWhileProcessing() throws {
+        let rig = try started()
+        rig.press()
+        rig.release()
+        rig.service.setProcessing(true)
+        #expect(rig.escape.shortcuts.isEmpty)
+    }
+
+    @Test func aRefusedKeyFailsToStart() {
+        let rig = Rig(.shortcut(Self.commandD))
+        rig.keys.refuses = true
+        #expect(throws: HotkeyService.StartError.hotKeyRefused) { try rig.service.start() }
+        #expect(!rig.service.isRunning)
+        #expect(rig.service.health == .off)
+    }
+
+    @Test(arguments: [
+        DictationShortcut(keyCode: 63, keyName: "Fn / Globe"), DictationShortcut(keyCode: 57, keyName: "Caps Lock"),
+        DictationShortcut(keyCode: 61, keyName: "Right Option"), DictationShortcut(keyCode: 0, keyName: "A"),
+        DictationShortcut(keyCode: 0, modifiers: CGEventFlags.maskShift.rawValue, keyName: "A"),
+        DictationShortcut(keyCode: 96, modifiers: CGEventFlags.maskShift.rawValue, keyName: "F5"),
+        DictationShortcut(keyCode: 96, modifiers: CGEventFlags.maskSecondaryFn.rawValue, keyName: "F5"),
+        DictationShortcut(keyCode: 2, modifiers: command | CGEventFlags.maskSecondaryFn.rawValue, keyName: "D"),
+    ])
+    func carbonCannotHold(shortcut: DictationShortcut) {
+        #expect(!shortcut.worksWithoutAccessibility)
+        let rig = Rig(.shortcut(shortcut))
+        #expect(throws: HotkeyService.StartError.accessibilityMissing) { try rig.service.start() }
+        #expect(rig.keys.shortcuts.isEmpty)
+        #expect(rig.system.tapRoles.isEmpty)
+    }
+
+    @Test(arguments: [
+        commandD, DictationShortcut(keyCode: 49, modifiers: CGEventFlags.maskAlternate.rawValue, keyName: "Space"),
+        DictationShortcut(keyCode: 40, modifiers: CGEventFlags.maskControl.rawValue | CGEventFlags.maskShift.rawValue, keyName: "K"),
+        DictationShortcut(keyCode: 96, keyName: "F5"),
+    ])
+    func carbonCanHold(shortcut: DictationShortcut) {
+        #expect(shortcut.worksWithoutAccessibility)
+    }
+
+    @Test func theGrantArrivingIdleMovesToTheTaps() throws {
+        let rig = try started()
+        rig.system.isProcessTrusted = true
+        rig.service.accessibilityChanged(true)
+        defer { rig.service.stop() }
+        #expect(rig.keys.shortcuts.isEmpty)
+        #expect(rig.system.tapRoles == [.flags, .keys])
+    }
+
+    @Test func theGrantArrivingMidTakeWaitsForItToEnd() async throws {
+        let rig = try started()
+        rig.press()
+        rig.system.isProcessTrusted = true
+        rig.service.accessibilityChanged(true)
+        #expect(rig.system.tapRoles.isEmpty)
+        rig.release()
+        defer { rig.service.stop() }
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "released")
+        #expect(rig.keys.shortcuts.isEmpty)
+        #expect(rig.system.tapRoles == [.flags, .keys])
+    }
+
+    @Test func theGrantArrivingDuringALockWaitsForTheLockToEnd() throws {
+        let rig = try started(.toggle)
+        rig.press()
+        rig.release(after: 0.05)
+        rig.system.isProcessTrusted = true
+        rig.service.accessibilityChanged(true)
+        #expect(rig.system.tapRoles.isEmpty)
+        rig.service.releaseLock()
+        defer { rig.service.stop() }
+        #expect(rig.system.tapRoles == [.flags, .keys])
+    }
+
+    @Test func theGrantGoingEndsAHeldTakeAndHoldsTheKey() async throws {
+        let rig = Rig(.shortcut(Self.commandD))
+        rig.system.isProcessTrusted = true
+        try rig.service.start()
+        rig.service.process(TapSample(kind: .keyDown, keyCode: 2, flags: Self.command, timestamp: rig.time))
+        rig.system.isProcessTrusted = false
+        rig.service.accessibilityChanged(false)
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "released")
+        #expect(rig.keys.shortcuts == [.init(keyCode: 2, modifiers: cmdKey)])
+        rig.press()
+        #expect(await rig.next() == "pressed")
+    }
+
+    @Test func theGrantGoingKeepsALockedTakeForTheNextPressToStop() async throws {
+        let rig = Rig(.shortcut(Self.commandD), mode: .toggle)
+        rig.system.isProcessTrusted = true
+        try rig.service.start()
+        rig.service.process(TapSample(kind: .keyDown, keyCode: 2, flags: Self.command, timestamp: rig.time))
+        rig.service.process(TapSample(kind: .keyUp, keyCode: 2, flags: Self.command, timestamp: rig.time))
+        rig.system.isProcessTrusted = false
+        rig.service.accessibilityChanged(false)
+        #expect(!rig.escape.shortcuts.isEmpty)
+        rig.press()
+        #expect(await rig.next() == "pressed")
+        #expect(await rig.next() == "locked")
+        #expect(await rig.next() == "released")
+    }
+
+    @Test func theGrantGoingTurnsAnFnShortcutOff() throws {
+        let rig = Rig(.fnFlag)
+        rig.system.isProcessTrusted = true
+        try rig.service.start()
+        rig.system.isProcessTrusted = false
+        rig.service.accessibilityChanged(false)
+        #expect(!rig.service.isRunning)
+        #expect(rig.keys.shortcuts.isEmpty)
+    }
+}
+
+@MainActor @Suite struct GlobalShortcutsIsolationTests {
+    private func make(_ signature: OSType) -> GlobalShortcuts {
+        GlobalShortcuts(signature: signature, register: { _, _ in (noErr, OpaquePointer(bitPattern: 1)) }, unregister: { _ in })
+    }
+
+    /// Sends the event Carbon would, through the application target's handlers. No key is registered.
+    private func send(_ signature: OSType, kind: Int) {
+        var event: EventRef?
+        CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), 0, EventAttributes(kEventAttributeNone), &event)
+        guard let event else { return }
+        var id = EventHotKeyID(signature: signature, id: 1)
+        SetEventParameter(
+            event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id)
+        SendEventToEventTarget(event, GetApplicationEventTarget())
+        ReleaseEvent(event)
+    }
+
+    @Test func eachInstanceFiresOnlyItsOwnKeysAndKeepsThemWhenTheOtherClears() {
+        let first = make(0x5454_4131), second = make(0x5454_4132)
+        var fired: [String] = []
+        _ = first.register(.pause, action: { fired.append("first down") }, release: { fired.append("first up") })
+        _ = second.register(.pause, action: { fired.append("second down") })
+        defer { first.unregisterAll() }
+        send(0x5454_4131, kind: kEventHotKeyPressed)
+        send(0x5454_4131, kind: kEventHotKeyReleased)
+        send(0x5454_4132, kind: kEventHotKeyPressed)
+        #expect(fired == ["first down", "first up", "second down"])
+        second.unregisterAll()
+        send(0x5454_4131, kind: kEventHotKeyPressed)
+        #expect(fired.last == "first down" && fired.count == 4)
+    }
+}
+
+@MainActor @Suite(.serialized) struct UntrustedShortcutSaveTests {
+    private func restoring(_ body: () throws -> Void) rethrows {
+        let saved = UserDefaults.standard.object(forKey: ShortcutSettings.preferenceKey)
+        defer { UserDefaults.standard.set(saved, forKey: ShortcutSettings.preferenceKey) }
+        try body()
+    }
+
+    @Test func savingRegistersWhatCarbonCanHoldAndKeepsTheOldOneOtherwise() {
+        restoring {
+            let keys = FakeHotKeys()
+            let delegate = AppDelegate.forTesting()
+            delegate.inputTrusted = { false }
+            delegate.makeHotkeyService = {
+                HotkeyService(options: $0, otherKeysHeld: { _ in false }, system: UntrustedSystem(), keys: keys, escapeKeys: FakeHotKeys())
+            }
+            delegate.resumeAfterImportedShortcut = {}
+            let model = delegate.settingsWindow.model
+            let f5 = DictationShortcut(keyCode: 96, keyName: "F5")
+
+            #expect(model.applyImportedShortcut(f5) == nil)
+            #expect(ShortcutSettings.load() == f5)
+            #expect(keys.shortcuts == [.init(keyCode: 96, modifiers: 0)])
+
+            let needsKey = "Without Accessibility, use a key with ⌘, ⌥ or ⌃, or a function key."
+            #expect(model.applyImportedShortcut(nil) == needsKey)
+            #expect(model.applyImportedShortcut(DictationShortcut(keyCode: 57, keyName: "Caps Lock")) == needsKey)
+            #expect(ShortcutSettings.load() == f5)
+
+            keys.refuses = true
+            #expect(model.applyImportedShortcut(Self.commandD) == "Another app is using that shortcut. Try a different one.")
+            #expect(ShortcutSettings.load() == f5)
+        }
+    }
+
+    private nonisolated static let commandD = DictationShortcut(keyCode: 2, modifiers: CGEventFlags.maskCommand.rawValue, keyName: "D")
+}
+
+/// The delegate's own wiring, with a fake grant, fake keys and fake taps.
+@MainActor @Suite(.serialized) struct InputWiringTests {
+    private static let command = CGEventFlags.maskCommand.rawValue
+
+    @MainActor private final class Rig {
+        let system = UntrustedSystem()
+        let keys = FakeHotKeys()
+        var services: [HotkeyService] = []
+        var global: [GlobalShortcuts.Shortcut] = []
+        let delegate = AppDelegate.forTesting()
+
+        init() {
+            delegate.inputTrusted = { [unowned self] in system.isProcessTrusted }
+            delegate.makeHotkeyService = { [unowned self] options in
+                let service = HotkeyService(
+                    options: options, otherKeysHeld: { _ in false }, system: system, keys: keys, escapeKeys: FakeHotKeys())
+                services.append(service)
+                return service
+            }
+            delegate.shortcuts = GlobalShortcuts(
+                register: { [unowned self] shortcut, _ in
+                    global.append(shortcut)
+                    return (noErr, OpaquePointer(bitPattern: 1))
+                }, unregister: { _ in })
+        }
+
+        func grant(_ granted: Bool) {
+            system.isProcessTrusted = granted
+            delegate.accessibilityChanged(granted)
+        }
+    }
+
+    /// Runs with these saved and puts back what was there. A saved shortcut also keeps the Fn remap out of it.
+    private func saving(_ shortcut: DictationShortcut, voiceEdit: VoiceEditShortcut? = nil, _ body: () -> Void) {
+        let defaults = UserDefaults.standard
+        let keys = [ShortcutSettings.preferenceKey, VoiceEditShortcut.preferenceKey]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        ShortcutSettings.save(shortcut)
+        if let voiceEdit { defaults.set(voiceEdit.rawValue, forKey: VoiceEditShortcut.preferenceKey) }
+        body()
+    }
+
+    @Test func theGrantComingAndGoingMovesTheOneListenerBetweenHotKeyAndTaps() {
+        saving(DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            let held = [GlobalShortcuts.Shortcut(keyCode: 2, modifiers: cmdKey)]
+
+            // Launch without the grant.
+            rig.grant(false)
+            #expect(rig.keys.shortcuts == held)
+            #expect(rig.system.tapRoles.isEmpty)
+            #expect(rig.system.keyStateReads == 0)
+
+            rig.grant(true)
+            #expect(rig.keys.shortcuts.isEmpty)
+            #expect(rig.system.tapRoles == [.flags, .keys])
+
+            rig.grant(false)
+            #expect(rig.keys.shortcuts == held)
+            #expect(rig.system.tapRoles == [.flags, .keys])
+            #expect(rig.services.count == 1)
+        }
+    }
+
+    @Test func aShortcutThatNeedsTheGrantStartsWhenItArrives() {
+        saving(DictationShortcut(keyCode: 61, keyName: "Right Option")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            #expect(rig.services.first?.isRunning == false)
+            #expect(rig.keys.shortcuts.isEmpty)
+
+            rig.grant(true)
+            #expect(rig.services.first?.isRunning == true)
+            #expect(rig.system.tapRoles.first == .flags)
+
+            rig.grant(false)
+            #expect(rig.services.first?.isRunning == false)
+            #expect(rig.keys.shortcuts.isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func editByVoiceYieldsItsKeysToTheDictationShortcut(claimed: Bool) throws {
+        let voiceEdit = try #require(VoiceEditShortcut.controlOptionE.shortcut)
+        let flags = CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue
+        let dictation = DictationShortcut(keyCode: claimed ? 14 : 2, modifiers: flags, keyName: claimed ? "E" : "D")
+        saving(dictation, voiceEdit: .controlOptionE) {
+            let rig = Rig()
+            rig.delegate.registerGlobalShortcuts()
+            #expect(rig.global.contains(voiceEdit) != claimed)
+            #expect(rig.global.contains(.pasteLast))
+        }
+    }
+}

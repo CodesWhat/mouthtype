@@ -401,10 +401,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             signalShutdown = true
             FnRemap.requestQuit { NSApp.terminate(nil) }
         })
-    private let shortcuts = GlobalShortcuts()
+    /// Tests replace it, as the real one holds system-wide keys.
+    lazy var shortcuts = GlobalShortcuts()
     private var menuBar: MenuBarController?
     private var historySection: HistoryMenuSection?
     private var hotkeyService: HotkeyService?
+    /// Whether the input listener may use taps. Tests replace these two, as the real ones read the grant and hold real keys.
+    lazy var inputTrusted: @MainActor () -> Bool = { [accessibility] in accessibility.isGranted }
+    lazy var makeHotkeyService: @MainActor (HotkeyService.Options) -> HotkeyService = { HotkeyService(options: $0) }
     var shortcutSheet: ShortcutRecorderSheet?
     private var hotkeyLogTask: Task<Void, Never>?
     private var pill: PillController?
@@ -802,6 +806,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
         dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
         dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
+        menuBar.onStartDictation = { [weak dictation] in dictation?.enqueueAutomation(.toggle) }
         menuBar.onStopDictation = { [weak dictation] in dictation?.stopHandsFree() }
         menuBar.onCancelDictation = { [weak dictation] in
             guard let dictation else { return }
@@ -1258,35 +1263,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func accessibilityChanged(_ granted: Bool) {
+    func accessibilityChanged(_ granted: Bool) {
         Log.permissions.info("accessibility \(granted ? "allowed" : "needed", privacy: .public)")
         systemSection.update(accessibilityGranted: granted)
         diagnostics.accessibilityGranted = granted
         refreshStatusIcon()
-        if granted { startInput() }
+        // The remap needs a tap to swallow its key.
+        if !granted, remapCoordinator.isActive { remapCoordinator.deactivate() }
+        guard let service = hotkeyService, service.isRunning else { return startInput() }
+        service.accessibilityChanged(granted)
+        inputStarted = service.isRunning
+        refreshGlobeCheck()
     }
 
     private func startInput() {
         guard !inputStarted, shortcutSheet == nil else { return }
-        inputStarted = true
+        let trusted = inputTrusted()
         if let mode = InputProbe.mode(in: CommandLine.arguments) {
+            // The probes make taps.
+            guard trusted else { return }
+            inputStarted = true
             Task { await InputProbe.run(mode, remap: fnRemap) }
             return
         }
+        inputStarted = true
 
-        let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? remapCoordinator.initialSource()
-        let service =
-            hotkeyService
-            ?? HotkeyService(
-                options: .init(
-                    source: source, configuration: .init(recordingMode: RecordingModePreference.current()),
-                    mouseTrigger: MouseTriggerPreference.current()))
-        service.onHealthChange = { [weak self] health in
-            Log.hotkey.info("health \(health.statusText, privacy: .public)")
-            self?.systemSection.update(hotkeyHealth: health)
-            self?.diagnostics.hotkeyHealth = health
-        }
-        service.onWatchdog = { [weak self] in self?.verifyRemap() }
+        // Without the grant nothing is remapped, as there is no tap to swallow the key.
+        let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? (trusted ? remapCoordinator.initialSource() : .fnFlag)
+        let service = inputService(source)
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -1305,11 +1309,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Log.hotkey.info("hotkey source \(String(describing: service.source), privacy: .public)")
         refreshGlobeCheck()
-        hotkeyService = service
         systemSection.update(hotkeyHealth: service.health)
         diagnostics.hotkeyHealth = service.health
-        guard hotkeyLogTask == nil, let dictation else { return }
-        hotkeyLogTask = Task { await dictation.consume(service.events) }
+    }
+
+    /// The one input listener, made on first use and feeding the controller.
+    private func inputService(_ source: HotkeySource) -> HotkeyService {
+        let service =
+            hotkeyService
+            ?? makeHotkeyService(
+                .init(
+                    source: source, configuration: .init(recordingMode: RecordingModePreference.current()),
+                    mouseTrigger: MouseTriggerPreference.current()))
+        service.onHealthChange = { [weak self] health in
+            Log.hotkey.info("health \(health.statusText, privacy: .public)")
+            self?.systemSection.update(hotkeyHealth: health)
+            self?.diagnostics.hotkeyHealth = health
+        }
+        service.onWatchdog = { [weak self] in self?.verifyRemap() }
+        hotkeyService = service
+        if hotkeyLogTask == nil, let dictation { hotkeyLogTask = Task { await dictation.consume(service.events) } }
+        return service
     }
 
     /// Something else (a login agent running `hidutil`) can rewrite the key mapping after we applied ours, which
@@ -1328,6 +1348,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard ShortcutSettings.load() == nil else { return }
         let enable = !remapCoordinator.menuChecked
         let source = remapCoordinator.setEnabled(enable)
+        // The choice is kept, but nothing stays remapped without a tap.
+        if !inputTrusted(), remapCoordinator.isActive { remapCoordinator.deactivate() }
         if let service = hotkeyService {
             do {
                 try service.switchSource(source)
@@ -1348,7 +1370,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.setPauseAction { [weak self] in self?.dictation?.togglePause() }
     }
 
-    private func registerGlobalShortcuts() {
+    func registerGlobalShortcuts() {
         shortcuts.unregisterAll()
         setPauseShortcut(active: dictation?.phase == .recording)
         let shortcut = ShortcutSettings.load()
@@ -1358,7 +1380,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if shortcut?.claimsLastAction(keyCode: GlobalShortcuts.Shortcut.copyLast.keyCode) != true {
             shortcuts.register(.copyLast) { [weak self] in self?.copyLast() }
         }
-        if let voiceEdit = VoiceEditShortcut.current().shortcut {
+        if let voiceEdit = VoiceEditShortcut.current().shortcut, voiceEdit != shortcut.flatMap(ToneShortcut.carbon) {
             shortcuts.register(voiceEdit) { [weak self] in self?.openVoiceEdit() }
         }
         for registration in ToneShortcut.registrations(dictationShortcut: shortcut) {
@@ -1380,7 +1402,26 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             refuse: { showNotice($0, duration: 3) })
     }
 
+    private func activateShortcutWithoutAccessibility(_ shortcut: DictationShortcut?) -> String? {
+        guard let shortcut, shortcut.worksWithoutAccessibility else {
+            return "Without Accessibility, use a key with ⌘, ⌥ or ⌃, or a function key."
+        }
+        // Paste Last and the others yield to the new keys; the caller registers them again.
+        shortcuts.unregisterAll()
+        if remapCoordinator.isActive, !remapCoordinator.deactivate() { return "Fn could not be restored. Try again." }
+        let service = inputService(.shortcut(shortcut))
+        do {
+            try service.switchSource(.shortcut(shortcut))
+            try service.start()
+            return nil
+        } catch {
+            service.stop()
+            return "Another app is using that shortcut. Try a different one."
+        }
+    }
+
     private func activateShortcut(_ shortcut: DictationShortcut?) -> String? {
+        guard inputTrusted() else { return activateShortcutWithoutAccessibility(shortcut) }
         guard let service = hotkeyService else { return nil }
         let source: HotkeySource
         if let shortcut {
@@ -1406,8 +1447,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? remapCoordinator.initialSource()
         do {
             try service.switchRecordingMode(mode, source: source)
-            try service.start()
-            inputStarted = true
+            // Without the grant a running listener has already restarted, and a stopped one has nothing to start.
+            if inputTrusted() { try service.start() }
+            inputStarted = service.isRunning
             return nil
         } catch {
             service.stop()
@@ -1456,14 +1498,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Puts the input listener and the global shortcuts back on the saved dictation shortcut.
     private func resumeShortcutInput() {
-        if let error = activateShortcut(ShortcutSettings.load()) {
+        if !inputTrusted() {
+            // Nothing to report: startInput holds the saved shortcut again if macOS can.
+            hotkeyService?.stop()
+            inputStarted = false
+        } else if let error = activateShortcut(ShortcutSettings.load()) {
             pill?.showMessage(error)
             hotkeyLogTask?.cancel()
             hotkeyLogTask = nil
             hotkeyService = nil
             inputStarted = false
         }
-        if accessibility.isGranted { startInput() }
+        startInput()
         registerGlobalShortcuts()
         refreshGlobeCheck()
     }

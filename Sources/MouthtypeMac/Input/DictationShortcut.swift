@@ -29,6 +29,13 @@ public struct DictationShortcut: Codable, Equatable, Sendable {
     var isModifier: Bool { Self.modifierFlag(for: keyCode) != 0 }
     var isCapsLock: Bool { keyCode == 57 }
     var isDefault: Bool { keyCode == 63 && modifiers == 0 }
+    /// Whether macOS can hold this as a system-wide hot key, which needs no Accessibility access: an ordinary key with
+    /// ⌘, ⌥ or ⌃, or a function key alone. Never Fn, Caps Lock or a modifier by itself.
+    var worksWithoutAccessibility: Bool {
+        guard isValid, !isModifier, !isCapsLock, modifiers & CGEventFlags.maskSecondaryFn.rawValue == 0 else { return false }
+        let required = [CGEventFlags.maskCommand, .maskAlternate, .maskControl].reduce(0) { $0 | $1.rawValue }
+        return modifiers & required != 0 || (modifiers == 0 && ShortcutKeyNames.functions.contains(keyCode))
+    }
     func claimsLastAction(keyCode: Int) -> Bool {
         Int(self.keyCode) == keyCode && modifiers == CGEventFlags.maskCommand.rawValue | CGEventFlags.maskControl.rawValue
     }
