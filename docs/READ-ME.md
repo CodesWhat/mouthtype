@@ -447,6 +447,7 @@ History, dictionary, settings and recordings stay on your Mac. Text history is r
 - Changes apply at the next launch to eligible files in the current archive. Completed recordings follow the selected age and size limits; recovery audio joins that policy after a 30-day grace period. Files without a matching database record and recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.
 - Removed audio cannot be restored. See [saved audio](https://docs.mouthtype.app/privacy-and-data/saved-audio/).
 - The data directory is `~/Library/Application Support/Mouthtype`. Uninstalling the app does not remove it.
+- Downloaded models also stay after you uninstall, and other apps can share their folders. [Removing downloaded models](https://docs.mouthtype.app/privacy-and-data/#removing-downloaded-models) lists where they are.
 
 Quit Mouthtype before removing the app. Delete the data folder only if you intend to erase it.
 
