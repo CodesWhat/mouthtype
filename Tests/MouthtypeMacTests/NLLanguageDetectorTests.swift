@@ -96,6 +96,43 @@ import Testing
         #expect(take(Self.unnamed[3].1, [.english, .slovenian, .croatian, .japanese], engine: .slovenian) == .slovenian)
     }
 
+    @Test(arguments: [
+        ("Да", [DictationLanguage.russian, .english, .ukrainian]), ("Привет", [.russian, .english, .bulgarian]),
+        ("Добрий день", [.ukrainian, .english, .russian]), ("Благодаря", [.bulgarian, .english, .russian]),
+        ("了解", [.japanese, .english, .chinese]), ("確認", [.japanese, .english, .chinese]),
+        ("明日", [.japanese, .english, .chinese]),
+    ])
+    func aShortTextInASharedScriptKeepsTheFirstLanguage(text: String, candidates: [DictationLanguage]) {
+        #expect(detect(text, candidates) == candidates[0])
+    }
+
+    @Test(arguments: [
+        ("200 μs", DictationLanguage.greek), ("Latency: 5 μs", .greek), ("Ask 佐藤さん about it", .japanese),
+        ("Ping 田中さん today", .japanese), ("Ping Иван Петров now", .russian),
+    ])
+    func symbolsAndNamesDontNameALanguage(text: String, other: DictationLanguage) {
+        for candidates in [[.english, other], [other, .english]] {
+            #expect(take(text, candidates, engine: .english) == .english)
+        }
+        #expect(detect(text, [.english, other]) == .english)
+    }
+
+    @Test func aShortMixedSentenceIsStillJapanese() {
+        #expect(take("明日 meeting ある", [.english, .japanese], engine: .english) == .japanese)
+    }
+
+    @Test(arguments: [
+        "1 2 3 4 5 6 7 8 9 10", "Alice Bruno Carla Dmitri Elena Farid Grace Hiro Ingrid Jonas Kemal",
+        "Kafka Zookeeper Redis Postgres Nginx Envoy Istio Consul Vault Nomad", "Meet Jürgen in Köln", "Ask Šárka to join",
+        "Invite José and Chloè",
+    ])
+    func numbersAndNamesAreNotUnnamedByElimination(text: String) {
+        for other in [DictationLanguage.lithuanian, .latvian, .estonian, .slovenian, .maltese] {
+            #expect(take(text, [.english, other], engine: .english) == .english)
+            #expect(take(text, [.english, other], engine: nil) == .english)
+        }
+    }
+
     @Test func nameableCandidatesAreHeldToTheList() {
         // Nothing unnamed, so the recognizer stays constrained and Lithuanian text still has to be one of the two.
         #expect(NLLanguageDetector().hypotheses(for: Self.unnamed[2].1, among: [.english, .german]).first?.language != .lithuanian)

@@ -56,9 +56,16 @@ import Testing
         #expect(resolver([(.german, 0.99)]).detect(sentence, candidates: []) == .english)
     }
 
-    @Test func confidentTextBeatsTheEnginesAnswer() {
+    private let long = "das ist ein ganz normaler Satz mit genug Wörtern darin"
+
+    @Test func fromEightWordsConfidentTextBeatsTheEnginesAnswer() {
         let auto = DictationLanguageRequest.auto(candidates: [.english, .german])
-        #expect(resolver([(.german, 0.9)]).resolve(auto, text: sentence, engine: .english) == .german)
+        #expect(resolver([(.german, 0.9)]).resolve(auto, text: long, engine: .english) == .german)
+    }
+
+    @Test func underEightWordsTheEnginesAnswerBeatsTheText() {
+        let auto = DictationLanguageRequest.auto(candidates: [.english, .german])
+        #expect(resolver([(.german, 0.9)]).resolve(auto, text: sentence, engine: .english) == .english)
     }
 
     @Test func aShortTakeKeepsTheEnginesAnswer() {
@@ -104,6 +111,28 @@ import Testing
         #expect(settle("15 августа 1940", [.english, .russian], engine: nil) == .russian)
     }
 
+    @Test func aGuessBetweenLanguagesSharingAScriptHasToBeConfidentAndLongEnough() {
+        let auto: [DictationLanguage] = [.russian, .english, .bulgarian]
+        let bulgarian = UnnamedStub(read: .bulgarian)
+        #expect(settle("Привет", auto, engine: nil, bulgarian) == .russian)
+        #expect(settle("до скорой встречи", auto, engine: nil, bulgarian) == .bulgarian)
+        #expect(settle("Привіт", [.russian, .english, .ukrainian], engine: nil) == .ukrainian)
+    }
+
+    @Test func oneGreekLetterIsASymbolUnlessItsAnArticle() {
+        #expect(settle("Δ 5", [.english, .greek], engine: nil) == .english)
+        #expect(settle("Ο server", [.english, .greek], engine: nil) == .greek)
+    }
+
+    @Test func aLetterANamedCandidateWritesTooSaysNothing() {
+        let finnish = UnnamedStub(read: .finnish)
+        #expect(settle("kuvernööri Arnold puhuu", [.english, .estonian, .finnish], engine: nil, finnish) == .finnish)
+    }
+
+    @Test func latinTextIsNeverInANonLatinLanguageListedFirst() {
+        #expect(settle("Del Potro had", [.japanese, .croatian, .english], engine: nil) == .english)
+    }
+
     @Test func kanaMeansJapaneseAndHanAloneAsksTheRecognizer() {
         let chinese = UnnamedStub(read: .chinese)
         #expect(settle("この設定を review して", [.chinese, .english, .japanese], engine: nil, chinese) == .japanese)
@@ -123,14 +152,18 @@ import Testing
 
     @Test func anEngineAnswerTheRecognizerCantNameIsKeptUnlessTheTextIsPlainlyEnglish() {
         let lookalike = UnnamedStub(read: .indonesian, free: (.indonesian, 1))
-        #expect(settle(sentence, [.english, .malay, .indonesian], engine: .malay, lookalike) == .malay)
-        #expect(settle(sentence, [.english, .malay], engine: .malay, UnnamedStub(free: (.english, 0.4))) == .malay)
-        #expect(settle(sentence, [.english, .malay], engine: .malay, UnnamedStub(free: (.english, 0.9))) == .english)
+        #expect(settle(long, [.english, .malay, .indonesian], engine: .malay, lookalike) == .malay)
+        #expect(settle(long, [.english, .malay], engine: .malay, UnnamedStub(free: (.english, 0.9))) == .malay)
+        #expect(settle(long, [.english, .malay], engine: .malay, UnnamedStub(free: (.english, 0.95))) == .english)
+        // Its own letters say it isn't English, and a short take keeps the engine's answer either way.
+        let english = UnnamedStub(free: (.english, 1))
+        #expect(settle(long + " ąžuolas", [.english, .lithuanian], engine: .lithuanian, english) == .lithuanian)
+        #expect(settle(sentence, [.english, .malay], engine: .malay, english) == .malay)
     }
 
     @Test func aConfidentNameableCandidateBeatsTheUnnamed() {
         let german = UnnamedStub(free: (.german, 0.3))
-        #expect(settle(sentence, [.english, .german, .lithuanian], engine: .english, german) == .german)
+        #expect(settle(long, [.english, .german, .lithuanian], engine: .english, german) == .german)
     }
 
     @Test func aShortTextNeedsTheEngineOrALetterToBeUnnamed() {

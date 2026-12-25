@@ -117,7 +117,7 @@ import Testing
     }
 
     @Test(arguments: [
-        ("Das ist ein ganz normaler deutscher Satz.", DictationLanguage.english, "german"),
+        ("Das ist ein ganz normaler deutscher Satz, nur länger.", DictationLanguage.english, "german"),
         ("はい", DictationLanguage.japanese, "japanese"),
     ])
     func verboseJSONReadsTheTextBeforeTheEnginesLanguage(text: String, engine: DictationLanguage, expected: String) async throws {

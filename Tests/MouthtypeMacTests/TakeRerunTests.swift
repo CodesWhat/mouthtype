@@ -70,7 +70,7 @@ import Testing
             let displayName = "Test model"
             func prepare() async throws {}
             func transcribe(samples: [Float]) async throws -> Transcription {
-                Transcription(text: "um drei Uhr bin ich da", processingSeconds: 0, engineID: id, language: .english)
+                Transcription(text: "um drei Uhr bin ich da und warte auf dich", processingSeconds: 0, engineID: id, language: .english)
             }
             func transcribe(samples: [Float], language: DictationLanguageRequest) async throws -> Transcription {
                 try await transcribe(samples: samples)

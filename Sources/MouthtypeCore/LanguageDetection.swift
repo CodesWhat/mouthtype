@@ -28,9 +28,12 @@ public struct LanguageResolver: Sendable {
     /// The least confidence an unconstrained answer needs when a candidate can't be named. Measured on FLEURS test
     /// transcripts: higher starts losing short English to the other language, and lower wins nothing back.
     public static let unconstrainedConfidence = 0.2
-    /// From this many words a text that no nameable candidate explains is taken to be in one that can't be named.
-    /// Shorter English is read that way too often.
-    public static let eliminationWords = 8
+    /// Under this many words the speech model's answer beats the reading of Latin text, and nothing is taken to be in a
+    /// language by elimination: short English is read wrong too often. From this many on, the text comes first.
+    public static let shortTakeWords = 8
+    /// How sure the recognizer has to be that a longer text is English to overrule an answer it can't name. It reads some
+    /// Estonian, Lithuanian and Maltese sentences as English, some at 0.9.
+    public static let englishOverUnnamedConfidence = 0.95
 
     public var detector: (any LanguageDetector)?
     public var confidence: Double
@@ -70,27 +73,42 @@ public struct LanguageResolver: Sendable {
         let words = Self.words(in: text)
 
         // a. Script. Letters outside Latin narrow the choice to the candidates that write with them.
-        let writers = candidates.filter { candidate in words.contains { Self.isWritten($0, in: candidate) } }
+        let writers = candidates.filter { candidate in words.contains { Self.isWritten($0.text, in: candidate) } }
         if !writers.isEmpty {
             if let engine, writers.contains(engine) { return engine }
-            // Numbers belong to every language, so they're left out of the share: "11:35 बजे" is all Hindi.
-            let inScript = words.filter { word in writers.contains { Self.isWritten(word, in: $0) } }.count
-            if inScript * Self.scriptShare > words.filter({ $0.contains(where: \.isLetter) }).count {
+            let share = Self.share(of: writers, in: words, of: text)
+            if share.inScript * Self.scriptShare > share.all {
                 if writers.contains(.japanese), text.unicodeScalars.contains(where: Script.kana.contains) { return .japanese }
                 if writers.count == 1 { return writers[0] }
-                return detector.hypotheses(for: text, among: writers).first?.language ?? writers[0]
+                if let lettered = Self.byOwnLetters(text, among: writers) { return lettered }
+                guard words.count >= minimumWords, let best = detector.hypotheses(for: text, among: writers).first,
+                    best.confidence >= confidence
+                else { return writers[0] }
+                return best.language
             }
             // Too few words for that: a name in another language's sentence, so its writers are out of the running.
             let others = candidates.filter { !writers.contains($0) }
             if !others.isEmpty { candidates = others }
+        } else if text.contains(where: \.isLetter) {
+            // Latin text isn't Japanese or Russian, whichever is listed first.
+            let latin = candidates.filter { Self.scripts(of: $0).isEmpty }
+            if latin.count < candidates.count, !latin.isEmpty {
+                // With the first language ruled out, English is the fallback when it's listed.
+                let english = Self.scripts(of: candidates[0]).isEmpty ? [] : latin.filter { $0 == .english }
+                candidates = english + latin.filter { !english.contains($0) }
+            }
         }
         let primary = candidates.first ?? .english
+        // A short take is one stretch of audio, so the engine heard all of it.
+        if let engine, words.count < Self.shortTakeWords { return engine }
         guard candidates.count > 1, words.count >= minimumWords else { return engine ?? primary }
 
-        // b. The engine named a language the recognizer can't. Only a confident reading of the text as English beats it.
+        // b. The engine named a language the recognizer can't. Only a plain reading of the text as English, with none of that
+        // language's letters, beats it.
         if let engine, !detector.canName(engine) {
-            if candidates.contains(.english), let free = detector.bestGuess(for: text), free.language == .english,
-                free.confidence >= confidence
+            if candidates.contains(.english), Self.byOwnLetters(text, among: [engine]) == nil,
+                let free = detector.bestGuess(for: text), free.language == .english,
+                free.confidence >= Self.englishOverUnnamedConfidence
             {
                 return .english
             }
@@ -112,19 +130,51 @@ public struct LanguageResolver: Sendable {
         }
 
         // d. By elimination, one the recognizer can't name. A letter of its own alphabet says which.
-        let lettered = Self.byOwnLetters(text, among: unnamed)
-        if words.count >= Self.eliminationWords { return lettered ?? unnamed[0] }
+        // Numbers and names are no sign of a language, so it takes words, and enough of them in lower case.
+        let lettered = Self.byOwnLetters(text, among: unnamed, sharedWith: nameable)
+        let spelled = words.filter { Self.isSpelled($0.text) }
+        let lowercase = spelled.filter { $0.text.first?.isLowercase == true }.count
+        if spelled.count >= Self.shortTakeWords, lowercase * 2 > spelled.count { return lettered ?? unnamed[0] }
         // A shorter text isn't enough to overrule the engine, and with no engine answer it takes a letter.
         if let engine { return engine }
-        return lettered ?? primary
+        if let lettered { return lettered }
+        // With no letter to go on, the recognizer still says which of two or more it can name. With only one it would
+        // answer that for anything, so a short text stays with the first language.
+        if nameable.count > 1 || words.count >= Self.shortTakeWords { return held() ?? primary }
+        return primary
     }
 
-    private static func words(in text: String) -> [String] {
-        var words: [String] = []
-        text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { word, _, _, _ in
-            if let word, word.contains(where: { $0.isLetter || $0.isNumber }) { words.append(word) }
+    private typealias Word = (text: String, range: Range<String.Index>)
+
+    private static func words(in text: String) -> [Word] {
+        var words: [Word] = []
+        text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { word, range, _, _ in
+            if let word, word.contains(where: { $0.isLetter || $0.isNumber }) { words.append((word, range)) }
         }
         return words
+    }
+
+    /// A word of letters alone, as opposed to a number or a unit like "2.4Ghz".
+    private static func isSpelled(_ word: String) -> Bool {
+        // Not `isNumber`, which 一 is: 一下 is a word.
+        word.contains(where: \.isLetter) && !word.unicodeScalars.contains { $0.properties.generalCategory == .decimalNumber }
+    }
+
+    /// How many words are in the script of `writers`, out of how many. Numbers belong to every language, so they're left
+    /// out: "11:35 बजे" is all Hindi. Two neighboring pieces in the script count once, because that's how a name comes
+    /// apart: 佐藤|さん, 王|小明, Иван Петров.
+    private static func share(of writers: [DictationLanguage], in words: [Word], of text: String) -> (inScript: Int, all: Int) {
+        let counted = words.filter { isSpelled($0.text) }
+        let inScript = counted.map { word in writers.contains { isWritten(word.text, in: $0) } }
+        func joined(_ index: Int) -> Bool {
+            guard index > 0, index < counted.count, inScript[index - 1], inScript[index] else { return false }
+            let between = text[counted[index - 1].range.upperBound..<counted[index].range.lowerBound]
+            if between.isEmpty { return true }
+            return between.allSatisfy(\.isWhitespace)
+                && [counted[index - 1], counted[index]].allSatisfy { $0.text.first?.isUppercase == true }
+        }
+        let pairs = counted.indices.filter { joined($0) && !joined($0 - 1) && !joined($0 + 1) }.count
+        return (inScript.filter { $0 }.count - pairs, counted.count - pairs)
     }
 
     private enum Script {
@@ -165,22 +215,44 @@ public struct LanguageResolver: Sendable {
     }
 
     private static func isWritten(_ word: String, in language: DictationLanguage) -> Bool {
-        scripts(of: language).contains { script in word.unicodeScalars.contains(where: script.contains) }
+        scripts(of: language).contains { script in
+            // One Greek letter is a symbol (μ, Ω, π, Δ), unless it's one of the articles ο and η.
+            if script == .greek, word.unicodeScalars.filter(script.contains).count < 2 {
+                return ["ο", "η", "ό", "ή"].contains(word.lowercased())
+            }
+            return word.unicodeScalars.contains(where: script.contains)
+        }
     }
 
-    /// Letters outside a to z in the alphabets of the languages the recognizer can't name. Malay has none.
+    /// Letters outside a to z in the alphabets of the languages the recognizer can't name (Malay has none), and the ones
+    /// that tell Ukrainian from Russian and Bulgarian.
     private static let ownLetters: [DictationLanguage: Set<Character>] = [
+        .ukrainian: Set("іїєґ"), .russian: Set("ыэё"),
         .lithuanian: Set("ąčęėįšųūž"), .latvian: Set("āčēģīķļņšūž"), .estonian: Set("äöõüšž"), .slovenian: Set("čšž"),
         .maltese: Set("ċġħżàèìòù"),
     ]
 
+    /// Those of the letters above that a language the recognizer can name writes too.
+    private static let namedLetters: [DictationLanguage: Set<Character>] = [
+        .croatian: Set("čšž"), .czech: Set("áčéěíšúž"), .slovak: Set("áäčéíšúž"), .finnish: Set("äö"), .german: Set("äöü"),
+        .swedish: Set("äö"), .hungarian: Set("áéíóöúü"), .turkish: Set("çöü"), .polish: Set("ąę"), .french: Set("àèù"),
+        .italian: Set("àèìòù"), .portuguese: Set("õ"), .catalan: Set("àèò"),
+    ]
+
     /// The language of `languages` with the most of its own letters in `text`, the earlier one on a tie. Nil when none has any.
-    private static func byOwnLetters(_ text: String, among languages: [DictationLanguage]) -> DictationLanguage? {
-        let lowered = text.precomposedStringWithCanonicalMapping.lowercased()
+    /// A letter one of `others` writes too says nothing.
+    private static func byOwnLetters(
+        _ text: String, among languages: [DictationLanguage], sharedWith others: [DictationLanguage] = []
+    ) -> DictationLanguage? {
+        let shared = others.reduce(into: Set<Character>()) { $0.formUnion(namedLetters[$1] ?? []) }
+        // A capitalized word after the first is likely a name, and "Jürgen" says nothing about the sentence around it.
+        let read = words(in: text.precomposedStringWithCanonicalMapping).enumerated()
+            .filter { $0.offset == 0 || $0.element.text.first?.isUppercase != true }
+        let lowered = read.map(\.element.text).joined(separator: " ").lowercased()
         var best: (language: DictationLanguage, count: Int)?
         for language in languages {
             guard let letters = ownLetters[language] else { continue }
-            let count = lowered.filter(letters.contains).count
+            let count = lowered.filter { letters.contains($0) && !shared.contains($0) }.count
             if count > best?.count ?? 0 { best = (language, count) }
         }
         return best?.language

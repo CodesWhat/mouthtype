@@ -114,7 +114,8 @@ private final class TextEngine: DictationEngine {
 
     @Test func theTextOverrulesAWrongEngineAnswer() async throws {
         let taken = try await transcribe(
-            german, request: .auto(candidates: [.english, .german]), detector: FixedDetector(answer: .german), engineLanguage: .english)
+            german + " Er ist nur etwas länger.", request: .auto(candidates: [.english, .german]),
+            detector: FixedDetector(answer: .german), engineLanguage: .english)
         #expect(taken?.language == .german)
     }
 
