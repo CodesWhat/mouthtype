@@ -261,6 +261,7 @@ private final class Flood: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             var held: [Client] = []
             var count = 0
+            var next = ContinuousClock.now
             while !stopped {
                 if let client = try? Client(port: port, abortive: true) {
                     let bytes = kinds[count % kinds.count].bytes(port: port)
@@ -270,8 +271,11 @@ private final class Flood: @unchecked Sendable {
                     lock.withLock { _opened = count }
                 }
                 if held.count > holding { held.removeFirst().close() }
-                // Under a thousand a second, so a debug server sharing a busy machine with the flood still keeps up.
-                usleep(1_000)
+                // Under a thousand a second, so a debug server sharing a busy machine with the flood still keeps up. A sleep
+                // can run several times too long there, so the next few come without one, up to 20 ms' worth.
+                let now = ContinuousClock.now
+                next = max(next + .milliseconds(1), now - .milliseconds(20))
+                if next > now { usleep(1_000) }
             }
             held.forEach { $0.close() }
             done.signal()
@@ -285,8 +289,10 @@ private final class Flood: @unchecked Sendable {
 }
 
 /// Polls until `condition` holds, so a test waits for what it can observe instead of sleeping.
-private func eventually(_ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-    let end = ContinuousClock.now + .seconds(10)
+private func eventually(
+    within limit: Duration = .seconds(10), _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+) async {
+    let end = ContinuousClock.now + limit
     while !(await condition()) {
         guard ContinuousClock.now < end else {
             Issue.record("The condition never held", sourceLocation: sourceLocation)
@@ -296,7 +302,7 @@ private func eventually(_ condition: () async -> Bool, sourceLocation: SourceLoc
     }
 }
 
-@Suite(.timeLimit(.minutes(1))) final class LocalAPIServerTests {
+@Suite(.timeLimit(.minutes(2))) final class LocalAPIServerTests {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("local-api-tests-\(UUID().uuidString)", isDirectory: true)
 
     init() throws {
@@ -724,7 +730,7 @@ private func eventually(_ condition: () async -> Bool, sourceLocation: SourceLoc
             // More than the places for strangers, and the oldest replaced as long as the flood runs.
             let flood = Flood(port: running.port, kinds: kinds, holding: places + 100)
             defer { flood.stop() }
-            await eventually { flood.opened > places + 200 }
+            await eventually(within: .seconds(40)) { flood.opened > places + 200 }
             let before = flood.opened
             for _ in 0..<20 {
                 #expect(try await running.post(form()).reply().status == 200)
@@ -735,7 +741,7 @@ private func eventually(_ condition: () async -> Bool, sourceLocation: SourceLoc
             let slow = try running.client()
             slow.send(running.head(length: body.count) + body.prefix(5_000))
             let during = flood.opened
-            await eventually { flood.opened > during + places + 100 }
+            await eventually(within: .seconds(40)) { flood.opened > during + places + 100 }
             slow.send(body.dropFirst(5_000))
             #expect(try await slow.reply().status == 200)
             #expect(flood.opened > before)
