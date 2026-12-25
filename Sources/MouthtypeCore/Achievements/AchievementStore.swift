@@ -126,6 +126,13 @@ public struct AchievementStore {
             guard let top = ordered.lastIndex(where: { quiet.contains($0.id) }) else { continue }
             for lower in ordered[..<top] where added.contains(lower.id) { seen.insert(lower.id) }
         }
+        // A level filled in silently now also retires one under it that was saved and still waiting for its pop-up.
+        let filled = seen.intersection(added)
+        for levels in Dictionary(grouping: catalog, by: \.trophy).values {
+            let ordered = levels.sorted { $0.tier < $1.tier }
+            guard let top = ordered.lastIndex(where: { filled.contains($0.id) }) else { continue }
+            for lower in ordered[..<top] { seen.insert(lower.id) }
+        }
         if !added.isEmpty {
             defaults.set(earned, forKey: Self.earnedKey)
             defaults.set(approximate.sorted(), forKey: Self.approximateKey)

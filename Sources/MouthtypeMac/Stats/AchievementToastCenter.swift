@@ -52,6 +52,8 @@ import Observation
             return (AchievementToastEarn(id: entry.id, name: entry.name, copy: entry.copy, tier: entry.tier, trophy: entry.trophy), day ?? "")
         }
         .enumerated().sorted { ($0.element.1, $0.offset) < ($1.element.1, $1.offset) }.map(\.element.0)
+        // One already waiting can stop being news, when a higher level is filled in silently above it.
+        scheduler.drop(ids: Set(entries.filter { !$0.isNew }.map(\.id)))
         scheduler.enqueue(pending)
         scheduler.queueBackfill(count: store.pendingBackfillSummary)
         poll()
