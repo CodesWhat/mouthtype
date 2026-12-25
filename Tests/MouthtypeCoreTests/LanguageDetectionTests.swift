@@ -133,6 +133,21 @@ import Testing
         #expect(settle("Del Potro had", [.japanese, .croatian, .english], engine: nil) == .english)
     }
 
+    @Test(arguments: [DictationLanguage.russian, .japanese])
+    func longLatinTextWithOneLatinCandidateIsThatLanguage(other: DictationLanguage) {
+        let long = "We shipped the new dashboard and the alerts look fine so far"
+        // A recognizer with no answer here, so only the list and the engine can decide.
+        let silent = UnnamedStub(read: .german)
+        for candidates in [[.english, other], [other, .english]] {
+            #expect(settle(long, candidates, engine: other, silent) == .english)
+            #expect(settle(long, candidates, engine: .english, silent) == .english)
+            #expect(settle(long, candidates, engine: nil, silent) == .english)
+            // A short take, or one with no letters, keeps the engine's answer.
+            #expect(settle("We shipped the new dashboard", candidates, engine: other, silent) == other)
+            #expect(settle("1 2 3 4 5 6 7 8 9", candidates, engine: other, silent) == other)
+        }
+    }
+
     @Test func kanaMeansJapaneseAndHanAloneAsksTheRecognizer() {
         let chinese = UnnamedStub(read: .chinese)
         #expect(settle("この設定を review して", [.chinese, .english, .japanese], engine: nil, chinese) == .japanese)

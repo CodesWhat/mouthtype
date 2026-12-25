@@ -93,6 +93,8 @@ public struct LanguageResolver: Sendable {
             // Latin text isn't Japanese or Russian, whichever is listed first.
             let latin = candidates.filter { Self.scripts(of: $0).isEmpty }
             if latin.count < candidates.count, !latin.isEmpty {
+                // With one left, a longer text is in it, whatever the engine heard at the end.
+                if latin.count == 1, words.count >= Self.shortTakeWords { return latin[0] }
                 // With the first language ruled out, English is the fallback when it's listed.
                 let english = Self.scripts(of: candidates[0]).isEmpty ? [] : latin.filter { $0 == .english }
                 candidates = english + latin.filter { !english.contains($0) }
