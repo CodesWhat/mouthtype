@@ -63,7 +63,10 @@ import MouthtypeCore
         ] {
             #expect(text.contains(needle), "Health is missing \(needle)")
         }
-        #expect(!text.contains("AudioRetentionSection"), "audio retention moved to Advanced")
+        // Read from the page alone: the search list, which the other needles include, names the retention footnote.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let page = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/Settings/SettingsDiagnosticsView.swift"), encoding: .utf8)
+        #expect(!page.contains("AudioRetentionSection"), "audio retention moved to Advanced")
     }
 
     @Test func advancedHoldsEveryOptionTheReadmeMovesThere() throws {

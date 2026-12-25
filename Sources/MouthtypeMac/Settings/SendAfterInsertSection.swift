@@ -11,8 +11,7 @@ struct SendAfterInsertSection: View {
     var body: some View {
         SettingsSection(
             title: "Send after inserting",
-            footer:
-                "Mouthtype checks that the text landed before sending. In terminals, it waits for the app to read the clipboard. It never sends in password fields."
+            footer: SettingsFootnote.sendAfterInsert
         ) {
             SettingsRow(.sendShortcut) {
                 SettingsPopup(

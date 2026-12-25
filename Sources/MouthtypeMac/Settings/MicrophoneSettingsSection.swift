@@ -122,15 +122,10 @@ struct MicrophonePriorityRows: View {
                     }
                     .disabled(priority.devices.count >= 32).accessibilityLabel("Add microphone to the priority list")
                 }
-                SettingsItemRow(title: "Use System Default if no listed microphone is available") {
-                    Toggle(
-                        "Use System Default if no listed microphone is available",
-                        isOn: Binding(get: { priority.fallbackToDefault }, set: { model.setPriorityFallback($0) })
-                    ).labelsHidden().toggleStyle(.designSwitch)
-                }
-                .disabled(priority.devices.isEmpty)
+                SettingsToggleRow(.priorityFallback, isOn: Binding(get: { priority.fallbackToDefault }, set: { model.setPriorityFallback($0) }))
+                    .disabled(priority.devices.isEmpty)
                 if priority.devices.isEmpty { ModalCardNote(text: "Add a microphone before turning off System Default fallback.") }
-                ModalCardNote(text: "A device change during recording still cancels that take.")
+                ModalCardNote(text: SettingsFootnote.priority)
             } else {
                 SettingsRow(.microphonePriority) {
                     Button("Use priority list") { model.choose(.priorityList) }.buttonStyle(.settings).fixedSize()

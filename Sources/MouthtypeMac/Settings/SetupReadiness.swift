@@ -1,21 +1,39 @@
 import AVFoundation
 import Foundation
 
-enum SetupStep: Int {
-    case microphone = 1, accessibility, speech, shortcut, testTake, models, ready
+/// The steps of Setup, in order.
+enum SetupStep: Int, CaseIterable, Comparable {
+    case welcome, microphone, accessibility, microphoneCheck, speech, shortcut, testTake, speed, models, done
 
-    static let footerNames = ["MICROPHONE", "ACCESSIBILITY", "SPEECH", "SHORTCUT", "TEST TAKE", "MODELS"]
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
-    /// One dot per setup step. The ready step has nothing left to do, so every dot is done.
-    var dots: [SetupDot] {
-        (1...Self.footerNames.count).map { index in
-            if self == .ready || index < rawValue { .done } else if index == rawValue { .active } else { .pending }
+    /// The names along the top of the window.
+    static let groups = ["Welcome", "Permissions", "Set up", "Try it", "Personalize"]
+
+    var group: String {
+        switch self {
+        case .welcome: Self.groups[0]
+        case .microphone, .accessibility: Self.groups[1]
+        case .microphoneCheck, .speech, .shortcut: Self.groups[2]
+        case .testTake, .speed: Self.groups[3]
+        case .models, .done: Self.groups[4]
         }
     }
-}
 
-enum SetupDot: Equatable {
-    case done, active, pending
+    var progress: Double {
+        switch self {
+        case .welcome: 0.08
+        case .microphone: 0.20
+        case .accessibility: 0.32
+        case .microphoneCheck: 0.42
+        case .speech: 0.50
+        case .shortcut: 0.60
+        case .testTake: 0.70
+        case .speed: 0.78
+        case .models: 0.90
+        case .done: 1
+        }
+    }
 }
 
 struct SetupReadiness {
@@ -26,21 +44,25 @@ struct SetupReadiness {
     var captureReady: Bool
     var globeConflict: Bool = false
 
-    /// The last prerequisite step. `.ready` here means every requirement passed; `SetupModel.step` adds the test take and
-    /// optional downloads before the final card.
-    var step: SetupStep {
-        guard microphone == .authorized, captureReady else { return .microphone }
-        guard accessibility else { return .accessibility }
-        guard case .ready = speech else { return .speech }
-        guard input == .listening, !globeConflict else { return .shortcut }
-        return .ready
+    static let requirements: [SetupStep] = [.microphone, .accessibility, .speech, .shortcut]
+
+    /// Whether what `step` requires is in place. A step with no requirement always is.
+    func isMet(_ step: SetupStep) -> Bool {
+        switch step {
+        case .microphone: return microphone == .authorized && captureReady
+        case .accessibility: return accessibility
+        case .speech:
+            if case .ready = speech { return true }
+            return false
+        case .shortcut: return input == .listening && !globeConflict
+        default: return true
+        }
     }
 
-    var isReady: Bool {
-        guard microphone == .authorized, accessibility, input == .listening, captureReady, !globeConflict else { return false }
-        if case .ready = speech { return true }
-        return false
-    }
+    /// The first requirement that isn't met. No later step shows without it.
+    var firstUnmet: SetupStep? { Self.requirements.first { !isMet($0) } }
+
+    var isReady: Bool { firstUnmet == nil }
 }
 
 @MainActor enum SetupLaunchPolicy {

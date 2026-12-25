@@ -7,7 +7,7 @@ struct SavedSpellingsPage: View {
     var body: some View {
         if let editor = model.spellings, let suggestions = model.spellingSuggestions {
             SpellingEditorView(
-                editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced() } })
+                editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced(.boostWords) } })
         } else {
             DesignPage(title: SettingsPage.dictionary.headline, titleIdentifier: "dictionary-title") {
                 WordsEmptyNote(text: "Saved spellings are unavailable.", identifier: "spelling-unavailable")

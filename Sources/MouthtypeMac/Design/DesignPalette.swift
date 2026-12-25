@@ -43,6 +43,8 @@ enum DesignPalette {
         static let c3 = pair(light: 0x5C7E14, dark: 0xA6CD52)
         static let c4 = pair(light: 0x3B4F0E, dark: 0xDBEBBA)
         static let track = pair(light: 0xD9D9DE, dark: 0x3C3C40)
+        /// The capsule of a switch that is off, dark enough to see on the surfaces switches sit on.
+        static let switchOff = pair(light: 0x7F7F85, dark: 0x7C7C82)
         static let key = pair(light: 0xFFFFFF, dark: 0x38383B)
         /// The page panel inset in the main window, and its hairline edge.
         static let panel = pair(light: 0xFFFFFF, dark: 0x1F1F21)
@@ -91,6 +93,7 @@ enum DesignPalette {
     static let c3 = Color(nsColor: NS.c3)
     static let c4 = Color(nsColor: NS.c4)
     static let track = Color(nsColor: NS.track)
+    static let switchOff = Color(nsColor: NS.switchOff)
     static let key = Color(nsColor: NS.key)
     /// The chart ramp, one lime hue from light (c0) to dark. Charts draw non-highlighted marks in `track`, not from this ramp.
     static let chart: [Color] = [c0, c1, c2, c3, c4]

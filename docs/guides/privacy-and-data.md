@@ -48,7 +48,7 @@ If you set `HF_HUB_CACHE` or `HF_HOME`, the cleanup models may be in that locati
 
 ## Retention
 
-Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
+Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → History and storage**.
 
 - **Keep text for:** Forever (the default), 1 year, 90 days, 30 days, 7 days or 1 day. A take older than the limit loses its text, the text from before cleanup, its search entry, word timings, page title and website, and the words in its edit and correction records.
 - The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export. An [imported take](#importing-history) counts in none of those, so its row is deleted.

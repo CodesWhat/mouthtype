@@ -65,7 +65,8 @@ import Testing
             defer { withExtendedLifetime(window) {} }
             try await settle(view)
             let drawn = Set(log.frames.keys)
-            let listed = Set(catalog.entries.filter { $0.page == page || $0.page == nil }.map(\.id))
+            // A setting hidden behind the one that turns it on has that one as its anchor, and no row of its own yet.
+            let listed = Set(catalog.entries.filter { ($0.page == page || $0.page == nil) && $0.anchor == $0.id }.map(\.id))
             #expect(drawn == listed, "\(page): not drawn \(listed.subtracting(drawn)), not listed \(drawn.subtracting(listed))")
         }
         for entry in catalog.entries {
@@ -106,7 +107,7 @@ import Testing
         model.setAdvancedOptions(false)
         model.openSettings()
         model.settingsQuery = "import settings"
-        model.moveSettingsHighlight(by: 5, count: 1)
+        model.moveSettingsHighlight(by: 5, among: [])
         #expect(model.settingsHighlight == 0)
         let log = SettingsRowLog()
         let (view, window) = host(model, rig.actions, log: log)
@@ -180,6 +181,9 @@ import Testing
         let controller = SettingsWindow(model: model, reduceTransparency: { true }, favicons: SettingsRender.favicons)
         let window = try #require(controller.window)
         window.setFrame(NSRect(origin: window.frame.origin, size: SettingsTheme.minimumSize), display: false)
+        // AppKit puts the sheet up only over an ordered-in window, which needn't be one anyone can see.
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
         window.orderFrontRegardless()
         defer {
             model.closeSettings()
@@ -188,7 +192,11 @@ import Testing
         }
         try await Task.sleep(for: .milliseconds(200))
         model.openSettings()
-        #expect(await awaitCondition(timeout: .seconds(5)) { window.attachedSheet != nil })
+        #expect(
+            await awaitCondition(timeout: .seconds(5)) {
+                window.attachedSheet?.alphaValue = 0
+                return window.attachedSheet != nil
+            })
         try await Task.sleep(for: .milliseconds(600))
         let sheet = try #require(window.attachedSheet)
         print("MEASURED sheet \(sheet.frame) window \(window.frame)")

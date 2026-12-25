@@ -270,9 +270,13 @@ final class DictationController {
         screenInterruptions?.onInterruption = { [weak self] in self?.screenBecameUnavailable() }
     }
 
+    /// Set by the app. True takes the event, so no take sees it.
+    var interceptHotkey: (@MainActor (HotkeyEvent) -> Bool)?
+
     func consume(_ events: AsyncStream<HotkeyEvent>) async {
         for await event in events {
             Log.hotkey.info("event \(String(describing: event), privacy: .public)")
+            if interceptHotkey?(event) == true { continue }
             await handle(event)
         }
     }

@@ -49,6 +49,9 @@ struct SettingsModalView: View {
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
         .environment(\.designReading, reading)
+        .onChange(of: model.settingsQuery) { _, query in model.announceSearch(matches: catalog.search(query).count) }
+        // Counted here too, so search finds "remove imported" before Advanced has been opened.
+        .task { await model.historyImport.refreshCount() }
         // Here rather than on the row, so an import that turns Advanced off doesn't take its own result away.
         .sheet(isPresented: Binding(get: { model.transfer.showingImport }, set: { if !$0 { model.transfer.cancelImport() } })) {
             SettingsImportView(transfer: model.transfer).environment(\.designReading, reading)
@@ -106,8 +109,8 @@ struct SettingsModalView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(reading.secondary).accessibilityHidden(true)
             TextField("Search settings", text: $model.settingsQuery)
                 .textFieldStyle(.plain).font(DesignFont.sans(reading.panelName - 0.5))
-                .onKeyPress(.upArrow) { moveHighlight(by: -1, count: matches.count) }
-                .onKeyPress(.downArrow) { moveHighlight(by: 1, count: matches.count) }
+                .onKeyPress(.upArrow) { moveHighlight(by: -1, among: matches) }
+                .onKeyPress(.downArrow) { moveHighlight(by: 1, among: matches) }
                 .onSubmit {
                     if matches.indices.contains(model.settingsHighlight) { model.chooseSetting(matches[model.settingsHighlight]) }
                 }
@@ -126,9 +129,9 @@ struct SettingsModalView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
     }
 
-    private func moveHighlight(by offset: Int, count: Int) -> KeyPress.Result {
+    private func moveHighlight(by offset: Int, among matches: [SettingEntry]) -> KeyPress.Result {
         guard searching else { return .ignored }
-        model.moveSettingsHighlight(by: offset, count: count)
+        model.moveSettingsHighlight(by: offset, among: matches)
         return .handled
     }
 

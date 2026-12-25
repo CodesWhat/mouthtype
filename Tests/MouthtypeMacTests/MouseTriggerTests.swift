@@ -76,6 +76,7 @@ import Testing
         let service = service(mode: .hold)
         defer { service.stop() }
         service.process(mouse: down(0))
+        #expect(service.pressFromMouse)
         service.process(mouse: up(1_000 * ms))
         #expect(await events(service, count: 2) == [.pressed(at: 0), .released(at: 1_000 * ms)])
     }

@@ -8,8 +8,7 @@ struct FormattedPasteSection: View {
     var body: some View {
         SettingsSection(
             title: "Paste with formatting",
-            footer:
-                "Markdown like bold, links and lists pastes as formatted text in these apps. Terminals and split pastes stay plain. Type instead of paste wins if an app is on both lists."
+            footer: SettingsFootnote.formatted
         ) {
             ForEach(model.formattedPasteBundleIDs, id: \.self) { bundleID in
                 appRow(bundleID)

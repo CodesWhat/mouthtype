@@ -10,7 +10,7 @@ import Testing
         let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         FontRegistry.registerBundledFonts()
-        #expect(AdvancedSection.allCases.last == .settingsFile)
+        #expect(AdvancedSection.allCases.last == .files, "the settings file rows end this section")
         for dark in [false, true] {
             let row = SettingsFileSection(transfer: fixture.model.transfer).panelRows(fixture.model)
                 .environment(\.designReading, DesignReading(enlarged: enlarged))

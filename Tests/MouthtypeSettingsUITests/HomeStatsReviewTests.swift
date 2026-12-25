@@ -165,7 +165,7 @@ import Testing
         let (store, ids) = try store("review-actions", takes: HomeLogModel.limit + 5)
         let model = HomeLogModel(store: store, observing: false)
         await model.loadText()
-        var page = HomePage(model: model, attention: "Accessibility access needed", resumeHistory: {}, transcribe: {})
+        var page = HomePage(model: model, attention: .serious("Accessibility access needed…"), resumeHistory: {}, transcribe: {})
         let listed = try await drawn(page, attach: [audio(ids[0])])
         for id in [
             "home-transcribe", "home-search", "home-manage-takes", "home-resume-history", "home-attention-fix", "home-show-older",
@@ -234,6 +234,11 @@ import Testing
                 eventNumber: 0, clickCount: 1, pressure: 1))
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         sheet.isReleasedWhenClosed = false
+        // The sheet needs a window that is ordered in, not one anyone can see.
+        for shown in [window, sheet] {
+            shown.alphaValue = 0
+            shown.ignoresMouseEvents = true
+        }
         window.orderFrontRegardless()
         window.beginSheet(sheet) { _ in }
         defer {
