@@ -68,7 +68,7 @@
   font-weight: 400;
 }
 .wpm-a-live[data-empty] strong {
-  color: var(--line);
+  color: var(--muted);
 }
 .wpm-a-input {
   margin: 0;
@@ -327,7 +327,7 @@
   color: var(--ink);
 }
 .wpm-sentence i[data-bad] {
-  color: var(--orange);
+  color: var(--orange-ink);
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
@@ -368,7 +368,7 @@
   font: 15px/1.5 var(--sans);
 }
 .wpm-a-input textarea:focus-visible {
-  outline: 2px solid var(--orange);
+  outline: 2px solid var(--action);
   outline-offset: 2px;
 }
 .wpm-a-input textarea:disabled {
@@ -413,7 +413,7 @@
   color: var(--ink);
 }
 .wpm-a-note {
-  color: var(--orange);
+  color: var(--orange-ink);
 }
 @media (prefers-reduced-motion: reduce) {
   .wpm-sentence i[data-next]::before {
@@ -456,6 +456,16 @@
   background: var(--ink);
   color: var(--paper);
 }
+.wpm-lab .example-top :focus-visible {
+  outline: 2px solid var(--lime);
+}
+/* The step buttons touch, so the ring stays off the lime pressed one next door. */
+.wpm-lab .compare-switch button:focus-visible {
+  outline-offset: -4px;
+}
+.wpm-lab .compare-switch button[aria-pressed="true"]:focus-visible {
+  outline-offset: 1px;
+}
 .wpm-lab-heading {
   display: grid;
   gap: 7px;
@@ -483,6 +493,9 @@
   background: var(--lime);
   color: var(--ink);
   box-shadow: none;
+}
+.wpm-lab .compare-switch button[aria-pressed="true"]::before {
+  color: inherit;
 }
 .wpm-lab .example-text {
   padding: 26px;
