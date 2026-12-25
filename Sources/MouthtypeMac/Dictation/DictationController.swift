@@ -948,10 +948,12 @@ final class DictationController {
         session = nil
         let saving = endTimers(reportingStopped: false)
         endHandsFree()
-        // The stop starts now so the next press can follow it; the rest waits its turn behind earlier dictations.
+        // The stop is under way before the focus read below, which can wait on the front app, and the next press can follow
+        // it; the rest waits its turn behind earlier dictations.
+        let stop = capture.beginStopSalvaging()
         let stopped = Task {
             defer { audioQuiet?.end() }
-            return try await capture.stopSalvaging()
+            return try await stop.value
         }
         stopping = stopped
         phase = .processing
@@ -1568,13 +1570,15 @@ final class DictationController {
         session = nil
         let saving = endTimers(reportingStopped: false)
         endHandsFree()
+        // As on a release, the stop is under way before the focus read.
+        let stop = capture.beginStopSalvaging()
         // Insert can run this take later, so where it was cut off counts as much as where a release would.
         noteFocus(for: current.report)
         reportStopped()
         let keyUpAt = clock.nowNanos()
         var salvaged: CapturedAudio?
         do {
-            salvaged = try await capture.stopSalvaging()
+            salvaged = try await stop.value
         } catch {
             Log.app.error("could not keep the interrupted capture: \(String(describing: error), privacy: .public)")
             await capture.cancel()

@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import GRDB
 import MouthtypeTestSupport
+import Synchronization
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -919,7 +920,8 @@ private struct Rig {
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
         spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
-        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator()
+        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator(),
+        microphone: MicCapture? = nil
     ) {
         self.translator = translator
         let missingSources = missingTranslationSources
@@ -951,7 +953,7 @@ private struct Rig {
         let screenObserver = ScreenInterruptionObserver(
             workspaceCenter: workspaceCenter, distributedCenter: distributedCenter, state: screenState)
         controller = DictationController(
-            capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
+            capture: microphone ?? capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
             cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil, activity: activity,
             preview: LivePreviewSession(pause: { try await clock.sleep(forSeconds: 2) }), previewEnabled: { previewEnabled },
             openSoundSettings: { opened.count += 1 },
@@ -7910,5 +7912,98 @@ private struct RewritingSmart: SmartCleaning {
         #expect(kill(pid, 0) == 0)
         #expect(folder.read("ran") == "started")
         kill(pid, SIGKILL)
+    }
+}
+
+// MARK: - The microphone at the end of a take
+
+/// A real capture's input, which says when it was stopped.
+private final class StoppingInputDriver: CaptureInputDriving {
+    let stopped = DispatchSemaphore(value: 0)
+    let starts = Mutex(0)
+    private let sink = Mutex<InputSink?>(nil)
+
+    func prepare(device: InputDevice, followsDefault: Bool) throws {}
+    func start(device: InputDevice, followsDefault: Bool, sink: InputSink) throws -> InputDevice {
+        starts.withLock { $0 += 1 }
+        self.sink.withLock { $0 = sink }
+        return device
+    }
+    func stop() { stopped.signal() }
+
+    /// One second of a 440 Hz tone at the device's rate.
+    func deliver() throws {
+        let pcm = try makePCM(sampleRate: 48_000, channels: 1, frames: 48_000)
+        let now = HostClock.now()
+        sink.withLock { $0 }?.deliver(pcm, now, now)
+    }
+    func interrupt() { sink.withLock { $0 }?.routeChanged() }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct MicrophoneStopTests {
+    /// The real capture path over a fake input, under the controller's fakes.
+    private func make() -> (Rig, StoppingInputDriver, MicCapture) {
+        let driver = StoppingInputDriver()
+        let microphone = MicCapture(
+            capture: AudioCapture(
+                input: driver, resolveInput: { .init(device: .init(sampleRate: 48_000, channels: 1, id: 99), followsDefault: false) }))
+        return (Rig(microphone: microphone), driver, microphone)
+    }
+
+    /// The front app can hold the focus read for a while, and the microphone must not stay open through it. The read here
+    /// holds the main actor until the input says it was stopped.
+    @Test(arguments: ["release", "lost microphone"])
+    func theMicrophoneIsStoppedBeforeTheFocusReadReturns(ending: String) async throws {
+        let (rig, driver, microphone) = make()
+        rig.controller.onTakeEvent = { rig.log.add("event.\($0.name)") }
+        var stoppedDuringTheRead: Bool?
+        rig.inserter.duringSnapshotIdentity = {
+            stoppedDuringTheRead = driver.stopped.wait(timeout: .now() + 10) == .success
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        if ending == "release" {
+            await rig.controller.handle(.released(at: keyUp))
+        } else {
+            driver.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        await rig.controller.waitForProcessing()
+
+        #expect(stoppedDuringTheRead == true)
+        #expect(microphone.holder == nil)
+        let order = rig.log.all.filter { $0 == "inserter.identity" || $0.hasPrefix("event.") }
+        #expect(order.prefix(3) == ["event.started", "inserter.identity", "event.stopped"])
+        if ending == "release" {
+            #expect(rig.inserter.releaseFocuses.count == 1 && rig.inserter.releaseFocuses.first??.pid == 7)
+            #expect(rig.inserter.delivered == ["Hello world."])
+        }
+    }
+
+    @Test func aPressStraightAfterAReleaseWaitsForTheEarlierStop() async throws {
+        let (rig, driver, microphone) = make()
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp))
+        // Nothing has suspended since the release, so the earlier stop still holds the microphone's claim.
+        await rig.controller.handle(.pressed(at: keyUp + 1))
+        #expect(rig.controller.phase == .recording && microphone.holder == .dictation)
+        #expect(driver.starts.withLock { $0 } == 2)
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp + 2_000_000_000))
+        await rig.controller.waitForProcessing()
+
+        #expect(rig.inserter.delivered == ["Hello world.", "Hello world."])
+    }
+
+    @Test func quitRightAfterAReleaseKeepsTheAudio() async throws {
+        let (rig, driver, microphone) = make()
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp))
+        #expect(await rig.controller.prepareForTermination())
+
+        #expect(rig.log.contains("archive.write") && microphone.holder == nil)
     }
 }

@@ -26,6 +26,9 @@ protocol DictationCapturing: AnyObject {
     func stop() async throws -> CapturedAudio
     /// Like `stop`, but a capture cut short by the input going away is returned instead of thrown.
     func stopSalvaging() async throws -> CapturedAudio
+    /// `stopSalvaging` for a caller that blocks the main actor next: the stop doesn't wait for the main actor, so the
+    /// microphone isn't held open meanwhile.
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error>
     /// What the recording in progress has captured from sample `offset` on, at most `maxCount` samples of it.
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
@@ -39,6 +42,7 @@ extension DictationCapturing {
     func setPaused(_ paused: Bool) {}
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio { PreviewAudio(samples: [], capturedSampleCount: 0) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error> { Task { try await stopSalvaging() } }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
     func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
     var onInterrupted: (@MainActor () -> Void)? {
@@ -377,6 +381,13 @@ final class MicCapture: DictationCapturing {
     }
     func stop() async throws -> CapturedAudio { try await stop(salvaging: false) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop(salvaging: true) }
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error> {
+        guard let held else { return Task { throw CaptureError.notRecording } }
+        // The claim is read here. The stop itself runs on the capture's actor and never needs the main actor.
+        let capture = capture
+        let stop = Task.detached(priority: Task.currentPriority) { try await capture.stop(held, salvaging: true) }
+        return Task { try settle(held, await stop.result) }
+    }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
         guard let held else { return [] }
         return await capture.partialSamples(from: offset, maxCount: maxCount, lease: held)
@@ -397,16 +408,21 @@ final class MicCapture: DictationCapturing {
 
     private func stop(salvaging: Bool) async throws -> CapturedAudio {
         guard let held else { throw CaptureError.notRecording }
+        let result: Result<CapturedAudio, any Error>
         do {
-            let audio = try await capture.stop(held, salvaging: salvaging)
-            release(held)
-            return audio
+            result = .success(try await capture.stop(held, salvaging: salvaging))
         } catch {
-            // The same for a stop that beats its own start to the capture.
-            if case CaptureError.notRecording = error, starting { throw error }
-            release(held)
-            throw error
+            result = .failure(error)
         }
+        return try settle(held, result)
+    }
+
+    /// Frees the claim once the capture has answered `lease`'s stop.
+    private func settle(_ lease: CaptureLease, _ stop: Result<CapturedAudio, any Error>) throws -> CapturedAudio {
+        // The same for a stop that beats its own start to the capture.
+        if case let .failure(error) = stop, case CaptureError.notRecording = error, starting { throw error }
+        release(lease)
+        return try stop.get()
     }
 
     var onInterrupted: (@MainActor () -> Void)?

@@ -71,6 +71,17 @@ import Testing
         #expect(driver.counts.withLock { $0.stops } == 1)
     }
 
+    @Test func aStopUnderWayActsOnlyForItsOwnHandle() async throws {
+        let (driver, dictation) = shared()
+        let setup = dictation.owned(by: .setupTest)
+        try await dictation.start(keyDownAtNanos: HostClock.now())
+        try driver.deliver()
+        await #expect(throws: CaptureError.self) { try await setup.beginStopSalvaging().value }
+        #expect(dictation.holder == .dictation && driver.counts.withLock { $0.stops } == 0)
+        let audio = try await dictation.beginStopSalvaging().value
+        #expect(audio.samples.count > 10_000 && dictation.holder == nil)
+    }
+
     @Test func dictationDuringASetupTestTakeIsRefusedAndTheTakeKeepsItsAudio() async throws {
         let (driver, dictation) = shared()
         let take = setupTake(dictation.owned(by: .setupTest))
