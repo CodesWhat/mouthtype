@@ -147,7 +147,8 @@ struct ScreenshotRenderTests {
         let days = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 45, 35, 55, 40, 30, 0, 0, 45, 60, 40, 70, 35, 55, 65, 80, 100, 30]
         snapshot.daily = days.enumerated().map { DailyWords(day: String(format: "2026-10-%02d", $0.offset % 28 + 1), words: $0.element) }
         var hours = [Int](repeating: 0, count: 24)
-        (hours[9], hours[12], hours[13], hours[15]) = (96, 100, 17, 92)
+        // The 1 AM words are the late take behind the Night Owl trophy below.
+        (hours[1], hours[9], hours[12], hours[13], hours[15]) = (24, 96, 100, 17, 92)
         snapshot.hourlyWords = hours
         snapshot.todayTakes = today.sorted { $0.at < $1.at }.map { take in
             let time = Calendar.current.dateComponents([.hour, .minute], from: take.at)
@@ -164,6 +165,9 @@ struct ScreenshotRenderTests {
             longestStreak: Record(value: 10, setOn: "2026-10-04"),
             longestDictation: Record(value: LongestDictation(words: 640, durationMs: 190_000, day: "2026-10-12"), setOn: "2026-10-12"))
 
+        // Off while the numbers load. The Home takes are dated on the real today, and a trophy pass over their store would put
+        // that date on a trophy. The one below, over October facts only, is then the first.
+        defaults.set(false, forKey: AchievementStore.enabledKey)
         let stats = StatsModel(store: store, observing: false, defaults: defaults)
         let fixed = snapshot
         // Half past three, after the last take.
@@ -173,15 +177,23 @@ struct ScreenshotRenderTests {
         stats.now = { instant }
         stats.timeZoneProvider = { zone }
         await stats.load()
+        stats.achievements.setEnabled(true)
         var extras = AchievementExtras()
         extras.days = (0..<10).map {
             AchievementExtras.Day(
                 day: String(format: "2026-10-%02d", $0 + 1), takes: 5, words: 1_100 + $0 * 40, timedWords: 1_100, timedMs: 400_000)
         }
-        extras.distinctApps = 3
+        // The four apps in the Home list.
+        extras.distinctApps = 4
         extras.thirdAppDay = "2026-09-30"
+        extras.nightOwlDay = "2026-10-16"
         let found = extras
         await stats.achievements.refresh(snapshot: fixed, now: instant, timeZone: zone) { _ in found }
+        let earned = stats.achievements.entries.compactMap { entry in
+            if case .earned(let day) = entry.state { day } else { nil }
+        }
+        try #require(!earned.isEmpty && earned.allSatisfy { $0 >= "2026-09" && $0 <= "2026-10-18" }, "a trophy has another date: \(earned)")
+        try #require(!stats.achievements.hasNew, "a trophy would be tagged New")
         return stats
     }
 
