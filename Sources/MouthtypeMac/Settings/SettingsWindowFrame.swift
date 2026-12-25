@@ -60,6 +60,10 @@ final class SidebarToggleButton: NSButton {
     required init?(coder: NSCoder) { nil }
 
     override var mouseDownCanMoveWindow: Bool { false }
+    /// The same ring the other controls get, round the button. The default follows the icon's shape and paints it blue.
+    private var ringShape: NSBezierPath { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6) }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { ringShape.fill() }
     /// The frame is the drawn hit area, with no AppKit bezel margin around it.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override var intrinsicContentSize: NSSize { SidebarToggle.size }

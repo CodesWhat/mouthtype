@@ -505,7 +505,7 @@ struct HomeTake: Identifiable, Equatable {
     var emptyMessage: String {
         if let error { return error }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "No takes yet. Hold your shortcut and talk, and they land here." }
+        if trimmed.isEmpty { return "No takes yet. Use your shortcut and talk, and they land here." }
         if !isResolved { return "Searching…" }
         return "No takes match \u{201C}\(trimmed)\u{201D}."
     }

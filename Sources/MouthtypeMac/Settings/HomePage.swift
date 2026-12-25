@@ -617,10 +617,12 @@ struct HomeTakeRow: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(Self.time(take))
-                if playing {
-                    Text("Playing").fontWeight(.semibold).foregroundStyle(DesignPalette.accentText)
-                } else if let app = take.appName, !app.isEmpty {
-                    Text(app).fixedSize(horizontal: false, vertical: true)
+                // "Playing" is drawn over the app name, which keeps its place, so the row holds its height.
+                ZStack(alignment: .topLeading) {
+                    if let app = take.appName, !app.isEmpty {
+                        Text(app).fixedSize(horizontal: false, vertical: true).opacity(playing ? 0 : 1).accessibilityHidden(playing)
+                    }
+                    if playing { Text("Playing").fontWeight(.semibold).foregroundStyle(DesignPalette.accentText) }
                 }
             }
             .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)

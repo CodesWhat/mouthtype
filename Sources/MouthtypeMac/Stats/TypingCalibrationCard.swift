@@ -119,7 +119,7 @@ struct TypingCalibrationCard: View {
 
     @ViewBuilder private var readout: some View {
         if let result = model.result {
-            let summary = "\(result.roundedWPM) words per minute, \(result.errorCharacters) \(result.errorCharacters == 1 ? "error" : "errors") left in the text"
+            let summary = "\(StatsFormat.words(result.roundedWPM)) per minute, \(result.errorCharacters) \(result.errorCharacters == 1 ? "error" : "errors") left in the text"
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(result.roundedWPM) WPM").font(DesignFont.serif(DesignFont.display)).foregroundStyle(DesignPalette.ink)
                 Text("\(result.errorCharacters) \(result.errorCharacters == 1 ? "error" : "errors") left in the text. Five characters count as a word.")
@@ -133,7 +133,7 @@ struct TypingCalibrationCard: View {
             Text("\(seconds) seconds left. \(errors) \(errors == 1 ? "error" : "errors") so far.")
                 .font(DesignFont.mono(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("\(seconds) seconds left, \(errors) \(errors == 1 ? "error" : "errors") so far")
+                .accessibilityLabel("\(seconds) \(seconds == 1 ? "second" : "seconds") left, \(errors) \(errors == 1 ? "error" : "errors") so far")
         }
     }
 

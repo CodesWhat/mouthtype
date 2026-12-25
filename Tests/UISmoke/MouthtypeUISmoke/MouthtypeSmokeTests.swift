@@ -140,7 +140,7 @@ final class MouthtypeSmokeTests: XCTestCase {
         let pages: [(id: String, heading: String?, identifier: String?)] = [
             ("home", nil, "home-title"),
             ("stats", nil, "stats-title"),
-            ("dictionary", "Names, spelled your way.", nil),
+            ("dictionary", "Your names, spelled right.", nil),
             ("transforms", "Say this, get that.", nil),
             ("style", "Your words. Your way.", nil),
         ]

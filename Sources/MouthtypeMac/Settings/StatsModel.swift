@@ -110,10 +110,12 @@ import Observation
     func follow(_ page: SettingsPage) {
         switch page {
         case .stats:
+            // Only the evaluation Home held back runs here. Another one would drop the NEW tags the shelf is still showing.
+            let held = trophiesDeferred
             trophiesDeferred = false
             statsWasShown = true
             if isActive {
-                if let snapshot { refreshAchievements(snapshot) }
+                if held, let snapshot { refreshAchievements(snapshot) }
             } else {
                 activate()
             }

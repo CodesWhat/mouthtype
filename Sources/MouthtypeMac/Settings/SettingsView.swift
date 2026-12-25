@@ -274,12 +274,25 @@ enum SidebarMark {
         if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") != nil
             || Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") != nil
         {
-            return NSApp.applicationIconImage
+            return tile(of: NSApp.applicationIconImage)
         }
         guard let url = Bundle.module.url(forResource: "mouthtype", withExtension: "png", subdirectory: "Settings"),
             let art = NSImage(contentsOf: url)
         else { return nil }
         return clipped(art)
+    }
+
+    /// The system draws a bundle icon with a margin round its tile: 100 points of a 1024 canvas on each side. Cropped, the tile
+    /// fills `size` as drawn.
+    static let iconMargin: CGFloat = 100.0 / 1024
+
+    static func tile(of icon: NSImage) -> NSImage {
+        let side: CGFloat = 256
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let source = NSRect(origin: .zero, size: icon.size).insetBy(dx: icon.size.width * iconMargin, dy: icon.size.height * iconMargin)
+            icon.draw(in: rect, from: source, operation: .sourceOver, fraction: 1)
+            return true
+        }
     }
 
     private static func clipped(_ art: NSImage) -> NSImage {

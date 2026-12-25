@@ -740,7 +740,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = HomeLogModel(store: store, observing: false)
         await model.reload()
-        #expect(model.emptyMessage == "No takes yet. Hold your shortcut and talk, and they land here.")
+        #expect(model.emptyMessage == "No takes yet. Use your shortcut and talk, and they land here.")
         model.query = "zebra"
         await model.reload()
         #expect(model.takes.isEmpty)

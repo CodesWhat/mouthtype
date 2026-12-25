@@ -11,12 +11,15 @@ import SwiftUI
     private let notifications: NotificationCenter
     private let visibleFrame: @MainActor (NSWindow?) -> NSRect?
     private let isDragging: @MainActor () -> Bool
+    private let screenFrames: @MainActor () -> [NSRect]
     private nonisolated(unsafe) var transparencyObserver: NSObjectProtocol?
     private nonisolated(unsafe) var screenObserver: NSObjectProtocol?
     private let screenNotifications: NotificationCenter
     /// The visible frame the window was last fitted to. The size is the user's until that changes.
     private var fittedVisible: NSRect?
     private var pendingFit: Task<Void, Never>?
+    /// Whether the focus AppKit hands out as an opened window first becomes key has been cleared.
+    private var focusClearedOnKey = true
     private var presentedThisTurn = false
     var isObservingTransparency: Bool { transparencyObserver != nil }
 
@@ -28,7 +31,8 @@ import SwiftUI
         favicons: SiteFaviconStore = .shared,
         visibleFrame: @escaping @MainActor (NSWindow?) -> NSRect? = { ($0?.screen ?? NSScreen.main)?.visibleFrame },
         screenNotifications: NotificationCenter = .default,
-        isDragging: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+        isDragging: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 },
+        screenFrames: @escaping @MainActor () -> [NSRect] = { NSScreen.screens.map(\.frame) }
     ) {
         self.model = model
         self.fullKeyboardAccess = fullKeyboardAccess
@@ -39,6 +43,7 @@ import SwiftUI
         self.visibleFrame = visibleFrame
         self.screenNotifications = screenNotifications
         self.isDragging = isDragging
+        self.screenFrames = screenFrames
         refreshDiagnostics = actions.refreshDiagnostics
         let fit = SettingsWindowFit(visible: visibleFrame(nil)?.size)
         let window = SettingsNSWindow(
@@ -76,7 +81,10 @@ import SwiftUI
         }
         fittedVisible = visible
         window.contentMinSize = SettingsWindowFit(visible: visible.size).minimum
-        guard window.frame.width > visible.width || window.frame.height > visible.height else { return }
+        // A window the user stretched across displays stays that way, whichever of them AppKit calls its own.
+        guard screenFrames().filter({ $0.intersects(window.frame) }).count <= 1,
+            window.frame.width > visible.width || window.frame.height > visible.height
+        else { return }
         window.setFrame(SettingsWindowFit.frame(window.frame, within: visible), display: true)
     }
 
@@ -156,24 +164,32 @@ import SwiftUI
         presentedThisTurn = true
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.presentedThisTurn = false } }
         fitToScreen()
+        // Opening or reopening shows nothing focused, the toggle included: AppKit hands it focus as the window's first control.
+        let opening = window?.isVisible != true
+        if opening { focusClearedOnKey = false }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         // A link or menu open shows no ring, like the cold path. AppKit restores the old sidebar row as first responder when the window
         // becomes key and SettingsView's page-change handler can move it, so clear it now and once more after both have run.
-        clearSidebarFocus()
+        clearSidebarFocus(includingToggle: opening)
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                self?.clearSidebarFocus()
-                DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.clearSidebarFocus() } }
+                self?.clearSidebarFocus(includingToggle: opening)
+                DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.clearSidebarFocus(includingToggle: opening) } }
             }
         }
     }
 
     /// Drops first responder when a sidebar row or the sidebar list holds it, which is what draws the ring. Focus in a text field or
-    /// page control, or the sidebar toggle, is left alone. The next Tab or arrow key starts keyboard navigation again.
-    func clearSidebarFocus() {
+    /// page control is left alone, and so is the sidebar toggle unless the window is only now opening. The next Tab or arrow key
+    /// starts keyboard navigation again.
+    func clearSidebarFocus(includingToggle: Bool = false) {
         guard let window, let responder = window.firstResponder as? NSView, !(responder is NSText) else { return }
+        if includingToggle, responder is SidebarToggleButton {
+            _ = window.makeFirstResponder(nil)
+            return
+        }
         guard responder.convert(responder.bounds, to: nil).minX < SettingsView.sidebarEdge(in: window), responder !== window.contentView,
             !(responder is SidebarToggleButton)
         else { return }
@@ -182,6 +198,11 @@ import SwiftUI
 
     func windowDidBecomeKey(_ notification: Notification) {
         (window as? SettingsNSWindow)?.placeTrafficLights()
+        // Opened in the background, the window first becomes key long after `present`, and AppKit may hand out focus then.
+        if !focusClearedOnKey {
+            focusClearedOnKey = true
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.clearSidebarFocus(includingToggle: true) } }
+        }
         startObservingTransparency()
         guard !presentedThisTurn else { return }
         refreshDiagnostics()
@@ -238,6 +259,19 @@ import SwiftUI
 /// The Settings window. The app runs without a main menu, so nothing supplies Cmd-W; handle it here.
 final class SettingsNSWindow: NSWindow {
     weak var model: SettingsModel?
+    /// Moves the window with the pointer. A test reads it instead of starting a real drag.
+    var dragHeader: (NSWindow, NSEvent) -> Void = { $0.performDrag(with: $1) }
+
+    /// A window with a sheet attached drops clicks on its content, the header's drag strip included, so the drag starts here.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, attachedSheet != nil,
+            contentView?.superview?.hitTest(event.locationInWindow) is WindowDragView
+        {
+            dragHeader(self, event)
+            return
+        }
+        super.sendEvent(event)
+    }
 
     /// Traffic light centres from the window's top left, as drawn.
     static let trafficLightCentres: [(button: NSWindow.ButtonType, centre: CGPoint)] = [
