@@ -22,7 +22,14 @@ enum AutomationOutcome: Equatable {
 @MainActor
 struct AutomationRouter {
     /// Opt-in for everything that records, inserts or copies. A web page can open a `mouthtype://` link, so the default is off.
-    static let enabledKey = "automationEnabled"
+    nonisolated static let enabledKey = "automationEnabled"
+
+    /// The switch as the commands that run outside the app read it, fresh on every request.
+    nonisolated static func enabledOutsideApp() -> Bool {
+        let domain = (Bundle.main.bundleIdentifier ?? "com.codeswhat.mouthtype") as CFString
+        CFPreferencesAppSynchronize(domain)
+        return CFPreferencesGetAppBooleanValue(enabledKey as CFString, domain, nil)
+    }
 
     let actions: AutomationActions
     let isEnabled: @MainActor () -> Bool

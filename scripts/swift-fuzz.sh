@@ -6,7 +6,7 @@
 #   scripts/swift-fuzz.sh -max_total_time=600  every target with a different budget
 #
 # Targets: phrase-matcher automation-url favicon-links snippet-expander website-context dictionary-replacer
-# spoken-commands slash-commands.
+# spoken-commands slash-commands http-head multipart.
 # Extra libFuzzer flags, such as -runs=1000, pass through and override the defaults.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 output="${MOUTHTYPE_FUZZ_OUTPUT:-$root/build/fuzz}"
 core="$root/Sources/MouthtypeCore"
 mac="$root/Sources/MouthtypeMac"
-all_targets="phrase-matcher automation-url favicon-links snippet-expander website-context dictionary-replacer spoken-commands slash-commands"
+all_targets="phrase-matcher automation-url favicon-links snippet-expander website-context dictionary-replacer spoken-commands slash-commands http-head multipart"
 
 # EditOp and VocabularyBias live in files beside GRDB-backed or engine-protocol declarations, so compile a copy of just
 # that declaration: `extract_declaration <source> <name> <keyword>`. Callers run this inside an `||` list where errexit is
@@ -69,6 +69,10 @@ target_files() {
         slash-commands)
             extract_edit_op || exit 2
             files=("$core/Text/TextScan.swift" "$core/Text/PhraseKey.swift" "$core/Text/PhraseMatcher.swift" "$core/Text/RecentStrings.swift" "$core/Text/TextSpan.swift" "$core/Text/SlashCommands.swift" "$core/TextMetrics.swift" "$output/gen/EditOp.swift" "$root/Tests/Fuzzing/SlashCommandsFuzz.swift") ;;
+        http-head)
+            files=("$mac/LocalAPI/HTTPRequestParser.swift" "$root/Tests/Fuzzing/HTTPHeadFuzz.swift") ;;
+        multipart)
+            files=("$mac/LocalAPI/MultipartParser.swift" "$root/Tests/Fuzzing/MultipartFuzz.swift") ;;
         *) return 1 ;;
     esac
 }
@@ -82,7 +86,9 @@ run_target() {
     echo "== fuzzing $target"
     swiftc -swift-version 6 -warnings-as-errors -parse-as-library -sanitize=fuzzer,address -g -O \
         "${files[@]}" -o "$output/bin/$target"
-    "$output/bin/$target" "$output/corpus/$target" \
+    # AddressSanitizer holds freed memory back to catch late uses, 256 MB of it by default, which with a target that
+    # allocates a lot reaches the memory limit below. Anything already in ASAN_OPTIONS comes after, so it wins.
+    ASAN_OPTIONS="quarantine_size_mb=16${ASAN_OPTIONS:+:$ASAN_OPTIONS}" "$output/bin/$target" "$output/corpus/$target" \
         -max_total_time=30 -max_len=4096 -timeout=5 -rss_limit_mb=512 \
         "-artifact_prefix=$output/artifacts/$target/" "$@"
 }

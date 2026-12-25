@@ -140,11 +140,17 @@ import MouthtypeCore
         #expect(old.out.isEmpty)
         let oldMCP = try await run(["mcp"], app: app)
         #expect(oldMCP.status == 69)
-        let info = try PropertyListEncoder().encode(["MouthtypeFileCLI": true, "MouthtypeMCP": true])
+        let oldServe = try await run(["serve"], app: app)
+        #expect(oldServe.status == 69)
+        #expect(oldServe.out.isEmpty)
+        let info = try PropertyListEncoder().encode(["MouthtypeFileCLI": true, "MouthtypeMCP": true, "MouthtypeServe": true])
         try info.write(to: app.appendingPathComponent("Contents/Info.plist"))
         let mcp = try await run(["mcp"], app: app)
         #expect(mcp.status == 7)
         #expect(mcp.out == "mcp\n")
+        let serve = try await run(["serve", "--port", "9000"], app: app)
+        #expect(serve.status == 7)
+        #expect(serve.out == "serve\n--port\n9000\n")
         let result = try await run(arguments, app: app)
         #expect(result.status == 7)
         #expect(result.out == arguments.joined(separator: "\n") + "\n")
@@ -157,6 +163,7 @@ import MouthtypeCore
         #expect(result.status == 0)
         #expect(result.err.isEmpty)
         #expect(result.out.hasPrefix("usage: mouthtype"))
+        #expect(result.out.contains("mouthtype serve [--port 8787]"))
         for verb in AutomationCommand.verbs { #expect(result.out.contains(verb)) }
         for page in AutomationPage.allCases { #expect(result.out.contains(page.rawValue)) }
     }

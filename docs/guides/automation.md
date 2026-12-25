@@ -1,6 +1,6 @@
 # Automation
 
-Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription and an opt-in MCP server over stdio. Neither starts a network listener.
+Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription, an opt-in MCP server over stdio and an opt-in local API. The Mouthtype app never opens a port. Only `mouthtype serve` listens on one, on 127.0.0.1, while you run it.
 
 ## Turn on the automation switch
 
@@ -32,6 +32,14 @@ The server keeps answering while a file is transcribed. Files are transcribed on
 
 A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
 
+## Local API (unreleased)
+
+`mouthtype serve` is a transcription API in OpenAI's format for programs on this Mac. It listens on 127.0.0.1 only and runs until you press Ctrl-C.
+
+Turn on the automation switch as shown above and run `mouthtype serve`. It prints the address and a key made for this run. Point an OpenAI client at `http://127.0.0.1:8787/v1` with that key. It loads its own copy of the speech model, so the first request takes longer and uses extra memory.
+
+The [local API reference](../AUTOMATION.md#local-api-unreleased) has `curl` and Python examples, the fields it takes and its limits.
+
 ## URLs
 
 | URL | What it does |
@@ -48,7 +56,7 @@ Every command goes through the same code as the menu and the hotkeys, so busy, p
 
 ## The mouthtype command
 
-`scripts/mouthtype` sends app controls through `open -g mouthtype://...`. The `transcribe` command runs the app executable directly and writes the result to standard output. Link it somewhere on your path from a checkout or the source archive.
+`scripts/mouthtype` sends app controls through `open -g mouthtype://...`. The `transcribe`, `mcp` and `serve` commands run the app executable directly. `transcribe` writes its result to standard output. Link it somewhere on your path from a checkout or the source archive.
 
 ```sh
 ln -s "$PWD/scripts/mouthtype" /usr/local/bin/mouthtype
