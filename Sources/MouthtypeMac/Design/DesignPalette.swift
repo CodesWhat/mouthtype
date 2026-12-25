@@ -145,7 +145,7 @@ extension NSAppearance {
 struct DesignSidebarBackground: View {
     /// How much of the opaque ground stays under the wash on glass. Enough that sidebar text holds 4.5:1 with anything, black or
     /// white, behind the window.
-    static let glassVeil = 0.88
+    static let glassVeil = 0.9
 
     var solid: Bool
 
