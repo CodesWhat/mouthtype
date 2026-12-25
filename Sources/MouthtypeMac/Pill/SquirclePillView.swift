@@ -150,6 +150,8 @@ class SquirclePillView: NSView, PillSkinView {
     var showsWarning: Bool { warning.layer.opacity > 0.5 }
     var showsPauseGlyph: Bool { pauseGlyph.opacity > 0.5 }
     var showsMeter: Bool { meterGroup.opacity > 0.5 }
+    var pausedFrame: CGRect { pausedLabel.frame }
+    var pausedTextWidth: CGFloat { (pausedLabel.string as? NSAttributedString)?.size().width ?? 0 }
     var pausedText: String? { pausedLabel.opacity > 0.5 ? (pausedLabel.string as? NSAttributedString)?.string : nil }
     var showsRecLabel: Bool { recLabel.opacity > 0.5 }
     var clockString: String { clockText }
@@ -558,7 +560,10 @@ class SquirclePillView: NSView, PillSkinView {
         PillMotion.withoutActions {
             warning.set(size: metrics.markSize, color: palette.error, behind: palette.window?.top ?? palette.bodyTop)
             pausedLabel.string = NSAttributedString(string: "Paused", attributes: [.font: font, .foregroundColor: palette.ink])
-            pausedLabel.frame = textFrame(font: font, x: metrics.meterX + rowShift, width: metrics.meterWidth, midY: rowHeight / 2)
+            // The word can be wider than the meter it stands in for, so it spills evenly into the gaps either side.
+            let width = max(metrics.meterWidth, pausedTextWidth.rounded(.up))
+            pausedLabel.frame = textFrame(
+                font: font, x: metrics.meterX + rowShift - (width - metrics.meterWidth) / 2, width: width, midY: rowHeight / 2)
         }
     }
 

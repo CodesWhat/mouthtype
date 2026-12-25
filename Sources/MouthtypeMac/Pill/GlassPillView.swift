@@ -188,6 +188,8 @@ final class GlassPillView: NSView, PillSkinView {
 
     func showRecording(locked: Bool) { classic.showRecording(locked: locked) }
     func setPaused(_ paused: Bool) { classic.setPaused(paused) }
+    var pausedFrame: CGRect { classic.pausedFrame }
+    var pausedTextWidth: CGFloat { classic.pausedTextWidth }
     var isPaused: Bool { classic.isPaused }
     func beginProcessing() { classic.beginProcessing() }
     func showMessage(_ message: PillMessage, overRecording: Bool) { classic.showMessage(message, overRecording: overRecording) }

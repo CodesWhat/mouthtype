@@ -10,6 +10,8 @@ enum HiFiCardLayout {
         var titleWidth: Int
         /// The title face's cell height, which the warning sign is centred on.
         var titleHeight: Int
+        /// How many lines the title takes. `titleWidth` is the last one's, which the warning sign follows.
+        var titleLineCount = 1
         /// The warning sign after a failure's title, nil without one.
         var warning: (w: Int, h: Int)?
         /// How many lines the VFD holds, and its text's cell height.
@@ -52,13 +54,14 @@ enum HiFiCardLayout {
     static func buttonWidth(label: Int, _ m: HiFiCardSpec.Metrics) -> Int { max(m.button.minW, label + 2 * m.button.padX) }
 
     static func make(_ input: Input, _ m: HiFiCardSpec.Metrics, closeSize: Int) -> Frames {
+        let titleExtra = (input.titleLineCount - 1) * (input.titleHeight + m.vfd.lineGap)
         let warning = input.warning.map { sign in
-            Rect(x: m.plate.x + input.titleWidth + m.warnGap, y: m.plate.y + (input.titleHeight - sign.h) >> 1, w: sign.w, h: sign.h)
+            Rect(x: m.plate.x + input.titleWidth + m.warnGap, y: m.plate.y + titleExtra + (input.titleHeight - sign.h) >> 1, w: sign.w, h: sign.h)
         }
         let close = Rect(x: m.width - m.close.right - closeSize, y: m.close.y, w: closeSize, h: closeSize)
         let closeHit = Self.closeHit(m, closeSize: closeSize)
 
-        var y = m.titleBar + m.vfd.gapTop
+        var y = m.titleBar + titleExtra + m.vfd.gapTop
         var vfd: Rect?
         var bar: Rect?
         let visible = min(input.lineCount, m.maxLines)

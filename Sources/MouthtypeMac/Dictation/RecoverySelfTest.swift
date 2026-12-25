@@ -196,7 +196,7 @@ enum RecoverySelfTest {
 
         let pill = PillController(level: { .silence })
         let cards = DeliveryCardController()
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: SystemClipboard(), clock: clock)
         cards.onAction = { [weak presenter] action in presenter?.perform(action) }
         cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }

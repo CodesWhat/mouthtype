@@ -783,7 +783,7 @@ private final class NotchClipboard: ClipboardWriting {
         pill.primaryButtonDown = { false }
         let cards = DeliveryCardController()
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: NotchClipboard(), clock: FakeClock(start: 0))
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         presenter.onCardChange = { [weak pill] card in
             if card?.pillMessage != nil { pill?.hide() }
         }

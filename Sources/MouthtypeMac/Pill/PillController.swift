@@ -192,8 +192,13 @@ final class PillController {
 
     /// Places a pill that is up again for the screens as they are now. A pill that is down is placed when it next shows.
     func screensChanged() {
-        guard isShown, !isGrown else { return }
-        place(keepingScreen: true)
+        guard isShown else { return }
+        guard isGrown else { return place(keepingScreen: true) }
+        // A folded card stays put unless the display it was on has gone.
+        guard let cardView, !screensSource().contains(where: { $0.id == placedScreenID }) else { return }
+        place()
+        growPanel(forFace: cardView.frame.size)
+        placeCardView()
     }
 
     /// The live preview readout sits centred over the pill, higher by as much as the pill is taller than the Small one. A pill at the top of
@@ -465,14 +470,21 @@ final class PillController {
         )
     }
 
-    /// Where the pill sits, or would if it showed now, for the card that goes above it.
-    func cardAnchor() -> DeliveryCardController.Anchor? {
+    /// A message that leaves by itself is on the pill. A click-to-cancel line is a take's status, not one of these.
+    var hasTimedMessage: Bool {
+        if case .message = state { return !messageCancellable }
+        return false
+    }
+
+    /// Where the pill sits, or would if it showed now, for the card that goes above it. A card already up passes the
+    /// display it is on as `keeping`, and stays there while that display is connected.
+    func cardAnchor(keeping: UInt32? = nil) -> DeliveryCardController.Anchor? {
         // A pill that is down takes its pending skin and size first, so the card is drawn for the skin that will show.
         if !isShown { applyPendingSkin() }
         let pointer = pointerSource()
         let placements = screensSource()
         // A pill that is up stays on the display it began on, whatever the pointer does.
-        let preferred = isShown ? placedScreenID : nil
+        let preferred = keeping ?? (isShown ? placedScreenID : nil)
         guard let screen = PillPlacement.screen(pointer: pointer, screens: placements, preferring: preferred) else { return nil }
         // A pill that is down shows at the size this screen resolves to, which is what the card has to clear. One that
         // is up, or holds a card, keeps the scale its skin was built at.
@@ -523,7 +535,7 @@ final class PillController {
             // The notch pill has one size, but the card under it is a card like the others, drawn at Standard.
             midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: skinKind == .notch ? .standard : scale,
             maxFaceHeight: atBottom ? maxFace : maxFaceBelow, position: effectivePosition, bottom: bottom, readout: readout,
-            backing: screen.backing, merger: atBottom ? self : nil
+            backing: screen.backing, screenID: screen.id, merger: atBottom ? self : nil
         )
     }
 

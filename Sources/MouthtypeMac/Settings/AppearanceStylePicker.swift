@@ -109,11 +109,10 @@ private struct AppearanceStyleTile: View {
             }
         }
         guard maxX >= minX, maxY >= minY else { return nil }
-        // The context's rows run bottom-up, CGImage cropping is top-down.
-        let top = height - 1 - maxY
+        // The context's rows are stored top first, as CGImage cropping counts them.
         return CGRect(
-            x: max(0, minX - 1), y: max(0, top - 1), width: min(width, maxX + 2) - max(0, minX - 1),
-            height: min(height, height - 1 - minY + 2) - max(0, top - 1))
+            x: max(0, minX - 1), y: max(0, minY - 1), width: min(width, maxX + 2) - max(0, minX - 1),
+            height: min(height, maxY + 2) - max(0, minY - 1))
     }
 }
 

@@ -275,9 +275,12 @@ protocol DictationPill: AnyObject {
     /// A message over a take still processing; a click on it cancels the take, like the processing pill.
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval)
     func hide()
+    /// A message that leaves by itself is up, which a card arriving leaves to run out.
+    var hasTimedMessage: Bool { get }
 }
 
 extension DictationPill {
+    var hasTimedMessage: Bool { false }
     func showPreview(_ text: String) {}
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) { showMessage(message, duration: duration) }
     func showMessage(_ text: String, duration: TimeInterval) {

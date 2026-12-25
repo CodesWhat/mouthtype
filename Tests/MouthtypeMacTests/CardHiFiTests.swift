@@ -32,7 +32,7 @@ private final class HiFiRig {
         pill.cardSettle = 0
         presenter = DeliveryCardPresenter(surface: cards, clipboard: clipboard, clock: FakeClock(start: 0))
         cards.defaults = defaults
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         cards.onAction = { [weak presenter] in presenter?.perform($0) }
         cards.onDismiss = { [weak self] in
             self?.dismissed += 1

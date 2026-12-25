@@ -100,6 +100,8 @@ final class HiFiCardView: NSView {
 
     private(set) var frames: HiFiCardLayout.Frames?
     private(set) var title = ""
+    /// The title as drawn in the title bar, which grows to hold a second line.
+    private(set) var titleLines: [String] = []
     /// The VFD's lines as drawn, all of them, including those scrolled out of view.
     private(set) var lines: [HiFiCardText.Line] = []
     private(set) var readout = PillReadoutColour.default
@@ -184,7 +186,7 @@ final class HiFiCardView: NSView {
     /// Returns the card's size.
     @discardableResult
     func render(_ new: CardViewState, readout: PillReadoutColour, remaining: TimeInterval?, fraction: CGFloat?) -> CGSize {
-        let isNew = state?.card != new.card
+        let isNew = state?.card != new.card || state?.presentation != new.presentation
         state = new
         self.readout = readout
         self.fraction = fraction
@@ -195,11 +197,11 @@ final class HiFiCardView: NSView {
         let headerLines = card.header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         let warning = card.tone == .alert ? assets.pill.sprites["warn"].map { (w: $0.width, h: $0.height) } : nil
         let titleRoom = HiFiCardLayout.titleMaxWidth(m, closeSize: assets.closeUp.width, warningWidth: warning?.w ?? 0)
-        let titleLines = HiFiCardText.wrap(
-            [(HiFiCardText.display(headerLines.first ?? "", metrics: caps), .normal)], metrics: caps, maxWidth: titleRoom)
-        title = titleLines.first.map(HiFiCardText.text(of:)) ?? ""
-        let overflow = titleLines.dropFirst().map(HiFiCardText.text(of:))
-        let detail = (overflow + headerLines.dropFirst().map { HiFiCardText.display($0, metrics: body) }).joined(separator: "\n")
+        titleLines = HiFiCardText.wrap(
+            [(HiFiCardText.display(headerLines.first ?? "", metrics: caps), .normal)], metrics: caps, maxWidth: titleRoom
+        ).map(HiFiCardText.text(of:))
+        title = titleLines.joined(separator: " ")
+        let detail = headerLines.dropFirst().map { HiFiCardText.display($0, metrics: body) }.joined(separator: "\n")
 
         var pieces: [(text: String, style: HiFiCardText.Style)] = []
         if !detail.isEmpty { pieces.append((detail, .normal)) }
@@ -211,7 +213,8 @@ final class HiFiCardView: NSView {
         }
         if !pieces.isEmpty && !panel.isEmpty { pieces.append(("\n", .normal)) }
         pieces += panel
-        lines = HiFiCardText.wrap(pieces, metrics: body, maxWidth: HiFiCardLayout.textMaxWidth(m))
+        // Wrapping nothing still gives one empty line, which would hold a blank row open above the countdown.
+        lines = pieces.isEmpty ? [] : HiFiCardText.wrap(pieces, metrics: body, maxWidth: HiFiCardLayout.textMaxWidth(m))
         if isNew { scrollOffset = 0 }
         scrollOffset = max(0, min(scrollOffset, lines.count - m.maxLines))
 
@@ -221,7 +224,8 @@ final class HiFiCardView: NSView {
         }
         let layout = HiFiCardLayout.make(
             .init(
-                titleWidth: caps.width(of: title), titleHeight: caps.cellHeight, warning: warning, lineCount: lines.count,
+                titleWidth: caps.width(of: titleLines.last ?? ""), titleHeight: caps.cellHeight, titleLineCount: max(1, titleLines.count),
+                warning: warning, lineCount: lines.count,
                 lineHeight: body.cellHeight, hasBar: card.countdown != nil, buttonLabelWidths: labelWidths
             ), m, closeSize: assets.closeUp.width)
         frames = layout
@@ -326,8 +330,10 @@ final class HiFiCardView: NSView {
         canvas.nineSlice(assets.frame, slices: frameSlices, in: .init(x: 0, y: 0, w: frames.width, h: frames.height))
 
         let ink = titleColor(for: state.card)
-        if let text = assets.labelFont.image(for: title, color: ink) {
-            canvas.draw(text, x: Int(frames.titleOrigin.x), y: Int(frames.titleOrigin.y))
+        let titleStep = assets.labelFont.metrics.cellHeight + m.vfd.lineGap
+        for (row, line) in titleLines.enumerated() {
+            guard let text = assets.labelFont.image(for: line, color: ink) else { continue }
+            canvas.draw(text, x: Int(frames.titleOrigin.x), y: Int(frames.titleOrigin.y) + row * titleStep)
         }
         if let warning = frames.warning, let sign = assets.pill.sprites["warn"].flatMap({ HiFiCanvas.tinted($0, ink) }) {
             canvas.draw(sign, x: warning.x, y: warning.y)

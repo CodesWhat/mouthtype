@@ -219,6 +219,23 @@ private final class FakeClipboard: ClipboardWriting {
         #expect(surface.visible?.card.transcript == "second" && surface.visible?.copied == false)
     }
 
+    @Test(arguments: [DeliveryCard.secureDiscarded, .pastedUnconfirmed])
+    func aCardThatShowsACountdownClosesWhenItEnds(card: DeliveryCard) async {
+        let (presenter, surface, _, clock) = rig()
+        presenter.present(card)
+        await until { clock.sleeperCount == 1 }
+        clock.advance(by: DeliveryCard.offerWindow + 0.1)
+        await until { surface.visible == nil }
+        #expect(surface.visible == nil && presenter.state == nil)
+    }
+
+    @Test func theCancelCardIsLeftToTheUndoTimer() async {
+        let (presenter, surface, _, clock) = rig()
+        presenter.present(.cancelled())
+        await settle()
+        #expect(clock.sleeperCount == 0 && surface.visible != nil)
+    }
+
     @Test func theNoAccessibilityCardLeavesWhenItsCountdownEnds() async {
         let (presenter, surface, _, clock) = rig()
         presenter.present(.needsAccessibility("hello"))
@@ -438,7 +455,7 @@ private final class FakeClipboard: ClipboardWriting {
     @Test func rendersPlaceTheControlsInsideThePanel() {
         _ = NSApplication.shared
         let controller = DeliveryCardController()
-        controller.anchor = { .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
+        controller.anchor = { _ in .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
         controller.render(CardViewState(card: .pasteFailed("hello")))
         let frame = controller.panel.frame
         let copy = controller.screenCenter(of: .copy)

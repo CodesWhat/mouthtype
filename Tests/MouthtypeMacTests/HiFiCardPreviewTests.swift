@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite struct HiFiCardPreviewTests {
     private enum Scene: String, CaseIterable {
-        case failed, question, undo, error
+        case failed, question, undo, error, mic
 
         var card: DeliveryCard {
             switch self {
@@ -17,6 +17,7 @@ import Testing
             case .question: .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))
             case .undo: .cancelled()
             case .error: .notLanded("Remind me to reply to the SYP thread after the standup, then ship it after lunch.")
+            case .mic: .micDisconnected(seconds: 7)
             }
         }
     }

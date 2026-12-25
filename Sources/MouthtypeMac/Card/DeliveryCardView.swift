@@ -413,7 +413,7 @@ final class DeliveryCardView: NSView {
     /// Fills the card for `state` and returns the whole size the view needs: shadow margin included, unless embedded.
     @discardableResult
     func render(_ new: CardViewState, typography: Typography, countdownStart sharedStart: CFTimeInterval? = nil) -> CGSize {
-        let isNewCard = state?.card != new.card
+        let isNewCard = state?.card != new.card || state?.presentation != new.presentation
         state = new
         self.typography = typography
         if isNewCard { countdownStart = new.card.countdown == nil ? nil : (sharedStart ?? CACurrentMediaTime()) }
