@@ -35,6 +35,11 @@ import Testing
         #expect(fixture.model.transfer.canImport)
         try renderSheet(fixture, enlarged: enlarged, name: "settings-import-preview\(suffix)")
 
+        try fixture.vocabulary.save(heard: "heard 1", written: "Mine")
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.notice != nil)
+        try renderSheet(fixture, enlarged: enlarged, name: "settings-import-changed\(suffix)")
+
         fixture.preview(try SettingsTransferFixture.file())
         #expect(!fixture.model.transfer.canImport)
         try renderSheet(fixture, enlarged: enlarged, name: "settings-import-nothing\(suffix)")

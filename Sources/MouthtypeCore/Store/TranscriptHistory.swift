@@ -23,7 +23,8 @@ public enum TranscriptHistory {
                 db,
                 sql: """
                     SELECT id, started_at, raw_text, det_text, final_text FROM dictation
-                    WHERE raw_text IS NOT NULL AND raw_text != '' AND started_at >= ?
+                    -- Another app's engine heard an imported take, so it isn't scored. Its id says so in any schema.
+                    WHERE raw_text IS NOT NULL AND raw_text != '' AND id NOT LIKE 'import-%' AND started_at >= ?
                     ORDER BY started_at DESC LIMIT ?
                     """, arguments: [since?.timeIntervalSince1970 ?? 0, limit ?? -1])
         }

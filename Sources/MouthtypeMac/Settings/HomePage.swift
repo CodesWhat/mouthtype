@@ -300,6 +300,11 @@ struct HomeTakeRow: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if let source = take.importedFrom {
+                    Text(HistoryImportSource.takeLabel(source))
+                        .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink3)
+                        .accessibilityIdentifier("home-imported-" + take.id)
+                }
                 takeActions
                 if confirmingDelete {
                     Button("Click again to delete") { model.requestDelete(take) }

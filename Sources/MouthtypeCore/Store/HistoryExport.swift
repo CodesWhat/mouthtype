@@ -8,7 +8,7 @@ extension TranscriptStore {
             try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT id, started_at, utc_offset_s, local_day, app_name, raw_text, final_text FROM dictation
+                    SELECT id, started_at, utc_offset_s, local_day, app_name, raw_text, final_text, imported_from FROM dictation
                     WHERE ((final_text IS NOT NULL AND TRIM(final_text) != '') OR (raw_text IS NOT NULL AND TRIM(raw_text) != ''))
                         AND COALESCE(is_secure, 0) = 0
                     ORDER BY started_at DESC, id DESC
@@ -16,7 +16,8 @@ extension TranscriptStore {
             ).map {
                 ExportedTake(
                     id: $0["id"], startedAt: Date(timeIntervalSince1970: $0["started_at"]), utcOffsetSeconds: $0["utc_offset_s"],
-                    localDay: $0["local_day"], appName: $0["app_name"], rawText: $0["raw_text"], finalText: $0["final_text"] ?? "")
+                    localDay: $0["local_day"], appName: $0["app_name"], rawText: $0["raw_text"], finalText: $0["final_text"] ?? "",
+                    importedFrom: $0["imported_from"])
             }
         }
     }
@@ -34,10 +35,12 @@ public struct ExportedTake: Sendable, Equatable {
     public var rawText: String?
     /// Empty for a take interrupted before its final text was written; its before-cleanup text is all there is.
     public var finalText: String
+    /// The app an imported take came from, as stored.
+    public var importedFrom: String?
 
     public init(
         id: String, startedAt: Date, utcOffsetSeconds: Int, localDay: String, appName: String? = nil, rawText: String? = nil,
-        finalText: String
+        finalText: String, importedFrom: String? = nil
     ) {
         self.id = id
         self.startedAt = startedAt
@@ -46,6 +49,7 @@ public struct ExportedTake: Sendable, Equatable {
         self.appName = appName
         self.rawText = rawText
         self.finalText = finalText
+        self.importedFrom = importedFrom
     }
 }
 
@@ -64,6 +68,7 @@ public enum HistoryExport {
             for take in days[day] ?? [] {
                 var heading = "### \(time(of: take))"
                 if let app = take.appName, !app.isEmpty { heading += " · \(app)" }
+                if let source = take.importedFrom { heading += " · \(HistoryImportSource.takeLabel(source))" }
                 lines += [heading, ""]
                 if !take.finalText.isEmpty { lines += fenced(take.finalText) + [""] }
                 if let raw = take.rawText, !raw.isEmpty, raw != take.finalText {

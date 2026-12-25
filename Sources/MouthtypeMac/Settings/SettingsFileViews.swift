@@ -86,7 +86,7 @@ struct SettingsImportView: View {
     }
 
     @ViewBuilder private var preview: some View {
-        if let notice = transfer.notice { line(notice, color: DesignPalette.orange) }
+        if let notice = transfer.notice { line(notice, color: DesignPalette.ink) }
         if let plan = transfer.plan {
             if plan.isEmpty, plan.problem == nil {
                 line("Nothing to change. Everything in this file that can be imported is already set.", color: DesignPalette.ink)
@@ -229,7 +229,7 @@ struct SettingsImportView: View {
 }
 
 /// Its one subview at the height it asks for, or `height` if that's less.
-private struct HeightCap: Layout {
+struct HeightCap: Layout {
     let height: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

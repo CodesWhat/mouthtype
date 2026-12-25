@@ -165,7 +165,8 @@ import Testing
                 try archive.appendPartial(samples: [Float](repeating: 0.1, count: Int(partialSeconds * 16_000)), id: id)
             }
             switch status {
-            case .started, .recorded: break
+            // Never passed here: an imported row doesn't start as a dictation.
+            case .started, .recorded, .imported: break
             case .transcribed:
                 try store.recordTranscription(
                     id,

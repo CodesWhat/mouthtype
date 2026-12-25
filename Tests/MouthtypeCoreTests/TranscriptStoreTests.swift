@@ -189,7 +189,7 @@ import Testing
             try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + TranscriptStore.lastTranscriptSQL, arguments: [DictationStatus.inserted])
                 .map { $0["detail"] as String }.joined(separator: " | ")
         }
-        #expect(plan.contains("USING INDEX dictation_started_at"), "plan: \(plan)")
+        #expect(plan.contains("USING INDEX dictation_dictated"), "plan: \(plan)")
         #expect(!plan.contains("USE TEMP B-TREE FOR ORDER BY"), "plan: \(plan)")
         #expect(try store.lastTranscript() == "take 49")
     }
@@ -201,7 +201,7 @@ import Testing
             try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + TranscriptStore.latencySQL, arguments: [DictationStatus.inserted, 50])
                 .map { $0["detail"] as String }.joined(separator: " | ")
         }
-        #expect(plan.contains("USING INDEX dictation_started_at"), "plan: \(plan)")
+        #expect(plan.contains("USING INDEX dictation_dictated"), "plan: \(plan)")
         #expect(!plan.contains("USE TEMP B-TREE FOR ORDER BY"), "plan: \(plan)")
     }
 
@@ -284,7 +284,7 @@ import Testing
         }
         #expect(tables.contains("dictation") && tables.contains("edit_op"))
         #expect(indexes.contains("dictation_local_day") && indexes.contains("dictation_started_at") && indexes.contains("dictation_status"))
-        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun"])
+        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun", "v9-imported-history"])
         #expect(indexes.contains("dictation_stats"))
         #expect(tables.contains("correction"))
         for column in [
@@ -394,7 +394,7 @@ import Testing
         let reopened = try TranscriptStore(url: dir.appendingPathComponent("nested/mouthtype.sqlite"))
         #expect(try reopened.dictation(id: id) == before)
         let migrations = try reopened.pool.read { try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations") }
-        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun"])
+        #expect(migrations == ["v1", "v2", "v3", "v4-history-search", "v5-scrub-secure-takes", "v6-achievement-covering-index", "v7-language-candidates", "v8-take-rerun", "v9-imported-history"])
     }
 
     @Test func stagedLifecycleRoundTrips() throws {

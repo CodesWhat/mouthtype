@@ -22,11 +22,14 @@ public enum TextRetentionAge: String, CaseIterable, Sendable {
 
 extension TranscriptStore {
     /// Drops the text of every take that started before `cutoff`, leaving the row, its counts, day, app, timings and audio
-    /// as they were, so Stats still count it. Safe to repeat. Returns how many takes lost text.
+    /// as they were, so Stats still count it. An imported take counts nowhere, so its row is deleted. Safe to repeat.
+    /// Returns how many takes lost text.
     @discardableResult
     public func pruneText(olderThan cutoff: Date) throws -> Int {
         let stamp = cutoff.timeIntervalSince1970
         let pruned = try writing { db -> Int in
+            try db.execute(sql: "DELETE FROM dictation WHERE imported_from IS NOT NULL AND started_at < ?", arguments: [stamp])
+            let imported = db.changesCount
             try db.execute(
                 sql: """
                     UPDATE edit_op SET from_text = NULL, to_text = NULL
@@ -46,7 +49,7 @@ extension TranscriptStore {
                         OR word_timings_json IS NOT NULL OR boost_terms_applied_json IS NOT NULL
                         OR window_title IS NOT NULL OR url_domain IS NOT NULL)
                     """, arguments: [stamp])
-            return db.changesCount
+            return imported + db.changesCount
         }
         if pruned > 0 { inputsChanged(notify: true) }
         return pruned

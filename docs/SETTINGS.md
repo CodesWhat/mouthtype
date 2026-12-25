@@ -89,7 +89,7 @@ When something needs repair, a line at the top says what, with a **Fix** button 
 - If the audio is still saved, click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
 - To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds. To delete several, click **Select takes**, check the takes, then click **Delete selected** and confirm.
 - **Recover** appears on takes whose audio is still saved and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
-- **Export all history…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
+- **Export all history…** (next to the search field) saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. An imported take names the app it came from. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes from secure fields, takes with no text and takes whose text was cleared or has aged out aren't included.
 
 New takes show up as they finish without reopening the window. Takes from secure fields never show. With no takes yet the page says so.
 
@@ -298,10 +298,32 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - **Type instead of paste**, a list of apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types your dictation into them as key presses and never touches the clipboard. The list starts empty. See [usage](USAGE.md#type-instead-of-paste).
 - **Paste with formatting**, a list of apps where Markdown in your text, like bold, links and lists, pastes as formatting. That includes Markdown you typed into a phrase. The list starts empty. Terminals and split pastes stay plain, and Type instead of paste wins if an app is on both lists. Some Mac apps switch to Helvetica 12 after a formatted paste and keep it for what you type next, and some dark text fields may show the text in black. Taking the app off the list stops both. See [usage](USAGE.md#paste-with-formatting).
 - **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut, in any app. It follows the same checks as Send after inserting. In an app on the Type instead of paste list, Mouthtype still cuts the phrase but doesn't use the send shortcut, because it can't confirm typed text landed. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
-- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats), Dictionary file, and Remap Fn.
+- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats, and older imported takes are deleted), Dictionary file, and Remap Fn.
 - **History > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
 - While history is paused, **Resume history** on Home turns saving back on.
-- **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. See [privacy and data](guides/privacy-and-data.md#clearing-history).
+- **History > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
+- **History > Remove imported history…** shows once you've imported something. It deletes the imported takes after a confirmation and leaves your own.
+- **History > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
+
+### Import history
+
+**Settings > Advanced > History > Import history** reads one file that you pick:
+
+| Choose | File | What it brings |
+| --- | --- | --- |
+| VoiceInk (CSV)… | A CSV from History → Export in VoiceInk, with the rows you selected there | The enhanced text, or the original when that's blank, the original as the text before cleanup, and the time |
+| FluidVoice backup (JSON)… | A FluidVoice settings backup | Its dictation history: the processed and raw text, the time and the app name |
+| TypeWhisper (JSON)… | A TypeWhisper history export, one record or several | The text, the raw text, the time, and the app's name and bundle ID |
+
+The preview shows how many takes would be added, their date range, how many are already imported, the first few takes, and how many were left out and why. A take is left out when it has no text, its time can't be read or is in the future or before 2000, it's longer than 100,000 characters, or it's older than **Keep text for**. A row that can't be read is left out too and doesn't stop the rest. Files over 100 MB or with more than 100,000 takes are refused. Files need to be UTF-8.
+
+Nothing is saved until you click **Import**, and a cancel or a failure leaves your history as it was. Importing the same file again adds nothing. **Pause history** doesn't stop an import.
+
+You can pick a file and preview it at any time. **Import** and **Remove imported history…** wait until no dictation is recording, transcribing or being inserted, and you can't start a dictation while either is saving.
+
+Audio, window titles, website addresses, prompts, model names and settings are never imported. Imported takes show on Home, in search and in **Export all history…**, marked with the app they came from. They don't count in Stats, streaks, trophies or speed, **Paste Last Take** skips them, and spelling suggestions don't read them. There's no saved audio, so they can't be played, recovered or run again.
+
+Superwhisper, Wispr Flow, Handy, MacWhisper and Spokenly history isn't supported.
 
 ### Boost saved words
 
@@ -525,7 +547,7 @@ Phrases has **Export CSV…**, which saves `trigger,expansion` with multiline ex
 
 ### Suggestions
 
-**Suggestions** sits at the top of Saved spellings. Mouthtype looks at your last 1,000 takes (secure-field takes are never read) and your saved spellings, and offers:
+**Suggestions** sits at the top of Saved spellings. Mouthtype looks at your last 1,000 takes (secure-field and imported takes are never read) and your saved spellings, and offers:
 
 - Names it keeps mishearing.
 - Lowercase names and brands.

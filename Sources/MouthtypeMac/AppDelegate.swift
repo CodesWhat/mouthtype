@@ -224,9 +224,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.canClear = { [weak self] in
             guard let self else { return false }
             return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
-                && !self.isTerminating
+                && !self.isTerminating && !self.historyImporting
         }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
+        model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }
+        model.historyImport.blocker = { [weak self] in
+            guard let self else { return "Mouthtype is closing." }
+            return Self.importBlockReason(
+                dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
+                voiceEditActive: false, recovering: self.recovery?.isRecovering == true, recordingShortcut: false,
+                terminating: self.isTerminating)
+        }
         model.home.afterClear = { [weak self] in
             self?.recovery?.forgetOffer()
             // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
@@ -386,7 +394,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var inserter: TextInserter?
     private var correctionWatcher: CorrectionWatcher?
     private var correctionLedger: CorrectionLedger?
-    private var dictation: DictationController?
+    var dictation: DictationController?
     /// The same Click cues the dictation path plays, kept for the trophy toast.
     private var cueSounds: ClickSoundPlayer?
     private var recovery: CrashRecovery?
@@ -397,6 +405,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isTerminating = false
     /// True while Clear History runs. Dictation and recovery don't start then, so no row opens under the bulk delete.
     private var historyClearing = false
+    /// True while imported history is being written or removed.
+    private var historyImporting = false
+    /// Dictation and recovery don't start then: their first write would wait, with the microphone open.
+    var isWritingHistory: Bool { historyClearing || historyImporting }
     private var instanceLease: AppInstanceLease?
     private var launchRefused = false
     private let termination = AppTermination()
@@ -715,7 +727,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
-                guard self?.isTerminating != true, self?.historyClearing != true, self?.appUpdater.blocksNewWork != true,
+                guard self?.isTerminating != true, self?.isWritingHistory != true, self?.appUpdater.blocksNewWork != true,
                     self?.fileTranscriptionQueue.isBusy != true
                 else { return false }
                 if case .ready = engineHost.state { return true }
@@ -731,7 +743,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         dictation.canStartRecording = { [weak self] in
-            guard self?.isTerminating != true, self?.historyClearing != true, self?.recovery?.isRecovering != true,
+            guard self?.isTerminating != true, self?.isWritingHistory != true, self?.recovery?.isRecovering != true,
                 self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionQueue.isBusy != true,
                 self?.voiceEditModel.phase.holdsMicrophone != true, self?.microphoneHeld(byOtherThan: .dictation) != true
             else { return false }
@@ -1036,7 +1048,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let cutoff = try TextRetentionPreference.prune(store, age: textAge, now: now) {
                     Log.app.info("text retention cleared takes")
                     // A cached Paste Last or Copy Last transcript may belong to a take that just lost its text.
-                    await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store, startedBefore: cutoff) }
+                    await MainActor.run { [weak self] in
+                        self?.inserter?.forgetLast(from: store, startedBefore: cutoff)
+                        // Imported takes past the limit are deleted, so Settings' count of them is out of date.
+                        if let importer = self?.builtSettingsWindow?.model.historyImport { Task { await importer.refreshCount() } }
+                    }
                 }
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
