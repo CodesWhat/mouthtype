@@ -112,6 +112,8 @@ final class HotkeyService {
     }
 
     var mouseTrigger: MouseTrigger { options.mouseTrigger }
+    /// Whether the last `.pressed` sent came from the mouse trigger and not the keyboard.
+    private(set) var pressFromMouse = false
 
     /// The mouse button is down and its press was passed to the engine (not refused).
     private var mouseHeld: Bool { mouseMapper.held }
@@ -374,6 +376,7 @@ final class HotkeyService {
         switch gesture {
         case .pressed:
             setRecording(true)
+            pressFromMouse = mouseHeld && !mapper.hotkeyHeld
             eventSink.yield(.pressed(at: nanos))
             if engine.isLocked { eventSink.yield(.locked(at: nanos, trigger: .toggle)) }
         case let .locked(trigger):

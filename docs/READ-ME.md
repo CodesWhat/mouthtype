@@ -7,7 +7,7 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 1. Download the DMG from https://mouthtype.app/download and open it.
 2. Drag Mouthtype.app into Applications. Quit an older running Mouthtype before replacing it.
 3. Open Mouthtype from Applications.
-4. Follow Set Up Mouthtype, one card at a time. Allow Microphone access, then grant Accessibility in System Settings and return to the app. Each card advances when its prerequisite is ready. Reopen setup from Settings → Health → Set Up Mouthtype if you defer it.
+4. Follow Set Up Mouthtype, one step at a time. Allow Microphone access, then grant Accessibility in System Settings and return to the app. A permission moves on by itself once granted; press Continue for the rest. Reopen setup from Settings → Health → Set Up Mouthtype if you defer it.
 5. Wait for the speech model to download and prepare. Downloads need internet access; transcription and cleanup run on your Mac. Basic cleanup works without a cleanup-model download. Optional Fast is roughly 1.4 GB; Thorough is roughly 5.2 GB.
 6. Click a blank TextEdit document. Hold Fn, say a sentence, then release. Wait for text to appear. Dictate another sentence without clicking or typing between takes. Confirm one insertion per take and a space between them.
 

@@ -16,6 +16,8 @@ import Observation
         var micName: String?
         var peakDb: Double
         var kind: SilentTakeKind
+        /// The voiced audio, which is the time Stats measures a dictation by.
+        var speechMs: Int
 
         /// A take with words in it, whatever the level.
         var heardSpeech: Bool { !transcript.isEmpty }
@@ -24,8 +26,8 @@ import Observation
     /// The screen a take was started from, so closing one screen leaves the other's take alone.
     enum Owner: Equatable { case setup, settings }
 
-    /// How long a take records unless it is stopped sooner.
-    static let duration: Duration = .seconds(4)
+    /// How long a take records unless it is stopped sooner. Setup's is longer, so there is room to say enough to measure.
+    static func duration(for owner: Owner) -> Duration { owner == .setup ? .seconds(15) : .seconds(4) }
     /// The level shown while recording runs from this floor up to 0 dB.
     static let meterFloorDb = -60.0
 
@@ -118,7 +120,7 @@ import Observation
         var peakDb = AudioFeatures.silenceDb
         var elapsed = Duration.zero
         let tick = Duration.milliseconds(100)
-        while elapsed < Self.duration, !stopRequested, !Task.isCancelled {
+        while elapsed < Self.duration(for: owner ?? .setup), !stopRequested, !Task.isCancelled {
             try? await sleep(tick)
             elapsed += tick
             let db = Double(readLevel())
@@ -154,6 +156,9 @@ import Observation
                 return
             }
         }
-        state = .finished(Outcome(transcript: transcript, micName: audio.deviceName, peakDb: features.peakDb, kind: kind))
+        state = .finished(
+            Outcome(
+                transcript: transcript, micName: audio.deviceName, peakDb: features.peakDb, kind: kind,
+                speechMs: Int(features.voicedMs.rounded())))
     }
 }

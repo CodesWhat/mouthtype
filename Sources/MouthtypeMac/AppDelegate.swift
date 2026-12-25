@@ -17,7 +17,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One for the app: the controller sends it take events and Settings chooses its script.
     private lazy var dictationHook = DictationHook()
     private lazy var setupModel = SetupModel(
-        diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake,
+        diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake, micCheck: setupMicCheck,
         onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() })
     private lazy var setupTestTake: SetupTestTake = {
         let take = SetupTestTake(
@@ -30,6 +30,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         take.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
         return take
+    }()
+    private lazy var setupMicCheck: SetupMicCheck = {
+        let check = SetupMicCheck(
+            capture: micCapture.owned(by: .setupCheck), readLevel: { [micCapture] in micCapture.capture.reading.db },
+            canStart: { [weak self] in
+                // A smoke run has no real microphone to listen with.
+                guard let self, UISmoke.usesRealMicrophone() else { return false }
+                return Self.testTakeAdmitted(
+                    dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupCheck),
+                    transcribingFile: self.fileTranscriptionQueue.isBusy)
+            },
+            inputLine: { MicrophoneSettingsModel().status })
+        check.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
+        return check
     }()
     private lazy var setupWindow = SetupWindow(
         model: setupModel,
@@ -44,6 +58,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.accessibility.start()
                 NSWorkspace.shared.open(AccessibilityAccess.settingsURL)
             }, retrySpeech: { [weak self] in self?.engineHost.start() },
+            microphoneSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.microphone)) },
             inputSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.health)) }))
     private let fontChooser = TextFontMenuSection()
     lazy var appUpdater: AppUpdater = makeUpdater(
@@ -190,7 +205,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
             actions: SettingsActions(
-                openSetup: { [weak self] in self?.showSetup() }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
+                openSetup: { [weak self] in self?.showSetup(welcome: true) }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
                 cleaner: cleanerHost,
                 diagnostics: diagnostics, retrySpeech: { [weak self] in self?.engineHost.start() },
                 refreshDiagnostics: { [weak self] in self?.refreshDiagnostics() },
@@ -685,7 +700,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 open: { [weak self] in
                     guard let self else { return }
                     if self.diagnostics.microphoneStatus != .authorized || !self.diagnostics.accessibilityGranted {
-                        self.showSetup()
+                        self.showSetup(welcome: false)
                     } else {
                         self.settingsWindow.present(destination: .settings(.health))
                     }
@@ -773,6 +788,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.setPauseShortcut(active: paused != nil)
             pill?.setRecordingPaused(paused)
         }
+        dictation.interceptHotkey = { [weak self, weak dictation] event in
+            guard let self,
+                self.setupModel.interceptShortcut(
+                    event, recording: dictation?.phase == .recording, fromMouse: self.hotkeyService?.pressFromMouse == true)
+            else { return false }
+            // A lock taken here has no take to end it.
+            if case .locked = event { self.hotkeyService?.releaseLock() }
+            return true
+        }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
         dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
         dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
@@ -809,7 +833,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         accessibility.onChange = { [weak self] granted in self?.accessibilityChanged(granted) }
         accessibility.start(prompt: diagnosticLaunch)
-        if showFirstSetup { showSetup() }
+        if showFirstSetup { showSetup(welcome: true) }
         appUpdater.start()
         finishLaunch()
     }
@@ -1473,12 +1497,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let parent = settingsWindow.topmostWindow { sheet.present(over: parent) } else { sheet.close() }
     }
 
-    private func showSetup() {
+    private func showSetup(welcome: Bool) {
         guard dictation?.phase == .idle, recovery?.isRecovering != true else {
             pill?.showMessage("Finish or cancel this dictation before opening setup")
             return
         }
-        setupWindow.present()
+        setupWindow.present(welcome: welcome)
     }
 
     private func requestSetupMicrophone() {

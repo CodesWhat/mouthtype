@@ -28,62 +28,39 @@ import MouthtypeCore
         state = ready; state.globeConflict = true; #expect(!state.isReady)
     }
 
-    @Test func stepDotsMarkDoneActiveAndPendingAndFinishWhenReady() {
-        #expect(SetupStep.microphone.dots == [.active, .pending, .pending, .pending, .pending, .pending])
-        #expect(SetupStep.accessibility.dots == [.done, .active, .pending, .pending, .pending, .pending])
-        #expect(SetupStep.speech.dots == [.done, .done, .active, .pending, .pending, .pending])
-        #expect(SetupStep.shortcut.dots == [.done, .done, .done, .active, .pending, .pending])
-        #expect(SetupStep.testTake.dots == [.done, .done, .done, .done, .active, .pending])
-        #expect(SetupStep.models.dots == [.done, .done, .done, .done, .done, .active])
-        #expect(SetupStep.ready.dots == [.done, .done, .done, .done, .done, .done])
-        #expect(SetupStep.footerNames == ["MICROPHONE", "ACCESSIBILITY", "SPEECH", "SHORTCUT", "TEST TAKE", "MODELS"])
+    @Test func stepsRunInOrderUnderFiveNames() {
+        #expect(
+            SetupStep.allCases == [.welcome, .microphone, .accessibility, .microphoneCheck, .speech, .shortcut, .testTake, .speed, .models, .done])
+        #expect(
+            SetupStep.allCases.map(\.group) == [
+                "Welcome", "Permissions", "Permissions", "Set up", "Set up", "Set up", "Try it", "Try it", "Personalize", "Personalize",
+            ])
+        #expect(SetupStep.allCases.map(\.progress) == [0.08, 0.20, 0.32, 0.42, 0.50, 0.60, 0.70, 0.78, 0.90, 1])
     }
 
-    @Test func cardsAdvanceOnlyWhenTheirPrerequisiteActuallyPasses() {
+    @Test func theFirstUnmetRequirementFollowsTheOrderOfTheSteps() {
         var state = ready
         state.microphone = .notDetermined
         state.captureReady = false
         state.accessibility = false
         state.speech = .loading
         state.input = .off
-        #expect(state.step == .microphone)
+        #expect(state.firstUnmet == .microphone)
         state.microphone = .authorized
-        #expect(state.step == .microphone)
+        #expect(state.firstUnmet == .microphone)
         state.captureReady = true
-        #expect(state.step == .accessibility)
+        #expect(state.firstUnmet == .accessibility)
         state.accessibility = true
-        #expect(state.step == .speech)
+        #expect(state.firstUnmet == .speech)
         state.speech = .failed(message: "Offline")
-        #expect(state.step == .speech)
+        #expect(state.firstUnmet == .speech)
         state.speech = .ready(engineID: "parakeet-tdt-v3", loadSeconds: 1)
-        #expect(state.step == .shortcut)
-        state.input = .listening
-        #expect(state.step == .ready)
-    }
-
-    @Test func cardsSkipReadyComponentsAndReturnToLostPrerequisites() {
-        var state = ready
-        #expect(state.step == .ready)
-        state.accessibility = false
-        #expect(state.step == .accessibility)
-        state.microphone = .denied
-        #expect(state.step == .microphone)
-        state.microphone = .restricted
-        #expect(state.step == .microphone)
-        state.microphone = .authorized
-        state.accessibility = true
-        state.captureReady = false
-        #expect(state.step == .microphone)
-        state.captureReady = true
-        state.input = .recovering
-        #expect(state.step == .shortcut)
-        state.input = .secureInputOn
-        #expect(state.step == .shortcut)
+        #expect(state.firstUnmet == .shortcut)
         state.input = .listening
         state.globeConflict = true
-        #expect(state.step == .shortcut)
+        #expect(state.firstUnmet == .shortcut)
         state.globeConflict = false
-        #expect(state.step == .ready)
+        #expect(state.firstUnmet == nil)
     }
 
     @Test func setupReflectsPermissionChangesAndSavedShortcutBehavior() async throws {
