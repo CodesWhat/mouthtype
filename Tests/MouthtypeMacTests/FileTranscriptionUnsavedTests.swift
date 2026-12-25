@@ -309,7 +309,7 @@ private struct UnsavedEngine: Transcriber {
     private typealias Losses = FileTranscriptionQueue.QuitLosses
 
     private func delegate(_ queue: FileTranscriptionQueue, answer: Bool) -> (AppDelegate, QuitLog) {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let log = QuitLog()
         log.answer = answer
         delegate.fileTranscriptionQueue = queue

@@ -1019,7 +1019,7 @@ private struct Rig {
     }
 
     @Test func theImportBlockerReadsTheRunningDictationAndTheShortcutEditor() async {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let model = delegate.settingsWindow.model
         #expect(model.importBlocker() == nil)
 
@@ -1037,7 +1037,7 @@ private struct Rig {
     }
 
     @Test func theImportBlockerSaysTheAppIsClosing() {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let model = delegate.settingsWindow.model
         delegate.preserveForQuit = { true }
         delegate.replyToTermination = { _, _ in }
@@ -1045,9 +1045,9 @@ private struct Rig {
         #expect(model.importBlocker() == "Mouthtype is closing.")
     }
 
-    @Test func anImportedShortcutIsSavedAndPutOnTheListener() {
+    @Test func anImportedShortcutIsSavedAndThenInputIsAskedToResume() {
         restoring(ShortcutSettings.preferenceKey) {
-            let delegate = AppDelegate()
+            let delegate = AppDelegate.forTesting()
             var resumed: [DictationShortcut?] = []
             delegate.resumeAfterImportedShortcut = { resumed.append(ShortcutSettings.load()) }
             let model = delegate.settingsWindow.model
@@ -1066,7 +1066,7 @@ private struct Rig {
     }
 
     @Test func importedSpeakersReachTheFileQueueUnlessItIsRunning() async throws {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let defaults = TestDefaults.make("SettingsImportWiring")
         let gate = HeldDecoder()
         delegate.fileTranscriptionQueue = FileTranscriptionQueue(
@@ -1127,7 +1127,7 @@ private struct HeldDecoder: AudioFileDecoding {
     func aTakeWaitsForAnImportAndStartsAfterIt(_ ending: String) async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let (importer, database) = try await makeImporter(in: directory, delegate: delegate)
         if ending == "failure" {
             try await DatabaseQueue(path: database.path).write {
@@ -1171,7 +1171,7 @@ private struct HeldDecoder: AudioFileDecoding {
     @Test func importAndRemoveWaitForARecordingAndItsDelivery() async throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let (importer, _) = try await makeImporter(in: directory, delegate: delegate)
         let rig = Rig()
         delegate.dictation = rig.controller

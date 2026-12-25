@@ -359,15 +359,26 @@ enum HistoryImportSamples {
     @Test(arguments: [HistoryImportSource.fluidVoice, .typeWhisper])
     func aFileOfMillionsOfTinyValuesIsRefusedBeforeItIsParsed(_ source: HistoryImportSource) {
         let message = "This file holds too many separate items to be a history export, so it can't be imported."
-        for unit in ["0", "{}", "[]", #""""#] {
-            let list = String(repeating: unit + ",", count: HistoryImport.maximumValues) + unit
+        // Each unit with what it and its comma weigh.
+        for (unit, weight) in [("0", 1), ("{}", 2), ("[]", 2), (#""""#, 1)] {
+            let list = String(repeating: unit + ",", count: HistoryImport.maximumWeight / weight) + unit
             let data = Data((#"{"transcriptionHistory":[],"other":["# + list + "]}").utf8)
             #expect(refusal(data, source) == message, "\(unit)")
         }
+        let members = String(repeating: #""a":0,"#, count: HistoryImport.maximumWeight / HistoryImport.memberWeight)
+        #expect(refusal(Data((#"{"transcriptionHistory":[],"# + members + #""a":0}"#).utf8), source) == message)
+    }
+
+    @Test func aSmallHistoryBesideMillionsOfNumbersImports() throws {
+        let numbers = "[" + String(repeating: "0.25,", count: 8_000_000) + "0.25]"
+        let data = Data(
+            (#"{"voiceTraining":[{"word":"invented","samples":"# + numbers
+                + #"}],"transcriptionHistory":[{"timestamp":"2025-06-01T10:00:00Z","rawText":"invented words"}]}"#).utf8)
+        #expect(try parse(data, .fluidVoice).takes.map(\.text) == ["invented words"])
     }
 
     @Test func commasAndBracketsInsideTextDoNotCountTowardTheValueLimit() throws {
-        let filler = String(repeating: #",[{\"\\"#, count: HistoryImport.maximumValues / 2)
+        let filler = String(repeating: #",[{\"\\"#, count: HistoryImport.maximumWeight / 2)
         let data = Data(
             (#"{"settings":""# + filler + #"","transcriptionHistory":[{"timestamp":"2025-06-01T10:00:00Z","rawText":"a, [b] {c}"}]}"#).utf8)
         #expect(try parse(data, .fluidVoice).takes.map(\.text) == ["a, [b] {c}"])

@@ -550,6 +550,14 @@ import Testing
             "\u{915}\u{94D}\u{200C}\u{937}", "\u{915}\u{94D}\u{200D}\u{937}", "\u{D28}\u{D4D}\u{200D}", "\u{DC1}\u{DCA}\u{200D}\u{DBB}",
         ]
         for text in kept { #expect(ShownText.line(text).unicodeScalars.elementsEqual(text.unicodeScalars), "\(text.debugDescription)") }
+        // A Persian ending after a Latin acronym or a digit, and the grapheme joiner between two Hebrew points.
+        for text in ["PDF\u{200C}\u{647}\u{627}", "5\u{200C}\u{627}\u{645}", "\u{5D1}\u{5B7}\u{34F}\u{5B4}"] {
+            #expect(ShownText.line(text).unicodeScalars.elementsEqual(text.unicodeScalars), "\(text.debugDescription)")
+        }
+        #expect(ShownText.line("PDF\u{200C}s") == "PDF\\u{200C}s")
+        #expect(ShownText.line("PDF\u{200D}\u{647}") == "PDF\\u{200D}\u{647}")
+        #expect(ShownText.line("\u{200C}\u{647}") == "\\u{200C}\u{647}")
+        #expect(ShownText.line("a\u{200C}\u{200C}\u{647}") == "a\\u{200C}\\u{200C}\u{647}")
         // A second one in a row is hidden text, whatever came before.
         #expect(ShownText.line("\u{645}\u{200C}\u{200D}") == "\u{645}\u{200C}\\u{200D}")
         #expect(ShownText.line("\u{2764}\u{FE0F}\u{FE0F}") == "\u{2764}\u{FE0F}\\u{FE0F}")

@@ -9,9 +9,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         level: { SmartTestOptions.modelLevel(in: CommandLine.arguments, saved: CleanupSettings.load().level) },
         budget: SmartTestOptions.budget(in: CommandLine.arguments)
     )
-    private let dictionary = FileVocabulary()
-    private let phrases = FilePhrases()
-    private let customTransformStore = CustomTransformStore()
+    /// Variables so tests can point them at their own files before first use.
+    lazy var dictionary = FileVocabulary()
+    lazy var phrases = FilePhrases()
+    lazy var customTransformStore = CustomTransformStore()
     private let diagnostics = SettingsDiagnostics()
     /// One for the app: the controller sends it take events and Settings chooses its script.
     private lazy var dictationHook = DictationHook()
