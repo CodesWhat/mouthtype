@@ -26,7 +26,7 @@ struct RenderPills {
             sprites: try layout.sprites.mapValues { try image($0.file) },
             fonts: try layout.fonts.mapValues { BitmapFont(metrics: $0.metrics, atlas: try image($0.file)) }
         )
-        let frame = NSRect(x: 0, y: 0, width: 200, height: 90)
+        let frame = NSRect(x: 0, y: 0, width: 260, height: 90)
         let classic = ClassicPillView(frame: frame)
         let hifi = HiFiPillView(frame: frame, assets: assets)
         for (name, view) in [("classic", classic as NSView & PillSkinView), ("hifi", hifi as NSView & PillSkinView)] {

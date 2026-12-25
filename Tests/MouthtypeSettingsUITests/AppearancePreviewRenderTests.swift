@@ -84,7 +84,7 @@ import Testing
         let stage = try #require(stage(in: view))
         #expect(stage.kind == .hifi && stage.scale == .large && stage.readout == .red)
         let hifi = try #require(stage.skin as? HiFiPillView)
-        #expect(hifi.artScale == 2)
+        #expect(hifi.pillSize == CGSize(width: 292, height: 64))
         model.setSkin(.matrix)
         view.layoutSubtreeIfNeeded()
         await awaitCondition { stage.kind == .matrix }

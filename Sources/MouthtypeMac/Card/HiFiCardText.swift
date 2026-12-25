@@ -1,9 +1,9 @@
 import Foundation
 
-/// The Hi-Fi card's text: made fit for the 5x7 face, and wrapped into lines that never cut a word short with an
+/// The Hi-Fi card's text: made fit for the pixel faces, and wrapped into lines that never cut a word short with an
 /// ellipsis. Display only. The card's actions keep the original text.
 enum HiFiCardText {
-    enum Style: Equatable, Sendable { case normal, emphasis, detail }
+    enum Style: Equatable, Sendable { case normal, emphasis }
 
     struct Run: Equatable, Sendable {
         var text: String
@@ -17,18 +17,16 @@ enum HiFiCardText {
         "\u{2026}": "...", "\u{2192}": "->", "\u{00A0}": " ", "\t": " ",
     ]
 
-    /// The title-bar ear's code point: in the face, but private use, so typed text never draws it.
-    static let ear: Character = "\u{E001}"
-
     /// Line endings as `\n`, typographic marks reduced to the face's ASCII (the arrow stays when the face has it),
-    /// diacritics folded, and caps. Characters the face can't draw are left as they are.
+    /// diacritics folded, and caps for a face with no lower case. Characters the face can't draw are left as they are.
     private static func normalized(_ text: String, metrics: BitmapFont.Metrics) -> String {
         let known = Set(metrics.chars)
         var swapped = ""
         for character in text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") {
             swapped += known.contains(character) ? String(character) : swaps[character] ?? String(character)
         }
-        return swapped.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil).uppercased()
+        let folded = swapped.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        return known.contains("a") ? folded : folded.uppercased()
     }
 
     /// `text` made fit for the face: `normalized`, and `?` for anything it still can't draw. Check `canDraw` first
@@ -41,7 +39,7 @@ enum HiFiCardText {
     /// Whether the face can draw all of `text` once normalized, so nothing would turn into `?`.
     static func canDraw(_ text: String, metrics: BitmapFont.Metrics) -> Bool {
         let known = Set(metrics.chars)
-        return normalized(text, metrics: metrics).allSatisfy { ($0 != ear && known.contains($0)) || $0 == "\n" }
+        return normalized(text, metrics: metrics).allSatisfy { known.contains($0) || $0 == "\n" }
     }
 
     private struct Cell {

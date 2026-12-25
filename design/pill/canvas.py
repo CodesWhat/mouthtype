@@ -1,4 +1,5 @@
 """Tiny RGBA pixel canvas, stdlib only. Everything is drawn 1 art-pixel = 1 canvas pixel, scaled at the end."""
+import math
 import struct
 import zlib
 
@@ -12,6 +13,10 @@ def rgba(c):
     r, g, b = (int(c[i:i + 2], 16) for i in (0, 2, 4))
     a = int(c[6:8], 16) if len(c) == 8 else 255
     return (r, g, b, a)
+
+
+def hexcolor(c):
+    return "#%02x%02x%02x" % rgba(c)[:3]
 
 
 def mix(a, b, t):
@@ -137,3 +142,12 @@ def ring(cv, cx, cy, r0, r1, c):
             d = (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2
             if r0 * r0 < d <= r1 * r1:
                 cv.px(x, y, c)
+
+
+def glow(cv, cx, cy, r, c, a):
+    r0, g0, b0, _ = rgba(c)
+    for y in range(cy - r, cy + r + 1):
+        for x in range(cx - r, cx + r + 1):
+            d = math.hypot(x - cx, y - cy)
+            if d <= r:
+                cv.px(x, y, (r0, g0, b0, int(a * (1 - d / r) ** 1.5)))

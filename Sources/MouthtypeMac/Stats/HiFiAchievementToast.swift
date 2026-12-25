@@ -1,9 +1,9 @@
 import CoreGraphics
 import MouthtypeCore
 
-/// The Hi-Fi trophy toast: the delivery card's brushed-metal window with a title plate, status LED and close button, and the
-/// trophy name and line in the VFD in the pixel faces, with the same trophy cup beside them. Composed at one art pixel per
-/// pixel with the card's own layout and art; the view magnifies it at a whole-number scale.
+/// The Hi-Fi trophy toast: the delivery card's brushed-metal window with its title and close button, and the trophy name
+/// and line in the VFD in the pixel faces, with the same trophy cup beside them. Composed at one art pixel per pixel with
+/// the card's own layout and art, and shown at one point per art pixel.
 @MainActor
 enum HiFiAchievementToast {
     struct Face {
@@ -11,64 +11,60 @@ enum HiFiAchievementToast {
         var frames: HiFiCardLayout.Frames
     }
 
+    /// The cup's art is magnified by a whole number: it is one grid for every size.
+    static func cupScale(_ size: PillScale) -> Int { size == .small ? 1 : 2 }
     /// Room for the cup beside the text: its width and a gap.
-    static let cupColumn = TrophyArt.width + 4
+    static func cupColumn(_ size: PillScale) -> Int { TrophyArt.width * cupScale(size) + 4 }
 
     /// The window at 1x with the countdown bar at `fraction`, or nil when the pixel faces cannot draw the words as written or the
     /// words need more lines than the VFD holds. The caller then draws the Classic toast: text is never cut short.
     static func compose(
         toast: AchievementToast, assets: HiFiCardAssets, readout: PillReadoutColour, fraction: Double
     ) -> Face? {
-        let m = assets.metrics, m3 = assets.font3.metrics, m5 = assets.font5.metrics
-        guard HiFiCardText.canDraw(toast.kicker, metrics: m3), HiFiCardText.canDraw(toast.title, metrics: m5),
-            HiFiCardText.canDraw(toast.body, metrics: m5)
+        let m = assets.metrics, caps = assets.labelFont.metrics, body = assets.bodyFont.metrics
+        let cupColumn = cupColumn(assets.size), cupScale = cupScale(assets.size), cupHeight = TrophyArt.height * cupScale
+        guard HiFiCardText.canDraw(toast.kicker, metrics: caps), HiFiCardText.canDraw(toast.title, metrics: body),
+            HiFiCardText.canDraw(toast.body, metrics: body)
         else { return nil }
-        let title = HiFiCardText.display(toast.kicker, metrics: m3)
-        guard m3.width(of: title) <= HiFiCardLayout.titleMaxWidth(m) else { return nil }
+        let title = HiFiCardText.display(toast.kicker, metrics: caps)
+        guard caps.width(of: title) <= HiFiCardLayout.titleMaxWidth(m, closeSize: assets.closeUp.width) else { return nil }
         let lines = HiFiCardText.wrap(
             [
-                (HiFiCardText.display(toast.title, metrics: m5), .emphasis), ("\n", .normal),
-                (HiFiCardText.display(toast.body, metrics: m5), .normal),
-            ], metrics: m5, maxWidth: HiFiCardLayout.textMaxWidth(m) - cupColumn)
+                (HiFiCardText.display(toast.title, metrics: body), .emphasis), ("\n", .normal),
+                (HiFiCardText.display(toast.body, metrics: body), .normal),
+            ], metrics: body, maxWidth: HiFiCardLayout.textMaxWidth(m) - cupColumn)
         guard lines.count <= m.maxLines else { return nil }
         // Enough lines that the VFD is at least as tall as the cup.
         var rows = lines.count
-        while rows * m5.cellHeight + (rows - 1) * m.vfd.lineGap < TrophyArt.height, rows < m.maxLines { rows += 1 }
+        while rows * body.cellHeight + (rows - 1) * m.vfd.lineGap < cupHeight, rows < m.maxLines { rows += 1 }
         let frames = HiFiCardLayout.make(
-            .init(titleWidth: m3.width(of: title), lineCount: rows, lineHeight: m5.cellHeight, hasBar: true, buttonLabelWidths: []), m)
+            .init(
+                titleWidth: caps.width(of: title), titleHeight: caps.cellHeight, warning: nil, lineCount: rows, lineHeight: body.cellHeight,
+                hasBar: true, buttonLabelWidths: []), m, closeSize: assets.closeUp.width)
         guard let canvas = HiFiCanvas(width: frames.width, height: frames.height), let frameSlices = assets.slices(of: "frame"),
             let vfd = frames.vfd, let vfdSlices = assets.slices(of: "vfd")
         else { return nil }
         let c = assets.spec.colors
         let p = readout.palette(base: assets.pill.layout.colors)
         canvas.nineSlice(assets.frame, slices: frameSlices, in: .init(x: 0, y: 0, w: frames.width, h: frames.height))
-        canvas.fill(frames.plate, PillLayout.color(hex: c.metal))
-        canvas.fill(frames.plate.x, frames.plate.y, frames.plate.w, 1, HiFiCanvas.mix(c.metal, c.metalHi, 0.4))
-        if let led = assets.pill.sprites["led_on"], let tinted = HiFiCanvas.tinted(led, PillLayout.color(hex: p.normal)) {
-            canvas.draw(tinted, x: frames.led.x, y: frames.led.y)
-            canvas.fill(frames.led.x + 1, frames.led.y + 1, 1, 1, HiFiCanvas.mix(p.normal, "#ffffff", 0.55))
-        }
-        if let ear = assets.font5.image(for: String(HiFiCardText.ear), color: PillLayout.color(hex: c.engraveHi)) {
-            canvas.draw(ear, x: frames.ear.x, y: frames.ear.y)
-        }
-        if let text = assets.font3.image(for: title, color: PillLayout.color(hex: c.engraveHi)) {
+        if let text = assets.labelFont.image(for: title, color: PillLayout.color(hex: c.engraveHi)) {
             canvas.draw(text, x: Int(frames.titleOrigin.x), y: Int(frames.titleOrigin.y))
         }
         canvas.draw(assets.closeUp, x: frames.close.x, y: frames.close.y)
         canvas.nineSlice(assets.vfd, slices: vfdSlices, in: vfd)
 
-        let step = m5.cellHeight + m.vfd.lineGap
+        let step = body.cellHeight + m.vfd.lineGap
         let textX = Int(frames.textOrigin.x), textY = Int(frames.textOrigin.y)
-        let blockHeight = rows * m5.cellHeight + (rows - 1) * m.vfd.lineGap
+        let blockHeight = rows * body.cellHeight + (rows - 1) * m.vfd.lineGap
         if let cup = cupImage(toast) {
-            canvas.draw(cup, x: textX, y: textY + max(0, (blockHeight - TrophyArt.height) / 2))
+            canvas.draw(cup, x: textX, y: textY + max(0, (blockHeight - cupHeight) / 2), scale: cupScale)
         }
         for (row, line) in lines.enumerated() {
             var drawn = ""
             for run in line {
                 let hex = run.style == .emphasis ? p.hot : p.text
-                let x = textX + cupColumn + (drawn.isEmpty ? 0 : assets.font5.width(of: drawn) + m5.gap)
-                if let image = assets.font5.image(for: run.text, color: PillLayout.color(hex: hex)) {
+                let x = textX + cupColumn + (drawn.isEmpty ? 0 : assets.bodyFont.width(of: drawn) + body.gap)
+                if let image = assets.bodyFont.image(for: run.text, color: PillLayout.color(hex: hex)) {
                     canvas.draw(image, x: x, y: textY + row * step)
                 }
                 drawn += run.text

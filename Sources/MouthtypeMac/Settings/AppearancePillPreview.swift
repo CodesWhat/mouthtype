@@ -206,7 +206,6 @@ final class PillPreviewStage: NSView {
     private(set) var skin: (any PillSkinView)?
     private(set) var kind: PillSkinKind?
     private(set) var scale: PillScale?
-    private var backing: CGFloat = 2
     private(set) var readout: PillReadoutColour?
     private(set) var wallpaper: PreviewWallpaper?
     private let snapshot = NSImageView()
@@ -271,17 +270,14 @@ final class PillPreviewStage: NSView {
     /// layer behind the pill, so the real Glass material refracts it, and the same policy the real pill uses decides
     /// against the swatch's own pixels.
     func configure(kind: PillSkinKind, scale: PillScale, readout: PillReadoutColour, wallpaper: PreviewWallpaper) {
-        let backing = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let redrawn = kind.drawFactor(scale, backing: backing) != kind.drawFactor(scale, backing: self.backing)
         guard
-            kind != self.kind || scale != self.scale || wallpaper != self.wallpaper || redrawn
+            kind != self.kind || scale != self.scale || wallpaper != self.wallpaper
                 || (kind == .hifi && readout != self.readout)
         else { return }
-        self.backing = backing
         self.wallpaper = wallpaper
         let frame = skinFrame(kind: kind, scale: scale)
         skin?.removeFromSuperview()
-        guard let next = try? PillSkinFactory.make(kind, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment, backing: backing) else { skin = nil; return }
+        guard let next = try? PillSkinFactory.make(kind, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment) else { skin = nil; return }
         skin = next
         self.kind = kind
         self.scale = scale
@@ -304,7 +300,7 @@ final class PillPreviewStage: NSView {
 
     private func skinFrame(kind: PillSkinKind, scale: PillScale) -> NSRect {
         let size = PreviewFit.canvas
-        let height = (kind.pillHeight * kind.drawFactor(scale, backing: backing)) + 2 * PillGeometry.verticalMargin
+        let height = (kind.pillHeight * scale.factor) + 2 * PillGeometry.verticalMargin
         return NSRect(x: 0, y: ((size.height - height) / 2).rounded(), width: size.width, height: height)
     }
 
@@ -374,12 +370,6 @@ final class PillPreviewStage: NSView {
     }
 
     // MARK: Activity
-
-    /// Hi-Fi's art scale depends on the display, so a window moved to one with another backing scale is drawn again.
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        if let kind, let scale, let readout, let wallpaper { configure(kind: kind, scale: scale, readout: readout, wallpaper: wallpaper) }
-    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

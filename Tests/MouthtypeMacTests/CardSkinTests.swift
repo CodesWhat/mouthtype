@@ -335,14 +335,15 @@ private final class CardRig {
     @Test func standardCardsAre336PointsWideForEverySkinWithAPanel() {
         for skin in ["classic", "glass", "hifi"] {
             let rig = CardRig(skin: skin, size: "standard")
-            // Hi-Fi's pixel window is measured in art pixels, so only the drawn cards have the classic face.
+            // Hi-Fi draws its own pixel window, so only the drawn cards have the classic face.
             rig.presenter.present(.pasteFailed("Send the notes."))
             if skin != "hifi" {
                 #expect(rig.cards.view.faceSize.width == 336)
                 #expect(rig.cards.panel.frame.width == 384)
             } else {
                 let art = rig.cards.view.hifi
-                #expect(art != nil && rig.cards.view.faceSize.width == CGFloat(art?.frames?.width ?? 0) * PillScale.standard.artFactor(backing: 2))
+                #expect(art != nil && rig.cards.view.faceSize.width == 336)
+                #expect(rig.cards.panel.frame.width == 384)
             }
             rig.finish()
         }

@@ -13,9 +13,9 @@ Appearance controls how the recording pill and delivery cards look. Open it from
 | Minimal | The quietest option. |
 | Notch | A black tab flush with the top of the screen that grows out of the notch. Pill size and Pill position don't apply to it. |
 
-Delivery cards are drawn for the style you pick and scale with the pill size. While a card is up, the pill doesn't repeat what the card says. Outside Hi-Fi, a ring around the close button counts down a card that closes by itself, and a failure has a warning triangle by its title.
+Delivery cards are drawn for the style you pick and scale with the pill size. While a card is up, the pill doesn't repeat what the card says. A failure has a warning triangle by its title. A card that closes by itself counts down with a ring around the close button, or with a segmented bar on Hi-Fi.
 
-A paused take shows "Paused" in place of the level meter (Hi-Fi keeps its own paused look).
+A paused take shows "Paused" in place of the level meter.
 
 ## Pill size
 
@@ -27,8 +27,6 @@ A size change applies the next time the pill shows up.
 | **Small** | The compact size, which used to be Standard. |
 | **Standard** | The normal size, about 1.5 times Small. |
 | **Large** | About twice the Small size. |
-
-On a display that isn't Retina, the Hi-Fi pill and card stay at their Small size under Standard, so the pixel art stays sharp.
 
 ## Pill position
 

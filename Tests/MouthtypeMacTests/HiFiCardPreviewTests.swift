@@ -63,7 +63,7 @@ import Testing
         if let image = bitmap.cgImage { context.draw(image, in: CGRect(origin: origin, size: size)) }
         let pill = try PillSkinFactory.make(.hifi, frame: NSRect(origin: .zero, size: canvasSize), scale: scale, readout: readout)
         pill.appear(reduceMotion: true)
-        if let message = card.pillMessage { pill.showMessage(message, overRecording: false) } else { pill.showFractions([]) }
+        pill.showFractions([])
         pill.renderOffscreen(in: context)
         return try #require(context.makeImage())
     }

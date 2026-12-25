@@ -87,10 +87,11 @@ import Testing
             let text = srgb(view.messageColor)
             errors[readout.rawValue] = error
             let gap = zip(error, text).map { Double(($0 - $1) * ($0 - $1)) }.reduce(0, +).squareRoot()
-            #expect(gap > 100, "\(readout) error vs text \(gap)")
+            // The approved error red sits closer to amber than the old one did; the warning sign carries it too.
+            #expect(gap > 80, "\(readout) error vs text \(gap)")
         }
         #expect(errors["red"] == [0xe8, 0xf1, 0xff])
-        #expect(errors["amber"] == [0xff, 0x3b, 0x2e])
+        #expect(errors["amber"] == [0xff, 0x6b, 0x5e])
     }
 
     @Test func thePaletteIsDistinctPerColour() {

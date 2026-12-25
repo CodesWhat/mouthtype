@@ -426,7 +426,7 @@ History, audio, transcripts, stats, device names and file paths are never in the
 
 Delivery cards are drawn for the chosen style and scale with Pill size; Hi-Fi has its own pixel-art card.
 
-While a card is up, the pill doesn't repeat its message. VoiceOver still reads it. Outside Hi-Fi, a card that closes by itself counts down with a ring around its close button, and a failure shows a warning triangle by its title. A paused take reads "Paused" where the level meter was (Hi-Fi keeps its own paused look). Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
+While a card is up, the pill doesn't repeat its message. VoiceOver still reads it. A card that closes by itself counts down with a ring around its close button, or with a segmented bar on Hi-Fi, and a failure shows a warning triangle by its title. A paused take reads "Paused" where the level meter was. Readout colour is Amber, Cool white or Red and applies to Hi-Fi only.
 
 ### Pill size
 
@@ -434,8 +434,8 @@ Pill size is Automatic, Small, Standard or Large and applies to every style exce
 
 - Automatic chooses Large when the screen the pill appears on is at least 2000 pt wide and Standard otherwise.
 - Small is the compact size, which used to be Standard (Hi-Fi at 146×32 pt).
-- Standard draws everything at about 1.5 times the Small size (Hi-Fi at 219×48 pt on a Retina display). Cards are 336 pt wide. On a display that isn't Retina, the Hi-Fi pill and card stay at their Small size so the pixel art stays sharp.
-- Large draws everything at about twice the Small size (Hi-Fi at 292×64 pt).
+- Standard draws everything at about 1.5 times the Small size (Hi-Fi at 219×48 pt). Cards are 336 pt wide.
+- Large draws everything at about twice the Small size (Hi-Fi at 292×64 pt). Hi-Fi has separate pixel art for each size, so it stays sharp on any display.
 - If you'd picked Standard before, you keep Standard, which is now bigger. Pick Small to get the old size back.
 - Sizes are in points, so Automatic only adjusts proportion on large screens.
 - A size change applies the next time the live pill appears, and the preview shows Automatic as Standard.

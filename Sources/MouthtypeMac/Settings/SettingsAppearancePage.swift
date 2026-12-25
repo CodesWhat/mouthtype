@@ -196,9 +196,9 @@ private struct PreviewWidthKey: PreferenceKey {
     ) -> NSImage? {
         let canvas = PreviewFit.canvas
         let scale = skin.scale(for: size, visibleWidth: 0)
-        let height = skin.pillHeight * skin.drawFactor(scale, backing: 2) + 2 * PillGeometry.verticalMargin
+        let height = skin.pillHeight * scale.factor + 2 * PillGeometry.verticalMargin
         let frame = NSRect(x: 0, y: 0, width: canvas.width, height: height)
-        guard let view = try? PillSkinFactory.make(skin, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment, backing: 2) else { return nil }
+        guard let view = try? PillSkinFactory.make(skin, frame: frame, scale: scale, readout: readout, glassEnvironment: glassEnvironment) else { return nil }
         view.appearance = wallpaper.appearance
         view.appear(reduceMotion: true)
         view.showRecording(locked: false)

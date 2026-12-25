@@ -1,6 +1,6 @@
 import AppKit
 
-/// Draws a card control from art: composed at 1 art pixel per pixel, then magnified at the card's art scale with no
+/// Draws a card control from art: composed at 1 art pixel per pixel and drawn at 1 point per art pixel with no
 /// smoothing. Not flipped, so the image draws upright.
 @MainActor
 private func drawArt(_ image: CGImage, in bounds: CGRect) {
@@ -10,12 +10,10 @@ private func drawArt(_ image: CGImage, in bounds: CGRect) {
     context.draw(image, in: bounds)
 }
 
-/// A bevelled pixel button: the cap's 9-slice with the label engraved live in the 5x7 face. The first button of a card
+/// A bevelled pixel button: the cap's 9-slice with the label engraved live in the capitals face. The first button of a card
 /// is lit in the readout colour, the rest are engraved grey; the pressed cap drops and the label sinks with it.
 @MainActor
 final class HiFiButtonView: CardControlView {
-    /// Points per art pixel.
-    var k: CGFloat = 1 { didSet { needsDisplay = true } }
     var assets: HiFiCardAssets?
     /// The label as drawn: uppercase, in the face's alphabet.
     var label = ""
@@ -26,7 +24,7 @@ final class HiFiButtonView: CardControlView {
     override var isFlipped: Bool { false }
 
     /// The art size of the button, in art pixels.
-    private var artSize: (w: Int, h: Int) { (max(1, Int((bounds.width / k).rounded())), max(1, Int((bounds.height / k).rounded()))) }
+    private var artSize: (w: Int, h: Int) { (max(1, Int(bounds.width.rounded())), max(1, Int(bounds.height.rounded()))) }
 
     /// The composed button at 1x, for drawing and for tests.
     func artImage() -> CGImage? {
@@ -36,7 +34,7 @@ final class HiFiButtonView: CardControlView {
         canvas.nineSlice(isPressed ? assets.buttonDown : assets.buttonUp, slices: slices, in: .init(x: 0, y: 0, w: w, h: h))
         let base = isPrimary ? litHex : assets.spec.colors.engraveHi
         let color = isHovered && !isPressed ? HiFiCanvas.mix(base, "#ffffff", 0.35) : PillLayout.color(hex: base)
-        if let text = assets.font5.image(for: label, color: color) {
+        if let text = assets.labelFont.image(for: label, color: color) {
             let dy = isPressed ? assets.metrics.button.labelPressedDy : 0
             canvas.draw(text, x: (w - text.width) / 2, y: (h - text.height) / 2 + dy)
         }
@@ -57,8 +55,6 @@ final class HiFiButtonView: CardControlView {
 /// The title bar's pixel close button, in a hit area (at least 24 pt square) larger than the art so it is easy to land on.
 @MainActor
 final class HiFiCloseView: CardControlView {
-    /// Points per art pixel.
-    var k: CGFloat = 1 { didSet { needsDisplay = true } }
     var assets: HiFiCardAssets?
     /// Where the art sits in the hit area, in art pixels from its top-left.
     var artOrigin = (x: 0, y: 0)
@@ -88,11 +84,10 @@ private final class HiFiReadoutProxy: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// The Hi-Fi delivery card: a brushed-metal window with a pixel title bar (status LED, header, close), the transcript
-/// in an amber VFD panel in the 5x7 face, bevelled pixel buttons, and a pixel countdown bar in the panel. The window is
-/// composed at 1 art pixel per pixel and magnified by the pill's art scale (1, 1.5 on a 2x display, or 2), so every art pixel
-/// is a whole number of device pixels. All of it
-/// is display: the buttons run the same actions on the original text.
+/// The Hi-Fi delivery card: a brushed-metal window with a title (a warning sign after a failure's), a close button,
+/// the transcript in an amber VFD panel in the mixed-case pixel face, bevelled pixel buttons and a pixel countdown bar
+/// in the panel. The window is composed at 1 art pixel per pixel and shown at 1 point per art pixel, from the art of
+/// the pill's size. All of it is display: the buttons run the same actions on the original text.
 @MainActor
 final class HiFiCardView: NSView {
     var onAction: (@MainActor (CardAction) -> Void)?
@@ -111,15 +106,14 @@ final class HiFiCardView: NSView {
     private(set) var faceImage: CGImage?
     private(set) var scrollOffset = 0
     private var state: CardViewState?
-    private var k: CGFloat = 1
     private var fraction: CGFloat?
     private var scrollRemainder: CGFloat = 0
 
-    var faceSize: CGSize { frames.map { CGSize(width: CGFloat($0.width) * k, height: CGFloat($0.height) * k) } ?? .zero }
+    var faceSize: CGSize { frames.map { CGSize(width: $0.width, height: $0.height) } ?? .zero }
     var buttonViews: [CardAction: HiFiButtonView] { Dictionary(uniqueKeysWithValues: buttons.map { ($0.action, $0.view) }) }
     var closeView: HiFiCloseView { close }
     var vfdLinesVisible: Int { frames?.visibleLines ?? 0 }
-    /// What VoiceOver reads for the readout: the original-case text, not the capitals the pixels draw.
+    /// What VoiceOver reads for the readout: the original text, not what the pixels make of it.
     var spokenText: String { proxy.accessibilityLabel() ?? "" }
 
     override var isFlipped: Bool { false }
@@ -152,29 +146,22 @@ final class HiFiCardView: NSView {
     /// The error ink: the palette's own, which a readout colour never equals.
     var errorColor: CGColor { PillLayout.color(hex: palette.error) }
 
-    private func accentHex(_ kind: DeliveryCard.Kind) -> String {
-        kind.isQuestion ? palette.hot : kind.isQuiet ? palette.normal : palette.error
+    /// The title's ink: the error colour for a failure, engraved white otherwise.
+    func titleColor(for card: DeliveryCard) -> CGColor {
+        PillLayout.color(hex: card.tone == .alert ? palette.error : assets.spec.colors.engraveHi)
     }
-
-    /// The status LED's colour: the error ink for a failure, the readout's quiet and question tones otherwise.
-    func accentColor(for kind: DeliveryCard.Kind) -> CGColor { PillLayout.color(hex: accentHex(kind)) }
 
     // MARK: Render
 
-    /// The header as the pixel face writes it: it has no Command glyph, so it spells the keys out.
-    static func hifiHeader(_ card: DeliveryCard) -> String {
-        card.header.replacingOccurrences(of: DeliveryCard.pasteKeys, with: "Cmd+V")
-    }
-
-    /// Whether the pixel face can show all of `card`'s text as written. When it can't (other scripts, symbols), the
+    /// Whether the pixel faces can show all of `card`'s text as written. When they can't (other scripts, symbols), the
     /// delivery draws on the Classic card instead, so the user's text is never turned into `?`.
     static func canRender(_ card: DeliveryCard, assets: HiFiCardAssets) -> Bool {
-        let lines = hifiHeader(card).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let lines = card.header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         var texts = Array(lines.dropFirst())
         if let transcript = card.shownTranscript { texts.append(transcript) }
         if let pair = card.pair { texts += [pair.heard, pair.corrected] }
-        return HiFiCardText.canDraw(lines.first ?? "", metrics: assets.font3.metrics)
-            && texts.allSatisfy { HiFiCardText.canDraw($0, metrics: assets.font5.metrics) }
+        return HiFiCardText.canDraw(lines.first ?? "", metrics: assets.labelFont.metrics)
+            && texts.allSatisfy { HiFiCardText.canDraw($0, metrics: assets.bodyFont.metrics) }
     }
 
     /// The labels a button can show, the current one first, then the others it may change to (for sizing).
@@ -196,54 +183,51 @@ final class HiFiCardView: NSView {
     /// Lays out and draws `state` at `scale`; `remaining` and `fraction` are the countdown's seconds left and bar fill.
     /// Returns the card's size.
     @discardableResult
-    func render(
-        _ new: CardViewState, scale: PillScale, readout: PillReadoutColour, remaining: TimeInterval?, fraction: CGFloat?, backing: CGFloat = 2
-    ) -> CGSize {
+    func render(_ new: CardViewState, readout: PillReadoutColour, remaining: TimeInterval?, fraction: CGFloat?) -> CGSize {
         let isNew = state?.card != new.card
         state = new
-        k = scale.artFactor(backing: backing)
         self.readout = readout
         self.fraction = fraction
         let m = assets.metrics
-        let m3 = assets.font3.metrics, m5 = assets.font5.metrics
+        let caps = assets.labelFont.metrics, body = assets.bodyFont.metrics
         let card = new.card
 
-        let headerLines = Self.hifiHeader(card).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let headerLines = card.header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        let warning = card.tone == .alert ? assets.pill.sprites["warn"].map { (w: $0.width, h: $0.height) } : nil
+        let titleRoom = HiFiCardLayout.titleMaxWidth(m, closeSize: assets.closeUp.width, warningWidth: warning?.w ?? 0)
         let titleLines = HiFiCardText.wrap(
-            [(HiFiCardText.display(headerLines.first ?? "", metrics: m3), .normal)], metrics: m3, maxWidth: HiFiCardLayout.titleMaxWidth(m)
-        )
+            [(HiFiCardText.display(headerLines.first ?? "", metrics: caps), .normal)], metrics: caps, maxWidth: titleRoom)
         title = titleLines.first.map(HiFiCardText.text(of:)) ?? ""
         let overflow = titleLines.dropFirst().map(HiFiCardText.text(of:))
-        let detail = (overflow + headerLines.dropFirst().map { HiFiCardText.display($0, metrics: m5) }).joined(separator: "\n")
+        let detail = (overflow + headerLines.dropFirst().map { HiFiCardText.display($0, metrics: body) }).joined(separator: "\n")
 
         var pieces: [(text: String, style: HiFiCardText.Style)] = []
-        if !detail.isEmpty { pieces.append((detail, .detail)) }
-        var body: [(text: String, style: HiFiCardText.Style)] = []
+        if !detail.isEmpty { pieces.append((detail, .normal)) }
+        var panel: [(text: String, style: HiFiCardText.Style)] = []
         if let text = card.shownTranscript {
-            body = [(HiFiCardText.display(text.trimmingCharacters(in: .whitespacesAndNewlines), metrics: m5), .normal)]
+            panel = [(HiFiCardText.display(text.trimmingCharacters(in: .whitespacesAndNewlines), metrics: body), .normal)]
         } else if let pair = card.pair {
-            body = [(HiFiCardText.display("\(pair.heard) \u{2192} ", metrics: m5), .normal), (HiFiCardText.display(pair.corrected, metrics: m5), .emphasis)]
+            panel = [(HiFiCardText.display("\(pair.heard) \u{2192} ", metrics: body), .normal), (HiFiCardText.display(pair.corrected, metrics: body), .emphasis)]
         }
-        if !pieces.isEmpty && !body.isEmpty { pieces.append(("\n", .normal)) }
-        pieces += body
-        lines = HiFiCardText.wrap(pieces, metrics: m5, maxWidth: HiFiCardLayout.textMaxWidth(m))
+        if !pieces.isEmpty && !panel.isEmpty { pieces.append(("\n", .normal)) }
+        pieces += panel
+        lines = HiFiCardText.wrap(pieces, metrics: body, maxWidth: HiFiCardLayout.textMaxWidth(m))
         if isNew { scrollOffset = 0 }
         scrollOffset = max(0, min(scrollOffset, lines.count - m.maxLines))
 
         let labelWidths = card.actions.map { action in
             Self.labels(for: action, in: new, remaining: remaining)
-                .map { m5.width(of: HiFiCardText.display($0, metrics: m5)) }.max() ?? 0
+                .map { caps.width(of: HiFiCardText.display($0, metrics: caps)) }.max() ?? 0
         }
         let layout = HiFiCardLayout.make(
             .init(
-                titleWidth: m3.width(of: title), lineCount: lines.count, lineHeight: m5.cellHeight,
-                hasBar: card.countdown != nil, buttonLabelWidths: labelWidths
-            ), m)
+                titleWidth: caps.width(of: title), titleHeight: caps.cellHeight, warning: warning, lineCount: lines.count,
+                lineHeight: body.cellHeight, hasBar: card.countdown != nil, buttonLabelWidths: labelWidths
+            ), m, closeSize: assets.closeUp.width)
         frames = layout
         let size = faceSize
         setFrameSize(size)
 
-        close.k = k
         close.artOrigin = (layout.close.x - layout.closeHit.x, layout.close.y - layout.closeHit.y)
         close.frame = viewRect(layout.closeHit)
         close.needsDisplay = true
@@ -253,7 +237,6 @@ final class HiFiCardView: NSView {
         for (index, action) in card.actions.enumerated() where index < layout.buttons.count {
             let view = HiFiButtonView(frame: viewRect(layout.buttons[index]))
             view.assets = assets
-            view.k = k
             view.isPrimary = index == 0
             view.litHex = palette.text
             view.isActive = !new.copied
@@ -285,10 +268,10 @@ final class HiFiCardView: NSView {
 
     private func refreshButtonLabels(remaining: TimeInterval?) {
         guard let state else { return }
-        let m5 = assets.font5.metrics
+        let caps = assets.labelFont.metrics
         for entry in buttons {
             let current = Self.labels(for: entry.action, in: state, remaining: remaining)[0]
-            entry.view.label = HiFiCardText.display(current, metrics: m5)
+            entry.view.label = HiFiCardText.display(current, metrics: caps)
             entry.view.setAccessibilityLabel(current)
             entry.view.setAccessibilityRole(.button)
             entry.view.setAccessibilityElement(true)
@@ -299,7 +282,7 @@ final class HiFiCardView: NSView {
     /// A rect in art pixels (top-left origin) as a frame in this view.
     private func viewRect(_ rect: PillLayout.Rect) -> CGRect {
         guard let frames else { return .zero }
-        return CGRect(x: CGFloat(rect.x) * k, y: CGFloat(frames.height - rect.y - rect.h) * k, width: CGFloat(rect.w) * k, height: CGFloat(rect.h) * k)
+        return CGRect(x: rect.x, y: frames.height - rect.y - rect.h, width: rect.w, height: rect.h)
     }
 
     // MARK: Scrolling
@@ -315,7 +298,7 @@ final class HiFiCardView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard lines.count > assets.metrics.maxLines else { super.scrollWheel(with: event); return }
-        scrollRemainder += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / (9 * k) : event.scrollingDeltaY
+        scrollRemainder += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / CGFloat(assets.bodyFont.metrics.cellHeight + assets.metrics.vfd.lineGap) : event.scrollingDeltaY
         let steps = Int(scrollRemainder)
         guard steps != 0 else { return }
         scrollRemainder -= CGFloat(steps)
@@ -333,34 +316,26 @@ final class HiFiCardView: NSView {
         if let faceImage { drawArt(faceImage, in: bounds) }
     }
 
-    /// The window at 1x: frame, title plate with its LED and header, and the VFD with its text and bar.
+    /// The window at 1x: frame, title with its warning sign, and the VFD with its text and bar.
     private func composeFace() -> CGImage? {
         guard let frames, let state, let canvas = HiFiCanvas(width: frames.width, height: frames.height),
             let frameSlices = assets.slices(of: "frame")
         else { return nil }
         let c = assets.spec.colors, m = assets.metrics
         let p = palette
-        let kind = state.card.kind
-        let isFailure = !kind.isQuestion && !kind.isQuiet
         canvas.nineSlice(assets.frame, slices: frameSlices, in: .init(x: 0, y: 0, w: frames.width, h: frames.height))
 
-        canvas.fill(frames.plate, PillLayout.color(hex: c.metal))
-        canvas.fill(frames.plate.x, frames.plate.y, frames.plate.w, 1, HiFiCanvas.mix(c.metal, c.metalHi, 0.4))
-        if let led = assets.pill.sprites["led_on"], let tinted = HiFiCanvas.tinted(led, accentColor(for: kind)) {
-            canvas.draw(tinted, x: frames.led.x, y: frames.led.y)
-            canvas.fill(frames.led.x + 1, frames.led.y + 1, 1, 1, HiFiCanvas.mix(accentHex(kind), "#ffffff", 0.55))
-        }
-        if let ear = assets.font5.image(for: String(HiFiCardText.ear), color: PillLayout.color(hex: c.engraveHi)) {
-            canvas.draw(ear, x: frames.ear.x, y: frames.ear.y)
-        }
-        let titleInk = isFailure ? p.error : c.engraveHi
-        if let text = assets.font3.image(for: title, color: PillLayout.color(hex: titleInk)) {
+        let ink = titleColor(for: state.card)
+        if let text = assets.labelFont.image(for: title, color: ink) {
             canvas.draw(text, x: Int(frames.titleOrigin.x), y: Int(frames.titleOrigin.y))
+        }
+        if let warning = frames.warning, let sign = assets.pill.sprites["warn"].flatMap({ HiFiCanvas.tinted($0, ink) }) {
+            canvas.draw(sign, x: warning.x, y: warning.y)
         }
 
         if let vfd = frames.vfd, let vfdSlices = assets.slices(of: "vfd") {
             canvas.nineSlice(assets.vfd, slices: vfdSlices, in: vfd)
-            let cell = assets.font5.metrics.cellHeight
+            let cell = assets.bodyFont.metrics.cellHeight
             let step = cell + m.vfd.lineGap
             let visible = lines.dropFirst(scrollOffset).prefix(frames.visibleLines)
             for (row, line) in visible.enumerated() {
@@ -370,10 +345,9 @@ final class HiFiCardView: NSView {
                     switch run.style {
                     case .normal: hex = p.text
                     case .emphasis: hex = p.hot
-                    case .detail: hex = isFailure ? p.error : p.normal
                     }
-                    let x = Int(frames.textOrigin.x) + (drawn.isEmpty ? 0 : assets.font5.width(of: drawn) + assets.font5.metrics.gap)
-                    if let text = assets.font5.image(for: run.text, color: PillLayout.color(hex: hex)) {
+                    let x = Int(frames.textOrigin.x) + (drawn.isEmpty ? 0 : assets.bodyFont.width(of: drawn) + assets.bodyFont.metrics.gap)
+                    if let text = assets.bodyFont.image(for: run.text, color: PillLayout.color(hex: hex)) {
                         canvas.draw(text, x: x, y: Int(frames.textOrigin.y) + row * step)
                     }
                     drawn += run.text

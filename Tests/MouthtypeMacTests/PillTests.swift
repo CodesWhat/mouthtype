@@ -304,13 +304,12 @@ func makePillController(skin: PillSkinKind? = nil, level: @escaping @MainActor (
     }
 
     @Test func pillIsTheDrawnSizeAndTheSkinAgrees() throws {
-        let assets = try PillAssets.loadHiFi()
-        #expect(HiFiPillView.artSize == CGSize(width: assets.layout.size.w, height: assets.layout.size.h))
+        let assets = try PillAssets.loadHiFi(.small)
+        #expect(HiFiPillView.smallSize == CGSize(width: assets.layout.size.w, height: assets.layout.size.h))
         let view = HiFiPillView(frame: NSRect(origin: .zero, size: PillController.panelSize), assets: assets)
-        #expect(view.pillSize == CGSize(width: 146 * view.artScale, height: 32 * view.artScale))
+        #expect(view.pillSize == CGSize(width: 146, height: 32))
         #expect(PillController.panelSize.width >= view.pillSize.width)
         #expect(PillController.panelSize.height >= view.pillSize.height + 2 * PillController.pillPadding)
-        #expect(view.artScale.rounded() == view.artScale)
         #expect(assets.layout.meter.columns == BarModel.barCount)
         #expect(assets.layout.meter.segmentsPerColumn == BarModel.segmentRows)
     }
@@ -330,7 +329,7 @@ func makePillController(skin: PillSkinKind? = nil, level: @escaping @MainActor (
 
     @Test func longMessagesScrollAndShortOnesStayPut() {
         let controller = makePillController(skin: .hifi)
-        controller.showMessage("Too short", duration: 5)
+        controller.showMessage("Copied", duration: 5)
         #expect(controller.skin.messageScrollDistance == 0)
         controller.showMessage("Secure field, not pasted. Copied to the clipboard instead.", duration: 5)
         #expect(controller.skin.messageScrollDistance > 0)

@@ -605,6 +605,28 @@ private enum GeometryHelper {
         #expect(image.luminance(CGPoint(x: cluster.minX + 1, y: cluster.midY)) < 0.05)
     }
 
+    /// The sign is the first run of red columns on the headline; a clear gap follows it before the text's ink.
+    @Test func anErrorsWarningSignStandsClearOfItsHeadline() throws {
+        let notch = NotchGeometry.measure(notchScreen)
+        FontRegistry.registerBundledFonts()
+        let view = make(notch: notch)
+        view.showMessage(PillMessage("Paste failed", isError: true), overRecording: false)
+        let image = try render(view)
+        let body = view.bodyFrame
+        let below = body.height - NotchPillLayout.restingHeight(notch)
+        let inked = stride(from: body.minX + 4, to: body.maxX - 4, by: 0.5).map { x in
+            stride(from: body.minY + 2, to: body.minY + below, by: 0.5).contains { y in
+                let p = image.pixel(CGPoint(x: x, y: y))
+                return p.r > 0.5 && p.g < 0.55
+            }
+        }
+        let sign = try #require(inked.firstIndex(of: true))
+        let signEnd = try #require(inked[sign...].firstIndex(of: false))
+        let text = try #require(inked[signEnd...].firstIndex(of: true))
+        #expect(CGFloat(signEnd - sign) * 0.5 >= NotchPillLayout.markSize, "the first run is the sign")
+        #expect(CGFloat(text - signEnd) * 0.5 >= 4.5, "gap \(CGFloat(text - signEnd) * 0.5)")
+    }
+
     @Test func aMessageDropsBelowTheNotchRowAndAnErrorKeepsItsTint() throws {
         let notch = NotchGeometry.measure(notchScreen)
         func redPixels(_ image: Image, in region: CGRect) -> Int {

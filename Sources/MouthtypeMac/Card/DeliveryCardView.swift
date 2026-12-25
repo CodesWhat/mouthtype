@@ -352,7 +352,9 @@ final class DeliveryCardView: NSView {
         pillScale = scale
         self.embedded = embedded
         hifiReadout = readout
-        if style == .hifi, hifi == nil, let assets = HiFiCardAssets.shared {
+        // Each size has its own art, so a change of size takes a new window.
+        if style == .hifi, hifi?.assets.size != scale, let assets = HiFiCardAssets.shared(scale) {
+            hifi?.removeFromSuperview()
             let window = HiFiCardView(assets: assets)
             window.onAction = { [weak self] in self?.onAction?($0) }
             window.onDismiss = { [weak self] in self?.onDismiss?() }
@@ -592,7 +594,7 @@ final class DeliveryCardView: NSView {
     private func renderHiFi(_ new: CardViewState) -> CGSize {
         guard let hifi else { return .zero }
         let k = self.k
-        let size = hifi.render(new, scale: pillScale, readout: hifiReadout, remaining: remaining, fraction: countdownFraction, backing: backing)
+        let size = hifi.render(new, readout: hifiReadout, remaining: remaining, fraction: countdownFraction)
         frames = nil
         let margin = CardLayout.shadowMargin * k
         let panelSize = CGSize(width: size.width + 2 * margin, height: size.height + 2 * margin)
