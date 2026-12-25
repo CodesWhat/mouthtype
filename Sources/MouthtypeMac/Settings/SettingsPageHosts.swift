@@ -16,7 +16,7 @@ extension SettingsView {
         switch page {
         case .home:
             DesignPage(
-                title: page.headline, summary: page.summary,
+                title: page.headline, summary: page.summary, maxWidth: DesignFrame.homeWidth,
                 trailing: {
                     Button("Transcribe a file…") { model.open(.transcribeFile) }
                         .buttonStyle(.designSecondary).fixedSize().accessibilityIdentifier("home-transcribe")

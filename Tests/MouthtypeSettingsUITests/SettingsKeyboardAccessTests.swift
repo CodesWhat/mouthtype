@@ -318,6 +318,44 @@ import Testing
         #expect(model.page == .home)
     }
 
+    /// Hiding the sidebar while a row has focus hands focus to the toggle; after showing it again arrows move the selection as before.
+    @Test func hidingTheSidebarMovesFocusToTheToggleAndArrowsWorkAfterShowingIt() async throws {
+        let (controller, window) = try await keyWindow(page: .stats, fullKeyboardAccess: true)
+        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        var rows = SettingsView.sidebarRowProxies(in: window)
+        let stats = try #require(SettingsPage.allCases.firstIndex(of: .stats)), dictionary = try #require(SettingsPage.allCases.firstIndex(of: .dictionary))
+        #expect(window.makeFirstResponder(rows[stats]))
+        window.toggleMouthtypeSidebar(nil)
+        await pump()
+        #expect(controller.model.sidebarHidden)
+        #expect(window.firstResponder === window.sidebarToggle, "responder \(String(describing: window.firstResponder))")
+        #expect(SettingsView.sidebarRowProxies(in: window).isEmpty, "page controls are not sidebar rows")
+        window.toggleMouthtypeSidebar(nil)
+        await pump()
+        window.contentView?.layoutSubtreeIfNeeded()
+        rows = SettingsView.sidebarRowProxies(in: window)
+        #expect(rows.count == SettingsPage.allCases.count)
+        #expect(window.makeFirstResponder(rows[stats]))
+        await pump()
+        try await press(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window)
+        #expect(controller.model.page == .dictionary)
+        #expect(window.firstResponder === rows[dictionary])
+    }
+
+    /// With Keyboard navigation off the list is what holds focus, and hiding the sidebar still moves it to the toggle.
+    @Test func hidingTheSidebarMovesListFocusToTheToggleWithKeyboardNavigationOff() async throws {
+        let (controller, window) = try await keyWindow(page: .stats, fullKeyboardAccess: false)
+        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        let sidebar = try keyViewChain(window).filter {
+            String(describing: type(of: $0)) == "KeyViewProxy" && $0.convert($0.bounds, to: nil).minX < SettingsTheme.sidebarWidth
+        }
+        let list = try #require(sidebar.max { $0.bounds.height < $1.bounds.height })
+        #expect(window.makeFirstResponder(list))
+        window.toggleMouthtypeSidebar(nil)
+        await pump()
+        #expect(window.firstResponder === window.sidebarToggle, "responder \(String(describing: window.firstResponder))")
+    }
+
     /// Warm open: the window already exists with the ring on one row, and a URL or menu route reopens it on another page. No row may keep the ring.
     @Test func warmPresentLeavesNoSidebarRowFocused() async throws {
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true)

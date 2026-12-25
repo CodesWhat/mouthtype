@@ -44,6 +44,11 @@ enum DesignPalette {
         static let c4 = pair(light: 0x3B4F0E, dark: 0xDBEBBA)
         static let track = pair(light: 0xD9D9DE, dark: 0x3C3C40)
         static let key = pair(light: 0xFFFFFF, dark: 0x38383B)
+        /// The page panel inset in the main window, and its hairline edge.
+        static let panel = pair(light: 0xFFFFFF, dark: 0x1F1F21)
+        static let panelEdge = pair(light: (0, 0, 0, 0.09), dark: (1, 1, 1, 0.10), contrastLight: (0, 0, 0, 0.45), contrastDark: (1, 1, 1, 0.5))
+        /// Icons and the version in the main window's sidebar: the Increase Contrast secondary ink, for easier reading.
+        static let sideGlyph = pair(light: 0x45454A, dark: 0xC8C8CC)
         /// The opaque ground under the sidebar tint (the last layer of `--side`).
         static let sideBase = pair(light: 0xE8E8EC, dark: 0x19191B)
         /// The two translucent stops of the `--side` 165deg gradient.
@@ -61,6 +66,9 @@ enum DesignPalette {
     static let ink3 = Color(nsColor: NS.ink3)
     static let sideInk = Color(nsColor: NS.sideInk)
     static let sideDanger = Color(nsColor: NS.sideDanger)
+    static let panel = Color(nsColor: NS.panel)
+    static let panelEdge = Color(nsColor: NS.panelEdge)
+    static let sideGlyph = Color(nsColor: NS.sideGlyph)
     static let hair = Color(nsColor: NS.hair)
     static let hair2 = Color(nsColor: NS.hair2)
     static let accent = Color(nsColor: NS.accent)

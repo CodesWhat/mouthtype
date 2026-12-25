@@ -7,6 +7,8 @@ Everything you can change in Mouthtype, page by page, in sidebar order.
 
 The Mouthtype window has six pages in the sidebar: **Home**, **Stats**, **Dictionary**, **Transforms**, **Style** and **Appearance**. A **Settings** row at the foot of the sidebar opens the Settings modal. The modal has General, Microphone, Mac and Health pages, plus an Advanced page while the Advanced options switch in its footer is on.
 
+The window opens at 1350 by 850, or smaller if your screen is, and resizes down to 900 by 620. To hide the sidebar, use the button beside the window's close, minimize and zoom buttons, press <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>S</kbd> or choose **View > Hide sidebar**. Mouthtype remembers the choice on this Mac.
+
 Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, more space between rows and stronger contrast. Mouthtype remembers the choice on this Mac. It only changes the Settings sheet.
 
 **Open Mouthtype** in the menu opens Home. **Settings…** (<kbd>Command</kbd>+<kbd>,</kbd>) opens the modal on General.
