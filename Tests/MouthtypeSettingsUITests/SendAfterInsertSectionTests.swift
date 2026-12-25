@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 
@@ -6,9 +7,8 @@ import Testing
 
 @MainActor @Suite(.serialized) struct SendAfterInsertSectionTests {
     private func throwaway(_ body: (UserDefaults) throws -> Void) throws {
-        let name = "SendAfterInsertSectionTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SendAfterInsertSectionTests")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         try body(defaults)
     }

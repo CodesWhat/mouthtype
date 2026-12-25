@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 
@@ -206,13 +207,12 @@ final class FakeMonotonicClock: @unchecked Sendable {
     }
 
     @Test func baselinePreferencePersistsAcrossRelaunchAndResets() throws {
-        let name = "TypingCalibrationTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("TypingCalibrationTests")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(TypingBaselinePreference.current(defaults) == 40)
         TypingBaselinePreference.accept(
             TypingCalibrationResult(wpm: 87.6, correctCharacters: 438, errorCharacters: 2, elapsed: 60), in: defaults)
-        let relaunched = try #require(UserDefaults(suiteName: name))
+        let relaunched = try #require(TestDefaults.suite(name))
         #expect(TypingBaselinePreference.current(relaunched) == 88)
         TypingBaselinePreference.reset(in: relaunched)
         #expect(TypingBaselinePreference.current(relaunched) == 40)
@@ -222,9 +222,8 @@ final class FakeMonotonicClock: @unchecked Sendable {
     }
 
     @Test func nothingButTheSpeedIsStored() throws {
-        let name = "TypingCalibrationTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("TypingCalibrationTests")
+        let defaults = try #require(TestDefaults.suite(name))
         TypingBaselinePreference.accept(
             TypingCalibrationResult(wpm: 70, correctCharacters: 350, errorCharacters: 3, elapsed: 60), in: defaults)
         let stored = defaults.persistentDomain(forName: name) ?? [:]

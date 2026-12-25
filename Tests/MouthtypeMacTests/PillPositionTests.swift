@@ -1,9 +1,10 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @Suite struct PillPositionPreferenceTests {
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: "pill-position-\(UUID().uuidString)")! }
+    private func defaults() -> UserDefaults { TestDefaults.make("pill-position") }
 
     @Test func bottomIsTheDefaultAndChoicesPersist() {
         let defaults = defaults()
@@ -194,7 +195,7 @@ import Testing
         skin: PillSkinKind = .classic, position: PillPosition
     ) -> (controller: PillController, defaults: UserDefaults) {
         _ = NSApplication.shared
-        let defaults = UserDefaults(suiteName: "pill-position-controller-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("pill-position-controller")
         PillSkinPreference.set(skin, in: defaults)
         PillSizePreference.set(.standard, in: defaults)
         PillPositionPreference.set(position, in: defaults)
@@ -417,9 +418,8 @@ import Testing
 @MainActor
 @Suite struct PillPositionSettingsTests {
     @Test func theModelPersistsThePositionAndTellsThePill() {
-        let name = "PillPositionSettings-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("PillPositionSettings")
+        let defaults = TestDefaults.suite(name)!
         var selected: [PillSkinKind] = []
         let model = SettingsModel(defaults: defaults, onSkinChanged: { selected.append($0) })
         #expect(model.pillPosition == .bottom)

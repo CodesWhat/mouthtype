@@ -1,11 +1,12 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @Suite struct StyleContextsTests {
     private func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "mouthtype.style-contexts.tests.\(UUID().uuidString)")!
+        TestDefaults.make("mouthtype.style-contexts.tests")
     }
 
     private let casual = StylePreset.casual.options

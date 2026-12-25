@@ -1,6 +1,7 @@
 import AppKit
 import AVFAudio
 import Foundation
+import MouthtypeTestSupport
 import ServiceManagement
 import Synchronization
 import Testing
@@ -210,15 +211,12 @@ private final class FakeLoginService: LoginItemService {
             #expect(player.numberOfLoops == 0)
         }
         #expect(Set([ClickSoundPlayer.startName, ClickSoundPlayer.stopName, ClickSoundPlayer.errorName]).count == 3)
-        let suite = "SoundTests-\(UUID().uuidString)"
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        #expect(ClickSoundPlayer(defaults: UserDefaults(suiteName: suite)!).loadedAll)
+        #expect(ClickSoundPlayer(defaults: TestDefaults.make("SoundTests")).loadedAll)
     }
 
     @Test func quietDelayUsesDecodedStartCueAndRespectsDisabledSounds() throws {
-        let suite = "SoundQuietTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("SoundQuietTests")
+        let defaults = try #require(TestDefaults.suite(suite))
         let cue = try AVAudioPlayer(contentsOf: #require(ClickSoundPlayer.cueURL(ClickSoundPlayer.startName)))
         let player = ClickSoundPlayer(defaults: defaults)
         #expect(player.startCueDuration == cue.duration)
@@ -229,9 +227,8 @@ private final class FakeLoginService: LoginItemService {
     }
 
     @Test func soundsDefaultToOnAndFollowTheSwitch() {
-        let suite = "SoundPrefTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("SoundPrefTests")
+        let defaults = TestDefaults.suite(suite)!
         #expect(SoundPreference.isEnabled(defaults))
         SoundPreference.set(false, in: defaults)
         #expect(!SoundPreference.isEnabled(defaults))
@@ -370,9 +367,8 @@ private final class FakeLoginService: LoginItemService {
 @MainActor
 @Suite struct ActionsMenuTests {
     @Test func aChosenDictationComboTakesPrecedenceOverPasteLast() {
-        let suite = "ActionsMenuTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("ActionsMenuTests")
+        let defaults = TestDefaults.suite(suite)!
         ShortcutSettings.save(DictationShortcut(keyCode: 9, modifiers: CGEventFlags.maskCommand.rawValue | CGEventFlags.maskControl.rawValue, keyName: "V"), in: defaults)
         let section = ActionsMenuSection(defaults: defaults, onPasteLast: {}, onCopyLast: {})
         #expect(section.items[0].keyEquivalent.isEmpty)
@@ -383,9 +379,8 @@ private final class FakeLoginService: LoginItemService {
         #expect(section.items[0].keyEquivalent == "v")
     }
     @Test func dailyActionsKeepShortcutsAndSoundPreference() {
-        let suite = "ActionsMenuTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("ActionsMenuTests")
+        let defaults = TestDefaults.suite(suite)!
         let section = ActionsMenuSection(defaults: defaults, onPasteLast: {}, onCopyLast: {})
         let titles = section.items.map(\.title)
         #expect(titles == ["Paste Last Take", "Copy Last Take"])

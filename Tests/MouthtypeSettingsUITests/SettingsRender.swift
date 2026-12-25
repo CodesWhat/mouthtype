@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
@@ -11,7 +12,7 @@ import Testing
 
     /// A store over a fresh temp directory with `icons` (host to image data) already on disk and a fetch that never leaves the process.
     static func fakeFavicons(icons: [String: Data] = [:]) -> SiteFaviconStore {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-render-favicons-\(UUID().uuidString)", isDirectory: true)
+        let directory = TestScratch.folder("mouthtype-render-favicons")
         if !icons.isEmpty {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for (host, data) in icons { try? data.write(to: directory.appendingPathComponent(host + ".icon")) }

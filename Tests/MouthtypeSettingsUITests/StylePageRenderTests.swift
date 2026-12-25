@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -16,9 +17,9 @@ import MouthtypeCore
 }
 
 @MainActor @Suite(.serialized) struct StylePageRenderTests {
-    private func makeModel(rules: Bool = true) throws -> (SettingsModel, UserDefaults, () -> Void) {
-        let name = "StylePageRender-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+    private func makeModel(rules: Bool = true) throws -> (SettingsModel, UserDefaults) {
+        let name = TestDefaults.name("StylePageRender")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         if rules {
@@ -27,7 +28,7 @@ import MouthtypeCore
             model.setAppStyle(bundleID: "com.apple.Terminal", appName: "Terminal", tone: .veryCasual)
             model.setAppStyle(bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", tone: .formal)
         }
-        return (model, defaults, { defaults.removePersistentDomain(forName: name) })
+        return (model, defaults)
     }
 
     private let actions = SettingsActions(cleaner: StyleStubCleaner())
@@ -41,8 +42,7 @@ import MouthtypeCore
 
     @Test(arguments: [false, true])
     func everyTabRendersInLightAndDark(dark: Bool) throws {
-        let (model, _, cleanup) = try makeModel()
-        defer { cleanup() }
+        let (model, _) = try makeModel()
         for tab in StyleTab.allCases {
             let bitmap = try SettingsRender.render(page(model, tab), dark: dark, size: size)
             #expect(bitmap.pixelsWide >= Int(size.width))
@@ -51,8 +51,7 @@ import MouthtypeCore
     }
 
     @Test func styleRendersInsideTheWindowAtMinimumSize() throws {
-        let (model, _, cleanup) = try makeModel()
-        defer { cleanup() }
+        let (model, _) = try makeModel()
         model.page = .style
         let bitmap = try SettingsRender.render(model: model, actions: actions, dark: false, size: SettingsTheme.minimumSize)
         #expect(bitmap.pixelsWide >= 860)
@@ -60,8 +59,7 @@ import MouthtypeCore
     }
 
     @Test func tonePickMovesTheContextAndOtherFollowsTheDefaultTone() throws {
-        let (model, defaults, cleanup) = try makeModel(rules: false)
-        defer { cleanup() }
+        let (model, defaults) = try makeModel(rules: false)
         #expect(model.appStyles.contexts.tone(.personal) == .casual)
         model.setContextTone(.personal, .veryCasual)
         #expect(model.appStyles.contexts.tone(.personal) == .veryCasual)
@@ -72,8 +70,7 @@ import MouthtypeCore
     }
 
     @Test func addingAndRemovingMembersPersists() throws {
-        let (model, defaults, cleanup) = try makeModel(rules: false)
-        defer { cleanup() }
+        let (model, defaults) = try makeModel(rules: false)
         model.addContextSite(.email, domain: "fastmail.com")
         model.addContextApp(.email, bundleID: "com.readdle.smartemail-Mac", appName: "Spark")
         #expect(try AppCleanupStyles.load(defaults).contexts.context(host: "fastmail.com") == .email)
@@ -86,8 +83,7 @@ import MouthtypeCore
     }
 
     @Test func existingToneRuleIsReplacedByTheListYouAddItToButALevelRuleStays() throws {
-        let (model, _, cleanup) = try makeModel(rules: false)
-        defer { cleanup() }
+        let (model, _) = try makeModel(rules: false)
         model.setAppStyle(bundleID: "org.example.Chat", appName: "Chat", tone: .formal)
         model.addContextApp(.personal, bundleID: "org.example.Chat", appName: "Chat")
         #expect(model.appStyles.entries.isEmpty)
@@ -117,9 +113,8 @@ import MouthtypeCore
     /// The translate rows, with the Download button showing. The lookup is a fake, never the framework.
     @Test(arguments: [false, true])
     func theTranslateRowsOfferADownloadWhenTheLanguageIsMissing(dark: Bool) async throws {
-        let name = "StylePageRender-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("StylePageRender")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         DictationLanguageSetting.setAutoDetectLanguages([.english], in: defaults)
         let model = SettingsModel(
@@ -139,9 +134,8 @@ import MouthtypeCore
     /// Auto with one detectable language missing: the row names it and offers Download. The lookup is a fake.
     @Test(arguments: [false, true])
     func theTranslateRowNamesTheLanguageAutoIsMissing(dark: Bool) async throws {
-        let name = "StylePageRender-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("StylePageRender")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         DictationLanguageSetting.setAutoDetectLanguages([.english, .german], in: defaults)
         let model = SettingsModel(
@@ -160,8 +154,7 @@ import MouthtypeCore
     }
 
     @Test func nothingOnThePageIsTruncated() throws {
-        let (model, _, cleanup) = try makeModel()
-        defer { cleanup() }
+        let (model, _) = try makeModel()
         for tab in StyleTab.allCases {
             let (view, _) = SettingsRender.host(page(model, tab), dark: false, size: NSSize(width: 640, height: 1500))
             var clipped: [String] = []

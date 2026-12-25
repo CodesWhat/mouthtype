@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -21,7 +22,7 @@ private final class CardRig {
     init(skin: String, size: String = "standard") {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
-        defaults = UserDefaults(suiteName: "card-skin-test-\(UUID().uuidString)")!
+        defaults = TestDefaults.make("card-skin-test")
         defaults.set(skin, forKey: "pillSkin")
         defaults.set(size, forKey: "pillSize")
         pill = PillController(level: { .silence }, defaults: defaults)

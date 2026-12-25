@@ -6,7 +6,7 @@ import Testing
 
 @MainActor @Suite(.serialized) struct DictationHookSectionTests {
     @Test(arguments: [false, true]) func theSectionRendersEmptyChosenAndUnrunnable(enlarged: Bool) throws {
-        let fixture = try SettingsTransferFixture(suiteInDirectory: true)
+        let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         FontRegistry.registerBundledFonts()
         let script = fixture.directory.appendingPathComponent("pause-music.sh")
@@ -33,7 +33,7 @@ import Testing
     }
 
     @Test func theNoteIsCheckedAgainWhenTheSectionAppearsAndTheWindowBecomesActive() throws {
-        let fixture = try SettingsTransferFixture(suiteInDirectory: true)
+        let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         let script = fixture.directory.appendingPathComponent("hook.sh")
         try Data("#!/bin/sh\n".utf8).write(to: script)
@@ -58,7 +58,7 @@ import Testing
     }
 
     @Test func theChoiceAndTheTextSwitchStayOutOfASettingsFile() throws {
-        let fixture = try SettingsTransferFixture(suiteInDirectory: true)
+        let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         fixture.defaults.set("/tmp/private-script.sh", forKey: DictationHook.pathKey)
         fixture.defaults.set(true, forKey: DictationHook.includeTextKey)

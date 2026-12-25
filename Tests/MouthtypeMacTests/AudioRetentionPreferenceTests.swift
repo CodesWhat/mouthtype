@@ -1,13 +1,13 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @Suite struct AudioRetentionPreferenceTests {
     @Test func absentAndUnknownValuesKeepBalancedWithoutOverwritingSavedValues() throws {
-        let name = "AudioRetentionTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("AudioRetentionTests")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(AudioRetentionPreference.load(defaults) == AudioRetentionPolicy())
         defaults.set("future-choice", forKey: AudioRetentionPreference.ageKey)
         defaults.set(true, forKey: AudioRetentionPreference.sizeKey)
@@ -18,9 +18,8 @@ import MouthtypeCore
 
     @Test(arguments: [(AudioRetentionAge.day1, TextRetentionAge.days7), (.days7, .day1)])
     func shortLimitsPersistIndependently(audio: AudioRetentionAge, text: TextRetentionAge) throws {
-        let name = "ShortRetention-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("ShortRetention")
+        let defaults = try #require(TestDefaults.suite(name))
         AudioRetentionPreference.setAge(audio, in: defaults)
         TextRetentionPreference.set(text, in: defaults)
         #expect(AudioRetentionPreference.load(defaults) == AudioRetentionPolicy(age: audio))
@@ -28,9 +27,8 @@ import MouthtypeCore
     }
 
     @Test func independentControlsRoundTripAndPreserveUnrelatedPreferences() throws {
-        let name = "AudioRetentionTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("AudioRetentionTests")
+        let defaults = try #require(TestDefaults.suite(name))
         defaults.set("untouched", forKey: "other-setting")
         AudioRetentionPreference.setAge(.noAgeLimit, in: defaults)
         AudioRetentionPreference.setSize(.gb10, in: defaults)

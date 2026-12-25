@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -90,9 +91,8 @@ import Testing
     // MARK: Swatch picker
 
     @Test func darkIsTheDefaultSwatchAndThePickerOffersOnlyLightAndDark() throws {
-        let name = "GlassPreview-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("GlassPreview")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(SettingsModel(defaults: defaults).previewWallpaper == .dark)
         #expect(PreviewWallpaper.allCases.map(\.title) == ["Light", "Dark"])
         #expect(PreviewWallpaper(rawValue: "desktop") == nil)

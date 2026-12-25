@@ -1,6 +1,7 @@
 import FluidAudio
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Synchronization
 import Testing
 
@@ -11,9 +12,8 @@ import Testing
     private func make(
         _ body: (SetupModel, UserDefaults, () -> [Bool]) -> Void
     ) {
-        let name = "SetupNamesTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupNamesTests")
+        let defaults = TestDefaults.suite(name)!
         var changes: [Bool] = []
         let model = SetupModel(
             diagnostics: SettingsDiagnostics(), engine: EngineHost(), defaults: defaults,
@@ -58,7 +58,7 @@ import Testing
             CleanupModelStatus(level: .medium, name: "Gemma 4 E4B", sizeMB: 5150, status: .done, selected: false),
         ])
         let model = SetupModel(
-            diagnostics: SettingsDiagnostics(), engine: EngineHost(), cleanup: listing, defaults: UserDefaults(suiteName: "SetupNamesTests-\(UUID().uuidString)")!,
+            diagnostics: SettingsDiagnostics(), engine: EngineHost(), cleanup: listing, defaults: TestDefaults.make("SetupNamesTests"),
             namesModelCached: { false })
         let entries = model.modelEntries
         #expect(entries.map(\.id) == [.speech, .cleanup(.light), .cleanup(.medium), .names])
@@ -68,9 +68,8 @@ import Testing
     }
 
     @Test func theModelsPageShowsTheSelectedWhisperDownload() throws {
-        let name = "SetupWhisperModel-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupWhisperModel")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SetupModel(
             diagnostics: SettingsDiagnostics(), engine: EngineHost(engineID: "whisper-large-v3-turbo"), defaults: defaults)
         let speech = try #require(model.modelEntries.first { $0.id == .speech })
@@ -90,9 +89,8 @@ import Testing
     }
 
     @Test func whisperHasNoNamesRowBecauseItHasNothingToDownload() {
-        let name = "SetupNamesTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SetupNamesTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SetupModel(
             diagnostics: SettingsDiagnostics(), engine: EngineHost(engineID: "whisper-large-v3-turbo"), defaults: defaults,
             namesModelCached: { false })
@@ -105,9 +103,8 @@ import Testing
             ({} as @Sendable () async throws -> Void, SetupModelState.ready),
             ({ throw NoNetwork() } as @Sendable () async throws -> Void, SetupModelState.failed("no network")),
         ] {
-            let name = "SetupNamesTests-\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: name)!
-            defer { defaults.removePersistentDomain(forName: name) }
+            let name = TestDefaults.name("SetupNamesTests")
+            let defaults = TestDefaults.suite(name)!
             VocabularyBoostStatusCenter.set(.off)
             defer { VocabularyBoostStatusCenter.set(.off) }
             let booster = VocabularyBooster(prepare: { _, _ in NeverBuilt() }, prefetch: { _ in try await fetch() })

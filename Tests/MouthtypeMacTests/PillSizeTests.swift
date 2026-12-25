@@ -1,11 +1,12 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @MainActor
 @Suite struct PillSizeTests {
     private func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "pill-size-test-\(UUID().uuidString)")!
+        TestDefaults.make("pill-size-test")
     }
 
     private func controller(size: String, skin: String = "hifi") -> PillController {

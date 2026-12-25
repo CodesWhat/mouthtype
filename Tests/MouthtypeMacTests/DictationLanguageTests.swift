@@ -1,5 +1,6 @@
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 
 @testable import MouthtypeMac
@@ -34,9 +35,8 @@ private final class TextEngine: DictationEngine {
     }
 
     @Test func autoOnAnEnglishOnlyMacIsTheEnglishRequest() throws {
-        let name = "mouthtype.language.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("mouthtype.language.tests")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-GB"], defaults: defaults).resolved == .english)
         #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en-GB"], defaults: defaults).parakeetHint == .english)
         #expect(DictationLanguageSetting.auto.request(preferredLanguages: ["en", "ru"], defaults: defaults).resolved == nil)
@@ -44,9 +44,8 @@ private final class TextEngine: DictationEngine {
     }
 
     @Test func defaultsToAutoAndRoundTrips() throws {
-        let name = "mouthtype.language.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("mouthtype.language.tests")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(DictationLanguageSetting.load(defaults) == .auto)
         DictationLanguageSetting.set(.explicit(.german), in: defaults)
         #expect(DictationLanguageSetting.load(defaults) == .explicit(.german))
@@ -143,7 +142,7 @@ private final class TextEngine: DictationEngine {
 
 @MainActor @Suite struct AutoDetectLanguageListTests {
     private func makeDefaults() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: "mouthtype.autodetect.tests.\(UUID().uuidString)"))
+        TestDefaults.make("mouthtype.autodetect.tests")
     }
 
     @Test func macListAppliesWhenNothingIsSaved() throws {

@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import os
 import AVFoundation
 import Testing
@@ -137,9 +138,8 @@ import MouthtypeCore
     }
 
     @Test func advancedPreferencesKeepCustomToneLearningAndTerminalFlags() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(model.learnCorrections && model.chunkedTerminals.isEmpty)
         model.setLowercaseStarts(true)
@@ -157,9 +157,8 @@ import MouthtypeCore
     }
 
     @Test func spokenSendSavesTheToggleAndSplitsThePhrases() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(!model.spokenSendEnabled)
         #expect(model.spokenSendPhrases == ["send it", "send message"])
@@ -172,9 +171,8 @@ import MouthtypeCore
     }
 
     @Test func spokenToneIsOffByDefaultAndSavesTheToggle() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(!model.spokenToneEnabled)
         #expect(SpokenToneSettings(defaults: defaults).spokenTone == nil)
@@ -187,9 +185,8 @@ import MouthtypeCore
     }
 
     @Test func sendAfterInsertAppsAddRemoveAndPersist() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(model.sendAfterInsertBundleIDs.isEmpty)
         model.addSendAfterInsert(bundleID: "com.apple.MobileSMS")

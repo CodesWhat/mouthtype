@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import MouthtypeTestSupport
 import Testing
 import SwiftUI
 import MouthtypeCore
@@ -7,9 +8,8 @@ import MouthtypeCore
 
 @MainActor @Suite(.serialized) struct SettingsRenderTests {
     @Test func windowStartsOffscreenAndRendersEachPane() throws {
-        let name = "SettingsRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         let state = diagnostics()
@@ -37,9 +37,8 @@ import MouthtypeCore
     }
 
     @Test func minimumWindowRendersAppRulesAndLargePill() throws {
-        let name = "SettingsMinimumTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsMinimumTests")
+        let defaults = TestDefaults.suite(name)!
         var styles = AppCleanupStyles()
         try styles.set(bundleID: "com.apple.MobileSMS", appName: "Messages", style: StylePreset.casual.options)
         try styles.set(bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", style: StylePreset.formal.options)

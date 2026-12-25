@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -34,9 +35,8 @@ import Testing
     }
 
     @Test func storageRejectsDuplicateAndBrokenPreferencesWithoutOverwriting() throws {
-        let suite = "priority-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("priority-test")
+        let defaults = try #require(TestDefaults.suite(suite))
         var policy = MicrophonePriority(enabled: true, devices: [.init(uid: desk.uid, name: desk.name)])
         try policy.save(in: defaults)
         #expect(try MicrophonePriority.load(defaults) == policy)
@@ -50,9 +50,8 @@ import Testing
 
 @MainActor @Suite struct MicrophonePrioritySettingsTests {
     @Test func explicitPriorityChoiceCanReplaceAnUnreadableFixedChoice() throws {
-        let suite = "priority-repair-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("priority-repair")
+        let defaults = try #require(TestDefaults.suite(suite))
         defaults.set(Data("broken".utf8), forKey: PreferredMicrophone.defaultsKey)
         let input = MicrophoneDevice(uid: "a", name: "A", input: .init(sampleRate: 48_000, channels: 1, id: 1))
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [input] }, defaultInput: { 1 })
@@ -62,9 +61,8 @@ import Testing
     }
 
     @Test func enableReorderRemoveAndDisableRetainExplicitChoices() throws {
-        let suite = "priority-settings-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("priority-settings")
+        let defaults = try #require(TestDefaults.suite(suite))
         let devices = [
             MicrophoneDevice(uid: "a", name: "A", input: .init(sampleRate: 48_000, channels: 1, id: 1)),
             MicrophoneDevice(uid: "b", name: "B", input: .init(sampleRate: 48_000, channels: 1, id: 2)),

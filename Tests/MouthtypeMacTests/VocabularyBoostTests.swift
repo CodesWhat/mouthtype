@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -125,7 +126,7 @@ private struct SavedRules: VocabularyProviding {
     }
 
     @Test func settingDefaultsOff() {
-        let defaults = UserDefaults(suiteName: "vocab-boost-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("vocab-boost")
         #expect(!VocabularyBoostSetting.isEnabled(defaults))
         VocabularyBoostSetting.set(true, in: defaults)
         #expect(VocabularyBoostSetting.isEnabled(defaults))

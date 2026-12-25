@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -59,7 +60,7 @@ private struct UnsavedEngine: Transcriber {
     ) -> FileTranscriptionQueue {
         FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: UnsavedDecoder(gate: gate), engine: UnsavedEngine()) }, canBegin: canBegin,
-            defaults: UserDefaults(suiteName: "file-unsaved-\(UUID().uuidString)")!, copy: { _ in })
+            defaults: TestDefaults.make("file-unsaved"), copy: { _ in })
     }
     private func urls(_ names: String...) -> [URL] { names.map { URL(fileURLWithPath: "/a/\($0)") } }
     private func idle(_ queue: FileTranscriptionQueue) async { await pollUntil { !queue.isBusy } }
@@ -421,11 +422,11 @@ private struct UnsavedEngine: Transcriber {
     }
 
     @Test func theDraftQuestionComesFirstAndTheFileQuestionAfterIt() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let spellings = SpellingEditor(store: FileVocabulary(url: dir.appendingPathComponent("dictionary.json")))
-        let model = SettingsModel(defaults: UserDefaults(suiteName: "file-quit-\(UUID().uuidString)")!, spellings: spellings)
+        let model = SettingsModel(defaults: TestDefaults.make("file-quit"), spellings: spellings)
         model.page = .dictionary
         spellings.newSpelling()
         spellings.heardInput = "mouth type"

@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 
@@ -165,9 +166,8 @@ import Testing
     }
 
     @Test func storeKeepsToastBookkeepingInIsolatedDefaults() {
-        let name = "mouthtype-toast-store-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("mouthtype-toast-store")
+        let defaults = TestDefaults.suite(name)!
         let store = AchievementStore(defaults: defaults)
         #expect(store.lastToast == nil && store.toasted.isEmpty && store.pendingBackfillSummary == 0)
         store.markToasted(["a"])

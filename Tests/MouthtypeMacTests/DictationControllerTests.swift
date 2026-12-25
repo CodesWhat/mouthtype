@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import GRDB
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -3738,9 +3739,8 @@ private final class FakeCorrections: CorrectionObserving {
     @Test(arguments: ["esc", "cancel", "discard", "lostMicrophone"])
     func aPausedTakeKeepsItsPausedLookWhileItEnds(how: String) async throws {
         _ = NSApplication.shared
-        let name = "paused-end-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("paused-end")
+        let defaults = try #require(TestDefaults.suite(name))
         PillSkinPreference.set(.matrix, in: defaults)
         let shown = PillController(level: { .silence }, defaults: defaults)
         defer { shown.hide(); shown.panel.orderOut(nil) }
@@ -4575,7 +4575,7 @@ private final class SlowCapture: DictationCapturing {
 
     @Test(arguments: [true, false], [true, false])
     func aLostMicrophoneRecoversTheSavedPartialWhenFinalizationFails(throwsOnStop: Bool, insert: Bool) async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-interruption-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-interruption")
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let rig = Rig(archive: archive)
@@ -4611,7 +4611,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func failedPartialRecoveryKeepsTheOriginalFile() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-interruption-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-interruption")
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let rig = Rig(archive: archive)
@@ -4650,7 +4650,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationPreservesTheWholeActiveTakeBeforeTheFirstPartialFlush() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4673,7 +4673,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func aTakeCutOffByQuitIsOfferedByTheNextLaunchScanAndThenEnded() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-relaunch-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit-relaunch")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4720,7 +4720,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationAllowsQuitAfterStopFailsWithoutDeletingAnUnreadablePartial() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-lost-input-\(UUID().uuidString)")
+        let directory = TestScratch.folder("mouthtype-quit-lost-input")
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = AudioArchive(supportDirectory: directory)
         let rig = Rig(archive: archive)
@@ -4741,7 +4741,7 @@ private final class SlowCapture: DictationCapturing {
 
     @Test(arguments: [false, true])
     func terminationWithUnavailableHistoryStillArchivesTheActualAudio(missingStore: Bool) async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-no-history-\(UUID().uuidString)")
+        let directory = TestScratch.folder("mouthtype-quit-no-history")
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = AudioArchive(supportDirectory: directory)
         let rig = Rig(withStore: !missingStore, archive: archive)
@@ -4781,7 +4781,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationPreservesAnActiveTakeAndQueuedCapturesWithoutWaitingForTheEarlierModel() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-queued-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-queued-quit")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -6908,7 +6908,6 @@ private struct RewritingSmart: SmartCleaning {
         defer { folder.remove() }
         let script = try folder.script("hang.sh", "echo $$ > pid\necho $1 >> ran\nexec sleep 30")
         let store = HookDefaults(script: script)
-        defer { store.tearDown() }
         // Long enough that the script is still running below unless something waited for it.
         let hook = DictationHook(defaults: store.defaults, runner: ScriptRunner(timeout: 20, killGrace: 0.2))
         let rig = Rig()

@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -7,10 +8,10 @@ import MouthtypeCore
 /// Offscreen renders of the trophy toast in the corner of a window, Classic and Hi-Fi, light and dark. Set
 /// `MOUTHTYPE_SETTINGS_PREVIEWS` to a directory to keep the PNGs.
 @MainActor @Suite(.serialized) struct AchievementToastRenderTests {
-    private func isolatedDefaults() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-toast-render-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolatedDefaults() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-toast-render")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     private func center(ids: [String], defaults: UserDefaults) -> AchievementToastCenter {
@@ -45,8 +46,7 @@ import MouthtypeCore
     private func render(skin: PillSkinKind, name: String, ids: [String]) throws {
         FontRegistry.registerBundledFonts()
         for dark in [false, true] {
-            let (defaults, cleanup) = isolatedDefaults()
-            defer { cleanup() }
+            let defaults = isolatedDefaults()
             let center = center(ids: ids, defaults: defaults)
             #expect(center.current != nil)
             let bitmap = try SettingsRender.render(scene(center, skin: skin), dark: dark, size: NSSize(width: 640, height: 300))

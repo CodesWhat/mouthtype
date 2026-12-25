@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 @testable import MouthtypeMac
@@ -8,7 +9,7 @@ import Testing
 
     /// A fresh suite per model, so a typing speed accepted on this Mac never changes what these tests compute. Nothing is written to it.
     private static func isolatedDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "StatsModelTests-\(UUID().uuidString)")!
+        TestDefaults.make("StatsModelTests")
     }
 
     private func makeStore() throws -> (TranscriptStore, URL) {

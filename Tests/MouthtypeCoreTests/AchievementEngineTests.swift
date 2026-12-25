@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 
@@ -30,10 +31,10 @@ import Testing
         }
     }
 
-    private func isolatedDefaults() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-achievement-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolatedDefaults() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-achievement-tests")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     // MARK: Thresholds
@@ -218,8 +219,7 @@ import Testing
     // MARK: Store
 
     @Test func backfillMarksEverythingSeenWithRealDates() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         let statuses = [
             AchievementStatus(id: "first_words", state: .earned(day: "2026-09-19")),
@@ -238,8 +238,7 @@ import Testing
     }
 
     @Test func runningTwiceEarnsNothingNew() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         let statuses = [AchievementStatus(id: "first_words", state: .earned(day: "2026-09-19"))]
         #expect(store.apply(statuses, today: "2026-11-02") == ["first_words"])
@@ -248,8 +247,7 @@ import Testing
     }
 
     @Test func earnsAfterTheBackfillAreNewUntilTheShelfIsSeen() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         store.apply([], today: "2026-11-02")
         #expect(store.isBackfilled)
@@ -261,8 +259,7 @@ import Testing
     }
 
     @Test func earnsWhileSwitchedOffAreSilentOnReEnable() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         store.apply([], today: "2026-11-02")
         store.setEnabled(true)
@@ -281,8 +278,7 @@ import Testing
     }
 
     @Test func nothingIsRevokedWhenHistoryGoesAway() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         var fixture = Fixture()
         fixture.words = 1_200
@@ -298,8 +294,7 @@ import Testing
     }
 
     @Test func theSwitchAndTheHiddenShelfPersistAndDefaultOn() {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let store = AchievementStore(defaults: defaults)
         #expect(store.isEnabled && !store.isShelfHidden)
         store.setEnabled(false)

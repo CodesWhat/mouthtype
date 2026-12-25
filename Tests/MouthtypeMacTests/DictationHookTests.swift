@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 
 @testable import MouthtypeMac
@@ -39,22 +40,14 @@ final class FakeHookRunner: HookRunning, @unchecked Sendable {
     }
 }
 
-/// A preferences suite of its own, so nothing touches the app's. Its name is a path in a temporary folder: a plain name
-/// leaves an empty file in ~/Library/Preferences even after its domain is removed.
+/// A preferences suite of its own, so nothing touches the app's.
 struct HookDefaults {
-    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("hook-defaults-\(UUID().uuidString)", isDirectory: true)
-    var name: String { folder.appendingPathComponent("suite").path(percentEncoded: false) }
+    let name = TestDefaults.name("hook-defaults")
     let defaults: UserDefaults
 
     init(script: String? = "/usr/bin/true") {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defaults = UserDefaults(suiteName: folder.appendingPathComponent("suite").path(percentEncoded: false))!
+        defaults = TestDefaults.suite(name)!
         if let script { defaults.set(script, forKey: DictationHook.pathKey) }
-    }
-
-    func tearDown() {
-        defaults.removePersistentDomain(forName: name)
-        try? FileManager.default.removeItem(at: folder)
     }
 }
 
@@ -67,7 +60,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 @MainActor @Suite(.timeLimit(.minutes(1))) struct DictationHookTests {
     @Test func nothingRunsWithoutAScript() async {
         let store = HookDefaults(script: nil)
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
         hook.send(event("none"))
@@ -79,7 +71,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func theScriptGetsItsEventAsAnArgumentAndOneJSONObject() async throws {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
         hook.send(event("take-1", .stopped, app: nil))
@@ -103,7 +94,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func theTextGoesOnlyWithTheSwitchOn() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
         hook.setIncludesText(true)
@@ -119,7 +109,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func eventsRunOneAtATimeInOrderAndSendingNeverWaits() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         runner.hang()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
@@ -136,7 +125,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func aFullQueueDropsTheOldestWaitingEvent() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         runner.hang()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
@@ -154,7 +142,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func quittingDropsWhatIsWaitingWithoutWaitingForTheRunningScript() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         runner.hang()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
@@ -194,7 +181,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
     @Test(arguments: ["remove", "another script"])
     func whatWaitsForAScriptNoLongerChosenIsDropped(change: String) async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         let hook = await busyHook(store, runner)
         hook.send(event("waiting"))
@@ -213,7 +199,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
     @Test(arguments: [false, true])
     func turningTheTextOffStripsItFromWhatWaits(backOn: Bool) async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         store.defaults.set(true, forKey: DictationHook.includeTextKey)
         let runner = FakeHookRunner()
         let hook = await busyHook(store, runner)
@@ -229,7 +214,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
     @Test(arguments: ["text off", "script gone", "another script"])
     func theChoiceIsReadAgainAsEachJobStarts(change: String) async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         store.defaults.set(true, forKey: DictationHook.includeTextKey)
         let runner = FakeHookRunner()
         let hook = await busyHook(store, runner)
@@ -253,7 +237,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func aJobQueuedWithTheTextOffNeverGainsIt() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         let hook = await busyHook(store, runner)
         hook.send(event("waiting", .finished, text: "private words"))
@@ -265,7 +248,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func anotherScriptStartsWithTheTextOffAndTheSameOneKeepsIt() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         let hook = DictationHook(defaults: store.defaults, runner: runner)
         hook.setIncludesText(true)
@@ -284,7 +266,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
         defer { folder.remove() }
         let script = try folder.script("odd.sh", "exit 0")
         let store = HookDefaults(script: script)
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         runner.result = .cantRun
         let hook = DictationHook(defaults: store.defaults, runner: runner)
@@ -304,7 +285,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func choosingAndRemovingAScript() throws {
         let store = HookDefaults(script: nil)
-        defer { store.tearDown() }
         let directory = try ScriptFolder()
         defer { directory.remove() }
         let good = try directory.script("good.sh", "exit 0")
@@ -331,7 +311,6 @@ private func event(_ take: String, _ name: TakeEvent.Name = .started, text: Stri
 
     @Test func aScriptThatCantRunIsShownUntilOneRuns() async {
         let store = HookDefaults()
-        defer { store.tearDown() }
         let runner = FakeHookRunner()
         runner.result = .cantRun
         let hook = DictationHook(defaults: store.defaults, runner: runner)
@@ -503,7 +482,6 @@ struct ScriptFolder {
         defer { folder.remove() }
         let script = try folder.script("log.sh", "cat >> log; echo \" $1\" >> log")
         let store = HookDefaults(script: script)
-        defer { store.tearDown() }
         let hook = DictationHook(defaults: store.defaults)
         hook.send(event("1", .started))
         hook.send(event("1", .stopped))

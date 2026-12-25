@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -6,10 +7,10 @@ import MouthtypeCore
 
 /// Offscreen renders of the trophy shelf on the Stats page. Set `MOUTHTYPE_SETTINGS_PREVIEWS` to a directory to keep the PNGs.
 @MainActor @Suite(.serialized) struct AchievementShelfRenderTests {
-    private func isolatedDefaults() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-achievement-render-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolatedDefaults() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-achievement-render")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     /// The Stats screenshot from the design doc: 11,296 words, 49 takes, a 10-day streak, 202 best WPM, a 640-word longest take.
@@ -59,8 +60,7 @@ import MouthtypeCore
     }
 
     @Test func screenshotFixtureEarnsExactlyTheExpectedSetAndRenders() async throws {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let snapshot = screenshotSnapshot
         let model = await model(extras: screenshotExtras, snapshot: snapshot, defaults: defaults)
         let earned = Set(model.entries.filter { if case .earned = $0.state { true } else { false } }.map(\.id))
@@ -86,8 +86,7 @@ import MouthtypeCore
     }
 
     @Test func richFixtureShowsHiddenEarnsAndBeforeTrophiesDates() async throws {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         var extras = screenshotExtras
         extras.calibrated = true
         extras.nightOwlDay = "2026-10-09"
@@ -106,8 +105,7 @@ import MouthtypeCore
     }
 
     @Test func hiddenShelfDrawsOneLineAndSwitchedOffDrawsNothing() async throws {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         let snapshot = screenshotSnapshot
         let model = await model(extras: screenshotExtras, snapshot: snapshot, defaults: defaults)
         model.setShelfHidden(true)
@@ -118,8 +116,7 @@ import MouthtypeCore
     }
 
     @Test func emptyStateShowsThreeLockedTiles() async throws {
-        let (defaults, cleanup) = isolatedDefaults()
-        defer { cleanup() }
+        let defaults = isolatedDefaults()
         var empty = StatsSnapshot.make(samples: [], now: StatsPagesRenderTests.now, timeZone: StatsPagesRenderTests.zone)
         empty.daily = []
         let model = await model(extras: AchievementExtras(), snapshot: empty, defaults: defaults)

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -41,9 +42,8 @@ import Testing
     }
 
     @Test func preferenceDefaultsToNoneAndIgnoresMalformedValues() {
-        let name = "MouseTriggerTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MouseTriggerTests")
+        let defaults = TestDefaults.suite(name)!
         #expect(MouseTriggerPreference.current(defaults) == .none)
         for value in ["left", "Middle", 3] as [Any] {
             defaults.set(value, forKey: MouseTriggerPreference.key)

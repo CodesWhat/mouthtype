@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -228,9 +229,8 @@ import Testing
         _ = NSApplication.shared
         for kind in PillSkinKind.allCases where !Self.clockless.contains(kind) {
             for size in PillSize.allCases {
-                let name = "clock-pill-\(UUID().uuidString)"
-                let defaults = try #require(UserDefaults(suiteName: name))
-                defer { defaults.removePersistentDomain(forName: name) }
+                let name = TestDefaults.name("clock-pill")
+                let defaults = try #require(TestDefaults.suite(name))
                 PillSkinPreference.set(kind, in: defaults)
                 PillSizePreference.set(size, in: defaults)
                 let pill = PillController(level: { .silence }, defaults: defaults)

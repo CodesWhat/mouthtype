@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -555,9 +556,8 @@ private final class Counter: @unchecked Sendable {
     }
 
     @Test func nothingIsKeptOrWrittenToDefaultsAfterAnyEnding() async {
-        let suiteName = "voice-edit-flow-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let suiteName = TestDefaults.name("voice-edit-flow")
+        let defaults = TestDefaults.suite(suiteName)!
         let rig = Rig()
         let flow = rig.coordinator()
         await flow.begin()
@@ -572,9 +572,8 @@ private final class Counter: @unchecked Sendable {
 
 @MainActor @Suite struct VoiceEditShortcutTests {
     @Test func unsetByDefaultAndStoredOnlyWhenChosen() {
-        let suiteName = "voice-edit-shortcut-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let suiteName = TestDefaults.name("voice-edit-shortcut")
+        let defaults = TestDefaults.suite(suiteName)!
         #expect(VoiceEditShortcut.current(defaults) == .off && VoiceEditShortcut.current(defaults).shortcut == nil)
         VoiceEditShortcut.set(.controlOptionE, in: defaults)
         #expect(VoiceEditShortcut.current(defaults) == .controlOptionE && VoiceEditShortcut.current(defaults).shortcut != nil)
@@ -664,15 +663,14 @@ private final class Counter: @unchecked Sendable {
         return (flow, counting)
     }
 
-    private func isolated() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-voiceedit-counting-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolated() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-voiceedit-counting")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func anAcceptedVoiceEditCountsExactlyOnce() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let rig = Rig()
         let (flow, counting) = counted(rig, defaults: defaults)
         await flow.begin()
@@ -685,8 +683,7 @@ private final class Counter: @unchecked Sendable {
     }
 
     @Test func staleAcceptCancelAndEngineRefusalNeverCount() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let rig = Rig()
         let (flow, counting) = counted(rig, defaults: defaults)
 

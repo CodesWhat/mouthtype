@@ -1,15 +1,16 @@
 import AppKit
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 import os
 @testable import MouthtypeMac
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LaunchPathTests {
-    private func defaults() -> (UserDefaults, () -> Void) {
-        let name = "LaunchPathTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func defaults() -> UserDefaults {
+        let name = TestDefaults.name("LaunchPathTests")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func backgroundRegistrationFinishesBeforeADrawPathReturns() async {
@@ -418,8 +419,7 @@ import os
     }
 
     @Test func burstsOfRefreshRequestsRunOnce() async {
-        let (defaults, cleanup) = defaults()
-        defer { cleanup() }
+        let defaults = defaults()
         let model = SettingsModel(defaults: defaults)
         let before = model.refreshCount
         for _ in 0..<20 { model.scheduleRefresh() }
@@ -431,8 +431,7 @@ import os
     }
 
     @Test func anImmediateRefreshCoversAPendingRequest() async {
-        let (defaults, cleanup) = defaults()
-        defer { cleanup() }
+        let defaults = defaults()
         let model = SettingsModel(defaults: defaults)
         let before = model.refreshCount
         model.scheduleRefresh()

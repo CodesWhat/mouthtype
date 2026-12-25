@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import SwiftUI
 import MouthtypeCore
 import Testing
@@ -7,9 +8,8 @@ import Testing
 
 @MainActor @Suite(.serialized) struct MicrophoneRenderTests {
     @Test func functionalInputControlRendersSelectedMissingAndDamagedStates() throws {
-        let suite = "microphone-render-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-render")
+        let defaults = try #require(TestDefaults.suite(suite))
         let device = MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
         for state in ["default", "selected", "missing", "damaged"] {
             defaults.removePersistentDomain(forName: suite)
@@ -42,9 +42,8 @@ import Testing
 
     @Test func bluetoothReadyRowRendersOnTheMicrophonePage() throws {
         FontRegistry.registerBundledFonts()
-        let suite = "microphone-render-ready-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-render-ready")
+        let defaults = try #require(TestDefaults.suite(suite))
         let headset = MicrophoneDevice(uid: "headset", name: "Wireless Headset", input: .init(sampleRate: 16_000, channels: 1, id: 41))
         let builtIn = MicrophoneDevice(uid: "mac", name: "MacBook Pro Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
         let microphone = MicrophoneSettingsModel(
@@ -63,9 +62,8 @@ import Testing
 
     @Test func testMicrophoneRowShowsOnlyWithATestTake() throws {
         FontRegistry.registerBundledFonts()
-        let suite = "microphone-render-test-row-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-render-test-row")
+        let defaults = try #require(TestDefaults.suite(suite))
         let device = MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [device] }, defaultInput: { 42 })
         func height() -> CGFloat { NSHostingView(rootView: MicrophoneSettingsSection(model: model).frame(width: 590)).fittingSize.height }

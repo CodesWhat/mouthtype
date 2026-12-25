@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -95,7 +96,7 @@ private struct Rig {
     static let fixed = "Hov said the new build is ready for review today"
 
     init(rules: String? = nil, enabled: Bool = true) {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-corrections-\(UUID().uuidString)", isDirectory: true)
+        directory = TestScratch.folder("mouthtype-corrections")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("dictionary.json")
         if let rules { try? rules.write(to: url, atomically: true, encoding: .utf8) }
@@ -508,7 +509,7 @@ private struct Rig {
 @Suite struct CorrectionLedgerTests {
     private func ledger(_ clock: LedgerClock, url: URL? = nil) -> CorrectionLedger {
         CorrectionLedger(
-            url: url ?? FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json"),
+            url: url ?? TestScratch.file("ledger", extension: "json"),
             now: { clock.date }
         )
     }
@@ -547,7 +548,7 @@ private struct Rig {
 
     @Test func theLedgerSurvivesARelaunchAndOnlyTrustsRulesTheDictionaryStillHas() throws {
         let clock = LedgerClock()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        let url = TestScratch.file("ledger", extension: "json")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = ledger(clock, url: url)
         first.recordOffer(.remember, heard: "Hove", corrected: "Hov")
@@ -564,7 +565,7 @@ private struct Rig {
 
     @Test func forgettingOffersClearsPairsOnDiskButKeepsLearnedRules() {
         let clock = LedgerClock()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        let url = TestScratch.file("ledger", extension: "json")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = ledger(clock, url: url)
         for _ in 1...3 {
@@ -581,7 +582,7 @@ private struct Rig {
 
     @Test func pruningOffersDropsOnlyPairsOfferedBeforeTheCutoff() {
         let clock = LedgerClock()
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
+        let url = TestScratch.file("ledger", extension: "json")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = ledger(clock, url: url)
         first.recordOffer(.remember, heard: "Hove", corrected: "Hov")

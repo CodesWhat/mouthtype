@@ -1,5 +1,6 @@
 import AppKit
 import MouthtypeCore
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 
@@ -26,9 +27,8 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
     }
 
     private func throwaway(_ body: (UserDefaults) throws -> Void) throws {
-        let name = "VisualPass-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("VisualPass")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         try body(defaults)
     }
@@ -90,7 +90,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         }
         let editor = SpellingEditor(store: store)
         let suggestions = SpellingSuggestionsModel(vocabulary: store, dismissedURL: dir.appendingPathComponent("dismissed.json"))
-        let defaults = try #require(UserDefaults(suiteName: "VisualPassDictionary-\(UUID().uuidString)"))
+        let defaults = TestDefaults.make("VisualPassDictionary")
         let model = SettingsModel(defaults: defaults, spellings: editor, spellingSuggestions: suggestions)
         model.page = .dictionary
         try both("c1-dictionary-page") { dark in
@@ -220,9 +220,8 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         let size = SetupWindow.contentSize
         func finish(_ take: SetupTestTake) async { for _ in 0..<2_000 where take.isBusy { await Task.yield() } }
 
-        let name = "VisualPassSetup-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("VisualPassSetup")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
 
         // The first test take: idle, recording, spoken, silent.
@@ -256,9 +255,8 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
 
     @Test func setupModelsPage() async throws {
         let size = SetupWindow.contentSize
-        let name = "VisualPassModels-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("VisualPassModels")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         // Names reads the process-wide boost status; put it back after.
         defer { VocabularyBoostStatusCenter.set(.off) }
