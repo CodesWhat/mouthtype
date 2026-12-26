@@ -430,7 +430,8 @@ final class HiFiPillView: NSView, PillSkinView {
             setLED(false)
             showWord("PAUSED", at: layout.text.paused)
             setMode(.paused)
-        } else if mode == .paused {
+        } else if mode == .paused || mode == .working {
+            // A new take on the same pill also leaves Reduce Motion's "WORKING". A message over a recording stays.
             setMode(.meter)
         }
         renderTimer()
