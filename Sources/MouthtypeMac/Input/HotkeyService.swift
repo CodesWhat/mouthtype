@@ -335,9 +335,11 @@ final class HotkeyService {
         if wasRunning { try start() }
     }
 
-    func switchRecordingMode(_ mode: RecordingMode, source: HotkeySource? = nil) throws {
+    /// True when the change cancelled a take.
+    @discardableResult
+    func switchRecordingMode(_ mode: RecordingMode, source: HotkeySource? = nil) throws -> Bool {
         let nextSource = source ?? options.source
-        guard mode != options.configuration.recordingMode || nextSource != options.source else { return }
+        guard mode != options.configuration.recordingMode || nextSource != options.source else { return false }
         let previous = options
         let wasRunning = isRunning
         // As in `switchSource`: a take adopted while nothing listened carries over.
@@ -359,16 +361,19 @@ final class HotkeyService {
             mapper = HotkeyInputMapper(source: previous.source)
             throw error
         }
+        return interrupted
     }
 
     /// Moves the live taps to another mouse button (or none) without a relaunch. A recording in progress is cancelled,
     /// since the button that would end it is about to mean something else. On failure the previous button stays.
-    func switchMouseTrigger(_ trigger: MouseTrigger) throws {
-        guard trigger != options.mouseTrigger else { return }
+    /// True when the change cancelled a take.
+    @discardableResult
+    func switchMouseTrigger(_ trigger: MouseTrigger) throws -> Bool {
+        guard trigger != options.mouseTrigger else { return false }
         // The mouse button needs a tap, so without one only the choice is kept.
         guard heldShortcut == nil else {
             options.mouseTrigger = trigger
-            return
+            return false
         }
         let previous = options.mouseTrigger
         let wasRunning = thread != nil
@@ -387,7 +392,11 @@ final class HotkeyService {
             options.mouseTrigger = previous
             throw error
         }
+        return interrupted
     }
+
+    /// Whether a hands-free take is on.
+    var holdsLockedTake: Bool { engine.isLocked }
 
     /// Ends a locked recording that something other than the key stopped (the menu, the safety cap), so the next press starts fresh.
     func releaseLock() {

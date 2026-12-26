@@ -41,7 +41,7 @@ import MouthtypeCore
             onRecordingModeChanged: { mode in
                 #expect(RecordingModePreference.current(defaults) == .hold)
                 activated.append(mode)
-                return nil
+                return InputChange()
             })
         #expect(model.recordingMode == .hold && model.recordingModeError == nil)
         model.refresh()
@@ -81,7 +81,7 @@ import MouthtypeCore
     @Test func changingModeDuringARecordingSaysItWasCancelled() {
         let defaults = preferences()
         let recording = TestCell(true)
-        let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in nil }, isRecording: { recording.value })
+        let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in InputChange(cancelledTake: true) }, isRecording: { recording.value })
         model.setRecordingMode(.toggle)
         #expect(model.recordingModeNotice == "The active recording was cancelled.")
         recording.value = false
@@ -93,7 +93,7 @@ import MouthtypeCore
         let defaults = preferences()
         RecordingModePreference.set(.toggle, in: defaults)
         let activation = RecordingModeActivationState()
-        let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in activation.error })
+        let model = SettingsModel(defaults: defaults, onRecordingModeChanged: { _ in InputChange(error: activation.error) })
         model.setRecordingMode(.hold)
         #expect(model.recordingMode == .toggle)
         #expect(RecordingModePreference.current(defaults) == .toggle)

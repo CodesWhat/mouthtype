@@ -77,8 +77,14 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func changingModeCancelsTheActiveTakeAndLeavesTheNextPressFresh() async throws {
-        let service = HotkeyService(options: .init(source: .remapped(keyCode: 80), configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false })
+        // Listening, on fake taps and fake keys: a lock while nothing listens came from outside the keyboard and carries over.
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(source: .remapped(keyCode: 80), configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false },
+            system: system, keys: FakeHotKeys(), escapeKeys: FakeHotKeys())
         defer { service.stop() }
+        try service.start()
         service.process(.init(kind: .keyDown, keyCode: 80, flags: 0, timestamp: 0))
         try service.switchRecordingMode(.hold)
         service.process(.init(kind: .keyDown, keyCode: 80, flags: 0, timestamp: 1_000_000_000))

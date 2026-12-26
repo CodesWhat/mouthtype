@@ -516,14 +516,14 @@ final class UntrustedSystem: HotkeySystem {
     }
 
     /// Runs with these saved and puts back what was there. A saved shortcut also keeps the Fn remap out of it.
-    private func saving(_ shortcut: DictationShortcut, voiceEdit: VoiceEditShortcut? = nil, _ body: () -> Void) {
+    private func saving(_ shortcut: DictationShortcut, voiceEdit: VoiceEditShortcut? = nil, _ body: () throws -> Void) rethrows {
         let defaults = UserDefaults.standard
         let keys = [ShortcutSettings.preferenceKey, VoiceEditShortcut.preferenceKey]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
         defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
         ShortcutSettings.save(shortcut)
         if let voiceEdit { defaults.set(voiceEdit.rawValue, forKey: VoiceEditShortcut.preferenceKey) }
-        body()
+        try body()
     }
 
     @Test func theGrantComingAndGoingMovesTheOneListenerBetweenHotKeyAndTaps() {
@@ -633,7 +633,7 @@ final class UntrustedSystem: HotkeySystem {
             let rig = Rig()
             defer { rig.services.forEach { $0.stop() } }
             rig.grant(false)
-            #expect(rig.delegate.activateRecordingMode(.toggle) == nil)
+            #expect(rig.delegate.activateRecordingMode(.toggle).error == nil)
             #expect(!rig.delegate.remapCoordinator.isActive)
         }
     }
@@ -708,6 +708,55 @@ final class UntrustedSystem: HotkeySystem {
             rig.system.refusesTaps = false
             rig.grant(true)
             #expect(rig.services.first?.isRunning == true)
+        }
+    }
+
+    /// The Settings model over the delegate's real listener, with a take always reported as recording.
+    private func model(over delegate: AppDelegate) -> SettingsModel {
+        SettingsModel(
+            defaults: TestDefaults.make("input-wiring-notice"),
+            onRecordingModeChanged: { [unowned delegate] in delegate.activateRecordingMode($0) },
+            onMouseTriggerChanged: { [unowned delegate] in delegate.activateMouseTrigger($0) },
+            isRecording: { true })
+    }
+
+    /// Without the grant a ⌘D shortcut is held as a hot key, and Right Option leaves nothing listening.
+    @Test(arguments: [(true, false), (false, false), (false, true)])
+    func theCancelledNoticeShowsOnlyForATakeTheChangeCancelled(trusted: Bool, held: Bool) throws {
+        let shortcut =
+            held ? DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D") : DictationShortcut(keyCode: 61, keyName: "Right Option")
+        let mouse = try #require(MouseTrigger.allCases.first { $0 != .none && $0 != MouseTriggerPreference.current() })
+        let mode: RecordingMode = RecordingModePreference.current() == .hold ? .toggle : .hold
+        saving(shortcut) {
+            for changesMode in [true, false] {
+                let rig = Rig()
+                defer { rig.services.forEach { $0.stop() } }
+                rig.grant(trusted)
+                rig.services.first?.adoptLockedRecording()
+                let model = model(over: rig.delegate)
+                if changesMode { model.setRecordingMode(mode) } else { model.setMouseTrigger(mouse) }
+                #expect(model.recordingModeError == nil && model.mouseTriggerError == nil)
+                let notice = changesMode ? model.recordingModeNotice : model.mouseTriggerNotice
+                // A held hot key restarts for a new behavior, but the mouse button is only saved.
+                let cancels = trusted || (held && changesMode)
+                #expect((notice == "The active recording was cancelled.") == cancels, "recording behavior: \(changesMode)")
+            }
+        }
+    }
+
+    /// Start Dictation before the grant, then a change whose start of the taps is refused.
+    @Test func aFailedBehaviorChangeKeepsTheLockOnATakeStillRecording() throws {
+        let mode: RecordingMode = RecordingModePreference.current() == .hold ? .toggle : .hold
+        try saving(DictationShortcut(keyCode: 61, keyName: "Right Option")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            let service = try #require(rig.services.first)
+            service.adoptLockedRecording()
+            rig.system.isProcessTrusted = true
+            rig.system.refusesTaps = true
+            #expect(rig.delegate.activateRecordingMode(mode).error != nil)
+            #expect(service.holdsLockedTake)
         }
     }
 
