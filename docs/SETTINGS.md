@@ -596,7 +596,7 @@ On the first ordinary launch with missing Microphone or Accessibility access, **
 - Existing users with both grants do not get an upgrade window.
 - Reopen it from **Settings > Health > Set Up Mouthtype**. A permission attention item in the menu also opens setup.
 
-The Accessibility step has **Continue without it**. It saves that choice, so Setup no longer stops there, and Mouthtype copies your words for you to paste with ⌘V. Voice editing, learned corrections and nearby-text hints stay off, and password fields are only noticed when the app turns on Secure Input. The menu line and Health then read "Copies your words · Accessibility adds pasting", and nothing flags the missing access while your shortcut is listening. Allowing Accessibility ends the choice, so losing it later is reported as a problem again. The choice isn't part of exported settings.
+The Accessibility step has **Continue without it**. It saves that choice, so Setup no longer stops there, and Mouthtype copies your words for you to paste with ⌘V. Voice editing, Transform Selection, website style rules, learned corrections and nearby-text hints stay off, and password fields are only noticed when the app turns on Secure Input. The menu line and Health then read "Copies your words · Accessibility adds pasting", and nothing flags the missing access while your shortcut is listening. Allowing Accessibility ends the choice, so losing it later is reported as a problem again. The choice isn't part of exported settings.
 
 With Fn, Caps Lock or a modifier key by itself, the shortcut check asks for another key: one with ⌘, ⌥ or ⌃, or a function key.
 

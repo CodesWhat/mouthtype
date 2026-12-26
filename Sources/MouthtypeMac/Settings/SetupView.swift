@@ -145,13 +145,25 @@ struct SetupView: View {
                 }
                 .padding(.vertical, 23)
                 .accessibilityHidden(true)
-                shortcutSentence(
-                    before: model.holdsToTalk ? "Hold" : "Press",
-                    after: model.holdsToTalk ? ", speak, release to paste." : " to start, speak, press it again to paste.",
-                    size: 14)
+                welcomeSentence
             }
         }
         .padding(24)
+    }
+
+    @ViewBuilder private var welcomeSentence: some View {
+        let before = model.holdsToTalk ? "Hold" : "Press"
+        let sentence = shortcutSentence(before: before, after: model.welcomeEnding, size: 14)
+        if model.diagnostics.copyOnly {
+            // The longer ending and a long shortcut don't fit one line, so it wraps as plain text.
+            ViewThatFits(in: .horizontal) {
+                sentence
+                Text("\(before) \(model.shortcutName)\(model.welcomeEnding)").font(DesignFont.sans(14))
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            sentence
+        }
     }
 
     private func shortcutSentence(before: String, after: String, size: CGFloat) -> some View {

@@ -1542,6 +1542,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.unregisterAll()
         let sheet = ShortcutRecorderSheet(
             saved: ShortcutSettings.load(),
+            copyOnly: diagnostics.copyOnly,
             apply: { [weak self] shortcut in
                 guard let self else { return "Mouthtype is closing." }
                 return ShortcutSettings.apply(shortcut, activate: self.activateShortcut)

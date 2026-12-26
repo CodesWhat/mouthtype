@@ -25,6 +25,11 @@ final class HelpMenuSection: NSObject, MenuSection {
 
     @objc private func show() { onShow() }
 
+    /// What to do about a key macOS can't report without the grant. Setup's shortcut step says the same.
+    static func needsAccessibility(_ key: String) -> String {
+        "\(key) needs Accessibility. Pick a key with ⌘, ⌥ or ⌃, or a function key."
+    }
+
     static func instructions(for shortcut: DictationShortcut?, mode: RecordingMode = .hold, copyOnly: Bool = false) -> String {
         let key = shortcut?.displayName ?? "Fn"
         var text = instructions.replacingOccurrences(of: "Fn", with: key)
@@ -47,6 +52,14 @@ final class HelpMenuSection: NSObject, MenuSection {
                 ("then press it again to stop and paste", "press it again to stop, then press ⌘V to paste"),
                 (" or press \(key)+Space", ""),
             ] { text = text.replacingOccurrences(of: pasting, with: copying) }
+            // A key that can't work without the grant isn't one to tell them to press.
+            if shortcut?.worksWithoutAccessibility != true {
+                var paragraphs = text.components(separatedBy: "\n\n")
+                let cancel = shortcut?.keyCode == 53 ? "Use Cancel Dictation in the menu to cancel hands-free recording" : "Press Esc to cancel"
+                paragraphs[1] = needsAccessibility(key)
+                paragraphs[2] = "\(cancel); Undo stays available for 5 seconds."
+                text = paragraphs.joined(separator: "\n\n")
+            }
         }
         return text
     }

@@ -118,27 +118,54 @@ import Testing
         let shown = model.shortcutName
         #expect(shown.contains(name))
         #expect(model.inputDetail == "\(shown) needs Accessibility. Pick a key with ⌘, ⌥ or ⌃, or a function key.")
+        #expect(model.question == "Pick another shortcut")
 
         // The new one is pressed as ever.
         model.diagnostics.shortcut = Self.commandD
         model.diagnostics.hotkeyHealth = .listening
         model.windowKeyChanged(true)
         #expect(!model.needsAnotherShortcut)
+        #expect(model.question == "Press \(model.shortcutName) to check it")
         #expect(model.interceptShortcut(.pressed(at: 0), recording: false))
         #expect(model.shortcutPressed && model.canContinue)
     }
 
-    @Test func aRefusedShortcutSaysAnotherAppHasIt() async throws {
+    @Test func aRefusedShortcutSaysItIsTaken() async throws {
         let model = try await model(TestDefaults.make("CopyOnly"), input: .off)
         model.continueWithoutAccessibility()
-        #expect(!model.needsAnotherShortcut)
-        #expect(model.inputDetail == "Another app is using \(model.shortcutName). Pick a different one.")
+        model.advance()
+        model.advance()
+        #expect(model.step == .shortcut)
+        #expect(model.needsAnotherShortcut && !model.canContinue)
+        #expect(model.question == "Pick another shortcut")
+        #expect(model.inputDetail == "\(model.shortcutName) is taken. Pick a different one.")
+    }
+
+    @Test(arguments: [RecordingMode.hold, .toggle])
+    func welcomeDoesNotPromisePastingInCopyOnly(mode: RecordingMode) async throws {
+        let defaults = TestDefaults.make("CopyOnly")
+        RecordingModePreference.set(mode, in: defaults)
+        let model = try await model(defaults)
+        let pasting = mode == .hold ? ", speak, release to paste." : " to start, speak, press it again to paste."
+        #expect(model.welcomeEnding == pasting)
+        model.continueWithoutAccessibility()
+        model.back()
+        model.back()
+        model.back()
+        #expect(model.step == .welcome)
+        #expect(
+            model.welcomeEnding
+                == (mode == .hold
+                    ? ", speak, release, then press ⌘V to paste." : " to start, speak, press again, then ⌘V to paste."))
+        model.diagnostics.accessibilityGranted = true
+        #expect(model.welcomeEnding == pasting)
     }
 
     @Test(arguments: [RecordingMode.hold, .toggle])
     func theInstructionsEndInPasting(mode: RecordingMode) async throws {
         let defaults = TestDefaults.make("CopyOnly")
         RecordingModePreference.set(mode, in: defaults)
+        ShortcutSettings.save(Self.commandD, in: defaults)
         let model = try await model(defaults)
         let pasting = model.instructions
         #expect(!pasting.contains("⌘V"))
@@ -152,6 +179,43 @@ import Testing
         #expect(guide.hasPrefix("Allow Microphone access in System Settings. Accessibility adds pasting."))
         #expect(guide.contains("then press ⌘V to paste"))
         #expect(!guide.contains("+Space"))
+    }
+
+    @Test(
+        arguments: [
+            (nil, "Fn"), (DictationShortcut(keyCode: 57, keyName: "Caps Lock"), "Caps Lock"),
+            (DictationShortcut(keyCode: 61, keyName: "Right Option"), "Right Option"),
+        ] as [(DictationShortcut?, String)], [RecordingMode.hold, .toggle])
+    func theGuideDoesNotAskForAKeyThatCannotWork(key: (DictationShortcut?, String), mode: RecordingMode) {
+        let (shortcut, name) = key
+        let shown = shortcut?.displayName ?? name
+        let guide = HelpMenuSection.instructions(for: shortcut, mode: mode, copyOnly: true)
+        let paragraphs = guide.components(separatedBy: "\n\n")
+        #expect(paragraphs[1] == "\(shown) needs Accessibility. Pick a key with ⌘, ⌥ or ⌃, or a function key.")
+        #expect(paragraphs[2] == "Press Esc to cancel; Undo stays available for 5 seconds.")
+        #expect(!guide.contains("hold \(shown)") && !guide.contains("press \(shown)") && !guide.contains("Tap \(shown)"))
+        #expect(!HelpMenuSection.instructions(for: shortcut, mode: mode).contains("needs Accessibility"))
+    }
+
+    @Test func theRecorderSaysCopyOnlyInCopyOnly() {
+        #expect(ShortcutRecorder(saved: Self.commandD).hint.hasPrefix("Hold to talk and release to insert."))
+        #expect(ShortcutRecorder(saved: Self.commandD, copyOnly: true).hint.hasPrefix("Hold to talk and release to copy."))
+    }
+
+    @Test(arguments: [true, false])
+    func continuingAfterALostGrantNeverGoesBack(shortcutWorks: Bool) async throws {
+        let model = try await model(TestDefaults.make("CopyOnly"), shortcut: shortcutWorks ? Self.commandD : nil)
+        model.diagnostics.accessibilityGranted = true
+        model.settle()
+        model.walk(to: .models)
+        #expect(model.step == .models)
+        model.diagnostics.accessibilityGranted = false
+        if !shortcutWorks { model.diagnostics.hotkeyHealth = .off }
+        model.settle()
+        #expect(model.step == .accessibility)
+        model.continueWithoutAccessibility()
+        #expect(model.step == (shortcutWorks ? .models : .shortcut))
+        #expect(model.cursor == .models)
     }
 
     private enum Grant: CaseIterable { case granted, copyOnly, neither }

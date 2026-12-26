@@ -146,12 +146,25 @@ import Observation
     func continueWithoutAccessibility() {
         guard step == .accessibility, let next = neighbour(of: .accessibility, by: 1) else { return }
         diagnostics.goOnWithoutAccessibility()
-        cursor = next
+        // The grant can be lost further on, which brings this step back without moving the cursor.
+        cursor = max(cursor, next)
         settle()
     }
 
-    /// Copy only, on a key macOS can't report without the grant.
-    var needsAnotherShortcut: Bool { diagnostics.copyOnly && diagnostics.shortcut?.worksWithoutAccessibility != true }
+    /// How the sentence under Welcome's picture ends, after the key.
+    var welcomeEnding: String {
+        switch (holdsToTalk, diagnostics.copyOnly) {
+        case (true, false): ", speak, release to paste."
+        case (false, false): " to start, speak, press it again to paste."
+        case (true, true): ", speak, release, then press ⌘V to paste."
+        case (false, true): " to start, speak, press again, then ⌘V to paste."
+        }
+    }
+
+    /// Copy only, on a shortcut that can't work: macOS can't report the key without the grant, or it refused the hot key.
+    var needsAnotherShortcut: Bool {
+        diagnostics.copyOnly && (diagnostics.shortcut?.worksWithoutAccessibility != true || diagnostics.hotkeyHealth == .off)
+    }
 
     /// Whether what a step waits for has really arrived. Going on without Accessibility doesn't count as it arriving.
     private func arrived(_ step: SetupStep) -> Bool {
@@ -339,7 +352,7 @@ import Observation
             case .done: "The speech model is ready"
             case .preparing, .available: readiness.isMet(.speech) ? "The speech model is ready" : "Preparing the speech model"
             }
-        case .shortcut: "Press \(shortcutName) to check it"
+        case .shortcut: needsAnotherShortcut ? "Pick another shortcut" : "Press \(shortcutName) to check it"
         case .testTake: testTakeQuestion
         case .speed: if case .faster = speed?.verdict { "How fast you spoke" } else { "Is this what you said?" }
         case .models: "Want cleanup models too?"
@@ -384,9 +397,12 @@ import Observation
 
     var inputDetail: String {
         if diagnostics.hotkeyHealth == .secureInputOn { return "Leave the password or other secure field to use dictation." }
-        if needsAnotherShortcut { return "\(shortcutName) needs Accessibility. Pick a key with ⌘, ⌥ or ⌃, or a function key." }
-        // Without the grant, a key that could be held and isn't listening was refused.
-        if diagnostics.copyOnly, diagnostics.hotkeyHealth == .off { return "Another app is using \(shortcutName). Pick a different one." }
+        if needsAnotherShortcut {
+            // A key that works without the grant and still isn't listening was refused.
+            return diagnostics.shortcut?.worksWithoutAccessibility == true
+                ? "\(shortcutName) is taken. Pick a different one."
+                : HelpMenuSection.needsAccessibility(shortcutName)
+        }
         if readiness.globeConflict { return "Fn also opens a system action. Choose Fn remapping or another shortcut with Change shortcut." }
         return diagnostics.inputDescription
     }
