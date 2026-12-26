@@ -190,7 +190,7 @@ struct SettingsCatalog {
         case .accessibilityPermission:
             guard let diagnostics else { return nil }
             return make(
-                .health, "Permissions", "Accessibility", AccessibilityAccess.statusText(granted: diagnostics.accessibilityGranted),
+                .health, "Permissions", "Accessibility", AccessibilityAccess.statusText(granted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly),
                 keywords: "permission Accessibility Settings")
         case .speechModel:
             guard let diagnostics else { return nil }

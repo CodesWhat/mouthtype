@@ -37,6 +37,22 @@ import Testing
         }
     }
 
+    /// Whether Return, which presses the primary button, opens the shortcut settings.
+    private func returnChangesTheShortcut(_ model: SetupModel) async throws -> Bool {
+        var changed = false
+        var actions = SetupActions()
+        actions.inputSettings = { changed = true }
+        let (_, window) = SettingsRender.host(SetupView(model: model, actions: actions), dark: false, size: SetupWindow.minimumSize)
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        _ = window.performKeyEquivalent(with: event)
+        let pressed = await awaitCondition(timeout: .seconds(2)) { changed }
+        #expect(!window.isVisible)
+        return pressed
+    }
+
     @Test func theWindowIsTheMainWindowsSize() {
         #expect(SetupWindow.contentSize == NSSize(width: 1_350, height: 850))
         #expect(SetupWindow.minimumSize == NSSize(width: 900, height: 620))
@@ -127,6 +143,57 @@ import Testing
         failed.open(welcome: false)
         #expect(failed.step == .speech)
         try await check(failed, "speech-failed")
+    }
+
+    @Test func copyOnlyStepsFit() async throws {
+        FontRegistry.registerBundledFonts()
+        for mode in [RecordingMode.hold, .toggle] {
+            let defaults = TestDefaults.make("SetupLayout")
+            RecordingModePreference.set(mode, in: defaults)
+            let diagnostics = SettingsDiagnostics(defaults: defaults)
+            diagnostics.microphoneStatus = .authorized
+            let engine = EngineHost(makeEngine: { _ in LayoutEngine() })
+            await engine.load()
+            let model = SetupModel(diagnostics: diagnostics, engine: engine, defaults: defaults)
+            _ = try await model.microphone.prepare { true }
+            model.open(welcome: false)
+            #expect(model.step == .accessibility)
+            if mode == .hold { try await check(model, "copy-accessibility") }
+            model.continueWithoutAccessibility()
+            model.advance()
+            model.advance()
+            #expect(model.step == .shortcut)
+            if mode == .hold {
+                try await check(model, "copy-shortcut-fn")
+                #expect(try await returnChangesTheShortcut(model))
+            }
+            let chosen = DictationShortcut(keyCode: 49, modifiers: CGEventFlags.maskAlternate.rawValue, keyName: "Space")
+            ShortcutSettings.save(chosen, in: defaults)
+            model.refreshInstructions()
+            diagnostics.shortcut = chosen
+            if mode == .hold {
+                try await check(model, "copy-shortcut-refused")
+                #expect(try await returnChangesTheShortcut(model))
+            }
+            diagnostics.hotkeyHealth = .listening
+            if mode == .hold { try await check(model, "copy-shortcut-waiting") }
+            model.windowKeyChanged(true)
+            _ = model.interceptShortcut(.pressed(at: 0), recording: false)
+            model.windowKeyChanged(false)
+            if mode == .hold { try await check(model, "copy-shortcut-pressed") }
+            model.advance()
+            model.advance()
+            #expect(model.step == .done)
+            try await check(model, "copy-done-\(mode.rawValue)")
+            model.open(welcome: true)
+            try await check(model, "copy-welcome-\(mode.rawValue)")
+            // The longest modifiers, on Space and on the longest key name, which wraps.
+            let all = [CGEventFlags.maskControl, .maskAlternate, .maskShift, .maskCommand].reduce(0) { $0 | $1.rawValue }
+            for (code, name) in [(49, "Space"), (117, "Forward Delete")] {
+                diagnostics.shortcut = DictationShortcut(keyCode: UInt16(code), modifiers: all, keyName: name)
+                try await check(model, "copy-welcome-\(name == "Space" ? "long" : "longest")-\(mode.rawValue)")
+            }
+        }
     }
 
     private func readyDiagnostics() -> SettingsDiagnostics {

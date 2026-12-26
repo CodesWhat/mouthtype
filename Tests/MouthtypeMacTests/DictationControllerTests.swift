@@ -4670,6 +4670,15 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.owner == "kept")
     }
 
+    @Test func theCopiedCardFollowsTheChoiceToGoOnWithoutAccessibility() {
+        let rig = Rig()
+        let result = DeliveryResult(
+            method: .clipboardOnly, outcome: .unknown, focusMoved: false, target: nil, finalText: "Hi.", needsAccessibility: true)
+        rig.controller.copyOnly = { true }
+        rig.controller.presentPasteLastCard(for: result, transcript: "Hi.", takeID: "a")
+        #expect(rig.cards.presented.last == .needsAccessibility("Hi.", copyOnly: true))
+    }
+
     @Test func pasteLastOffersTheScreenAwayCardForAHeldResult() async throws {
         let rig = Rig()
         let held = DeliveryResult(

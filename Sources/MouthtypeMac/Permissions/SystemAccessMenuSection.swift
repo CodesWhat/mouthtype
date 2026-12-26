@@ -39,8 +39,8 @@ public final class SystemAccessMenuSection: NSObject, MenuSection {
         update(globe: nil)
     }
 
-    public func update(accessibilityGranted granted: Bool) {
-        accessibilityItem.title = AccessibilityAccess.statusText(granted: granted)
+    public func update(accessibilityGranted granted: Bool, copyOnly: Bool = false) {
+        accessibilityItem.title = AccessibilityAccess.statusText(granted: granted, copyOnly: copyOnly)
         // Granted reads as a status line; needed is the one that does something when clicked.
         accessibilityItem.action = granted ? nil : #selector(openAccessibilitySettings)
         accessibilityItem.isEnabled = !granted

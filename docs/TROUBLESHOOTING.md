@@ -21,12 +21,12 @@ See [known limits](KNOWN-LIMITS.md) for what hasn't been verified. Install steps
 
 ## Microphone or Accessibility isn't allowed
 
-Likely cause: Mouthtype needs both permissions. Microphone records your voice. Accessibility lets the shortcut work and puts text into the app you're using.
+Likely cause: a permission is off. Mouthtype needs the Microphone to record your voice. Accessibility lets it paste into the app you're using and use keys such as Fn. You can go on without Accessibility: Mouthtype then copies your words and you press ⌘V.
 
-1. Health shows "Microphone: not allowed" or "Accessibility: needed". Use **Microphone Settings…** or **Accessibility Settings…** next to it, turn Mouthtype on in System Settings → Privacy & Security, then come back to the app.
+1. Health shows "Microphone: not allowed" or "Accessibility: needed". "Copies your words · Accessibility adds pasting" means you chose to go on without it, and isn't a fault. Use **Microphone Settings…** or **Accessibility Settings…** next to it, turn Mouthtype on in System Settings → Privacy & Security, then come back to the app.
 2. macOS asks for Microphone when you first record. The Accessibility prompt appears once; after that, use the Health button or the menu line, because Mouthtype won't prompt again.
 3. Mouthtype checks Accessibility about once a second, so the shortcut starts working shortly after you grant it. You don't need to relaunch. If the status stays "needed", remove Mouthtype from the Accessibility list, add it again and turn it on.
-4. If you deferred setup, reopen it with **Set Up Mouthtype…** in Settings > Health. Setup also opens by itself at launch when either permission is missing.
+4. If you deferred setup, reopen it with **Set Up Mouthtype…** in Settings > Health. Setup opens by itself only on the first launch, if either permission is missing then.
 
 Replacing the app with a build signed differently can invalidate an old grant.
 
@@ -36,8 +36,9 @@ Likely cause: macOS still sees Fn. By default Mouthtype remaps Fn so the Globe k
 
 - If the toggle is off, or you use a custom shortcut, macOS still sees Fn. Settings > Health shows a Globe key row ("Globe key opens Emoji & Symbols", "Globe key changes input source" or "Globe key starts Dictation") with a **Keyboard Settings…** button. Either turn the remap on, or set the Globe key action to Do Nothing in System Settings → Keyboard.
 - The remap only applies while Mouthtype is running, and only when your shortcut is Fn / Globe. A custom shortcut leaves Fn alone, and the toggle is disabled with a note saying so.
-- If dictation does nothing at all, check Health for "Dictation input is off…" or "recovering". "Off" usually means Accessibility isn't granted. "Recovering" clears by itself once the shortcut listener restarts.
+- If dictation does nothing at all, check Health for "Dictation input is off…" or "recovering". "Off" usually means Accessibility isn't granted and your shortcut needs it, or another app has the shortcut. "Recovering" clears by itself once the shortcut listener restarts.
 - If saving a shortcut fails with "The input listener could not start", check Accessibility, then try again. Your previous shortcut stays saved.
+- Without Accessibility, you might see "Without Accessibility, use a key with ⌘, ⌥ or ⌃, or a function key." or "Another app is using that shortcut. Try a different one." Pick a key that fits and that no other app uses. Your previous shortcut stays saved.
 - Keyboards without a Fn/Globe key (some third-party ones) can't use the default. Pick another shortcut under Settings → General.
 
 ## Dictation is paused by Secure Input

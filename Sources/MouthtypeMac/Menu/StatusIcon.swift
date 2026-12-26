@@ -74,11 +74,13 @@ enum StatusIcon: CaseIterable {
         return allCases.first { $0.glyphName == arguments[index + 1] }
     }
 
-    /// An engine that failed, or missing microphone or Accessibility access, outranks the dictation phase.
+    /// An engine that failed or missing microphone access outranks the dictation phase. So does missing Accessibility access,
+    /// but only while dictation input isn't listening.
     static func resolve(
-        phase: DictationController.Phase, engineFailed: Bool, microphoneAllowed: Bool, accessibilityGranted: Bool
+        phase: DictationController.Phase, engineFailed: Bool, microphoneAllowed: Bool, accessibilityGranted: Bool,
+        inputListening: Bool = false
     ) -> StatusIcon {
-        if engineFailed || !microphoneAllowed || !accessibilityGranted { return .unavailable }
+        if engineFailed || !microphoneAllowed || (!accessibilityGranted && !inputListening) { return .unavailable }
         switch phase {
         case .idle: return .idle
         case .recording: return .recording

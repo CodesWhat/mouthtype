@@ -59,6 +59,8 @@ final class DictationController {
     @ObservationIgnored var onHandsFreeChanged: (@MainActor (Bool) -> Void)?
     /// Fired when a lock ends or is refused, so the hotkey side can drop its own lock state.
     @ObservationIgnored var onLockEnded: (@MainActor () -> Void)?
+    /// Whether the user chose to go on without Accessibility, for the card that says a take was copied.
+    @ObservationIgnored var copyOnly: @MainActor () -> Bool = { false }
     /// Fired when a take ends, however it ends, or a press never becomes one, with the press's time.
     @ObservationIgnored var onTakeEnded: (@MainActor (UInt64) -> Void)?
 
@@ -1332,7 +1334,7 @@ final class DictationController {
         }
         // A deleted take raises no card, so nothing is left to hold the pill up.
         // Held, partial and delivered results all pick their card in one place, the same one Paste Last uses.
-        let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text)
+        let card = wasDiscarded(session.id) ? nil : DeliveryCard.forDelivery(result, transcript: cleaned.text, copyOnly: copyOnly())
         // A card with a line for VoiceOver takes the pill down as it is presented, so a folded card grows from the pill.
         if card?.pillMessage == nil, !(card != nil && pill.hasTimedMessage) { hidePill() }
         if let card {
@@ -1667,7 +1669,7 @@ final class DictationController {
     /// raises none.
     func presentPasteLastCard(for result: DeliveryResult, transcript: String, takeID: String?) {
         if let takeID, wasDiscarded(takeID) { return }
-        if let card = DeliveryCard.forDelivery(result, transcript: transcript) {
+        if let card = DeliveryCard.forDelivery(result, transcript: transcript, copyOnly: copyOnly()) {
             cards.present(card, takeID: takeID)
         } else if result.transcriptStaysOnClipboard {
             showNotice(Self.clipboardKeptNotice)

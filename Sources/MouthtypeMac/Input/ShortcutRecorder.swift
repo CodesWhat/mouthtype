@@ -17,9 +17,13 @@ import CoreGraphics
         if let error { return error }
         if isRecording { return "Press a key or combination, then release all keys. Use Cancel to leave without saving." }
         if draft?.isCapsLock == true { return "Caps Lock is a toggle: press once to start and again to stop. Its system Caps Lock state may also change." }
-        return "Hold to talk and release to insert. Double-tap for hands-free. This shortcut is reserved for Mouthtype while it runs."
+        return "Hold to talk and release to \(copyOnly ? "copy" : "insert"). Double-tap for hands-free. This shortcut is reserved for Mouthtype while it runs."
     }
-    init(saved: DictationShortcut?) { draft = saved }
+    private let copyOnly: Bool
+    init(saved: DictationShortcut?, copyOnly: Bool = false) {
+        draft = saved
+        self.copyOnly = copyOnly
+    }
     func begin() {
         guard !isRecording else { return }
         priorDraft = draft
