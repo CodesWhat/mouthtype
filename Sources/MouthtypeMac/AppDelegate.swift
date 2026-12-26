@@ -180,8 +180,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.cleanerHost.levelChanged(); self?.refreshDiagnosticModels()
                 },
                 onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
-                onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) },
-                onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) },
+                onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
+                onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
                 onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
                 isRecording: { [weak self] in self?.dictation?.phase == .recording },
                 isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
@@ -1341,6 +1341,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         service.onWatchdog = { [weak self] in self?.verifyRemap() }
         service.onAccessibilityLost = { [weak self] in _ = self?.accessibility.tick() }
+        service.onStopped = { [weak self] in
+            self?.inputStarted = false
+            self?.startInput()
+        }
         hotkeyService = service
         if hotkeyLogTask == nil, let dictation { hotkeyLogTask = Task { await dictation.consume(service.events) } }
         return service
@@ -1455,34 +1459,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func activateRecordingMode(_ mode: RecordingMode) -> String? {
-        guard shortcutSheet == nil else { return "Finish changing the shortcut before changing recording behavior." }
-        guard let service = hotkeyService else { return nil }
+    func activateRecordingMode(_ mode: RecordingMode) -> InputChange {
+        guard shortcutSheet == nil else { return InputChange(error: "Finish changing the shortcut before changing recording behavior.") }
+        guard let service = hotkeyService else { return InputChange() }
         let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? (inputTrusted() ? remapCoordinator.initialSource() : .fnFlag)
+        var carried = false
         do {
-            try service.switchRecordingMode(mode, source: source)
+            let cancelledTake = try service.switchRecordingMode(mode, source: source)
+            carried = service.holdsLockedTake
             // Without the grant a running listener has already restarted, and a stopped one has nothing to start.
             if inputTrusted() { try service.start() }
             inputStarted = service.isRunning
-            return nil
+            return InputChange(cancelledTake: cancelledTake)
         } catch {
             service.stop()
             inputStarted = false
             // The stopped service can restore the saved behavior without installing taps.
-            try? service.switchRecordingMode(RecordingModePreference.current())
+            _ = try? service.switchRecordingMode(RecordingModePreference.current())
+            // The take is still recording, and stopping the listener dropped its lock.
+            if carried { service.adoptLockedRecording() }
             remapCoordinator.deactivate()
             refreshGlobeCheck()
-            return "The input listener could not start. Check Accessibility access, then try again. Your previous recording behavior is still saved."
+            return InputChange(
+                error: "The input listener could not start. Check Accessibility access, then try again. Your previous recording behavior is still saved.")
         }
     }
 
-    private func activateMouseTrigger(_ trigger: MouseTrigger) -> String? {
-        guard let service = hotkeyService else { return nil }
+    func activateMouseTrigger(_ trigger: MouseTrigger) -> InputChange {
+        guard let service = hotkeyService else { return InputChange() }
         do {
-            try service.switchMouseTrigger(trigger)
-            return nil
+            return InputChange(cancelledTake: try service.switchMouseTrigger(trigger))
         } catch {
-            return "The mouse button could not be listened to. Check Accessibility access, then try again. Your previous choice is still saved."
+            return InputChange(
+                error: "The mouse button could not be listened to. Check Accessibility access, then try again. Your previous choice is still saved.")
         }
     }
 

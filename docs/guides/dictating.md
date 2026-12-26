@@ -33,7 +33,7 @@ The microphone stays open while paused, so macOS can still show its microphone i
 
 ## Switch to press to toggle
 
-If you'd rather press once to start and once to stop, open **Settings → General → Recording behavior** and choose **Press to toggle**. Releasing the shortcut doesn't stop the take in this mode. Changing the behavior cancels a recording that's in progress.
+If you'd rather press once to start and once to stop, open **Settings → General → Recording behavior** and choose **Press to toggle**. Releasing the shortcut doesn't stop the take in this mode. Changing the behavior cancels a recording that's in progress, unless your shortcut isn't active at the time.
 
 ## Change the shortcut
 
