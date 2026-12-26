@@ -23,19 +23,19 @@ enum PillSkinKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// The pill's height at Standard size, for placing a card above it.
+    /// The pill's height at Small (1x) size, for placing a card above it.
     @MainActor var pillHeight: CGFloat {
         switch self {
         case .classic, .glass: ClassicPillLayout.height
         case .matrix, .minimal: MatrixPillLayout.height
-        case .hifi: HiFiPillView.artSize.height
+        case .hifi: HiFiPillView.smallSize.height
         case .notch: NotchPillLayout.restingHeight(NotchGeometry.virtual)
         }
     }
 
-    /// What the size setting resolves to for this skin. The notch pill matches the hardware, so it is always Standard.
+    /// What the size setting resolves to for this skin. The notch pill matches the hardware, so it is always the 1x Small.
     func scale(for size: PillSize, visibleWidth: CGFloat) -> PillScale {
-        self == .notch ? .standard : size.resolved(visibleWidth: visibleWidth)
+        self == .notch ? .small : size.resolved(visibleWidth: visibleWidth)
     }
 }
 
@@ -51,7 +51,8 @@ enum PillSkinFactory {
         case .glass: return GlassPillView(frame: frame, size: scale, environment: glassEnvironment)
         case .matrix: return MatrixPillView(frame: frame, size: scale)
         case .minimal: return MinimalPillView(frame: frame, size: scale)
-        case .hifi: return HiFiPillView(frame: frame, assets: try PillAssets.loadHiFi(), size: scale, readout: readout)
+        case .hifi:
+            return HiFiPillView(frame: frame, assets: try PillAssets.loadHiFi(scale), readout: readout)
         case .notch: return NotchPillView(frame: frame, size: scale)
         }
     }
@@ -131,7 +132,7 @@ enum PillReadoutPreference {
 
 /// The size setting. Automatic is decided each time the pill shows, from the screen it lands on.
 enum PillSize: String, CaseIterable, Sendable {
-    case automatic, standard, large
+    case automatic, small, standard, large
 
     static let `default` = PillSize.automatic
     /// A visible frame at least this wide (in points) gets the large pill under Automatic.
@@ -140,6 +141,7 @@ enum PillSize: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .automatic: "Automatic"
+        case .small: "Small"
         case .standard: "Standard"
         case .large: "Large"
         }
@@ -147,6 +149,7 @@ enum PillSize: String, CaseIterable, Sendable {
 
     func resolved(visibleWidth: CGFloat) -> PillScale {
         switch self {
+        case .small: .small
         case .standard: .standard
         case .large: .large
         case .automatic: visibleWidth >= Self.largeScreenWidth ? .large : .standard
@@ -154,11 +157,26 @@ enum PillSize: String, CaseIterable, Sendable {
     }
 }
 
-/// What a size setting resolves to: the integer multiple every length in the pill is drawn at.
-enum PillScale: Int, Sendable {
-    case standard = 1, large = 2
+/// What a size setting resolves to: the multiple every length in the pill is drawn at.
+enum PillScale: Sendable {
+    case small, standard, large
 
-    var factor: CGFloat { CGFloat(rawValue) }
+    var factor: CGFloat {
+        switch self {
+        case .small: 1
+        case .standard: 1.5
+        case .large: 2
+        }
+    }
+
+    /// The setting that picks this scale outright.
+    var size: PillSize {
+        switch self {
+        case .small: .small
+        case .standard: .standard
+        case .large: .large
+        }
+    }
 }
 
 enum PillSizePreference {
@@ -251,14 +269,15 @@ enum PillGeometry {
     static let verticalMargin: CGFloat = 20
     /// Tall enough for a message wrapped onto many lines; the panel is click-through, so spare room costs nothing.
     static let maxPillSize = CGSize(width: ClassicPillLayout.messageCap, height: 160)
-    static let panelSize = panelSize(for: .standard)
+    /// The panel at the 1x Small size.
+    static let panelSize = panelSize(for: .small)
 
     /// The panel for a skin: the notch pill's is fixed, the others grow with the pill.
     static func panelSize(for kind: PillSkinKind, scale: PillScale) -> CGSize {
         kind == .notch ? NotchPillLayout.panelSize : panelSize(for: scale)
     }
 
-    /// The panel grows with the pill, so a large message has the same room a standard one does.
+    /// The panel grows with the pill, so a large message has the same room a small one does.
     static func panelSize(for scale: PillScale) -> CGSize {
         CGSize(
             width: maxPillSize.width * scale.factor + 2 * horizontalMargin,
@@ -300,6 +319,8 @@ protocol PillSkinView: NSView {
     var isLocked: Bool { get }
     /// How far the current message has to scroll, 0 when it sits still.
     var messageScrollDistance: Int { get }
+    /// How fast a sideways marquee crosses that distance, in points a second.
+    var messageScrollSpeed: Double { get }
     /// Drawn frames of the controls in this view's coordinates; empty unless a locked recording is showing.
     var controlFrames: [PillControl: CGRect] { get }
     /// The pill's own capsule in this view's coordinates, which a click cancels while a take is processing.
@@ -340,14 +361,13 @@ protocol PillSkinView: NSView {
     var cardFrame: CGRect? { get }
     /// Grows to hold a card `width` by `height` above the pill's row. `showReadout` puts the card's readout in the row.
     func growCard(width: CGFloat, height: CGFloat, readout: CardReadout, showReadout: Bool)
-    func updateCardReadout(_ readout: CardReadout)
     func showCardReadout(_ readout: CardReadout)
     func shrinkCard()
 }
 
 extension PillSkinView {
     var messageSize: CGSize { .zero }
-    /// Classic and Glass draw no recording mark, so a pause has nothing to change.
+    /// A skin with nothing to mark a pause with changes nothing.
     func setPaused(_ paused: Bool) {}
     var clockFit: (frame: CGRect, textWidth: CGFloat)? { nil }
 
@@ -357,7 +377,6 @@ extension PillSkinView {
     var grownFrame: CGRect? { nil }
     var cardFrame: CGRect? { nil }
     func growCard(width: CGFloat, height: CGFloat, readout: CardReadout, showReadout: Bool) {}
-    func updateCardReadout(_ readout: CardReadout) {}
     func showCardReadout(_ readout: CardReadout) {}
     func shrinkCard() {}
 }
@@ -405,4 +424,8 @@ final class PillHostView: NSView {
     }
 
     func skinReplaced() { pressed = nil }
+}
+
+extension PillSkinView {
+    var messageScrollSpeed: Double { Marquee.pixelsPerSecond }
 }

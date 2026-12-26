@@ -8,7 +8,7 @@ struct AchievementToastHost: View {
     var center: AchievementToastCenter
     var skin: PillSkinKind
     var readout: PillReadoutColour
-    var scale: PillScale = .standard
+    var scale: PillScale = .small
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -30,7 +30,7 @@ struct AchievementToastView: View {
     let toast: AchievementToast
     var skin: PillSkinKind
     var readout: PillReadoutColour
-    var scale: PillScale = .standard
+    var scale: PillScale = .small
 
     @State private var hovering = false
     @FocusState private var focus: Control?
@@ -50,8 +50,8 @@ struct AchievementToastView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if skin == .hifi, let assets = HiFiCardAssets.shared {
-            HiFiToastBody(center: center, toast: toast, assets: assets, readout: readout, scale: scale, focus: $focus)
+        if skin == .hifi, let assets = HiFiCardAssets.shared(scale) {
+            HiFiToastBody(center: center, toast: toast, assets: assets, readout: readout, focus: $focus)
         } else {
             ClassicToastBody(center: center, toast: toast, skin: skin, focus: $focus)
         }
@@ -118,22 +118,20 @@ private struct ClassicToastBody: View {
     }
 }
 
-/// The Hi-Fi toast: the composed pixel window at a whole-number scale, with the open and close targets laid over it. Falls back
+/// The Hi-Fi toast: the composed pixel window at one point per art pixel, with the open and close targets laid over it. Falls back
 /// to the Classic toast when the pixel faces cannot draw the words as written.
 private struct HiFiToastBody: View {
     var center: AchievementToastCenter
     let toast: AchievementToast
     let assets: HiFiCardAssets
     var readout: PillReadoutColour
-    var scale: PillScale
     var focus: FocusState<AchievementToastView.Control?>.Binding
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
             let fraction = center.fractionLeft(at: timeline.date)
             if let face = HiFiAchievementToast.compose(toast: toast, assets: assets, readout: readout, fraction: fraction) {
-                let k = scale.factor
-                let size = CGSize(width: CGFloat(face.frames.width) * k, height: CGFloat(face.frames.height) * k)
+                let size = CGSize(width: face.frames.width, height: face.frames.height)
                 let hit = face.frames.closeHit
                 Image(decorative: face.image, scale: 1).resizable().interpolation(.none).frame(width: size.width, height: size.height)
                     .overlay {
@@ -144,8 +142,8 @@ private struct HiFiToastBody: View {
                     .overlay(alignment: .topLeading) {
                         Button(action: { center.dismiss() }) { Color.clear.contentShape(Rectangle()) }
                             .buttonStyle(.plain).focused(focus, equals: .close).accessibilityLabel("Dismiss")
-                            .frame(width: CGFloat(hit.w) * k, height: CGFloat(hit.h) * k)
-                            .offset(x: CGFloat(hit.x) * k, y: CGFloat(hit.y) * k)
+                            .frame(width: CGFloat(hit.w), height: CGFloat(hit.h))
+                            .offset(x: CGFloat(hit.x), y: CGFloat(hit.y))
                     }
                     .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
             } else {

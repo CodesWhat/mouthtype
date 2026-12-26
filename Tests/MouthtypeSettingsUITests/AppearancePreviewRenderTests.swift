@@ -6,7 +6,7 @@ import Testing
 
 @MainActor @Suite(.serialized) struct AppearancePreviewRenderTests {
     private func model(
-        skin: PillSkinKind, readout: PillReadoutColour = .amber, size: PillSize = .standard,
+        skin: PillSkinKind, readout: PillReadoutColour = .amber, size: PillSize = .small,
         wallpaper: PreviewWallpaper = .dark
     ) -> SettingsModel {
         let defaults = TestDefaults.make("AppearancePreviewRender")
@@ -44,7 +44,7 @@ import Testing
         for readout in PillReadoutColour.allCases {
             let canvas = PreviewFit.canvas
             let height = PillSkinKind.hifi.pillHeight + 2 * PillGeometry.verticalMargin
-            let view = try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: canvas.width, height: height), scale: .standard, readout: readout)
+            let view = try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: canvas.width, height: height), scale: .small, readout: readout)
             view.appear(reduceMotion: true)
             view.showMessage(PillMessage("Mic unavailable", isError: true), overRecording: false)
             let context = try #require(
@@ -84,7 +84,7 @@ import Testing
         let stage = try #require(stage(in: view))
         #expect(stage.kind == .hifi && stage.scale == .large && stage.readout == .red)
         let hifi = try #require(stage.skin as? HiFiPillView)
-        #expect(hifi.artScale == 2)
+        #expect(hifi.pillSize == CGSize(width: 292, height: 64))
         model.setSkin(.matrix)
         view.layoutSubtreeIfNeeded()
         await awaitCondition { stage.kind == .matrix }

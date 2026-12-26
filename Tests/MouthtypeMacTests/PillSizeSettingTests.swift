@@ -21,8 +21,22 @@ import Testing
         #expect(PillSize.automatic.resolved(visibleWidth: 0) == .standard)
     }
 
+    @Test func eachSizeHasItsFactorAndTitle() {
+        #expect(PillScale.small.factor == 1 && PillScale.standard.factor == 1.5 && PillScale.large.factor == 2)
+        #expect(PillSize.allCases == [.automatic, .small, .standard, .large])
+        #expect(PillSize.allCases.map(\.title) == ["Automatic", "Small", "Standard", "Large"])
+    }
+
+    @Test func aStoredStandardIsStillStandardAndNowDrawsBigger() throws {
+        let preferences = defaults()
+        preferences.set("standard", forKey: "pillSize")
+        #expect(PillSizePreference.current(preferences) == .standard)
+        #expect(PillSizePreference.current(preferences).resolved(visibleWidth: 1280).factor == 1.5)
+    }
+
     @Test func anExplicitSizeIgnoresTheScreen() {
         for width in [CGFloat(0), 1999, 2000, 5120] {
+            #expect(PillSize.small.resolved(visibleWidth: width) == .small)
             #expect(PillSize.standard.resolved(visibleWidth: width) == .standard)
             #expect(PillSize.large.resolved(visibleWidth: width) == .large)
         }
@@ -42,25 +56,145 @@ import Testing
     }
 
     @Test func theLargePanelGrowsWithThePill() {
-        let standard = PillGeometry.panelSize(for: .standard)
+        let small = PillGeometry.panelSize(for: .small)
         let large = PillGeometry.panelSize(for: .large)
-        #expect(standard == PillGeometry.panelSize && standard == CGSize(width: 368, height: 200))
+        #expect(small == PillGeometry.panelSize && small == CGSize(width: 368, height: 200))
+        #expect(PillGeometry.panelSize(for: .standard) == CGSize(width: 528, height: 280))
         #expect(large == CGSize(width: 688, height: 360))
     }
 
     // MARK: Hi-Fi
 
-    @Test func hiFiDrawsAtWholeNumberArtScales() throws {
-        let assets = try PillAssets.loadHiFi()
-        for (scale, size) in [(PillScale.standard, CGSize(width: 146, height: 32)), (.large, CGSize(width: 292, height: 64))] {
+    @Test func eachHiFiSizeLoadsItsOwnArtAtItsExactSize() throws {
+        let cases: [(PillScale, Int, Int, Int)] = [(.small, 146, 32, 11), (.standard, 219, 48, 17), (.large, 292, 64, 23)]
+        for (scale, width, height, cap) in cases {
+            let assets = try PillAssets.loadHiFi(scale)
+            #expect(assets.layout.size == PillLayout.Size(w: width, h: height), "\(scale)")
+            #expect(assets.chassis.width == width && assets.chassis.height == height)
+            #expect(assets.sprites["cancel"]?.width == cap && assets.sprites["stop"]?.height == cap)
+            for (name, sprite) in assets.layout.sprites {
+                #expect(assets.sprites[name]?.width == sprite.w && assets.sprites[name]?.height == sprite.h, "\(scale) \(name)")
+            }
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
-            let view = HiFiPillView(frame: frame, assets: assets, size: scale)
-            #expect(view.artScale == scale.factor && view.pillSize == size)
-            #expect(view.artScale == view.artScale.rounded())
+            let view = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+            #expect(view.pillSize == CGSize(width: width, height: height))
         }
     }
 
+    /// One art pixel is one point, so a frame on a whole point is on a whole device pixel at 1x and at 2x.
+    @Test(arguments: [PillScale.small, .standard, .large], [CGFloat(1), 2])
+    func everyHiFiFrameLandsOnWholeDevicePixels(scale: PillScale, backing: CGFloat) throws {
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
+        let view = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+        func check(_ layer: CALayer, _ state: String) {
+            if !layer.isHidden {
+                for value in [layer.frame.minX, layer.frame.minY, layer.frame.width, layer.frame.height] {
+                    #expect((value * backing) == (value * backing).rounded(), "\(state) \(layer.frame)")
+                }
+                // A sprite is shown at its own size, one art pixel per point.
+                if let contents = layer.contents, layer.bounds.width > 0, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+                    let image = contents as! CGImage
+                    #expect(layer.bounds.width == CGFloat(image.width) || layer.bounds.height == CGFloat(image.height), "\(state)")
+                }
+            }
+            layer.sublayers?.forEach { check($0, state) }
+        }
+        view.showRecording(locked: true)
+        view.showFractions([1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5])
+        view.setElapsed(7)
+        check(view.container, "recording")
+        view.setPaused(true)
+        check(view.container, "paused")
+        view.setPaused(false)
+        view.reduceMotionOverride = false
+        view.beginProcessing()
+        view.updateProcessing(time: 0.6)
+        check(view.container, "processing")
+        view.reduceMotionOverride = true
+        view.updateProcessing(time: 0.6)
+        check(view.container, "working")
+        view.showMessage("No mic", isError: true)
+        check(view.container, "error")
+    }
+
+    @Test func theHiFiPillKeepsItsSizeOnEveryDisplay() throws {
+        let preferences = defaults()
+        preferences.set("hifi", forKey: "pillSkin")
+        preferences.set("standard", forKey: "pillSize")
+        let pill = PillController(level: { .silence }, defaults: preferences)
+        var backing: CGFloat = 1
+        pill.screensSource = {
+            [
+                PillPlacement.Screen(
+                    frame: CGRect(x: 0, y: 0, width: 1280, height: 800), visibleFrame: CGRect(x: 0, y: 70, width: 1280, height: 705),
+                    backing: backing)
+            ]
+        }
+        defer { pill.hide() }
+        for next in [CGFloat(1), 2, 1] {
+            backing = next
+            pill.showRecording()
+            #expect((pill.skin as? HiFiPillView)?.pillSize == CGSize(width: 219, height: 48))
+            pill.hide()
+        }
+    }
+
+    @Test func theNotchIsTheSameUnderEverySizeSetting() throws {
+        for size in PillSize.allCases {
+            let preferences = defaults()
+            preferences.set("notch", forKey: "pillSkin")
+            preferences.set(size.rawValue, forKey: "pillSize")
+            let pill = PillController(level: { .silence }, defaults: preferences)
+            pill.screensSource = {
+                [PillPlacement.Screen(frame: CGRect(x: 0, y: 0, width: 3440, height: 1440), visibleFrame: CGRect(x: 0, y: 0, width: 3440, height: 1415))]
+            }
+            pill.showHandsFree()
+            defer { pill.hide() }
+            #expect(pill.pillScale == .small && pill.pillScale.factor == 1)
+            #expect(pill.panel.frame.size == NotchPillLayout.panelSize)
+            #expect(pill.cardAnchor()?.scale == .standard)
+            let notch = try #require((pill.skin as? NotchPillView)?.notch)
+            #expect(pill.skin.bodyFrame.size == NotchPillLayout.bodySize(.locked, notch: notch, scale: pill.panel.backingScaleFactor))
+            #expect(pill.skin.controlFrames.values.allSatisfy { $0.width == NotchPillLayout.controlDiameter })
+        }
+    }
+
+    /// Fractional scales land on whole pixels on a 1x display, not just on a 2x one.
+    @Test(arguments: [CGFloat(1), 2])
+    func standardGeometryIsOnThePixelGrid(backing: CGFloat) throws {
+        func onGrid(_ rect: CGRect) -> Bool {
+            [rect.minX, rect.minY, rect.width, rect.height].allSatisfy { ($0 * backing) == ($0 * backing).rounded() }
+        }
+        let classic = L.Metrics.standard
+        let width = L.lockedWidth(scale: backing, metrics: classic)
+        let capsule = L.capsuleFrame(
+            width: width, height: classic.height, bounds: PillGeometry.panelSize(for: .standard), bottomMargin: 20, scale: backing)
+        let heights = [CGFloat](repeating: L.barHeightRange(scale: backing, metrics: classic).upperBound, count: 10)
+        #expect(L.barFrames(capsule: capsule, heights: heights, scale: backing, metrics: classic).allSatisfy(onGrid))
+        #expect(L.controlFrames(capsule: capsule, metrics: classic, scale: backing).values.allSatisfy(onGrid))
+        let matrix = MatrixPillLayout.Metrics.standard
+        for index in 0..<10 {
+            #expect(onGrid(MatrixPillLayout.barFrame(index: index, halfRows: 2, x: 43.5, midY: 42.5, metrics: matrix, scale: backing)))
+            #expect(onGrid(MatrixPillLayout.dotFrame(column: index, row: 3, x: 43.5, midY: 42.5, metrics: matrix, scale: backing)))
+        }
+        let card = CardLayout.make(
+            .init(
+                titleTextHeight: 23, transcriptTextHeight: 27, transcriptLineHeight: 27,
+                buttonLabelWidths: [45], hasCountdown: true
+            ), scale: .standard, backing: backing)
+        #expect(card.size.width == 336)
+        #expect(([card.header, card.dismiss] + card.buttons + [card.transcript, card.ring].compactMap { $0 }).allSatisfy(onGrid))
+    }
+
     // MARK: Migration
+
+    @Test func theOldHiFiKeyBecomesStandardOrLarge() {
+        for (legacy, size) in [(1, PillSize.standard), (2, .large)] {
+            let preferences = defaults()
+            preferences.set(legacy, forKey: "hiFiPillSize")
+            #expect(PillSizePreference.current(preferences) == size)
+        }
+    }
 
     @Test func aSavedLargeHiFiSizeBecomesTheLargePillAndTheOldKeyGoes() {
         let preferences = defaults()
@@ -118,78 +252,42 @@ import Testing
         #expect(try #require(pill.skin as? HiFiPillView).pillSize == CGSize(width: 292, height: 64))
     }
 
-    @Test func theCardMessageIsHeldClickThroughAndOnlyTheCardTakesItDown() {
-        let pill = PillController(level: { .silence }, defaults: defaults())
-        let message = PillMessage("Your text is safe", isError: true)
-        pill.showCardMessage(message)
-        #expect(pill.state == .message(message) && pill.cardHeld && pill.panel.ignoresMouseEvents)
-        pill.showCardMessage(PillMessage("The field didn't change", isError: true))
-        #expect(pill.state == .message(PillMessage("The field didn't change", isError: true)))
-        pill.hideCardMessage()
-        #expect(pill.state == .hidden && !pill.cardHeld)
-        // Something newer on the pill is not the card's to take down.
-        pill.showCardMessage(message)
-        pill.showProcessing()
-        pill.hideCardMessage()
-        #expect(pill.state == .processing)
-        pill.hide()
-    }
-
     // MARK: Classic geometry
 
-    @Test func classicLargeIsTwiceTheStandardGeometry() {
-        let s = L.Metrics.standard, l = L.Metrics.large
-        #expect(s.height == 28 && l.height == 56)
-        #expect(s.barWidth == 2.25 && l.barWidth == 4.5)
-        #expect(s.barPitch == 4.25 && l.barPitch == 8.5)
-        #expect(s.maxBarHeight == 14.25 && l.maxBarHeight == 28.5)
-        #expect(s.controlDiameter == 18 && l.controlDiameter == 36)
-        #expect(l.messagePadding == 2 * s.messagePadding && l.barSidePadding == 2 * s.barSidePadding)
-        #expect(l.controlInset == 2 * s.controlInset && l.controlGap == 2 * s.controlGap)
-        #expect(l.messageVerticalPadding == 2 * s.messageVerticalPadding && l.messageCap == 2 * s.messageCap)
-        #expect(l.dotWidth == l.height && l.cornerRadius == 28)
-    }
-
-    @Test func classicLargeMessageFacesAre28And22Points() {
-        let typography = Typography.current()
-        for (role, size) in [(TextRole.pillMessage, CGFloat(28)), (.pillDetail, 22)] {
-            let standard = typography.font(role)
-            let large = typography.font(role, scale: 2)
-            // The large message face is the Systema design scaled in every font, so only the detail is a plain 2x elsewhere.
-            if role == .pillDetail || typography.effectiveChoice == .systema { #expect(large.pointSize == 2 * standard.pointSize) }
-            #expect(large.pointSize == size)
+    @Test func theApprovedClassicMeasurements() {
+        let s = L.Metrics.small, m = L.Metrics.standard, l = L.Metrics.large
+        #expect([s.height, m.height, l.height] == [28, 42, 56])
+        #expect([s.barWidth, m.barWidth, l.barWidth] == [3, 4, 5])
+        #expect([s.barPitch, m.barPitch, l.barPitch] == [4, 6, 8])
+        #expect([s.maxBarHeight, m.maxBarHeight, l.maxBarHeight] == [15, 22, 29])
+        #expect([s.controlDiameter, m.controlDiameter, l.controlDiameter] == [18, 28, 38])
+        #expect(m.dotWidth == m.height && m.cornerRadius == 21)
+        for scale in [CGFloat(1), 2] {
+            #expect([s, m, l].map { L.holdWidth(scale: scale, metrics: $0) } == [57, 86, 115].map { L.evenCeil($0, scale: scale) })
+            #expect([s, m, l].map { L.lockedWidth(scale: scale, metrics: $0) } == [103, 156, 209].map { L.evenCeil($0, scale: scale) })
         }
     }
 
-    @Test func barsStayOnEvenDevicePixelsAtBothBackingScalesAndSizes() {
-        for metrics in [L.Metrics.standard, .large] {
+    @Test func classicMessageFacesFollowTheSize() {
+        let typography = Typography(choice: .systema)
+        for (metrics, head, detail) in [(L.Metrics.small, CGFloat(13), CGFloat(11.5)), (.standard, 18, 14), (.large, 24, 18)] {
+            #expect(typography.font(.pillMessage, size: metrics.headlineSize).pointSize == head)
+            #expect(typography.font(.pillDetail, size: metrics.detailSize).pointSize == detail)
+        }
+    }
+
+    @Test func barsStayOnDevicePixelsAtBothBackingScalesAndEverySize() {
+        for metrics in [L.Metrics.small, .standard, .large] {
             for scale in [CGFloat(1), 2] {
                 let m = L.barMetrics(scale: scale, metrics: metrics)
                 let range = L.barHeightRange(scale: scale, metrics: metrics)
-                for value in [m.width, m.pitch, range.lowerBound, range.upperBound] {
-                    let px = value * scale
-                    #expect(px == px.rounded() && Int(px) % 2 == 0, "\(value) pt at \(scale)x, factor \(metrics.factor)")
-                }
+                #expect(m.width == metrics.barWidth && m.pitch == metrics.barPitch && range.upperBound == metrics.maxBarHeight)
                 #expect(range.lowerBound == m.width)
                 for i in 0...20 {
-                    let px = L.barHeight(fraction: Float(i) / 20, scale: scale, metrics: metrics) * scale
-                    #expect(px == px.rounded() && Int(px) % 2 == 0)
-                    #expect(range.contains(px / scale))
+                    let height = L.barHeight(fraction: Float(i) / 20, scale: scale, metrics: metrics)
+                    #expect(height * scale == (height * scale).rounded() && range.contains(height))
                 }
             }
-        }
-    }
-
-    @Test func largeBarsAreExactlyTwiceTheSnappedStandardBarsAtEveryBackingScale() {
-        for scale in [CGFloat(1), 2, 3] {
-            let s = L.barMetrics(scale: scale), l = L.barMetrics(scale: scale, metrics: .large)
-            #expect(l.width == 2 * s.width && l.pitch == 2 * s.pitch)
-            #expect(L.barHeightRange(scale: scale, metrics: .large).upperBound == 2 * L.barHeightRange(scale: scale).upperBound)
-        }
-        // Standard snaps 2.25 / 4.25 / 14.25 pt to 2 / 4 / 14, so Large is 4 / 8 / 28 at 1x and 2x.
-        for scale in [CGFloat(1), 2] {
-            let l = L.barMetrics(scale: scale, metrics: .large)
-            #expect(l.width == 4 && l.pitch == 8 && L.barHeightRange(scale: scale, metrics: .large).upperBound == 28)
         }
     }
 
@@ -201,19 +299,19 @@ import Testing
             }
             let hold = L.holdWidth(scale: scale, metrics: .large)
             let bars = L.barsSpan(scale: scale, metrics: .large)
-            #expect(hold >= bars + 2 * 18 && hold < bars + 2 * 18 + 2)
+            #expect(hold >= bars + 2 * 19 && hold < bars + 2 * 19 + 2)
             #expect(L.capsuleHeight(.hold, metrics: .large) == 56 && L.capsuleHeight(.hold) == 28)
             let capsule = L.capsuleFrame(width: hold, height: 56, bounds: PillGeometry.panelSize(for: .large), bottomMargin: 20, scale: scale)
             let tallest = [CGFloat](repeating: L.barHeightRange(scale: scale, metrics: .large).upperBound, count: 10)
             let frames = L.barFrames(capsule: capsule, heights: tallest, scale: scale, metrics: .large)
             #expect(frames.allSatisfy { capsule.contains($0) })
-            #expect(frames.first!.minX - capsule.minX == capsule.maxX - frames.last!.maxX)
+            #expect(abs((frames.first!.minX - capsule.minX) - (capsule.maxX - frames.last!.maxX)) <= 1 / scale)
             for frame in frames {
                 for v in [frame.minX, frame.width, frame.height] { #expect((v * scale) == (v * scale).rounded()) }
             }
             let locked = L.capsuleFrame(width: L.lockedWidth(scale: scale, metrics: .large), height: 56, bounds: PillGeometry.panelSize(for: .large), bottomMargin: 20, scale: scale)
             let controls = L.controlFrames(capsule: locked, metrics: .large)
-            #expect(controls[.cancel]?.width == 36 && controls[.stop]?.height == 36)
+            #expect(controls[.cancel]?.width == 38 && controls[.stop]?.height == 38)
             #expect(locked.contains(controls[.cancel]!) && locked.contains(controls[.stop]!))
         }
     }
@@ -229,17 +327,17 @@ import Testing
         #expect(long.lines.allSatisfy { measure($0.text, false) <= 640 - 64 })
     }
 
-    @Test func theClassicViewBuildsAtBothSizesAndDrawsTheLargePillTwiceAsTall() throws {
-        for scale in [PillScale.standard, .large] {
+    @Test func theClassicViewBuildsAtEverySizeAndDrawsTheLargePillTwiceAsTall() throws {
+        for scale in [PillScale.small, .standard, .large] {
             let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale))
             let view = ClassicPillView(frame: frame, size: scale)
             view.appear(reduceMotion: true)
             view.showRecording(locked: true)
             let frames = view.controlFrames
             let cancel = try #require(frames[.cancel])
-            #expect(cancel.width == 18 * scale.factor)
+            #expect(cancel.width == L.Metrics(scale).controlDiameter)
             view.showMessage(PillMessage("Cancelled"), overRecording: false)
-            #expect(view.messageSize.height == 28 * scale.factor)
+            #expect(view.messageSize.height == L.Metrics(scale).height)
         }
     }
 
@@ -249,26 +347,26 @@ import Testing
         let large = PillController(level: { .silence }, defaults: preferences)
         #expect(large.pillScale == .large && large.panel.contentView?.frame.size == PillGeometry.panelSize(for: .large))
         #expect((large.skin as? ClassicPillView)?.pillScale == .large)
-        preferences.set("standard", forKey: "pillSize")
+        preferences.set("small", forKey: "pillSize")
         large.setSkin(.classic)
         large.showRecording()
         defer { large.hide() }
-        #expect(large.pillScale == .standard && (large.skin as? ClassicPillView)?.pillScale == .standard)
+        #expect(large.pillScale == .small && (large.skin as? ClassicPillView)?.pillScale == .small)
         #expect(large.panel.frame.size == PillGeometry.panelSize)
     }
 
     // MARK: Delivery card
 
-    @Test func theDismissControlIsTheMinimumTarget() {
-        #expect(CardLayout.dismissSize == 24 && CardLayout.dismissSize >= PillHit.minTarget)
-        let frames = CardLayout.make(
-            .init(
-                headerTextHeight: 16, headerLineHeight: 16, transcriptTextHeight: 18, transcriptLineHeight: 18,
-                buttonLabelWidths: [30], hasCountdownBar: false
-            ))
-        #expect(frames.dismiss.size == CGSize(width: 24, height: 24) && frames.dismiss.minY >= 0)
-        #expect(frames.dismiss.maxX == CardLayout.width - CardLayout.insets.side)
-        #expect(!frames.dismiss.intersects(frames.header))
+    @Test func theDismissControlIsAtLeastTheMinimumTarget() {
+        for (scale, size) in [(PillScale.small, CGFloat(24)), (.standard, 30), (.large, 40)] {
+            let m = CardLayout.Metrics(scale)
+            #expect(m.dismiss == size && m.dismiss >= PillHit.minTarget)
+            let frames = CardLayout.make(
+                .init(titleTextHeight: m.row, transcriptTextHeight: m.line, transcriptLineHeight: m.line, buttonLabelWidths: [30], hasCountdown: false),
+                scale: scale)
+            #expect(frames.dismiss.size == CGSize(width: size, height: size) && frames.dismiss.minY >= 0)
+            #expect(!frames.dismiss.intersects(frames.header))
+        }
     }
 
     @Test func thePillUnderACardSaysTheDetailNotTheHeader() {

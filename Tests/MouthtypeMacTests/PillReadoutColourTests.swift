@@ -10,7 +10,7 @@ import Testing
     }
 
     private func hifi(_ readout: PillReadoutColour) throws -> HiFiPillView {
-        let view = try #require(try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: 200, height: 60), scale: .standard, readout: readout) as? HiFiPillView)
+        let view = try #require(try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: 200, height: 60), scale: .small, readout: readout) as? HiFiPillView)
         view.showFractions([1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
         return view
     }
@@ -66,10 +66,10 @@ import Testing
     }
 
     @Test func errorTextIsDistinctFromTheReadoutInEveryColour() {
-        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff3b2e")
+        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff6b5e")
         for readout in PillReadoutColour.allCases {
             let palette = readout.palette(base: colors)
-            #expect(distance(palette.error, palette.text) > 100, "\(readout) error vs text")
+            #expect(distance(palette.error, palette.text) > 80, "\(readout) error vs text")
         }
         #expect(PillReadoutColour.red.palette(base: colors).error == "#e8f1ff")
         #expect(PillReadoutColour.amber.palette(base: colors).error == colors.error)
@@ -87,14 +87,15 @@ import Testing
             let text = srgb(view.messageColor)
             errors[readout.rawValue] = error
             let gap = zip(error, text).map { Double(($0 - $1) * ($0 - $1)) }.reduce(0, +).squareRoot()
-            #expect(gap > 100, "\(readout) error vs text \(gap)")
+            // The approved error red sits closer to amber than the old one did; the warning sign carries it too.
+            #expect(gap > 80, "\(readout) error vs text \(gap)")
         }
         #expect(errors["red"] == [0xe8, 0xf1, 0xff])
-        #expect(errors["amber"] == [0xff, 0x3b, 0x2e])
+        #expect(errors["amber"] == [0xff, 0x6b, 0x5e])
     }
 
     @Test func thePaletteIsDistinctPerColour() {
-        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff3b2e")
+        let colors = PillLayout.Colors(segmentNormal: "#ffb02e", segmentHot: "#ff7a1e", segmentPeak: "#ff3b2e", segmentDim: "#2e2008", windowBackground: "#080b0a", text: "#ffb02e", error: "#ff6b5e")
         let palettes = PillReadoutColour.allCases.map { $0.palette(base: colors) }
         #expect(Set(palettes.map(\.normal)).count == 3)
     }

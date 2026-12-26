@@ -30,7 +30,7 @@ import Testing
         FontRegistry.registerBundledFonts()
         let size = NSSize(width: 480, height: 200)
         let host = NSHostingView(
-            rootView: PillPreviewStageView(kind: kind, size: .standard, readout: .amber, wallpaper: .dark)
+            rootView: PillPreviewStageView(kind: kind, size: .small, readout: .amber, wallpaper: .dark)
                 .frame(width: size.width, height: size.height))
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 200, y: 200), size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -64,7 +64,7 @@ import Testing
             let skin = try #require(stage.skin)
             await spin(0.5)
             if let width = bodyWidth(skin) {
-                #expect(width > dotWidth(kind, .standard) + 1, "\(kind) at recording width, not the dot (\(width))")
+                #expect(width > dotWidth(kind, .small) + 1, "\(kind) at recording width, not the dot (\(width))")
             }
             let before = stage.framesDriven
             // The link is installed (asserted above), but it only fires while the display refreshes, which an idle display
@@ -107,7 +107,7 @@ import Testing
         try await onscreen {
             FontRegistry.registerBundledFonts()
             let stage = PillPreviewStage(frame: NSRect(origin: .zero, size: PreviewFit.canvas))
-            stage.configure(kind: .classic, scale: .standard, readout: .amber, wallpaper: .dark)
+            stage.configure(kind: .classic, scale: .small, readout: .amber, wallpaper: .dark)
             let classic = try #require(stage.skin as? ClassicPillView)
             #expect(!stage.isAnimating && stage.showsSnapshot)
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 200, y: 200), size: PreviewFit.canvas), styleMask: [.titled], backing: .buffered, defer: false)
@@ -118,7 +118,7 @@ import Testing
             await spin(0.3)
             defer { stage.shutDown(); window.orderOut(nil); window.close() }
             #expect(stage.isAnimating)
-            #expect(classic.capsuleWidth > dotWidth(.classic, .standard) + 1)
+            #expect(classic.capsuleWidth > dotWidth(.classic, .small) + 1)
         }
     }
 
@@ -128,14 +128,14 @@ import Testing
         try await onscreen {
             FontRegistry.registerBundledFonts()
             let frame = NSRect(x: 0, y: 0, width: PreviewFit.canvas.width, height: 60)
-            let right = try #require(try PillSkinFactory.make(.classic, frame: frame, scale: .standard) as? ClassicPillView)
+            let right = try #require(try PillSkinFactory.make(.classic, frame: frame, scale: .small) as? ClassicPillView)
             right.appear(reduceMotion: false)
             right.showRecording(locked: false)
-            let wrong = try #require(try PillSkinFactory.make(.classic, frame: frame, scale: .standard) as? ClassicPillView)
+            let wrong = try #require(try PillSkinFactory.make(.classic, frame: frame, scale: .small) as? ClassicPillView)
             wrong.showRecording(locked: false)
             wrong.appear(reduceMotion: false)
             #expect(right.capsuleWidth > wrong.capsuleWidth + 1)
-            #expect(wrong.capsuleWidth == dotWidth(.classic, .standard))
+            #expect(wrong.capsuleWidth == dotWidth(.classic, .small))
         }
     }
 

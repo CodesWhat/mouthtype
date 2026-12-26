@@ -8,7 +8,7 @@ import Testing
     @Test func pauseAndResumeStayBesideEverySkin() throws {
         _ = NSApplication.shared
         for kind in PillSkinKind.allCases {
-            for size in [PillSize.standard, .large] {
+            for size in [PillSize.small, .standard, .large] {
                 let name = TestDefaults.name("pause-pill")
                 let defaults = try #require(TestDefaults.suite(name))
                 PillSkinPreference.set(kind, in: defaults)
@@ -51,28 +51,22 @@ import Testing
     /// Whether the skin on screen wears its paused look, checked against every mark it draws.
     private func looksPaused(_ skin: any PillSkinView) throws -> Bool {
         if let squircle = skin as? SquirclePillView {
-            if squircle.isLocked {
-                return try #require(squircle.clockColour).alphaComponent < 1
-            }
-            let grey = squircle.lampFill == SquirclePillView.pausedLampColour.cgColor
-            #expect((squircle.recString == "PAUSED") == grey)
-            if grey { #expect(squircle.lampAnimation == nil && squircle.lampMotion == .steady) }
-            return grey
+            // The two bars take the lamp's place and "Paused" the meter's; a locked clock stays.
+            let paused = squircle.showsPauseGlyph
+            #expect((squircle.pausedText == "Paused") == paused && squircle.showsMeter == !paused)
+            if paused { #expect(squircle.lampAnimation == nil && squircle.lampMotion == .steady) }
+            return paused
         }
         if let notch = skin as? NotchPillView {
-            let grey = notch.lampFill == NotchPillView.pausedLampColor.cgColor
-            if notch.isLocked {
-                let clock = try #require(notch.clockColour)
-                #expect((clock.alphaComponent < 1) == grey)
-            }
-            if grey { #expect(notch.lampOpacity == 1) }
-            return grey
+            let paused = notch.showsPauseGlyph
+            #expect((notch.pausedText == "Paused") == paused && notch.showsBars == !paused)
+            if paused { #expect(notch.lampOpacity == 1) }
+            return paused
         }
         let hifi = try #require(skin as? HiFiPillView)
-        if hifi.isLocked { return hifi.timerAlpha < 1 && !hifi.showsLED }
-        let up = !hifi.isTalkDown
-        if up { #expect(!hifi.showsLED) }
-        return up
+        let paused = hifi.windowWord == "PAUSED"
+        if paused { #expect(!hifi.showsLED && !hifi.isTalkDown && !hifi.showsPadlock) }
+        return paused
     }
 
     private func expectLook(_ skin: any PillSkinView, paused: Bool, sourceLocation: SourceLocation = #_sourceLocation) throws {
@@ -80,7 +74,7 @@ import Testing
         #expect(looks == paused, sourceLocation: sourceLocation)
     }
 
-    private func withPill(_ kind: PillSkinKind, size: PillSize = .standard, _ body: @MainActor (PillController, UserDefaults) throws -> Void) throws {
+    private func withPill(_ kind: PillSkinKind, size: PillSize = .small, _ body: @MainActor (PillController, UserDefaults) throws -> Void) throws {
         _ = NSApplication.shared
         let name = TestDefaults.name("paused-look")
         let defaults = try #require(TestDefaults.suite(name))
@@ -91,7 +85,7 @@ import Testing
         try body(pill, defaults)
     }
 
-    @Test(arguments: marked, [PillSize.standard, .large])
+    @Test(arguments: marked, [PillSize.small, .standard, .large])
     func aPausedTakeStopsLookingLikeItRecords(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             pill.showRecording()
@@ -139,7 +133,7 @@ import Testing
         }
     }
 
-    enum Exit: CaseIterable { case processing, message, cancellableMessage, cardMessage, hide }
+    enum Exit: CaseIterable { case processing, message, cancellableMessage, hide }
 
     @Test(arguments: marked, Exit.allCases)
     func theNextTakeStartsUnpaused(kind: PillSkinKind, exit: Exit) throws {
@@ -153,7 +147,6 @@ import Testing
                 case .processing: pill.showProcessing(cancellable: true)
                 case .message: pill.showMessage("Cancelled")
                 case .cancellableMessage: pill.showCancellableMessage(PillMessage("Loading"), duration: 2)
-                case .cardMessage: pill.showCardMessage(PillMessage("Saved"))
                 case .hide: pill.hide()
                 }
                 // Both ways a take can begin, with the pill still up or fading.
@@ -196,24 +189,27 @@ import Testing
         }
     }
 
-    /// "PAUSED" is longer than the slot "REC" fits, so a held pill is that wide from the start.
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.standard, .large])
-    func theWordPausedFitsInsideThePill(kind: PillSkinKind, size: PillSize) throws {
-        try withPill(kind, size: size) { pill, _ in
-            pill.showRecording()
-            pill.setRecordingPaused(false)
-            let held = pill.skin.bodyFrame
-            pill.setRecordingPaused(true)
-            let skin = try #require(pill.skin as? SquirclePillView)
-            #expect(skin.recString == "PAUSED" && skin.bodyFrame == held)
-            #expect(skin.recTextWidth <= skin.recFrame.width)
-            #expect(skin.recFrame.maxX <= skin.bodyFrame.width - 11 * pill.pillScale.factor)
-            pill.setRecordingPaused(false)
-            #expect(skin.recString == "REC" && skin.bodyFrame == held)
+    /// "Paused" takes the meter's place, so the pill is as wide paused as recording.
+    @Test(arguments: [PillSkinKind.classic, .glass, .matrix, .minimal, .notch], [PillSize.small, .standard, .large])
+    func pausedIsAsWideAsRecording(kind: PillSkinKind, size: PillSize) throws {
+        for locked in [false, true] {
+            try withPill(kind, size: size) { pill, _ in
+                if locked { pill.showHandsFree() } else { pill.showRecording() }
+                pill.setRecordingPaused(false)
+                let recording = pill.skin.bodyFrame
+                pill.setRecordingPaused(true)
+                #expect(pill.skin.bodyFrame == recording)
+                if let squircle = pill.skin as? SquirclePillView { #expect(squircle.pausedText == "Paused") }
+                if let classic = pill.skin as? ClassicPillView { #expect(classic.pausedText == "Paused" && !classic.showsBars) }
+                if let glass = pill.skin as? GlassPillView { #expect(glass.isPaused) }
+                if let notch = pill.skin as? NotchPillView { #expect(notch.pausedText == "Paused" && !notch.showsBars) }
+                pill.setRecordingPaused(false)
+                #expect(pill.skin.bodyFrame == recording)
+            }
         }
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.small, .standard, .large])
     func aHeldPillOpensAtTheWidthItKeeps(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             let skin = try #require(pill.skin as? SquirclePillView)
@@ -229,7 +225,7 @@ import Testing
         }
     }
 
-    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal], [PillSize.small, .standard, .large])
     func lettingGoKeepsTheWidth(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             let skin = try #require(pill.skin as? SquirclePillView)
@@ -277,7 +273,7 @@ import Testing
         }
     }
 
-    @Test(arguments: marked, [PillSize.standard, .large])
+    @Test(arguments: marked, [PillSize.small, .standard, .large])
     func thePauseButtonStaysUnderThePointer(kind: PillSkinKind, size: PillSize) throws {
         try withPill(kind, size: size) { pill, _ in
             pill.showRecording()
@@ -302,7 +298,7 @@ import Testing
     }
 
     /// A card folded into the light Matrix pill has a readout window that ends after the clock.
-    @Test(arguments: [PillSize.standard, .large], [NSAppearance.Name.aqua, .darkAqua])
+    @Test(arguments: [PillSize.small, .standard, .large], [NSAppearance.Name.aqua, .darkAqua])
     func theReadoutWindowHoldsTheWordPaused(size: PillSize, appearance: NSAppearance.Name) throws {
         try withPill(.matrix, size: size) { pill, _ in
             pill.panel.appearance = NSAppearance(named: appearance)
@@ -312,7 +308,7 @@ import Testing
             skin.viewDidChangeEffectiveAppearance()
             skin.growCard(
                 width: 260 * pill.pillScale.factor, height: 80 * pill.pillScale.factor,
-                readout: CardReadout(label: "SAFE", isClock: false, tone: .quiet, progress: nil), showReadout: false)
+                readout: CardReadout(label: "SAFE", tone: .quiet), showReadout: false)
             for paused in [true, false, true] {
                 pill.setRecordingPaused(paused)
                 guard let window = skin.windowRect else {

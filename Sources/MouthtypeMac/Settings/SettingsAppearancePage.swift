@@ -3,7 +3,7 @@ import SwiftUI
 
 extension PillSize {
     /// The size the preview draws: Automatic previews as Standard, because the preview cannot know which screen the pill lands on.
-    var previewTitle: String { self == .large ? "Large" : "Standard" }
+    var previewTitle: String { self == .automatic ? PillSize.standard.title : title }
 }
 
 extension PillSkinKind {

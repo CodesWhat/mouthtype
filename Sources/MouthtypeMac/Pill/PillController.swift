@@ -28,7 +28,7 @@ final class PillController {
     }
 
     static let pillPadding = PillGeometry.verticalMargin
-    /// The standard-size panel; a large pill sits in a larger one, see `panelSize`.
+    /// The Small-size panel; a bigger pill sits in a larger one, see `panelSize`.
     static let panelSize = PillGeometry.panelSize
 
     private(set) var state: State = .hidden
@@ -120,9 +120,7 @@ final class PillController {
     private var pressedControl: PillControl?
     /// Whether the primary mouse button is down. Tests replace it so a real held button can't change the result.
     var primaryButtonDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
-    /// True while the message on screen is the one held under a card, which stays until the card goes.
-    private(set) var cardHeld = false
-    /// Where error messages are spoken for VoiceOver. A card's line is not announced here; the card announces its header.
+    /// Where error messages are spoken for VoiceOver. A card's line never shows here; the card announces it with its header.
     var announcer: any Announcer = SystemAnnouncer()
     /// The delivery card folded into the pill (Matrix and Minimal), nil while the pill is a plain pill.
     private(set) var cardView: DeliveryCardView?
@@ -140,7 +138,8 @@ final class PillController {
         pillSize = PillSizePreference.current(defaults)
         position = PillPositionPreference.current(defaults)
         readout = PillReadoutPreference.current(defaults)
-        let scale = skinKind.scale(for: pillSize, visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
+        let screen = Self.pointerScreen()
+        let scale = skinKind.scale(for: pillSize, visibleWidth: screen?.visibleFrame.width ?? 0)
         pillScale = scale
         skin = Self.makeSkin(skinKind, scale: scale, readout: readout)
         let panelSize = PillGeometry.panelSize(for: skinKind, scale: scale)
@@ -193,11 +192,16 @@ final class PillController {
 
     /// Places a pill that is up again for the screens as they are now. A pill that is down is placed when it next shows.
     func screensChanged() {
-        guard isShown, !isGrown else { return }
-        place(keepingScreen: true)
+        guard isShown else { return }
+        guard isGrown else { return place(keepingScreen: true) }
+        // A folded card stays put unless the display it was on has gone.
+        guard let cardView, !screensSource().contains(where: { $0.id == placedScreenID }) else { return }
+        place()
+        growPanel(forFace: cardView.frame.size)
+        placeCardView()
     }
 
-    /// The live preview readout sits centred over the pill, one pill height higher at the large size. A pill at the top of
+    /// The live preview readout sits centred over the pill, higher by as much as the pill is taller than the Small one. A pill at the top of
     /// the screen has it the same distance under instead.
     static func previewFrame(panelSize: CGSize, scale: PillScale, position: PillPosition = .bottom) -> NSRect {
         let width = ClassicPillLayout.messageCap * scale.factor
@@ -218,13 +222,12 @@ final class PillController {
     /// app on a hotkey press.
     static func makeSkin(
         _ kind: PillSkinKind, scale: PillScale, readout: PillReadoutColour = .default,
-        factory: (PillSkinKind, NSRect, PillScale, PillReadoutColour) throws -> any PillSkinView = {
-            try PillSkinFactory.make($0, frame: $1, scale: $2, readout: $3)
-        }
+        factory: ((PillSkinKind, NSRect, PillScale, PillReadoutColour) throws -> any PillSkinView)? = nil
     ) -> any PillSkinView {
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: kind, scale: scale))
         do {
-            return try factory(kind, frame, scale, readout)
+            if let factory { return try factory(kind, frame, scale, readout) }
+            return try PillSkinFactory.make(kind, frame: frame, scale: scale, readout: readout)
         } catch {
             Log.app.error("pill skin \(kind.rawValue, privacy: .public) unavailable, using Classic: \(String(describing: error), privacy: .public)")
             return ClassicPillView(frame: frame, size: scale)
@@ -260,7 +263,8 @@ final class PillController {
         let kind = pendingSkin ?? skinKind
         pendingSkin = nil
         pillSize = PillSizePreference.current(defaults)
-        let scale = kind.scale(for: pillSize, visibleWidth: Self.pointerScreen()?.visibleFrame.width ?? 0)
+        let screen = PillPlacement.screen(pointer: pointerSource(), screens: screensSource())
+        let scale = kind.scale(for: pillSize, visibleWidth: screen?.visibleFrame.width ?? 0)
         let colour = PillReadoutPreference.current(defaults)
         let nextPosition = PillPositionPreference.current(defaults)
         let moved = nextPosition != position
@@ -346,28 +350,6 @@ final class PillController {
         updateInteractivity(pointer: NSEvent.mouseLocation)
     }
 
-    /// The line under a delivery card: the message stays up, click-through, until `hideCardMessage` or another state
-    /// takes over.
-    func showCardMessage(_ message: PillMessage) {
-        enter(.message(message))
-        cardHeld = true
-        recordingStart = nil
-        pausedAt = nil
-        // A folded card's readout row already says the short thing, so the long line has nowhere to go.
-        if let cardReadout, isGrown {
-            skin.showCardReadout(cardReadout)
-            placeCardView()
-            startLink()
-        } else {
-            presentMessage(message, overRecording: false, duration: nil) {}
-        }
-    }
-
-    /// Takes the pill down if it is still showing the card's line, and leaves anything newer alone.
-    func hideCardMessage() {
-        if cardHeld { hide() }
-    }
-
     func showMessage(_ text: String, isError: Bool = false, duration: TimeInterval = 2.5) {
         showMessage(PillMessage(text, isError: isError), duration: duration)
     }
@@ -379,7 +361,6 @@ final class PillController {
         if isGrown, let cardReadout {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
             generation += 1
-            cardHeld = false
             messageCancellable = false
             state = .hidden
             recordingStart = nil
@@ -391,7 +372,6 @@ final class PillController {
         }
         guard state != .hidden else { return }
         generation += 1
-        cardHeld = false
         messageCancellable = false
         state = .hidden
         recordingStart = nil
@@ -422,6 +402,11 @@ final class PillController {
         skin.setElapsed(max(0, (pausedAt ?? now) - start))
     }
 
+    /// How long a message stays up: `duration`, or longer when scrolling through it takes longer.
+    static func shownFor(_ duration: TimeInterval, distance: Int, speed: Double, reduceMotion: Bool) -> TimeInterval {
+        distance > 0 ? max(duration, Marquee.duration(distance: distance, speed: speed, reduceMotion: reduceMotion) + 0.3) : duration
+    }
+
     /// Shows `message`, and runs `after` once it has been up for `duration`, or for as long as it takes to scroll through.
     private func presentMessage(
         _ message: PillMessage, overRecording: Bool, duration: TimeInterval?,
@@ -434,7 +419,7 @@ final class PillController {
         if distance > 0 || recordingStart != nil || isGrown { startLink() } else { stopLink() }
         guard let duration else { return }
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let shownFor = distance > 0 ? max(duration, Marquee.duration(distance: distance, reduceMotion: reduce) + 0.3) : duration
+        let shownFor = Self.shownFor(duration, distance: distance, speed: skin.messageScrollSpeed, reduceMotion: reduce)
         let shown = generation
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(shownFor))
@@ -446,7 +431,6 @@ final class PillController {
     /// Moves to `next`, placing and showing the panel unless it is already up.
     private func enter(_ next: State) {
         generation += 1
-        cardHeld = false
         messageCancellable = false
         let wasShown = isShown
         state = next
@@ -491,20 +475,27 @@ final class PillController {
         )
     }
 
-    /// Where the pill sits, or would if it showed now, for the card that goes above it.
-    func cardAnchor() -> DeliveryCardController.Anchor? {
+    /// A message that leaves by itself is on the pill. A click-to-cancel line is a take's status, not one of these.
+    var hasTimedMessage: Bool {
+        if case .message = state { return !messageCancellable }
+        return false
+    }
+
+    /// Where the pill sits, or would if it showed now, for the card that goes above it. A card already up passes the
+    /// display it is on as `keeping`, and stays there while that display is connected.
+    func cardAnchor(keeping: UInt32? = nil) -> DeliveryCardController.Anchor? {
         // A pill that is down takes its pending skin and size first, so the card is drawn for the skin that will show.
         if !isShown { applyPendingSkin() }
         let pointer = pointerSource()
         let placements = screensSource()
         // A pill that is up stays on the display it began on, whatever the pointer does.
-        let preferred = isShown ? placedScreenID : nil
+        let preferred = keeping ?? (isShown ? placedScreenID : nil)
         guard let screen = PillPlacement.screen(pointer: pointer, screens: placements, preferring: preferred) else { return nil }
-        // A pill that is down shows at the size this screen resolves to, which is what the card has to clear. One that
-        // is up, or holds a card, keeps the scale its skin was built at.
+        // A pill that is up, or holds a card, keeps the scale its skin was built at, on its own display. Anywhere else it
+        // would show at the size that screen resolves to, which is what the card has to clear.
         let scale =
-            !isShown
-            ? skinKind.scale(for: PillSizePreference.current(defaults), visibleWidth: screen.visibleFrame.width) : pillScale
+            isShown && screen.id == placedScreenID
+            ? pillScale : skinKind.scale(for: PillSizePreference.current(defaults), visibleWidth: screen.visibleFrame.width)
         let size = PillGeometry.panelSize(for: skinKind, scale: scale)
         let origin: CGPoint
         let topPadding: CGFloat
@@ -546,16 +537,17 @@ final class PillController {
         // Under a top pill the card has the room between the pill's bottom and the screen's, and shrinks into it.
         let maxFaceBelow = bottom - (CardLayout.pillGap + CardLayout.shadowMargin) * scale.factor - screen.visibleFrame.minY
         return .init(
-            midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: scale,
+            // The notch pill has one size, but the card under it is a card like the others, drawn at Standard.
+            midX: midX, top: top, visible: screen.visibleFrame, style: skinKind.cardStyle, scale: skinKind == .notch ? .standard : scale,
             maxFaceHeight: atBottom ? maxFace : maxFaceBelow, position: effectivePosition, bottom: bottom, readout: readout,
-            merger: atBottom ? self : nil
+            backing: screen.backing, screenID: screen.id, merger: atBottom ? self : nil
         )
     }
 
     // MARK: Card
 
     /// Whether the panel holds the card's readout alone: nothing the pill is doing sits in the row.
-    private var rowIsCards: Bool { state == .hidden || cardHeld }
+    private var rowIsCards: Bool { state == .hidden }
 
     /// Room under the pill for a message wrapped onto a few lines while a card is up.
     private static let cardRowRoom: CGFloat = 3 * MatrixPillLayout.height
@@ -654,13 +646,6 @@ final class PillController {
     /// time on the same curve, so the text is never ahead of the body.
     static func cardFadeDuration(appearing: Bool, reduceMotion: Bool) -> TimeInterval {
         appearing ? SquirclePillView.appearDuration(reduceMotion: reduceMotion) : (reduceMotion ? 0.15 : 0.12)
-    }
-
-    /// The card's countdown ticked: the row's clock and bar follow.
-    func updateCardReadout(_ readout: CardReadout) {
-        guard isGrown else { return }
-        cardReadout = readout
-        skin.updateCardReadout(readout)
     }
 
     /// The card is gone: the capsule shrinks back to a pill inside the grown panel, which goes back to its size once
@@ -802,10 +787,11 @@ final class PillController {
             let distance = skin.messageScrollDistance
             let elapsed = now - messageStart
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, reduceMotion: reduce)) }
+            let speed = skin.messageScrollSpeed
+            if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, speed: speed, reduceMotion: reduce)) }
             updateChrome(now: now)
             if isGrown || messageCancellable { updateInteractivity(pointer: NSEvent.mouseLocation) }
-            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, reduceMotion: reduce) { stopLink() }
+            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, speed: speed, reduceMotion: reduce) { stopLink() }
         case .hidden:
             if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) } else { stopLink() }
         }
@@ -832,6 +818,7 @@ extension PillPlacement.Screen {
         self.init(
             frame: screen.frame, visibleFrame: screen.visibleFrame, safeAreaTop: screen.safeAreaInsets.top,
             auxLeftWidth: screen.auxiliaryTopLeftArea?.width, auxRightWidth: screen.auxiliaryTopRightArea?.width,
-            id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value)
+            id: (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value,
+            backing: screen.backingScaleFactor)
     }
 }

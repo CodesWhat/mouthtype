@@ -139,8 +139,9 @@ enum PreviewFit {
         var text: String
         switch size {
         case .automatic: text = "Automatic shown at Standard. It picks Large on wide screens."
+        case .small: text = "Small size."
         case .standard: text = "Standard size."
-        case .large: text = "Large size, twice Standard."
+        case .large: text = "Large size, twice Small."
         }
         if scale < 0.995 { text += " Shown at \(Int((scale * 100).rounded()))% to fit." }
         return text
@@ -269,7 +270,10 @@ final class PillPreviewStage: NSView {
     /// layer behind the pill, so the real Glass material refracts it, and the same policy the real pill uses decides
     /// against the swatch's own pixels.
     func configure(kind: PillSkinKind, scale: PillScale, readout: PillReadoutColour, wallpaper: PreviewWallpaper) {
-        guard kind != self.kind || scale != self.scale || wallpaper != self.wallpaper || (kind == .hifi && readout != self.readout) else { return }
+        guard
+            kind != self.kind || scale != self.scale || wallpaper != self.wallpaper
+                || (kind == .hifi && readout != self.readout)
+        else { return }
         self.wallpaper = wallpaper
         let frame = skinFrame(kind: kind, scale: scale)
         skin?.removeFromSuperview()
@@ -340,7 +344,7 @@ final class PillPreviewStage: NSView {
             lastDecision = decision
             lastAppearance = effective
             snapshot.image = SettingsPillImage.make(
-                skin: kind, size: scale == .large ? .large : .standard, readout: readout ?? .default,
+                skin: kind, size: scale.size, readout: readout ?? .default,
                 wallpaper: effective, glassEnvironment: glassEnvironment)
         }
         let next = PreviewStatus(source: source, decision: decision, backdrop: backdropSource.backdrop)

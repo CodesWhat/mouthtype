@@ -21,10 +21,10 @@ import Testing
             let appearance = dark ? "dark" : "light"
             var rows: [(name: String, images: [CGImage])] = []
             for kind in PillSkinKind.allCases {
-                for size in [PillSize.standard, .large] {
+                for size in [PillSize.small, .standard, .large] {
                     if kind == .notch, size == .large { continue }
                     for locked in [false, true] {
-                        let name = "\(kind.rawValue)-\(size == .large ? "large" : "standard")-\(locked ? "locked" : "held")"
+                        let name = "\(kind.rawValue)-\(size.rawValue)-\(locked ? "locked" : "held")"
                         var images: [CGImage] = []
                         for second in seconds {
                             let image = try render(kind, size: size, locked: locked, dark: dark, seconds: second)

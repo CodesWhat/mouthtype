@@ -16,6 +16,7 @@ swiftc -parse-as-library -O \
   "$repo_dir/Sources/MouthtypeMac/Pill/BitmapFont.swift" \
   "$repo_dir/Sources/MouthtypeMac/Pill/PillLayout.swift" \
   "$repo_dir/Sources/MouthtypeMac/Pill/HiFiPillView.swift" \
+  "$repo_dir/Sources/MouthtypeMac/Card/HiFiCardAssets.swift" \
   "$repo_dir/Sources/MouthtypeMac/Pill/PillTimeline.swift" \
   "$website_dir/scripts/render-pill-assets.swift" \
   -o "$render_dir/render-pills"

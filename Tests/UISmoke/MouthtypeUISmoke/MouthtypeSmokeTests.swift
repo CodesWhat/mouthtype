@@ -255,14 +255,14 @@ final class MouthtypeSmokeTests: XCTestCase {
         let landed = poll(timeout: Self.dictationTimeout) { (text.value as? String ?? "").contains(Self.smokeTranscript) }
         if !landed {
             let card = element(containing: "Nothing to paste into").exists
-            let untrusted = element(containing: "Copied. Press Cmd+V to paste").exists
+            let untrusted = element(containing: "Copied. Press Command V to paste").exists
             XCTFail(
                 "the take never reached TextEdit within \(Int(Self.dictationTimeout)) s. The document holds \"\(text.value as? String ?? "")\"."
                     + (card
                         ? " Mouthtype showed the \"Nothing to paste into\" card, so it found no paste target: focus was not in the TextEdit text area when the take was delivered."
                         : "")
                     + (untrusted
-                        ? " Mouthtype showed the \"Copied. Press Cmd+V to paste\" card, so it has no Accessibility grant here."
+                        ? " Mouthtype showed the \"Copied. Press ⌘V to paste\" card, so it has no Accessibility grant here."
                         : ""))
             return
         }

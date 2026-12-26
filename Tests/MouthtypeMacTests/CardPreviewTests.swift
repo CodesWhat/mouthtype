@@ -3,15 +3,15 @@ import Testing
 @testable import MouthtypeMac
 
 /// Writes each skin's delivery card at each size and appearance to PNG files when `MOUTHTYPE_CARD_PREVIEWS` names a
-/// directory: a paste-failed card with its transcript, a question, the Undo countdown, a recovered (good news) card, and for Matrix and Minimal the
-/// grown pill. Everything renders offscreen. The real glass material doesn't, so Glass shows a flat tint in its place,
+/// directory: a paste-failed card with its transcript, a question, the Undo countdown, a recovered (good news) card, the Accessibility,
+/// paste-didn't-land and microphone cards, and for Matrix and Minimal the grown pill. Everything renders offscreen. The real glass material doesn't, so Glass shows a flat tint in its place,
 /// which approximates the material and is not it.
 @MainActor
 @Suite struct CardPreviewTests {
     private static let backing: CGFloat = 2
 
     private enum Scene: String, CaseIterable {
-        case failed, question, undo, recovered
+        case failed, question, undo, recovered, access, notLanded, mic
 
         var card: DeliveryCard {
             switch self {
@@ -19,6 +19,9 @@ import Testing
             case .question: .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))
             case .undo: .cancelled()
             case .recovered: .recovered("Send the mockups to Sean before Friday.")
+            case .access: .needsAccessibility("Send the mockups to Sean before Friday.")
+            case .notLanded: .notLanded("Send the mockups to Sean before Friday.")
+            case .mic: .micDisconnected(seconds: 7)
             }
         }
     }
@@ -60,7 +63,7 @@ import Testing
         return context
     }
 
-    /// A card in its own panel (Classic, Hi-Fi, Glass) with the pill under it that says the detail line.
+    /// A card in its own panel (Classic, Hi-Fi, Glass, and under the Notch tab). The bar is quiet under it.
     private func separate(_ kind: PillSkinKind, scale: PillScale, scene: Scene, look: Look, environment: GlassPillEnvironment) throws -> CGImage {
         let k = scale.factor
         let card = scene.card
@@ -70,13 +73,12 @@ import Testing
         view.render(CardViewState(card: card), typography: Typography.current())
         view.refreshBackdrop()
         let size = view.render(CardViewState(card: card), typography: Typography.current())
-        let pillZone = PillGeometry.verticalMargin + kind.pillHeight * k + CardLayout.pillGap * k
-        let canvasSize = CGSize(width: size.width + 24, height: pillZone + size.height - CardLayout.shadowMargin * k + 8)
+        let canvasSize = CGSize(width: size.width + 24, height: size.height + 8)
         let context = try canvas(canvasSize, look: look)
-        let origin = CGPoint(x: (canvasSize.width - size.width) / 2, y: pillZone - CardLayout.shadowMargin * k)
+        let origin = CGPoint(x: (canvasSize.width - size.width) / 2, y: 4)
         if view.showsMaterial {
             let face = CGRect(origin: CGPoint(x: origin.x + CardLayout.shadowMargin * k, y: origin.y + CardLayout.shadowMargin * k), size: view.faceSize)
-            let radius = CardLayout.cornerRadius * k
+            let radius = CardLayout.Metrics(scale).radius
             context.saveGState()
             context.addPath(CGPath(roundedRect: face, cornerWidth: radius, cornerHeight: radius, transform: nil))
             context.clip()
@@ -90,17 +92,6 @@ import Testing
         }
         if let image = cardImage(view, state: CardViewState(card: card), size: size, look: look) {
             context.draw(image, in: CGRect(origin: origin, size: size))
-        }
-        if let message = card.pillMessage {
-            let pill: any PillSkinView
-            if kind == .glass {
-                pill = GlassPillView(frame: NSRect(origin: .zero, size: canvasSize), size: scale, environment: environment)
-            } else {
-                pill = try PillSkinFactory.make(kind, frame: NSRect(origin: .zero, size: canvasSize), scale: scale)
-            }
-            pill.appear(reduceMotion: true)
-            pill.showMessage(message, overRecording: false)
-            pill.renderOffscreen(in: context)
         }
         return try #require(context.makeImage())
     }
@@ -140,11 +131,11 @@ import Testing
         FontRegistry.registerBundledFonts()
         let directory = ProcessInfo.processInfo.environment["MOUTHTYPE_CARD_PREVIEWS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let directory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-        for scale in [PillScale.standard, .large] {
-            let size = scale == .large ? "large" : "standard"
+        for scale in [PillScale.small, .standard, .large] {
+            let size = "\(scale)"
             for scene in Scene.allCases {
                 for look in Look.allCases {
-                    for kind in [PillSkinKind.classic, .hifi, .glass, .matrix, .minimal] {
+                    for kind in [PillSkinKind.classic, .hifi, .glass, .matrix, .minimal, .notch] where kind != .notch || scale == .standard {
                         let image: CGImage
                         if kind.cardStyle.mergesIntoPill {
                             image = try grown(kind, scale: scale, scene: scene, look: look)

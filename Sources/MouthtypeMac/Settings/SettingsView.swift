@@ -33,7 +33,7 @@ struct SettingsView: View {
         .overlay(alignment: .bottomTrailing) {
             AchievementToastHost(
                 center: model.stats.achievements.toasts, skin: model.skin, readout: model.readoutColour,
-                scale: model.pillSize == .large ? .large : .standard)
+                scale: model.pillSize.resolved(visibleWidth: 0))
         }
         .ignoresSafeArea()
         .frame(minWidth: SettingsTheme.minimumSize.width, minHeight: SettingsTheme.minimumSize.height)

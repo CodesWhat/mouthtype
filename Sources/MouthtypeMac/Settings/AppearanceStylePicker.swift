@@ -82,7 +82,7 @@ private struct AppearanceStyleTile: View {
     static func image(skin: PillSkinKind, readout: PillReadoutColour, wallpaper: PreviewWallpaper) -> NSImage? {
         let key = "\(skin.rawValue)-\(readout.rawValue)-\(wallpaper.rawValue)"
         if let cached = cache[key] { return cached }
-        guard let full = SettingsPillImage.make(skin: skin, size: .standard, readout: readout, wallpaper: wallpaper),
+        guard let full = SettingsPillImage.make(skin: skin, size: .small, readout: readout, wallpaper: wallpaper),
             let cg = full.cgImage(forProposedRect: nil, context: nil, hints: nil), let box = opaqueBounds(cg),
             let part = cg.cropping(to: box)
         else { return nil }
@@ -109,11 +109,10 @@ private struct AppearanceStyleTile: View {
             }
         }
         guard maxX >= minX, maxY >= minY else { return nil }
-        // The context's rows run bottom-up, CGImage cropping is top-down.
-        let top = height - 1 - maxY
+        // The context's rows are stored top first, as CGImage cropping counts them.
         return CGRect(
-            x: max(0, minX - 1), y: max(0, top - 1), width: min(width, maxX + 2) - max(0, minX - 1),
-            height: min(height, height - 1 - minY + 2) - max(0, top - 1))
+            x: max(0, minX - 1), y: max(0, minY - 1), width: min(width, maxX + 2) - max(0, minX - 1),
+            height: min(height, maxY + 2) - max(0, minY - 1))
     }
 }
 

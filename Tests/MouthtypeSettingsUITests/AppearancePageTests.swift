@@ -35,6 +35,7 @@ import Testing
 
     @Test func previewSizeNamesAutomaticAsStandard() {
         #expect(PillSize.automatic.previewTitle == "Standard")
+        #expect(PillSize.small.previewTitle == "Small")
         #expect(PillSize.standard.previewTitle == "Standard")
         #expect(PillSize.large.previewTitle == "Large")
     }

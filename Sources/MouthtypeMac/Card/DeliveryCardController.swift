@@ -14,7 +14,6 @@ protocol CardMerging: AnyObject {
     /// Grows the pill into `view`, a card `face` big. False when the pill in use has no card form.
     @discardableResult
     func growCard(view: DeliveryCardView, face: CGSize, readout: CardReadout) -> Bool
-    func updateCardReadout(_ readout: CardReadout)
     /// The card is gone; the pill shrinks back.
     func shrinkCard()
 }
@@ -32,7 +31,7 @@ final class DeliveryCardController: CardSurface {
         var top: CGFloat
         var visible: CGRect
         var style: CardStyle = .classic
-        var scale: PillScale = .standard
+        var scale: PillScale = .small
         /// The tallest a card folded into the pill may be and still fit above it on the screen; nil is no limit.
         var maxFaceHeight: CGFloat?
         /// Where the pill sits on its screen. A top pill's card goes below it, from `bottom` down.
@@ -41,6 +40,10 @@ final class DeliveryCardController: CardSurface {
         var bottom: CGFloat = 0
         /// The Hi-Fi readout colour, which the Hi-Fi card's text and bar wear.
         var readout: PillReadoutColour = .default
+        /// Device pixels per point on the pill's screen.
+        var backing: CGFloat = 2
+        /// The display the card is placed on.
+        var screenID: UInt32?
         weak var merger: (any CardMerging)?
     }
 
@@ -48,7 +51,9 @@ final class DeliveryCardController: CardSurface {
     let view: DeliveryCardView
     /// The same card drawn for a pill that folds it in.
     let mergedView: DeliveryCardView
-    var anchor: @MainActor () -> Anchor? = { nil }
+    /// Where the card goes. It is handed the display the card is already on, which it stays on while that display is there.
+    var anchor: @MainActor (_ keeping: UInt32?) -> Anchor? = { _ in nil }
+    private var cardScreen: UInt32?
     /// Where the readout colour setting is read when it changes under an open card.
     var defaults = UserDefaults.standard
     /// The colour the setting changed to while this card was up; the pill's anchor only learns it when it next shows.
@@ -74,7 +79,7 @@ final class DeliveryCardController: CardSurface {
     private var ticker: Task<Void, Never>?
     private var current: CardViewState?
     /// The card whose Undo clock is running and when it began, so both views show the same clock.
-    private var countdown: (card: DeliveryCard, start: CFTimeInterval)?
+    private var countdown: (card: DeliveryCard, presentation: Int, start: CFTimeInterval)?
 
     init() {
         view = DeliveryCardView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -109,6 +114,23 @@ final class DeliveryCardController: CardSurface {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshReadoutColour() }
         }
+        // Same again: a card whose display is unplugged is placed on one that is left.
+        _ = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
+    }
+
+    /// Places an open card of its own again for the screens as they are now. A folded card moves with its pill.
+    func screensChanged() {
+        guard shown, !isMerged, let state = current else { return }
+        render(state)
+    }
+
+    /// Whether `state` is the showing already up, redrawn.
+    private func isSameShowing(_ state: CardViewState) -> Bool {
+        current?.card == state.card && current?.presentation == state.presentation
     }
 
     /// Redraws an open Hi-Fi card when the readout colour setting has changed since it was drawn.
@@ -125,11 +147,13 @@ final class DeliveryCardController: CardSurface {
             hide()
             return
         }
-        let first = anchor()
+        let kept = shown && isSameShowing(state) ? cardScreen : nil
+        let first = anchor(kept)
+        cardScreen = first?.screenID
         let firstStyle = first?.style ?? .classic
-        let firstScale = first?.scale ?? .standard
+        let firstScale = first?.scale ?? .small
         if firstStyle.mergesIntoPill, let merger = first?.merger,
-            renderMerged(state, style: firstStyle, scale: firstScale, maxFaceHeight: first?.maxFaceHeight, merger: merger)
+            renderMerged(state, style: firstStyle, scale: firstScale, anchor: first, merger: merger)
         {
             return
         }
@@ -139,34 +163,35 @@ final class DeliveryCardController: CardSurface {
         }
         // The pill had no card form after all. Draw on the skin actually installed now, which has a body of its own,
         // or on Classic's.
-        let now = anchor()
+        let now = anchor(cardScreen)
         let style = now.map { $0.style.mergesIntoPill ? CardStyle.classic : $0.style } ?? .classic
         renderPanel(state, anchor: now, style: style, scale: now?.scale ?? firstScale)
     }
 
-    /// The start of `card`'s countdown: when it first rendered, whichever view drew it.
-    private func countdownStart(for card: DeliveryCard) -> CFTimeInterval? {
+    /// The start of this showing's countdown: when it first rendered, whichever view drew it.
+    private func countdownStart(for state: CardViewState) -> CFTimeInterval? {
+        let card = state.card
         guard card.countdown != nil else {
             countdown = nil
             return nil
         }
-        if let countdown, countdown.card == card { return countdown.start }
+        if let countdown, countdown.card == card, countdown.presentation == state.presentation { return countdown.start }
         let start = CACurrentMediaTime()
-        countdown = (card, start)
+        countdown = (card, state.presentation, start)
         return start
     }
 
     /// The card goes into the pill. False when the pill has no card form after all.
     private func renderMerged(
-        _ state: CardViewState, style: CardStyle, scale: PillScale, maxFaceHeight: CGFloat?, merger: any CardMerging
+        _ state: CardViewState, style: CardStyle, scale: PillScale, anchor: Anchor?, merger: any CardMerging
     ) -> Bool {
-        mergedView.configure(style: style, scale: scale, embedded: true)
-        mergedView.maxFaceHeight = maxFaceHeight
-        mergedView.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state.card))
+        mergedView.configure(style: style, scale: scale, embedded: true, backing: anchor?.backing ?? 2)
+        mergedView.maxFaceHeight = anchor?.maxFaceHeight
+        mergedView.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state))
         guard let readout = mergedView.readout, merger.growCard(view: mergedView, face: mergedView.faceSize, readout: readout) else {
             return false
         }
-        let isNew = current?.card != state.card || !shown || !isMerged
+        let isNew = !isSameShowing(state) || !shown || !isMerged
         current = state
         if !isMerged {
             // It was a card of its own a moment ago: that window goes at once, the pill takes over.
@@ -191,11 +216,13 @@ final class DeliveryCardController: CardSurface {
             isMerged = false
             shown = false
         }
-        let isNew = current?.card != state.card || !shown
+        let isNew = !isSameShowing(state) || !shown
         current = state
         view.maxFaceHeight = anchor?.position == .top ? anchor?.maxFaceHeight : nil
-        view.configure(style: style, scale: scale, embedded: false, readout: readoutOverride ?? anchor?.readout ?? .default)
-        let size = view.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state.card))
+        view.configure(
+            style: style, scale: scale, embedded: false, readout: readoutOverride ?? anchor?.readout ?? .default,
+            backing: anchor?.backing ?? 2)
+        let size = view.render(state, typography: Typography.current(), countdownStart: countdownStart(for: state))
         if let anchor {
             panel.setFrame(
                 CardLayout.panelFrame(
@@ -220,7 +247,7 @@ final class DeliveryCardController: CardSurface {
     /// The pill has changed under a card hung from it (its message grew the capsule downward), so the card is laid out
     /// again against where the pill ends now.
     func reposition() {
-        guard shown, !isMerged, let state = current, anchor()?.position == .top else { return }
+        guard shown, !isMerged, let state = current, anchor(cardScreen)?.position == .top else { return }
         render(state)
     }
 
@@ -230,6 +257,7 @@ final class DeliveryCardController: CardSurface {
         let mine = generation
         shown = false
         current = nil
+        cardScreen = nil
         countdown = nil
         readoutOverride = nil
         ticker?.cancel()
@@ -286,7 +314,6 @@ final class DeliveryCardController: CardSurface {
                 guard let self else { return }
                 if self.isMerged {
                     self.mergedView.tick()
-                    if let readout = self.mergedView.readout { self.merger?.updateCardReadout(readout) }
                 } else {
                     self.view.tick()
                 }

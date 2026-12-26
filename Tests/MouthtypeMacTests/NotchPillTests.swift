@@ -296,7 +296,7 @@ private enum GeometryHelper {
 @MainActor
 @Suite struct NotchPillControllerTests {
     private func make(
-        position: PillPosition = .bottom, size: PillSize = .standard, screens: [PillPlacement.Screen] = [notchScreen]
+        position: PillPosition = .bottom, size: PillSize = .small, screens: [PillPlacement.Screen] = [notchScreen]
     ) -> PillController {
         _ = NSApplication.shared
         let defaults = TestDefaults.make("notch-pill")
@@ -347,7 +347,7 @@ private enum GeometryHelper {
         controller.showRecording()
         #expect(controller.position == .bottom && controller.effectivePosition == .top)
         #expect(controller.skin.anchor == .top)
-        #expect(controller.pillScale == .standard)
+        #expect(controller.pillScale == .small)
         #expect(controller.panel.frame.size == NotchPillLayout.panelSize)
         controller.hide()
     }
@@ -359,7 +359,7 @@ private enum GeometryHelper {
         controller.setSkin(.classic)
         controller.showRecording()
         #expect(!controller.panel.allowsTopFlush)
-        #expect(controller.panel.frame.size == PillGeometry.panelSize(for: .standard))
+        #expect(controller.panel.frame.size == PillGeometry.panelSize(for: .small))
         #expect(controller.panel.frame.minY == notchScreen.visibleFrame.minY + PillPlacement.bottomInset - PillController.pillPadding)
         controller.hide()
     }
@@ -605,6 +605,28 @@ private enum GeometryHelper {
         #expect(image.luminance(CGPoint(x: cluster.minX + 1, y: cluster.midY)) < 0.05)
     }
 
+    /// The sign is the first run of red columns on the headline; a clear gap follows it before the text's ink.
+    @Test func anErrorsWarningSignStandsClearOfItsHeadline() throws {
+        let notch = NotchGeometry.measure(notchScreen)
+        FontRegistry.registerBundledFonts()
+        let view = make(notch: notch)
+        view.showMessage(PillMessage("Paste failed", isError: true), overRecording: false)
+        let image = try render(view)
+        let body = view.bodyFrame
+        let below = body.height - NotchPillLayout.restingHeight(notch)
+        let inked = stride(from: body.minX + 4, to: body.maxX - 4, by: 0.5).map { x in
+            stride(from: body.minY + 2, to: body.minY + below, by: 0.5).contains { y in
+                let p = image.pixel(CGPoint(x: x, y: y))
+                return p.r > 0.5 && p.g < 0.55
+            }
+        }
+        let sign = try #require(inked.firstIndex(of: true))
+        let signEnd = try #require(inked[sign...].firstIndex(of: false))
+        let text = try #require(inked[signEnd...].firstIndex(of: true))
+        #expect(CGFloat(signEnd - sign) * 0.5 >= NotchPillLayout.markSize, "the first run is the sign")
+        #expect(CGFloat(text - signEnd) * 0.5 >= 4.5, "gap \(CGFloat(text - signEnd) * 0.5)")
+    }
+
     @Test func aMessageDropsBelowTheNotchRowAndAnErrorKeepsItsTint() throws {
         let notch = NotchGeometry.measure(notchScreen)
         func redPixels(_ image: Image, in region: CGRect) -> Int {
@@ -706,7 +728,7 @@ private enum GeometryHelper {
     @Test func itWearsTheDarkClassicCardAndIgnoresTheSizeSetting() {
         #expect(PillSkinKind.notch.cardStyle == .classic)
         for size in PillSize.allCases {
-            #expect(PillSkinKind.notch.scale(for: size, visibleWidth: 3000) == .standard)
+            #expect(PillSkinKind.notch.scale(for: size, visibleWidth: 3000) == .small)
         }
         #expect(PillSkinKind.classic.scale(for: .large, visibleWidth: 0) == .large)
         #expect(PillGeometry.panelSize(for: .notch, scale: .large) == NotchPillLayout.panelSize)
@@ -717,7 +739,7 @@ private enum GeometryHelper {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let frame = NSRect(origin: .zero, size: NotchPillLayout.panelSize)
-        #expect(try PillSkinFactory.make(.notch, frame: frame, scale: .standard) is NotchPillView)
+        #expect(try PillSkinFactory.make(.notch, frame: frame, scale: .small) is NotchPillView)
         for wallpaper in PreviewWallpaper.allCases {
             let image = try #require(SettingsPillImage.make(skin: .notch, size: .large, wallpaper: wallpaper))
             #expect(image.size.width == PreviewFit.canvas.width)
@@ -761,23 +783,23 @@ private final class NotchClipboard: ClipboardWriting {
         pill.primaryButtonDown = { false }
         let cards = DeliveryCardController()
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: NotchClipboard(), clock: FakeClock(start: 0))
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         presenter.onCardChange = { [weak pill] card in
-            if let message = card?.pillMessage { pill?.showCardMessage(message) } else { pill?.hideCardMessage() }
+            if card?.pillMessage != nil { pill?.hide() }
         }
         return (pill, cards, presenter)
     }
 
     private let longText = String(repeating: "A long dictated sentence that wraps over several lines of the card. ", count: 8)
 
-    @Test func aPasteFailureCardClearsTheMessageTheTabGrewAfterItWasPlaced() throws {
+    @Test func aPasteFailureCardLeavesTheTabQuietAndSitsUnderIt() throws {
         let (pill, cards, presenter) = rig(screen: notchScreen)
         pill.showProcessing(cancellable: true)
         presenter.present(.pasteFailed("Short text"))
         let pillBottom = pill.panel.frame.minY + pill.skin.bodyFrame.minY
-        let faceTop = cards.panel.frame.maxY - CardLayout.shadowMargin
-        #expect(pill.skin.bodyFrame.height > NotchPillLayout.restingHeight(NotchGeometry.measure(notchScreen)))
-        #expect(faceTop <= pillBottom - CardLayout.pillGap + 0.5)
+        let faceTop = cards.panel.frame.maxY - 1.5 * CardLayout.shadowMargin
+        #expect(pill.state == .hidden)
+        #expect(faceTop <= pillBottom - 1.5 * CardLayout.pillGap + 0.5)
         presenter.dismiss()
         pill.hide()
     }
@@ -790,10 +812,10 @@ private final class NotchClipboard: ClipboardWriting {
         pill.showProcessing(cancellable: true)
         presenter.present(.pasteFailed(longText))
         let pillBottom = pill.panel.frame.minY + pill.skin.bodyFrame.minY
-        let face = cards.panel.frame.insetBy(dx: CardLayout.shadowMargin, dy: CardLayout.shadowMargin)
+        let face = cards.panel.frame.insetBy(dx: 1.5 * CardLayout.shadowMargin, dy: 1.5 * CardLayout.shadowMargin)
         #expect(cards.view.frames?.transcriptScrolls == true)
         #expect(face.minY >= short.visibleFrame.minY - 0.5)
-        #expect(face.maxY <= pillBottom - CardLayout.pillGap + 0.5)
+        #expect(face.maxY <= pillBottom - 1.5 * CardLayout.pillGap + 0.5)
         presenter.dismiss()
         pill.hide()
     }

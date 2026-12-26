@@ -9,11 +9,13 @@ Appearance controls how the recording pill and delivery cards look. Open it from
 | Classic | The default. |
 | Hi-Fi | A readout-style pill with its own pixel-art card. |
 | Glass | Uses the system glass material. |
-| Matrix | A pixel-art look with a padlock sprite. |
+| Matrix | A pixel-art look with a dot-matrix meter. |
 | Minimal | The quietest option. |
 | Notch | A black tab flush with the top of the screen that grows out of the notch. Pill size and Pill position don't apply to it. |
 
-Delivery cards are drawn for the style you pick and scale with the pill size.
+Delivery cards are drawn for the style you pick and scale with the pill size. While a card is up, the pill doesn't repeat what the card says. A failure has a warning triangle by its title. A card that closes by itself counts down with a ring around the close button, or with a segmented bar on Hi-Fi.
+
+A paused take shows "Paused" in place of the level meter.
 
 ## Pill size
 
@@ -22,8 +24,9 @@ A size change applies the next time the pill shows up.
 | Size | What it does |
 | --- | --- |
 | **Automatic** | Picks Large on screens at least 2000 points wide and Standard otherwise. |
-| **Standard** | The normal size. |
-| **Large** | Draws everything at twice the Standard size. |
+| **Small** | The compact size, which used to be Standard. |
+| **Standard** | The normal size, about 1.5 times Small. |
+| **Large** | About twice the Small size. |
 
 ## Pill position
 
@@ -52,7 +55,6 @@ Hi-Fi's bitmap readouts keep their own artwork.
 ## Known quirks
 
 - Glass picks clear or smoked from the wallpaper behind it, so a dark window over a bright wallpaper can lower contrast. Try switching styles.
-- The Matrix padlock is low-detail at small sizes. Try Large.
 - The Hi-Fi card falls back to the Classic card for text its pixel font can't draw.
 
 See the [known limits](../KNOWN-LIMITS.md).

@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- A dictation started without Accessibility access on Mac now stays on the clipboard, with a note to press Cmd+V, instead of disappearing.
+- The recording pill and its cards are bigger on Mac. Standard is now 1.5 times its old size, and the old size is a new **Small** choice under Settings > Appearance > Pill size. If you'd picked Standard, you get the bigger one. Outside Hi-Fi, the pills and cards also have a new look: a paused take says "Paused" in place of the meter, errors carry a warning triangle, card text and buttons line up on the left, a ring around the close button shows how long a card has left, and the pill no longer repeats what a card says. The Notch style keeps its height, with a larger timer, meter and buttons.
+- The Hi-Fi pill and cards on Mac are redrawn, with their own pixel art at each size, mixed-case card text and "Paused" spelled out.
+- A dictation started without Accessibility access on Mac now stays on the clipboard, with a note to press ⌘V, instead of disappearing.
 - Whisper Turbo on Mac now drops many of the lines it makes up over silent parts of a recording, such as "thanks for watching" after the speech in a transcribed file. Background noise can still cause some.
 - Stats on Mac count a translated dictation by the words you said, not the words in the translation, so words per minute and time saved are right for new takes. Earlier takes keep their counts.
 - Dictate in Arabic, Catalan, Chinese, Hebrew, Indonesian, Korean, Malay, Norwegian, Turkish and Vietnamese on Mac, all in Beta through Whisper Turbo. They get Basic cleanup, and nobody fluent has checked them yet.

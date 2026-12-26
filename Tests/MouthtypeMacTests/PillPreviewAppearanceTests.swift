@@ -12,7 +12,7 @@ import Testing
 
     private func configured(_ kind: PillSkinKind, wallpaper: PreviewWallpaper) -> PillPreviewStage {
         let stage = PillPreviewStage(frame: NSRect(origin: .zero, size: PreviewFit.canvas))
-        stage.configure(kind: kind, scale: .standard, readout: .amber, wallpaper: wallpaper)
+        stage.configure(kind: kind, scale: .small, readout: .amber, wallpaper: wallpaper)
         return stage
     }
 
@@ -24,7 +24,7 @@ import Testing
                 host.appearance = (wallpaper == .dark ? PreviewWallpaper.light : .dark).appearance
                 let stage = PillPreviewStage(frame: NSRect(origin: .zero, size: PreviewFit.canvas))
                 host.contentView?.addSubview(stage)
-                stage.configure(kind: kind, scale: .standard, readout: .amber, wallpaper: wallpaper)
+                stage.configure(kind: kind, scale: .small, readout: .amber, wallpaper: wallpaper)
                 let skin = try #require(stage.skin as? SquirclePillView)
                 let expected = SquirclePalette.resolve(skin.flavor, dark: wallpaper == .dark)
                 #expect(skin.resolvedPalette.bodyTop == expected.bodyTop, "\(kind) over \(wallpaper)")
@@ -46,9 +46,9 @@ import Testing
     @Test func aSwatchOnlyChangeRebuildsTheSkin() throws {
         let stage = configured(.matrix, wallpaper: .dark)
         let first = try #require(stage.skin)
-        stage.configure(kind: .matrix, scale: .standard, readout: .amber, wallpaper: .dark)
+        stage.configure(kind: .matrix, scale: .small, readout: .amber, wallpaper: .dark)
         #expect(stage.skin === first)
-        stage.configure(kind: .matrix, scale: .standard, readout: .amber, wallpaper: .light)
+        stage.configure(kind: .matrix, scale: .small, readout: .amber, wallpaper: .light)
         #expect(stage.skin !== first)
         #expect(stage.wallpaper == .light)
     }
@@ -68,8 +68,8 @@ import Testing
             return count > 0 ? total / count : 0
         }
         for kind in [PillSkinKind.matrix, .minimal] {
-            let dark = try meanLuminance(SettingsPillImage.make(skin: kind, size: .standard, wallpaper: .dark))
-            let light = try meanLuminance(SettingsPillImage.make(skin: kind, size: .standard, wallpaper: .light))
+            let dark = try meanLuminance(SettingsPillImage.make(skin: kind, size: .small, wallpaper: .dark))
+            let light = try meanLuminance(SettingsPillImage.make(skin: kind, size: .small, wallpaper: .light))
             #expect(light > dark + 0.15, "\(kind) snapshot light \(light) dark \(dark)")
         }
     }
@@ -78,7 +78,7 @@ import Testing
         // An unhosted stage has no window, so no display link ever starts.
         let stage = PillPreviewStage(frame: NSRect(origin: .zero, size: PreviewFit.canvas))
         for kind in [PillSkinKind.matrix, .minimal, .matrix] {
-            stage.configure(kind: kind, scale: .standard, readout: .amber, wallpaper: .dark)
+            stage.configure(kind: kind, scale: .small, readout: .amber, wallpaper: .dark)
             #expect(!stage.isAnimating)
             #expect(stage.skin?.layer?.speed == 0, "\(kind)")
         }

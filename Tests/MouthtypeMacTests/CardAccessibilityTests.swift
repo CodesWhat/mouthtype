@@ -8,7 +8,7 @@ import Testing
     func renderedUndoExposesItsCurrentCountdownAndPressAction(style: CardStyle) throws {
         _ = NSApplication.shared
         let view = DeliveryCardView(frame: .zero)
-        view.configure(style: style, scale: .standard, embedded: false)
+        view.configure(style: style, scale: .small, embedded: false)
         var undone = 0
         view.onAction = { if $0 == .undo { undone += 1 } }
         view.render(CardViewState(card: .cancelled()), typography: Typography.current())
@@ -30,7 +30,7 @@ import Testing
         let pair = SpellingPair(heard: "name", corrected: "Name")
         for (card, label) in [(DeliveryCard.rememberSpelling(pair), "Saved"), (.forgetSpelling(pair), "Forgotten")] {
             let view = DeliveryCardView(frame: .zero)
-            view.configure(style: style, scale: .standard, embedded: false)
+            view.configure(style: style, scale: .small, embedded: false)
             func buttons(_ root: NSView) -> [CardButtonView] {
                 root.subviews.flatMap { child in (child as? CardButtonView).map { [$0] } ?? buttons(child) }
             }
@@ -55,7 +55,7 @@ import Testing
     func renderedControlsExposeLabelsAndPressActions(style: CardStyle) throws {
         _ = NSApplication.shared
         let view = DeliveryCardView(frame: .zero)
-        view.configure(style: style, scale: .standard, embedded: false)
+        view.configure(style: style, scale: .small, embedded: false)
         var copied = 0
         var dismissed = 0
         view.onAction = { if $0 == .copy { copied += 1 } }

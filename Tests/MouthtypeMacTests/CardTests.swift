@@ -21,77 +21,97 @@ private final class FakeClipboard: ClipboardWriting {
     typealias C = CardLayout
 
     private func input(
-        transcript: CGFloat? = nil, lines: CGFloat = 18, header: CGFloat = 16, labels: [CGFloat] = [28], bar: Bool = false
+        transcript: CGFloat? = nil, title: CGFloat = 18, detail: CGFloat? = nil, labels: [CGFloat] = [28], countdown: Bool = false
     ) -> C.Input {
         C.Input(
-            headerTextHeight: header, headerLineHeight: 16, transcriptTextHeight: transcript, transcriptLineHeight: lines,
-            buttonLabelWidths: labels, hasCountdownBar: bar
+            titleTextHeight: title, detailTextHeight: detail, transcriptTextHeight: transcript, transcriptLineHeight: 22,
+            buttonLabelWidths: labels, hasCountdown: countdown
         )
     }
 
-    @Test func aShortTranscriptGrowsTheCardAndNeverScrolls() {
-        let one = C.make(input(transcript: 18))
-        let three = C.make(input(transcript: 54))
-        #expect(one.transcript?.height == 18 && three.transcript?.height == 54)
-        #expect(!one.transcriptScrolls && !three.transcriptScrolls)
-        #expect(three.size.height - one.size.height == 36)
-        #expect(one.size.width == 224)
+    private let standard = C.Metrics(.standard)
+
+    @Test func theApprovedStandardMeasurements() {
+        let m = standard
+        #expect(m.width == 336 && m.padding == 20 && m.radius == 22 && m.titleSize == 16 && m.textSize == 15)
+        #expect(m.buttonHeight == 34 && m.minButtonWidth == 84 && m.dismiss == 30)
+        #expect(C.Metrics(.small).width == 224 && C.Metrics(.large).width == 448)
     }
 
-    @Test func theTranscriptGrowsToFiveLinesThenScrollsInside() {
-        let five = C.make(input(transcript: 90))
-        #expect(five.transcript?.height == 90 && !five.transcriptScrolls)
-        let long = C.make(input(transcript: 400))
-        #expect(long.transcript?.height == 90 && long.transcriptScrolls)
-        #expect(long.size.height == five.size.height)
-        #expect(C.make(input(transcript: 91)).transcriptScrolls)
-    }
-
-    @Test func aCardWithNoTranscriptIsJustTheHeaderAndButtons() {
-        let frames = C.make(input(transcript: nil, labels: [28], bar: true))
-        #expect(frames.transcript == nil && frames.bar != nil)
-        let expected = C.insets.top + C.rowHeight + C.transcriptBottom + C.buttonHeight + C.insets.bottom
-        #expect(frames.size.height == expected)
-        #expect(C.make(input(transcript: nil, labels: [28], bar: false)).size.height == expected)
-    }
-
-    @Test func theCountdownBarLiesFlushAlongTheBottomEdgeBelowTheButton() throws {
-        let f = C.make(input(transcript: nil, labels: [28], bar: true))
-        let bar = try #require(f.bar)
-        #expect(bar.minX == 0 && bar.width == C.width && bar.maxY == f.size.height)
-        #expect(bar.height >= 2 && bar.height <= 3)
-        #expect(bar.minY >= f.buttons[0].maxY)
-    }
-
-    @Test func buttonsSitRightAlignedWithTheMinimumWidthAndTheirGap() {
-        let one = C.make(input(transcript: 18, labels: [28]))
-        #expect(one.buttons.count == 1 && one.buttons[0].width == C.minButtonWidth)
-        #expect(one.buttons[0].maxX == C.width - C.insets.side && one.buttons[0].height == C.buttonHeight)
-        let two = C.make(input(transcript: 18, labels: [30, 60]))
-        #expect(two.buttons[1].maxX == C.width - C.insets.side)
-        #expect(two.buttons[0].maxX == two.buttons[1].minX - C.buttonGap)
-        #expect(two.buttons[1].width == 60 + 2 * C.buttonPadding && two.buttons[0].width == C.minButtonWidth)
-    }
-
-    @Test func everyHitRegionIsInsideTheFaceAndTheyDontOverlap() {
-        for transcript in [CGFloat?.none, 18, 200] {
-            let f = C.make(input(transcript: transcript, labels: [40, 40], bar: transcript == nil))
-            let face = CGRect(origin: .zero, size: f.size)
-            let regions = [f.dismiss, f.header] + f.buttons + [f.transcript].compactMap { $0 }
-            for region in regions { #expect(face.contains(region)) }
-            #expect(f.dismiss.width == 24 && f.dismiss.height == 24 && f.dismiss.maxX == C.width - C.insets.side)
-            for (i, a) in regions.enumerated() { for b in regions[(i + 1)...] { #expect(!a.intersects(b)) } }
-            #expect(f.buttons.allSatisfy { $0.height >= 26 && $0.width >= 64 })
-            #expect(f.dot.midY == C.insets.top + C.rowHeight / 2 && f.dismiss.midY == f.dot.midY)
+    @Test func theTitleDetailTranscriptAndButtonsShareOneLeftEdge() throws {
+        for scale in [PillScale.small, .standard, .large] {
+            let f = C.make(input(transcript: 22, detail: 22, labels: [30, 40]), scale: scale)
+            let side = C.Metrics(scale).padding
+            #expect(f.header.minX == side && f.buttons[0].minX == side)
+            #expect(try #require(f.detail).minX == side && (try #require(f.transcript)).minX == side)
         }
     }
 
-    @Test func aWrappedHeaderGrowsTheRowAndKeepsTheDotOnTheFirstLine() {
-        let one = C.make(input(transcript: 18))
-        let two = C.make(input(transcript: 18, header: 32))
-        #expect(two.size.height - one.size.height == 12)
-        #expect(two.dot.midY == one.dot.midY)
-        #expect(two.header.height == 32)
+    @Test func aShortTranscriptGrowsTheCardAndNeverScrolls() {
+        let one = C.make(input(transcript: 22), scale: .standard)
+        let three = C.make(input(transcript: 66), scale: .standard)
+        #expect(one.transcript?.height == 22 && three.transcript?.height == 66)
+        #expect(!one.transcriptScrolls && !three.transcriptScrolls)
+        #expect(three.size.height - one.size.height == 44)
+        #expect(one.size.width == 336)
+    }
+
+    @Test func theTranscriptGrowsToFiveLinesThenScrollsInside() {
+        let five = C.make(input(transcript: 110), scale: .standard)
+        #expect(five.transcript?.height == 110 && !five.transcriptScrolls)
+        let long = C.make(input(transcript: 400), scale: .standard)
+        #expect(long.transcript?.height == 110 && long.transcriptScrolls)
+        #expect(long.size.height == five.size.height)
+        #expect(C.make(input(transcript: 111), scale: .standard).transcriptScrolls)
+    }
+
+    @Test func aCardWithNoTranscriptIsJustTheTitleAndButtons() {
+        let m = standard
+        let frames = C.make(input(), scale: .standard)
+        #expect(frames.transcript == nil && frames.ring == nil)
+        #expect(frames.size.height == m.padding + m.row + m.buttonTop + m.buttonHeight + m.padding)
+    }
+
+    @Test func theCountdownRingSurroundsTheDismissControlAndNoBarIsAdded() throws {
+        for scale in [PillScale.small, .standard, .large] {
+            let plain = C.make(input(), scale: scale), counting = C.make(input(countdown: true), scale: scale)
+            let ring = try #require(counting.ring)
+            #expect(ring.contains(counting.dismiss) && ring.midX == counting.dismiss.midX && ring.midY == counting.dismiss.midY)
+            #expect(CGRect(origin: .zero, size: counting.size).contains(ring))
+            #expect(counting.size == plain.size)
+        }
+    }
+
+    @Test func buttonsSitLeftAlignedWithTheMinimumWidthAndTheirGap() {
+        let m = standard
+        let one = C.make(input(transcript: 22, labels: [28]), scale: .standard)
+        #expect(one.buttons.count == 1 && one.buttons[0].width == 84)
+        #expect(one.buttons[0].minX == m.padding && one.buttons[0].height == 34)
+        let two = C.make(input(transcript: 22, labels: [30, 60]), scale: .standard)
+        #expect(two.buttons[0].minX == m.padding && two.buttons[1].minX == two.buttons[0].maxX + m.buttonGap)
+        #expect(two.buttons[1].width == 60 + 2 * m.buttonPadding && two.buttons[0].width == 84)
+    }
+
+    @Test func everyHitRegionIsInsideTheFaceAndTheyDontOverlap() {
+        for scale in [PillScale.small, .standard, .large] {
+            for transcript in [CGFloat?.none, 22, 200] {
+                let m = C.Metrics(scale)
+                let f = C.make(input(transcript: transcript, title: m.row, labels: [40, 40]), scale: scale)
+                let face = CGRect(origin: .zero, size: f.size)
+                let regions = [f.dismiss, f.header] + f.buttons + [f.transcript].compactMap { $0 }
+                for region in regions { #expect(face.contains(region)) }
+                #expect(f.dismiss.width == m.dismiss && f.dismiss.maxX == m.width - m.dismissInset)
+                for (i, a) in regions.enumerated() { for b in regions[(i + 1)...] { #expect(!a.intersects(b)) } }
+            }
+        }
+    }
+
+    @Test func aWrappedTitleGrowsTheCardAndKeepsTheDismissOnTheFirstLine() {
+        let one = C.make(input(transcript: 22, title: 22), scale: .standard)
+        let two = C.make(input(transcript: 22, title: 44), scale: .standard)
+        #expect(two.size.height - one.size.height == 22)
+        #expect(two.dismiss == one.dismiss)
+        #expect(two.header.height == 44)
     }
 
     @Test func theCountdownReadsInWholeSecondsRoundedUp() {
@@ -199,6 +219,23 @@ private final class FakeClipboard: ClipboardWriting {
         #expect(surface.visible?.card.transcript == "second" && surface.visible?.copied == false)
     }
 
+    @Test(arguments: [DeliveryCard.secureDiscarded, .pastedUnconfirmed])
+    func aCardThatShowsACountdownClosesWhenItEnds(card: DeliveryCard) async {
+        let (presenter, surface, _, clock) = rig()
+        presenter.present(card)
+        await until { clock.sleeperCount == 1 }
+        clock.advance(by: DeliveryCard.offerWindow + 0.1)
+        await until { surface.visible == nil }
+        #expect(surface.visible == nil && presenter.state == nil)
+    }
+
+    @Test func theCancelCardIsLeftToTheUndoTimer() async {
+        let (presenter, surface, _, clock) = rig()
+        presenter.present(.cancelled())
+        await settle()
+        #expect(clock.sleeperCount == 0 && surface.visible != nil)
+    }
+
     @Test func theNoAccessibilityCardLeavesWhenItsCountdownEnds() async {
         let (presenter, surface, _, clock) = rig()
         presenter.present(.needsAccessibility("hello"))
@@ -293,9 +330,10 @@ private final class FakeClipboard: ClipboardWriting {
 
     @Test func theNoAccessibilityCardIsQuietOffersCopyAndCountsDown() {
         let card = DeliveryCard.needsAccessibility("t")
-        #expect(card.header == "Copied. Press Cmd+V to paste\nAllow Accessibility in System Settings and Mouthtype pastes for you")
+        #expect(card.header == "Copied. Press \u{2318}V to paste\nAllow Accessibility and Mouthtype pastes for you.")
         #expect(card.kind.isQuiet && card.actions == [.copy] && card.transcript == "t" && card.countdown == DeliveryCard.offerWindow)
-        #expect(card.pillMessage?.headline == "Allow Accessibility in System Settings and Mouthtype pastes for you")
+        #expect(card.pillMessage?.headline == "Allow Accessibility and Mouthtype pastes for you.")
+        #expect(card.shownTranscript == nil && card.spokenHeader.hasPrefix("Copied. Press Command V to paste"))
         #expect(card.pillMessage?.isError == false)
     }
 
@@ -317,18 +355,65 @@ private final class FakeClipboard: ClipboardWriting {
 
     private let words = (0..<70).map { "word\($0)" }.joined(separator: " ")
 
-    @Test(arguments: [TextFontChoice.system, .mono, .systema, .serif]) func theNoAccessibilityHeaderWrapsInsideItsBox(choice: TextFontChoice) throws {
+    @Test(arguments: [TextFontChoice.system, .mono, .systema, .serif]) func theNoAccessibilityCardWrapsAndKeepsOneLeftEdge(choice: TextFontChoice) throws {
+        _ = NSApplication.shared
+        for scale in [PillScale.small, .standard, .large] {
+            let view = DeliveryCardView(frame: .zero)
+            view.configure(style: .classic, scale: scale, embedded: false)
+            view.render(CardViewState(card: .needsAccessibility("Move the standup to three thirty.")), typography: Typography(choice: choice))
+            let frames = try #require(view.frames)
+            #expect(view.titleText == "Copied. Press \u{2318}V to paste" && view.titleAccessibilityLabel == "Copied. Press Command V to paste")
+            #expect(view.detailText == "Allow Accessibility and Mouthtype pastes for you.")
+            #expect(frames.transcript == nil && view.transcriptText == nil && frames.buttons.count == 1)
+            #expect(frames.header.maxY <= (try #require(frames.detail)).minY)
+            #expect(Set(view.leftEdges) == [CardLayout.Metrics(scale).padding])
+        }
+    }
+
+    @Test func theAccessibilityCardStillCopiesTheTranscriptItHides() {
+        let clipboard = FakeClipboard()
+        let presenter = DeliveryCardPresenter(surface: FakeSurface(), clipboard: clipboard, clock: FakeClock(start: 0))
+        presenter.present(.needsAccessibility("Move the standup."))
+        presenter.perform(.copy)
+        #expect(clipboard.written == ["Move the standup."])
+        presenter.dismiss()
+    }
+
+    @Test(arguments: [CardStyle.classic, .glass, .matrix, .minimal], [PillScale.small, .standard, .large])
+    func everyCardPartStartsAtTheSameLeftEdge(style: CardStyle, scale: PillScale) {
+        _ = NSApplication.shared
+        for card in [DeliveryCard.pasteFailed("Send the notes."), .micDisconnected(seconds: 4), .rememberSpelling(SpellingPair(heard: "a", corrected: "b"))] {
+            let view = DeliveryCardView(frame: .zero)
+            view.configure(style: style, scale: scale, embedded: style.mergesIntoPill)
+            view.render(CardViewState(card: card), typography: Typography(choice: .systema))
+            #expect(view.leftEdges.count >= 2 && Set(view.leftEdges) == [CardLayout.Metrics(scale).padding], "\(card.header) \(view.leftEdges)")
+        }
+    }
+
+    @Test func aFailureCarriesTheWarningSignAndOtherCardsDont() throws {
         _ = NSApplication.shared
         let view = DeliveryCardView(frame: .zero)
-        let typography = Typography(choice: choice)
-        let card = DeliveryCard.needsAccessibility("Move the standup to three thirty.")
-        view.render(CardViewState(card: card), typography: typography)
-        let frames = try #require(view.frames)
-        let measured = NSAttributedString(string: card.header, attributes: [.font: typography.font(.header, scale: 1)])
-            .boundingRect(with: CGSize(width: frames.header.width, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
-        #expect(measured.width <= frames.header.width + 0.5 && frames.header.height >= measured.height - 0.5)
-        #expect(frames.header.maxY <= (frames.transcript?.minY ?? 0))
-        #expect(frames.buttons.count == 1)
+        view.configure(style: .classic, scale: .standard, embedded: false)
+        view.render(CardViewState(card: .pasteFailed("x")), typography: Typography(choice: .systema))
+        #expect(view.showsWarning && view.titleText == "Paste failed")
+        let sign = try #require(view.warningFrame)
+        #expect(sign.minX > (try #require(view.frames)).header.minX)
+        for card in [DeliveryCard.recovered("x"), .cancelled(), .rememberSpelling(SpellingPair(heard: "a", corrected: "b"))] {
+            view.render(CardViewState(card: card), typography: Typography(choice: .systema))
+            #expect(!view.showsWarning && view.warningFrame == nil)
+        }
+    }
+
+    @Test func aCountdownCardShowsOnlyTheRing() throws {
+        _ = NSApplication.shared
+        let view = DeliveryCardView(frame: .zero)
+        view.configure(style: .classic, scale: .standard, embedded: false)
+        view.render(CardViewState(card: .cancelled()), typography: Typography(choice: .systema))
+        view.tick()
+        #expect((try #require(view.ringFraction)) > 0.9 && view.readout?.label == "")
+        #expect(!view.titleText.contains("0:0") && view.transcriptText == nil && view.detailText == nil)
+        view.render(CardViewState(card: .pasteFailed("x")), typography: Typography(choice: .systema))
+        #expect(view.ringFraction == nil)
     }
 
     @Test func aLongTranscriptScrollsInsideAndAShortOneGrows() {
@@ -370,7 +455,7 @@ private final class FakeClipboard: ClipboardWriting {
     @Test func rendersPlaceTheControlsInsideThePanel() {
         _ = NSApplication.shared
         let controller = DeliveryCardController()
-        controller.anchor = { .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
+        controller.anchor = { _ in .init(midX: 500, top: 100, visible: CGRect(x: 0, y: 0, width: 1000, height: 800)) }
         controller.render(CardViewState(card: .pasteFailed("hello")))
         let frame = controller.panel.frame
         let copy = controller.screenCenter(of: .copy)

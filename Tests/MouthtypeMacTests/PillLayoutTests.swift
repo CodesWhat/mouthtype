@@ -5,11 +5,16 @@ import Testing
 
 @Suite struct PillLayoutTests {
     private let assets = try! PillAssets.loadHiFi()
+    private static let sizes: [(PillScale, PillLayout.Size)] = [
+        (.small, .init(w: 146, h: 32)), (.standard, .init(w: 219, h: 48)), (.large, .init(w: 292, h: 64)),
+    ]
 
-    @Test func everyRectLiesInsideThePill() {
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func everyRectLiesInsideThePill(scale: PillScale) throws {
+        let assets = try PillAssets.loadHiFi(scale)
         let layout = assets.layout
         let size = layout.size
-        #expect(size == PillLayout.Size(w: 146, h: 32))
+        #expect(Self.sizes.contains { $0.0 == scale && $0.1 == size })
         #expect(layout.window.isInside(size))
         for (name, sprite) in layout.sprites {
             #expect(sprite.rect.isInside(size), "\(name)")
@@ -17,15 +22,16 @@ import Testing
         for column in layout.meter.segments {
             for segment in column { #expect(segment.isInside(size)) }
         }
-        for slot in [layout.text.timer, layout.text.timerLocked, layout.text.message] {
+        for slot in [layout.text.timer, layout.text.timerLocked, layout.text.message, layout.text.paused] {
             let height = layout.fonts[slot.font]?.cellHeight ?? 0
             #expect(PillLayout.Rect(x: slot.x, y: slot.y, w: slot.maxWidth, h: height).isInside(size))
         }
         #expect(assets.chassis.width == size.w && assets.chassis.height == size.h)
     }
 
-    @Test func meterSegmentsStayInsideTheWindowAndNeverOverlap() {
-        let layout = assets.layout
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func meterSegmentsStayInsideTheWindowAndNeverOverlap(scale: PillScale) throws {
+        let layout = try PillAssets.loadHiFi(scale).layout
         let all = layout.meter.segments.flatMap { $0 }
         #expect(layout.meter.segments.count == layout.meter.columns)
         #expect(layout.meter.segments.allSatisfy { $0.count == layout.meter.segmentsPerColumn })
@@ -39,37 +45,50 @@ import Testing
         }
     }
 
-    @Test func textSlotsLieInsideTheWindowAndTheTimerFits() throws {
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func textSlotsLieInsideTheWindowAndTheTimerFits(scale: PillScale) throws {
+        let assets = try PillAssets.loadHiFi(scale)
         let layout = assets.layout
         let w = layout.window
-        for slot in [layout.text.timer, layout.text.timerLocked, layout.text.message] {
+        for slot in [layout.text.timer, layout.text.timerLocked, layout.text.message, layout.text.paused] {
             #expect(slot.x >= w.x && slot.x + slot.maxWidth <= w.x + w.w)
         }
-        let f3 = try #require(assets.fonts[layout.text.timerLocked.font])
-        let padlock = try #require(layout.sprites["padlock"])
-        #expect(f3.width(of: "9:59") <= layout.text.timerLocked.maxWidth)
+        let clock = try #require(assets.fonts[layout.text.timerLocked.font])
+        #expect(clock.width(of: "9:59") <= layout.text.timerLocked.maxWidth)
         // Under ten minutes nothing moves.
         for locked in [false, true] {
             let slot = locked ? layout.text.timerLocked : layout.text.timer
-            #expect(layout.timerX(locked: locked, width: f3.width(of: "9:59")) == slot.x)
+            #expect(layout.timerX(locked: locked, width: clock.width(of: "9:59")) == slot.x)
         }
-        // Five characters stay in the window, clear of the meter, with the padlock still ahead of them.
+        // Five characters stay in the window, clear of the meter.
         let meterEnd = try #require(layout.meter.segments.flatMap { $0 }.map { $0.x + $0.w }.max())
-        let long = f3.width(of: "59:59")
-        #expect(layout.timerX(locked: false, width: long) == layout.text.timer.x)
+        let long = clock.width(of: "59:59")
+        #expect(layout.timerX(locked: false, width: long) <= layout.text.timer.x)
         for locked in [false, true] {
             let x = layout.timerX(locked: locked, width: long)
             #expect(x > meterEnd)
             #expect(x + long < w.x + w.w)
         }
-        let shift = layout.timerX(locked: true, width: long) - layout.text.timerLocked.x
-        #expect(padlock.x + shift > meterEnd)
-        #expect(padlock.x + padlock.w + shift < layout.timerX(locked: true, width: long))
+        // "PAUSED" ends before the clock beside it.
+        if layout.pausedTimer {
+            let face = try #require(assets.fonts[layout.text.paused.font])
+            #expect(layout.text.paused.x + face.width(of: "PAUSED") < layout.timerX(locked: true, width: clock.width(of: "9:59")))
+        }
+        // Small has no padlock; Standard keeps it ahead of even a long reading.
+        #expect((layout.sprites["padlock"] == nil) == (scale == .small))
+        if scale == .standard {
+            let padlock = try #require(layout.sprites["padlock"])
+            let shift = layout.timerX(locked: true, width: long) - layout.text.timerLocked.x
+            #expect(padlock.x + shift > meterEnd)
+            #expect(padlock.x + padlock.w + shift < layout.timerX(locked: true, width: long))
+        }
     }
 
-    @Test func everyStateSpriteIsPresentAndStatePairsShareARect() {
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func everyStateSpriteIsPresentAndStatePairsShareARect(scale: PillScale) throws {
+        let assets = try PillAssets.loadHiFi(scale)
         let sprites = assets.layout.sprites
-        for name in ["talk_up", "talk_down", "led_off", "led_on", "led_glow", "cancel", "cancel_lit", "stop", "stop_lit", "padlock"] {
+        for name in ["talk_up", "talk_down", "led_off", "led_on", "led_glow", "cancel", "cancel_lit", "stop", "stop_lit", "warn"] {
             #expect(sprites[name] != nil && assets.sprites[name] != nil, "\(name)")
         }
         for (a, b) in [("talk_up", "talk_down"), ("led_off", "led_on"), ("cancel", "cancel_lit"), ("stop", "stop_lit")] {
@@ -158,7 +177,7 @@ import Testing
     }
 
     /// The light Matrix clock sits in a window, and a long reading keeps clear of its right edge.
-    @Test(arguments: [PillScale.standard, .large], [600, 3599])
+    @Test(arguments: [PillScale.small, .standard, .large], [600, 3599])
     func aLongMatrixReadingLeavesThreePointsInsideTheWindow(scale: PillScale, seconds: Int) throws {
         _ = NSApplication.shared
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .matrix, scale: scale))
@@ -177,7 +196,7 @@ import Testing
     }
 
     /// The next take starts short again on the same skin.
-    @Test(arguments: [PillSkinKind.matrix, .minimal, .hifi, .notch], [PillScale.standard, .large])
+    @Test(arguments: [PillSkinKind.matrix, .minimal, .hifi, .notch], [PillScale.small, .standard, .large])
     func aClockThatShowedFiveCharactersGoesBackToFour(kind: PillSkinKind, scale: PillScale) throws {
         _ = NSApplication.shared
         func skin() throws -> any PillSkinView {
@@ -200,15 +219,38 @@ import Testing
         #expect(actual.textWidth == expected.textWidth)
     }
 
-    @Test(arguments: [PillScale.standard, .large])
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func theHiFiClockIsBackAfterReducedMotionProcessing(scale: PillScale) throws {
+        _ = NSApplication.shared
+        let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .hifi, scale: scale))
+        let skin = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
+        skin.reduceMotionOverride = true
+        skin.appear(reduceMotion: true)
+        skin.showRecording(locked: true)
+        skin.setElapsed(5)
+        skin.beginProcessing()
+        #expect(skin.windowWord == "WORKING")
+        skin.showRecording(locked: true)
+        skin.setElapsed(1)
+        // Before any level has arrived.
+        #expect(skin.windowWord == nil)
+        #expect(skin.clockFit != nil)
+        #expect(skin.controlFrames.count == 2)
+    }
+
+    @Test(arguments: [PillScale.small, .standard, .large])
     func theHiFiPadlockIsBackInItsPlaceOnTheNextTake(scale: PillScale) throws {
         _ = NSApplication.shared
         let frame = NSRect(origin: .zero, size: PillGeometry.panelSize(for: .hifi, scale: scale))
         let skin = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
         skin.showRecording(locked: true)
         skin.setElapsed(5)
+        // Small has no padlock; Large hides it rather than let a long reading push it onto the meter.
+        #expect(skin.showsPadlock == (scale != .small))
+        guard scale != .small else { return }
         let home = skin.padlockFrame
         skin.setElapsed(3599)
+        #expect(skin.showsPadlock == (scale == .standard))
         #expect(skin.padlockFrame.minX < home.minX)
         // The take ends, and the next one is held before it is locked.
         skin.beginProcessing()
@@ -239,6 +281,11 @@ import Testing
                 pill.showHandsFree()
                 pill.setRecordingPaused(true)
                 pill.skin.setElapsed(3599)
+                // Small Hi-Fi has no room for a clock beside "PAUSED".
+                if kind == .hifi && size == .small {
+                    #expect(pill.skin.clockFit == nil)
+                    continue
+                }
                 let clock = try #require(pill.skin.clockFit)
                 #expect(!pill.host.pauseButton.isHidden)
                 #expect(!clock.frame.intersects(pill.host.pauseButton.frame), "\(kind) \(size)")

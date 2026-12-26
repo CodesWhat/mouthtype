@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 
 /// What `design/pill/export.py` writes to `layout.json`: every position, rect and colour of the pill, in art pixels
-/// with the origin at the top left. A skin is a layout plus its images.
+/// with the origin at the top left. One art pixel is one point, and each size has its own layout and images.
 struct PillLayout: Decodable, Sendable {
     struct Size: Decodable, Equatable, Sendable { var w: Int; var h: Int }
 
@@ -41,6 +41,8 @@ struct PillLayout: Decodable, Sendable {
         var timer: TextSlot
         var timerLocked: TextSlot
         var message: TextSlot
+        /// Where "PAUSED" starts; without a paused clock it sits centred in the window instead.
+        var paused: TextSlot
     }
 
     struct Colors: Decodable, Sendable {
@@ -70,6 +72,10 @@ struct PillLayout: Decodable, Sendable {
     var text: TextSlots
     var colors: Colors
     var fonts: [String: FontSpec]
+    /// Whether the clock stays up beside "PAUSED".
+    var pausedTimer: Bool
+    /// Art pixels between the warning sign and an error message.
+    var warnGap: Int
 
     /// The timer's left edge for a reading `width` art pixels wide. A reading wider than its slot moves left so it ends
     /// where the unlocked slot does.
@@ -96,14 +102,22 @@ struct PillAssets {
     let sprites: [String: CGImage]
     let fonts: [String: BitmapFont]
 
-    static let hifiDirectory = "Pill/hifi"
+    /// Standard's art is in `Pill/hifi`, the other sizes in a folder of their own inside it.
+    static func hifiDirectory(_ size: PillScale) -> String {
+        switch size {
+        case .small: "Pill/hifi/small"
+        case .standard: "Pill/hifi"
+        case .large: "Pill/hifi/large"
+        }
+    }
 
-    static func loadHiFi(bundle: Bundle = .module) throws -> PillAssets {
+    static func loadHiFi(_ size: PillScale = .standard, bundle: Bundle = .module) throws -> PillAssets {
+        let directory = hifiDirectory(size)
         func url(_ file: String) throws -> URL {
             let name = file as NSString
             guard
                 let found = bundle.url(
-                    forResource: name.deletingPathExtension, withExtension: name.pathExtension, subdirectory: hifiDirectory
+                    forResource: name.deletingPathExtension, withExtension: name.pathExtension, subdirectory: directory
                 )
             else { throw LoadError.missing(file) }
             return found

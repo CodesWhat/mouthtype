@@ -25,7 +25,7 @@ import Testing
 
     @Test func aSkinThatFailsToLoadFallsBackToClassic() {
         struct Missing: Error {}
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let skin = PillController.makeSkin(.hifi, scale: scale) { _, _, _, _ in throw Missing() }
             #expect(skin is ClassicPillView)
             #expect(skin.frame.size == PillGeometry.panelSize(for: scale))
@@ -71,9 +71,9 @@ import Testing
     typealias L = ClassicPillLayout
 
     @Test func capsuleWidthPerState() {
-        #expect(L.capsuleWidth(.hold, scale: 2) == 56)
-        #expect(L.capsuleWidth(.processing, scale: 2) == 56)
-        #expect(L.capsuleWidth(.hold, scale: 1) == 56)
+        #expect(L.capsuleWidth(.hold, scale: 2) == 57)
+        #expect(L.capsuleWidth(.processing, scale: 2) == 57)
+        #expect(L.capsuleWidth(.hold, scale: 1) == 58)
         #expect(L.capsuleWidth(.locked, scale: 2) > L.capsuleWidth(.hold, scale: 2))
         #expect(L.capsuleWidth(.locked, scale: 2) == L.lockedWidth(scale: 2))
         for scale in [CGFloat(1), 2] {
@@ -90,7 +90,7 @@ import Testing
             let tallest = [CGFloat](repeating: L.barHeightRange(scale: scale).upperBound, count: 10)
             let bars = L.barFrames(capsule: capsule, heights: tallest, scale: scale)
             let side = bars.first!.minX - capsule.minX
-            #expect(side == capsule.maxX - bars.last!.maxX)
+            #expect(abs(side - (capsule.maxX - bars.last!.maxX)) <= 1 / scale)
             let vertical = bars[4].minY - capsule.minY
             #expect(side >= 8 && side <= 10, "side padding \(side)")
             #expect(abs(side - vertical) <= 3, "side \(side) against vertical \(vertical)")
@@ -106,16 +106,16 @@ import Testing
         let gap = bars.first!.minX - controls[.cancel]!.maxX
         #expect(gap >= 8 && gap <= 12, "gap \(gap)")
         #expect(gap == controls[.stop]!.minX - bars.last!.maxX)
-        #expect(L.lockedWidth(scale: 2) == 104)
+        #expect(L.lockedWidth(scale: 2) == 103)
     }
 
     @Test func barMetricsLandOnTheDeviceGrid() {
         for scale in [CGFloat(1), 2] {
             let m = L.barMetrics(scale: scale)
-            #expect(Int(m.width * scale) % 2 == 0 && Int(m.pitch * scale) % 2 == 0)
+            #expect((m.width * scale).rounded() == m.width * scale && (m.pitch * scale).rounded() == m.pitch * scale)
             let range = L.barHeightRange(scale: scale)
             #expect(range.lowerBound == m.width)
-            #expect(Int(range.upperBound * scale) % 2 == 0)
+            #expect((range.upperBound * scale).rounded() == range.upperBound * scale)
         }
     }
 
@@ -163,28 +163,20 @@ import Testing
         #expect(bars.first!.minX > cancel.maxX && bars.last!.maxX < stop.minX)
     }
 
-    @Test func processingWaveStaysLowAndMoves() {
-        let a = L.processingFractions(time: 0, count: 10)
-        let b = L.processingFractions(time: 0.4, count: 10)
-        #expect(a != b)
-        #expect((a + b).allSatisfy { $0 > 0.05 && $0 < 0.35 })
-    }
 }
 
 @MainActor
 @Suite struct ClassicPillProcessingTests {
-    @Test func loadingBarsActuallyMoveOnThePixelGrid() throws {
+    @Test func theBrightDotMovesAlongTheThree() {
         let view = ClassicPillView(frame: NSRect(x: 0, y: 0, width: 360, height: 80))
+        view.reduceMotionOverride = false
         view.showFractions([Float](repeating: 0.2, count: 10))
         view.beginProcessing()
-        let container = try #require(view.layer?.sublayers?.first)
-        let meter = try #require(container.sublayers?[4])
-        let bars = try #require(meter.sublayers)
-        #expect(meter.opacity >= 0.85)
+        #expect(view.showsDots && !view.showsBars)
         view.updateProcessing(time: 0)
-        let initial = bars.map { $0.bounds.height }
-        for frame in 1...24 { view.updateProcessing(time: Double(frame) / 60) }
-        #expect(bars.map { $0.bounds.height } != initial)
+        #expect(view.dotOpacities == [1, 0.7, 0.45])
+        view.updateProcessing(time: 0.3)
+        #expect(view.dotOpacities == [0.45, 1, 0.7])
     }
 }
 

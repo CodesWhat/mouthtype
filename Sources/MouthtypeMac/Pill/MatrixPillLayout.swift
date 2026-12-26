@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-/// The Matrix and Minimal pills' measurements and the maths behind them, with no layers in it. Both are a 30 pt
-/// squircle with the same slots; Matrix fills the meter slot with a 13 x 7 dot grid and Minimal with ten plain bars.
-/// Large is exactly 2x every length, as for the Classic pill.
+/// The Matrix and Minimal pills' measurements and the maths behind them, with no layers in it. Both are a squircle with
+/// the same slots; Matrix fills the meter slot with a 13 x 7 dot grid and Minimal with ten plain bars. Each size has its
+/// own whole-point values.
 enum MatrixPillLayout {
     static let height: CGFloat = 30
     static let padLeft: CGFloat = 12
@@ -12,13 +12,13 @@ enum MatrixPillLayout {
     static let lockedPadRight: CGFloat = 5
     static let indicatorSlot: CGFloat = 10
     static let gap: CGFloat = 7
-    static let recSlot: CGFloat = 22
-    static let clockSlot: CGFloat = 26
+    /// The least room for REC; a wider REC takes its own width.
+    static let recSlot: CGFloat = 26
+    static let clockSlot: CGFloat = 31
     /// Minimal's slot for `MM:SS`.
-    static let longClockSlot: CGFloat = 30
-    /// Matrix sets `MM:SS` a point smaller, in a slot that stops 3 pt short of its light window's right edge.
-    static let matrixLongClockFontSize: CGFloat = 10
-    static let matrixLongClockSlot: CGFloat = 27
+    static let longClockSlot: CGFloat = 36
+    /// Matrix sets `MM:SS` smaller, in a slot that stops short of its light window's right edge.
+    static let matrixLongClockSlot: CGFloat = 32
 
     static let columns = 13
     static let rows = 7
@@ -27,7 +27,7 @@ enum MatrixPillLayout {
     static let barCount = BarModel.barCount
     static let barWidth: CGFloat = 2
     static let barPitch: CGFloat = 4
-    /// The meter slot is 38 pt wide for either readout: 12 x 3 + 2 for the dots, 9 x 4 + 2 for the bars.
+    /// The meter slot: 12 x 3 + 2 for the dots, 9 x 4 + 2 for the bars at Small.
     static let meterWidth: CGFloat = 38
 
     static let controlSize: CGFloat = 20
@@ -37,41 +37,91 @@ enum MatrixPillLayout {
     static let cornerSegments = 22
 
     /// A message wraps at this width, then the pill grows taller.
-    static let wrapWidth: CGFloat = 150
+    static let wrapWidth: CGFloat = 187
     static let messageVerticalPadding: CGFloat = 7
-    /// The light Matrix readout sits in a window inset this far from the body.
+    /// The light Matrix readout sits in a window inset this far from the body, at every size.
     static let windowInset: CGFloat = 3
     /// Half-rows: a column lights 2n - 1 rows around the middle, n in 1...4, and n 0 keeps only the middle dot.
     static var maxHalfRows: Int { (rows + 1) / 2 }
     static let idleAlpha: CGFloat = 0.45
 
+    /// The measurements at a pill size, each with its own whole-point values. Only the meter's width differs between the
+    /// two flavours.
     struct Metrics: Equatable, Sendable {
         let factor: CGFloat
-        init(_ scale: PillScale) { factor = scale.factor }
+        var height = MatrixPillLayout.height
+        var padLeft = MatrixPillLayout.padLeft
+        var padRight = MatrixPillLayout.padRight
+        var lockedPadRight = MatrixPillLayout.lockedPadRight
+        var indicatorSlot = MatrixPillLayout.indicatorSlot
+        var gap = MatrixPillLayout.gap
+        var recSlot = MatrixPillLayout.recSlot
+        var clockSlot = MatrixPillLayout.clockSlot
+        var longClockSlot = MatrixPillLayout.longClockSlot
+        var matrixLongClockSlot = MatrixPillLayout.matrixLongClockSlot
+        var dotSize = MatrixPillLayout.dotSize
+        var dotPitch = MatrixPillLayout.dotPitch
+        var barWidth = MatrixPillLayout.barWidth
+        var barPitch = MatrixPillLayout.barPitch
+        /// A Minimal bar's height for 1...4 half-rows.
+        var barHeights: [CGFloat] = [2, 8, 14, 20]
+        var meterWidth = MatrixPillLayout.meterWidth
+        var controlSize = MatrixPillLayout.controlSize
+        var controlGap = MatrixPillLayout.controlGap
+        var wrapWidth = MatrixPillLayout.wrapWidth
+        var messageVerticalPadding = MatrixPillLayout.messageVerticalPadding
+        var detailGap: CGFloat = 1
+        var windowInset = MatrixPillLayout.windowInset
+        /// How far the light window runs past the locked clock's slot.
+        var windowAfterClock: CGFloat = 4
+        var lampSize: CGFloat = 6
+        var recFontSize: CGFloat = 11
+        var recKern: CGFloat = 0
+        var clockFontSize: CGFloat = 13
+        var longClockFontSize: CGFloat = 12
+        var headlineSize: CGFloat = 13
+        var detailSize: CGFloat = 11.5
+        var pauseBar = CGSize(width: 3, height: 10)
+        var pauseGap: CGFloat = 2
+        var markSize: CGFloat = 10
+        /// The room kept right of the label slot by the narrowest message.
+        var messageLead: CGFloat = 22
+        var glow: CGFloat = 2
+        var dotRadius: CGFloat = 1.5
+        var dotStep: CGFloat = 6
+        var hairline: CGFloat = 0.5
 
+        init(_ scale: PillScale, flavor: SquircleFlavor = .matrix) {
+            factor = scale.factor
+            let matrix = flavor == .matrix
+            recKern = matrix ? 1 : 0.8
+            clockFontSize = matrix ? 13 : 14
+            switch scale {
+            case .small: break
+            case .standard:
+                (height, padLeft, padRight, lockedPadRight) = (45, 18, 18, 7)
+                (indicatorSlot, gap, clockSlot, longClockSlot, matrixLongClockSlot) = (15, 10, 46, 53, 48)
+                (dotSize, dotPitch, barWidth, barPitch, barHeights) = (3, 4, 3, 6, [3, 13, 21, 31])
+                (meterWidth, controlSize, controlGap, wrapWidth) = (matrix ? 51 : 57, 31, 5, 280)
+                (messageVerticalPadding, detailGap, windowAfterClock, lampSize) = (11, 2, 7, 9)
+                (recFontSize, recKern, clockFontSize, longClockFontSize) = (14, matrix ? 1.2 : 1, matrix ? 19 : 20, 17)
+                (headlineSize, detailSize, pauseBar, pauseGap, markSize) = (18, 14, CGSize(width: 4, height: 15), 3, 15)
+                (messageLead, glow, dotRadius, dotStep, hairline) = (33, 3, 2.5, 10, 1)
+            case .large:
+                (height, padLeft, padRight, lockedPadRight) = (60, 24, 24, 9)
+                (indicatorSlot, gap, clockSlot, longClockSlot, matrixLongClockSlot) = (20, 13, 61, 70, 63)
+                (dotSize, dotPitch, barWidth, barPitch, barHeights) = (4, 5, 4, 8, [4, 18, 28, 42])
+                (meterWidth, controlSize, controlGap, wrapWidth) = (matrix ? 64 : 76, 41, 7, 373)
+                (messageVerticalPadding, detailGap, windowAfterClock, lampSize) = (15, 2, 9, 12)
+                (recFontSize, recKern, clockFontSize, longClockFontSize) = (19, matrix ? 1.6 : 1.3, matrix ? 25 : 27, 22)
+                (headlineSize, detailSize, pauseBar, pauseGap, markSize) = (24, 18, CGSize(width: 5, height: 20), 4, 20)
+                (messageLead, glow, dotRadius, dotStep, hairline) = (44, 4, 3.5, 13, 1)
+            }
+        }
+
+        static let small = Metrics(.small)
         static let standard = Metrics(.standard)
         static let large = Metrics(.large)
-
-        var height: CGFloat { MatrixPillLayout.height * factor }
-        var padLeft: CGFloat { MatrixPillLayout.padLeft * factor }
-        var padRight: CGFloat { MatrixPillLayout.padRight * factor }
-        var lockedPadRight: CGFloat { MatrixPillLayout.lockedPadRight * factor }
-        var indicatorSlot: CGFloat { MatrixPillLayout.indicatorSlot * factor }
-        var gap: CGFloat { MatrixPillLayout.gap * factor }
-        var recSlot: CGFloat { MatrixPillLayout.recSlot * factor }
-        var clockSlot: CGFloat { MatrixPillLayout.clockSlot * factor }
-        var longClockSlot: CGFloat { MatrixPillLayout.longClockSlot * factor }
-        var matrixLongClockSlot: CGFloat { MatrixPillLayout.matrixLongClockSlot * factor }
-        var dotSize: CGFloat { MatrixPillLayout.dotSize * factor }
-        var dotPitch: CGFloat { MatrixPillLayout.dotPitch * factor }
-        var barWidth: CGFloat { MatrixPillLayout.barWidth * factor }
-        var barPitch: CGFloat { MatrixPillLayout.barPitch * factor }
-        var meterWidth: CGFloat { MatrixPillLayout.meterWidth * factor }
-        var controlSize: CGFloat { MatrixPillLayout.controlSize * factor }
-        var controlGap: CGFloat { MatrixPillLayout.controlGap * factor }
-        var wrapWidth: CGFloat { MatrixPillLayout.wrapWidth * factor }
-        var messageVerticalPadding: CGFloat { MatrixPillLayout.messageVerticalPadding * factor }
-        var windowInset: CGFloat { MatrixPillLayout.windowInset * factor }
 
         /// Distances from the capsule's left edge.
         var indicatorCentre: CGFloat { padLeft + indicatorSlot / 2 }
@@ -91,7 +141,7 @@ enum MatrixPillLayout {
         case readout(CardReadout)
     }
 
-    static func capsuleWidth(_ mode: Mode, metrics m: Metrics = .standard) -> CGFloat {
+    static func capsuleWidth(_ mode: Mode, metrics m: Metrics = .small) -> CGFloat {
         switch mode {
         case .hold, .processing, .readout: m.heldWidth
         case .locked: m.lockedWidth
@@ -99,7 +149,7 @@ enum MatrixPillLayout {
         }
     }
 
-    static func capsuleHeight(_ mode: Mode, metrics m: Metrics = .standard) -> CGFloat {
+    static func capsuleHeight(_ mode: Mode, metrics m: Metrics = .small) -> CGFloat {
         if case .message(_, let height) = mode { return height }
         return m.height
     }
@@ -117,19 +167,19 @@ enum MatrixPillLayout {
     /// The squircle's corner reference for a card of corner `radius`: the path's corner is `cornerFactor` of it.
     static func cornerReference(radius: CGFloat) -> CGFloat { radius / cornerFactor }
 
-    /// The cancel and finish squircles at the right end, 3 pt apart and 5 pt from the edge.
-    static func controlFrames(capsule: CGRect, metrics m: Metrics = .standard) -> [PillControl: CGRect] {
+    /// The cancel and finish squircles at the right end.
+    static func controlFrames(capsule: CGRect, metrics m: Metrics = .small, scale: CGFloat = 2) -> [PillControl: CGRect] {
         let d = m.controlSize
         let y = capsule.midY - d / 2
         let finish = CGRect(x: capsule.maxX - m.lockedPadRight - d, y: y, width: d, height: d)
         let cancel = CGRect(x: finish.minX - m.controlGap - d, y: y, width: d, height: d)
-        return [.cancel: cancel, .stop: finish]
+        return [.cancel: ClassicPillLayout.aligned(cancel, scale: scale), .stop: ClassicPillLayout.aligned(finish, scale: scale)]
     }
 
     /// The light Matrix readout window: inset from the body, ending after the clock when locked.
-    static func windowFrame(capsule: CGRect, locked: Bool, metrics m: Metrics = .standard) -> CGRect {
+    static func windowFrame(capsule: CGRect, locked: Bool, metrics m: Metrics = .small) -> CGRect {
         let inset = m.windowInset
-        let right = locked ? capsule.minX + m.labelX + m.clockSlot + 4 * m.factor : capsule.maxX - inset
+        let right = locked ? capsule.minX + m.labelX + m.clockSlot + m.windowAfterClock : capsule.maxX - inset
         return CGRect(x: capsule.minX + inset, y: capsule.minY + inset, width: right - (capsule.minX + inset), height: capsule.height - 2 * inset)
     }
 
@@ -173,21 +223,35 @@ enum MatrixPillLayout {
         (0..<barCount).map { halfRows(fraction: $0 < fractions.count ? fractions[$0] : 0) }
     }
 
-    /// Height of a Minimal bar in points: 2, 8, 14 or 20 for 1...4 half-rows, a 2 pt dot for silence.
-    static func barHeight(halfRows n: Int, metrics m: Metrics = .standard) -> CGFloat {
-        n <= 0 ? m.barWidth : CGFloat((2 * min(n, maxHalfRows) - 1) * 3 - 1) * m.factor
+    /// Height of a Minimal bar in points for 1...4 half-rows, a dot for silence.
+    static func barHeight(halfRows n: Int, metrics m: Metrics = .small) -> CGFloat {
+        n <= 0 ? m.barWidth : m.barHeights[min(n, maxHalfRows) - 1]
     }
 
+    /// The bottom left of the dot grid whose left edge is at `x` and middle at `midY`, on the pixel grid.
+    static func gridOrigin(x: CGFloat, midY: CGFloat, metrics m: Metrics = .small, scale: CGFloat = 2) -> CGPoint {
+        let height = CGFloat(rows - 1) * dotPitch(metrics: m, scale: scale) + m.dotSize
+        return CGPoint(x: ClassicPillLayout.snap(x, scale: scale), y: ClassicPillLayout.snap(midY - height / 2, scale: scale))
+    }
+
+    /// The dot spacing in whole device pixels, rounded down, so every gap in the grid is the same and it keeps to its slot.
+    static func dotPitch(metrics m: Metrics, scale: CGFloat) -> CGFloat { (m.dotPitch * scale).rounded(.down) / scale }
+
     /// The dot at `column`, `row` (0 at the bottom) with the grid's left edge at `x` and its middle at `midY`.
-    static func dotFrame(column: Int, row: Int, x: CGFloat, midY: CGFloat, metrics m: Metrics = .standard) -> CGRect {
-        let bottom = midY - ((CGFloat(rows - 1) * dotPitch + dotSize) / 2) * m.factor
-        return CGRect(x: x + CGFloat(column) * m.dotPitch, y: bottom + CGFloat(row) * m.dotPitch, width: m.dotSize, height: m.dotSize)
+    static func dotFrame(column: Int, row: Int, x: CGFloat, midY: CGFloat, metrics m: Metrics = .small, scale: CGFloat = 2) -> CGRect {
+        let origin = gridOrigin(x: x, midY: midY, metrics: m, scale: scale)
+        let pitch = dotPitch(metrics: m, scale: scale)
+        let size = ClassicPillLayout.snap(m.dotSize, scale: scale)
+        return CGRect(x: origin.x + CGFloat(column) * pitch, y: origin.y + CGFloat(row) * pitch, width: size, height: size)
     }
 
     /// The bar at `index`, centred on `midY`.
-    static func barFrame(index: Int, halfRows n: Int, x: CGFloat, midY: CGFloat, metrics m: Metrics = .standard) -> CGRect {
+    static func barFrame(index: Int, halfRows n: Int, x: CGFloat, midY: CGFloat, metrics m: Metrics = .small, scale: CGFloat = 2)
+        -> CGRect
+    {
         let h = barHeight(halfRows: n, metrics: m)
-        return CGRect(x: x + CGFloat(index) * m.barPitch, y: midY - h / 2, width: m.barWidth, height: h)
+        return ClassicPillLayout.aligned(
+            CGRect(x: x + CGFloat(index) * m.barPitch, y: midY - h / 2, width: m.barWidth, height: h), scale: scale)
     }
 
     /// The processing scanner: a bright head bouncing along the columns over 900 ms with a soft falloff.
@@ -209,21 +273,22 @@ enum MatrixPillLayout {
 
     // MARK: Message
 
-    /// Breaks a message like the Classic pill does, but at 150 pt, with the text starting after the indicator. The
+    /// Breaks a message like the Classic pill does, but narrower, with the text starting after the indicator. The
     /// pill is as wide as the text needs (at least the held width) and grows taller for wrapped lines, up to
     /// `maxHeight`. Past that the pill stays that tall and `overflow` says how far the text has to scroll.
     static func messageBlock(
         headline: String, detail: String?, headlineLineHeight: CGFloat, detailLineHeight: CGFloat,
-        scale: CGFloat, metrics m: Metrics = .standard, maxHeight: CGFloat = .greatestFiniteMagnitude,
+        scale: CGFloat, metrics m: Metrics = .small, maxHeight: CGFloat = .greatestFiniteMagnitude,
         measure: (String, _ isDetail: Bool) -> CGFloat
     ) -> ClassicPillLayout.MessageBlock {
         let head = ClassicPillLayout.wrap(headline, width: m.wrapWidth) { measure($0, false) }
         let tail = (detail?.isEmpty == false) ? ClassicPillLayout.wrap(detail ?? "", width: m.wrapWidth) { measure($0, true) } : []
         let widest = (head.map { measure($0, false) } + tail.map { measure($0, true) }).max() ?? 0
-        let width = ClassicPillLayout.evenCeil(max(m.heldWidth, m.textX + ceil(widest) + m.padRight), scale: scale)
+        let narrowest = m.labelX + m.messageLead + m.padRight
+        let width = ClassicPillLayout.evenCeil(max(narrowest, m.textX + ceil(widest) + m.padRight), scale: scale)
 
         let stack = head.count * Int(headlineLineHeight.rounded()) + tail.count * Int(detailLineHeight.rounded())
-        let gap = tail.isEmpty ? 0 : ClassicPillLayout.detailGap * m.factor
+        let gap = tail.isEmpty ? 0 : m.detailGap
         let block = CGFloat(stack) + gap
         let wanted =
             head.count + tail.count == 1
