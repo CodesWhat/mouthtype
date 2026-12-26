@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 
@@ -53,9 +54,7 @@ import Testing
     }
 
     private func isolated() -> (AchievementStore, UserDefaults) {
-        let name = "mouthtype-levels-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
+        let defaults = TestDefaults.make("levels")
         return (AchievementStore(defaults: defaults), defaults)
     }
 
