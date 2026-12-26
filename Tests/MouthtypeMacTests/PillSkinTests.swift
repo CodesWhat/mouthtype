@@ -169,6 +169,7 @@ import Testing
 @Suite struct ClassicPillProcessingTests {
     @Test func theBrightDotMovesAlongTheThree() {
         let view = ClassicPillView(frame: NSRect(x: 0, y: 0, width: 360, height: 80))
+        view.reduceMotionOverride = false
         view.showFractions([Float](repeating: 0.2, count: 10))
         view.beginProcessing()
         #expect(view.showsDots && !view.showsBars)

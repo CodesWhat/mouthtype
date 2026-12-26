@@ -206,10 +206,11 @@ import Testing
             .frame(width: 700, height: 80))
         window.contentView = content
         content.layoutSubtreeIfNeeded()
-        await pump()
         func proxies(_ view: NSView) -> [NSView] {
             (String(describing: type(of: view)) == "KeyViewProxy" ? [view] : []) + view.subviews.flatMap(proxies)
         }
+        // SwiftUI adds the two buttons to the key view chain some time after layout, later on a slow Mac.
+        _ = await awaitCondition(timeout: .seconds(5)) { proxies(content).count == 2 }
         let buttons = proxies(content).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
         try #require(buttons.count == 2)
         let remove = buttons[1]
