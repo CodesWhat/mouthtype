@@ -20,7 +20,15 @@ import Testing
         #expect(healthy().attention == nil)
         let cases: [(SettingsDiagnostics.Attention.Severity, String, (SettingsDiagnostics) -> Void)] = [
             (.serious, "Microphone access needed…", { $0.microphoneStatus = .denied }),
-            (.serious, "Accessibility access needed…", { $0.accessibilityGranted = false }),
+            (
+                .serious, "Accessibility access needed…",
+                {
+                    $0.accessibilityGranted = false
+                    $0.hotkeyHealth = .off
+                }
+            ),
+            // A held hot key still dictates.
+            (.minor, "Accessibility access needed…", { $0.accessibilityGranted = false }),
             (.serious, "Speech model needs attention…", { $0.engineFailed = true }),
             (.serious, "Dictation input is off…", { $0.hotkeyHealth = .off }),
             (.serious, "History couldn't be opened…", { $0.historyOpenFailure = "no" }),

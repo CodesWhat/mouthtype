@@ -1,9 +1,17 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// What holds a system-wide key: `GlobalShortcuts` in the app, a fake in tests.
+@MainActor
+protocol HotKeyRegistering: AnyObject {
+    /// False when macOS refused the registration.
+    func register(_ shortcut: GlobalShortcuts.Shortcut, action: @escaping @MainActor () -> Void, release: (@MainActor () -> Void)?) -> Bool
+    func unregisterAll()
+}
+
 /// System-wide key shortcuts through Carbon `RegisterEventHotKey`, which needs no extra permissions.
 @MainActor
-final class GlobalShortcuts {
+final class GlobalShortcuts: HotKeyRegistering {
     struct Shortcut: Equatable {
         var keyCode: Int
         var modifiers: Int
@@ -13,24 +21,43 @@ final class GlobalShortcuts {
         static let copyLast = Shortcut(keyCode: kVK_ANSI_C, modifiers: cmdKey | controlKey)
     }
 
-    private static let signature: OSType = 0x4D54_5950  // 'MTYP'
+    typealias Register = @MainActor (Shortcut, EventHotKeyID) -> (OSStatus, EventHotKeyRef?)
+    typealias Unregister = @MainActor (EventHotKeyRef) -> Void
 
+    /// Each instance needs its own: every handler sees every hot key, and ids count from 1 in each.
+    private let signature: OSType
+    private let registerKey: Register
+    private let unregisterKey: Unregister
     private var actions: [UInt32: @MainActor () -> Void] = [:]
+    private var releaseActions: [UInt32: @MainActor () -> Void] = [:]
     private var refs: [UInt32: EventHotKeyRef] = [:]
     private var pauseID: UInt32?
     private var handler: EventHandlerRef?
     private var nextID: UInt32 = 1
 
-    /// False when the system refused the combination (another app holds it).
+    init(
+        signature: OSType = 0x4D54_5950,  // 'MTYP'
+        register: @escaping Register = { shortcut, id in
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(
+                UInt32(shortcut.keyCode), UInt32(shortcut.modifiers), id, GetApplicationEventTarget(), 0, &ref)
+            return (status, ref)
+        },
+        unregister: @escaping Unregister = { UnregisterEventHotKey($0) }
+    ) {
+        self.signature = signature
+        registerKey = register
+        unregisterKey = unregister
+    }
+
+    /// False when macOS refused the registration.
     @discardableResult
-    func register(_ shortcut: Shortcut, action: @escaping @MainActor () -> Void) -> Bool {
+    func register(
+        _ shortcut: Shortcut, action: @escaping @MainActor () -> Void, release: (@MainActor () -> Void)? = nil
+    ) -> Bool {
         installHandlerIfNeeded()
         let id = nextID
-        var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            UInt32(shortcut.keyCode), UInt32(shortcut.modifiers), EventHotKeyID(signature: Self.signature, id: id),
-            GetApplicationEventTarget(), 0, &ref
-        )
+        let (status, ref) = registerKey(shortcut, EventHotKeyID(signature: signature, id: id))
         guard status == noErr, let ref else {
             Log.app.error("global shortcut \(shortcut.keyCode, privacy: .public) not registered: \(status, privacy: .public)")
             return false
@@ -38,6 +65,7 @@ final class GlobalShortcuts {
         nextID += 1
         refs[id] = ref
         actions[id] = action
+        releaseActions[id] = release
         return true
     }
 
@@ -47,7 +75,7 @@ final class GlobalShortcuts {
                 actions[id] = action
                 return
             }
-            if let ref = refs.removeValue(forKey: id) { UnregisterEventHotKey(ref) }
+            if let ref = refs.removeValue(forKey: id) { unregisterKey(ref) }
             actions[id] = nil
             pauseID = nil
         } else if let action {
@@ -57,25 +85,31 @@ final class GlobalShortcuts {
     }
 
     func unregisterAll() {
-        refs.values.forEach { UnregisterEventHotKey($0) }
+        refs.values.forEach { unregisterKey($0) }
         refs = [:]
         pauseID = nil
         actions = [:]
+        releaseActions = [:]
         if let handler {
             RemoveEventHandler(handler)
             self.handler = nil
         }
     }
 
-    fileprivate func fire(_ id: UInt32) {
-        actions[id]?()
+    /// False for a hot key another instance registered.
+    fileprivate func fire(_ id: EventHotKeyID, released: Bool) -> Bool {
+        guard id.signature == signature else { return false }
+        (released ? releaseActions : actions)[id.id]?()
+        return true
     }
 
     private func installHandlerIfNeeded() {
         guard handler == nil else { return }
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let specs = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         InstallEventHandler(
-            GetApplicationEventTarget(), hotKeyCallback, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler
+            GetApplicationEventTarget(), hotKeyCallback, specs.count, specs, Unmanaged.passUnretained(self).toOpaque(), &handler
         )
     }
 }
@@ -89,6 +123,8 @@ private let hotKeyCallback: EventHandlerUPP = { _, event, userData in
     )
     guard status == noErr else { return status }
     let shortcuts = Unmanaged<GlobalShortcuts>.fromOpaque(userData)
-    MainActor.assumeIsolated { shortcuts.takeUnretainedValue().fire(id.id) }
-    return noErr
+    let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
+    let hotKey = id
+    let handled = MainActor.assumeIsolated { shortcuts.takeUnretainedValue().fire(hotKey, released: released) }
+    return handled ? noErr : OSStatus(eventNotHandledErr)
 }

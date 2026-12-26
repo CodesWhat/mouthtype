@@ -46,6 +46,27 @@ import MouthtypeCore
         #expect(daily.menu.items.first?.title == "Open Mouthtype")
     }
 
+    @Test func startDictationGivesWayToStopWhileHandsFree() {
+        let daily = DailyMenu()
+        var started = 0
+        daily.onStartDictation = { started += 1 }
+        let first = daily.menu.items[0]
+        #expect(first.title == "Start Dictation")
+        _ = first.target?.perform(first.action, with: first)
+        #expect(started == 1)
+        daily.setHandsFree(true)
+        #expect(daily.menu.items.prefix(2).map(\.title) == ["Stop Dictation", "Cancel Dictation"])
+        #expect(!daily.menu.items.contains { $0.title == "Start Dictation" })
+    }
+
+    @Test func aHeldHotKeyWithoutAccessibilityIsAMinorProblem() {
+        let state = healthy()
+        state.accessibilityGranted = false
+        #expect(state.attention == .minor("Accessibility access needed…"))
+        state.hotkeyHealth = .off
+        #expect(state.attention == .serious("Accessibility access needed…"))
+    }
+
     @Test func attentionIsSpecificRoutesToDiagnosticsAndDisappearsWhenRepaired() throws {
         let state = healthy()
         var opened = 0, refreshed = 0

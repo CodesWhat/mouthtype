@@ -35,6 +35,7 @@ final class HotkeyService {
     enum StartError: Error, Equatable {
         case accessibilityMissing
         case tapCreateFailed
+        case hotKeyRefused
     }
 
     let events: AsyncStream<HotkeyEvent>
@@ -44,6 +45,8 @@ final class HotkeyService {
     var onHealthChange: (@MainActor (HotkeyHealth) -> Void)?
     /// Runs on every watchdog tick, for checks that live outside the taps (the Fn remap still being in the HID mapping).
     var onWatchdog: (@MainActor () -> Void)?
+    /// The one-second check saw the Accessibility grant gone while the taps were up.
+    var onAccessibilityLost: (@MainActor () -> Void)?
     /// Every sample either tap delivers, before it reaches the processor. For the probes.
     var sampleObserver: (@MainActor (TapSample) -> Void)?
 
@@ -59,6 +62,15 @@ final class HotkeyService {
     private var options: Options
     private let otherKeysHeldProbe: @MainActor ([UInt16]) -> Bool
     private let system: any HotkeySystem
+    private let keys: any HotKeyRegistering
+    private let escapeKeys: any HotKeyRegistering
+    private let now: @MainActor () -> UInt64
+    /// The shortcut macOS is holding for us while there's no Accessibility access, so no tap. Nil in tap mode.
+    private var heldShortcut: DictationShortcut?
+    /// Accessibility arrived mid-take: the taps go up once the take is over and the key is up.
+    private var tapsDue = false
+    /// The press time of the take the engine is on, nil for one adopted from outside the keyboard.
+    private var takeStart: UInt64?
     private let eventSink: AsyncStream<HotkeyEvent>.Continuation
     private var messages: AsyncStream<TapMessage>
     private var messageSink: AsyncStream<TapMessage>.Continuation
@@ -77,9 +89,17 @@ final class HotkeyService {
         self.init(options: options, otherKeysHeld: HotkeyService.liveKeysHeld)
     }
 
-    init(options: Options, otherKeysHeld: @escaping @MainActor ([UInt16]) -> Bool, system: any HotkeySystem = LiveHotkeySystem()) {
+    init(
+        options: Options, otherKeysHeld: @escaping @MainActor ([UInt16]) -> Bool, system: any HotkeySystem = LiveHotkeySystem(),
+        keys: any HotKeyRegistering = GlobalShortcuts(signature: 0x4D54_444B),  // 'MTDK'
+        escapeKeys: any HotKeyRegistering = GlobalShortcuts(signature: 0x4D54_4553),  // 'MTES'
+        now: @escaping @MainActor () -> UInt64 = HostClock.now
+    ) {
         self.options = options
         self.system = system
+        self.keys = keys
+        self.escapeKeys = escapeKeys
+        self.now = now
         otherKeysHeldProbe = otherKeysHeld
         engine = GestureEngine(configuration: options.configuration)
         mapper = HotkeyInputMapper(source: options.source)
@@ -88,6 +108,8 @@ final class HotkeyService {
     }
 
     var source: HotkeySource { options.source }
+    /// Listening, by taps or by a held hot key.
+    var isRunning: Bool { thread != nil || heldShortcut != nil }
 
     private var processing = false
 
@@ -120,9 +142,11 @@ final class HotkeyService {
 
     // MARK: - Lifecycle
 
-    /// Creates the always-on tap. Call only after Accessibility is granted, so macOS has no reason to raise an Input Monitoring prompt.
+    /// Creates the always-on tap. Taps are made only once Accessibility is granted, so macOS has no reason to raise an Input
+    /// Monitoring prompt. Without the grant, a shortcut macOS can hold by itself is registered instead.
     func start() throws {
-        guard system.isProcessTrusted else { throw StartError.accessibilityMissing }
+        guard system.isProcessTrusted else { return try startWithoutTaps() }
+        if heldShortcut != nil { stop() }
         guard slots[.flags]?.tap == nil else { return }
         let thread = TapThread()
         self.thread = thread
@@ -148,8 +172,8 @@ final class HotkeyService {
                 throw StartError.tapCreateFailed
             }
             slots[.keys] = Slot(tap: keyTap)
-        } else if processing, let keyTap = makeTap(.keys) {
-            // A restart mid-take: stop() left `processing` set, so Esc still needs its tap. Refusal here isn't fatal.
+        } else if processing || engine.isRecording, let keyTap = makeTap(.keys) {
+            // A restart mid-take, or a take adopted before the taps were up: Esc still needs its tap. Refusal here isn't fatal.
             slots[.keys] = Slot(tap: keyTap)
         }
         // Same Accessibility grant as the other taps, so no new permission. It consumes only the chosen button.
@@ -181,7 +205,92 @@ final class HotkeyService {
         Log.hotkey.info("tap created, health \(self.health.statusText, privacy: .public)")
     }
 
+    /// No tap, no thread and no key-state probe: macOS reports the one key's press and release.
+    private func startWithoutTaps() throws {
+        guard let shortcut, shortcut.worksWithoutAccessibility, let combo = ToneShortcut.carbon(shortcut) else {
+            throw StartError.accessibilityMissing
+        }
+        guard heldShortcut == nil else { return }
+        if thread != nil { stop() }
+        let registered = keys.register(
+            combo, action: { [weak self] in self?.hotKey(.keyDown, shortcut.keyCode, flags: shortcut.modifiers) },
+            release: { [weak self] in self?.hotKey(.keyUp, shortcut.keyCode, flags: 0) })
+        guard registered else { throw StartError.hotKeyRefused }
+        heldShortcut = shortcut
+        secureInput = false
+        if engine.isRecording { holdEscape(true) }
+        refreshHealth()
+        Log.hotkey.info("hot key held without Accessibility")
+    }
+
+    private func hotKey(_ kind: TapSample.Kind, _ keyCode: UInt16, flags: UInt64) {
+        // A press while the key still counts as down means its release was lost, to a lock or sleep.
+        if kind == .keyDown, keyCode == heldShortcut?.keyCode, mapper.hotkeyHeld {
+            process(TapSample(kind: .keyUp, keyCode: keyCode, flags: 0, timestamp: now()))
+        }
+        process(TapSample(kind: kind, keyCode: keyCode, flags: flags, timestamp: now()))
+        moveToTapsIfDue()
+    }
+
+    /// Esc is ours only while a take records. Registered bare and with the shortcut's modifiers, which are still down
+    /// during a hold.
+    private func holdEscape(_ on: Bool) {
+        escapeKeys.unregisterAll()
+        guard on, let heldShortcut, heldShortcut.keyCode != TapPolicy.escapeKeyCode,
+            let combo = ToneShortcut.carbon(heldShortcut)
+        else { return }
+        // ⌘⌥Esc and ⌘⌥⇧Esc are Force Quit, which has to work during a take, above all if the app hangs.
+        let forceQuit = combo.modifiers == cmdKey | optionKey || combo.modifiers == cmdKey | optionKey | shiftKey
+        for modifiers in Set([0, forceQuit ? 0 : combo.modifiers]) {
+            _ = escapeKeys.register(
+                .init(keyCode: Int(TapPolicy.escapeKeyCode), modifiers: modifiers),
+                action: { [weak self] in self?.escapePressed() }, release: nil)
+        }
+    }
+
+    private func escapePressed() {
+        // With the shortcut down the sample carries its modifiers, or it would read as a release and keep the take.
+        hotKey(.keyDown, TapPolicy.escapeKeyCode, flags: mapper.hotkeyHeld ? heldShortcut?.modifiers ?? 0 : 0)
+    }
+
+    /// Moves between the taps and the held hot key as the Accessibility grant comes and goes.
+    func accessibilityChanged(_ granted: Bool) {
+        if granted {
+            guard heldShortcut != nil else { return }
+            tapsDue = true
+            moveToTapsIfDue()
+        } else {
+            tapsDue = false
+            guard thread != nil else { return }
+            let locked = engine.isLocked
+            let held = engine.isRecording && !locked
+            stop()
+            // The key's release can no longer be seen, so a held take ends here and keeps what was said.
+            if held { eventSink.yield(.released(at: now())) }
+            do { try startWithoutTaps() } catch {
+                Log.hotkey.info("hotkey off without Accessibility: \(String(describing: error), privacy: .public)")
+                return
+            }
+            if locked { adoptLockedRecording() }
+        }
+    }
+
+    private func moveToTapsIfDue() {
+        guard tapsDue, !engine.isRecording, !mapper.hotkeyHeld else { return }
+        stop()
+        do { try start() } catch {
+            Log.hotkey.error("taps not started: \(String(describing: error), privacy: .public)")
+            try? startWithoutTaps()
+            // Tried again at the next key event or take end.
+            tapsDue = true
+        }
+    }
+
     func stop() {
+        keys.unregisterAll()
+        escapeKeys.unregisterAll()
+        heldShortcut = nil
+        tapsDue = false
         consumer?.cancel()
         monitor?.cancel()
         consumer = nil
@@ -208,11 +317,14 @@ final class HotkeyService {
     /// progress is cancelled, since the key that would end it is about to mean something else.
     func switchSource(_ source: HotkeySource) throws {
         guard source != options.source else { return }
-        let wasRunning = thread != nil
-        let interrupted = engine.isRecording
+        let wasRunning = isRunning
+        // A take adopted while nothing listened (Start Dictation before the grant) has no key to lose, so it carries over.
+        let adopted = !wasRunning && engine.isLocked
+        let interrupted = !adopted && engine.isRecording
         stop()
         options.source = source
         mapper = HotkeyInputMapper(source: source)
+        if adopted { adoptLockedRecording() }
         if interrupted { eventSink.yield(.cancelled(reason: .inputLost)) }
         if wasRunning { try start() }
     }
@@ -221,7 +333,7 @@ final class HotkeyService {
         let nextSource = source ?? options.source
         guard mode != options.configuration.recordingMode || nextSource != options.source else { return }
         let previous = options
-        let wasRunning = thread != nil
+        let wasRunning = isRunning
         let interrupted = engine.isRecording
         stop()
         options.source = nextSource
@@ -244,6 +356,11 @@ final class HotkeyService {
     /// since the button that would end it is about to mean something else. On failure the previous button stays.
     func switchMouseTrigger(_ trigger: MouseTrigger) throws {
         guard trigger != options.mouseTrigger else { return }
+        // The mouse button needs a tap, so without one only the choice is kept.
+        guard heldShortcut == nil else {
+            options.mouseTrigger = trigger
+            return
+        }
         let previous = options.mouseTrigger
         let wasRunning = thread != nil
         let interrupted = engine.isRecording
@@ -266,6 +383,21 @@ final class HotkeyService {
         engine.endLock()
         mapper.lockedRecording = false
         setRecording(false)
+        moveToTapsIfDue()
+    }
+
+    /// The controller ended a take, or refused its press. Only a held hot key needs telling: a release lost to a lock or
+    /// sleep would leave the engine recording and Esc held. A newer take is left alone.
+    func takeEnded(startedAt: UInt64) {
+        guard heldShortcut != nil else { return }
+        if engine.isRecording {
+            guard takeStart == nil || takeStart == startedAt else { return }
+            // With the mapper cleared too, a release that still arrives does nothing.
+            engine = GestureEngine(configuration: options.configuration)
+            mapper = HotkeyInputMapper(source: options.source)
+            setRecording(false)
+        }
+        moveToTapsIfDue()
     }
 
     /// A hands-free recording started from outside the keyboard (the URL scheme) joins the hotkey side as a lock: the key
@@ -278,6 +410,7 @@ final class HotkeyService {
         } else {
             guard engine.beginExternalLock() else { return }
         }
+        takeStart = nil
         mapper.lockedRecording = true
         setRecording(true)
     }
@@ -347,8 +480,10 @@ final class HotkeyService {
         var excluded: [UInt16] = []
         if let swallowedKey { excluded.append(swallowedKey) }
         if let shortcut { excluded.append(shortcut.keyCode) }
+        // Reading key state could raise an Input Monitoring prompt, so the held hot key asks nothing.
         let probe = otherKeysHeldProbe
-        guard let mapped = mapper.map(sample, otherKeysHeld: { probe(excluded) }) else { return }
+        let asks = heldShortcut == nil
+        guard let mapped = mapper.map(sample, otherKeysHeld: { asks && probe(excluded) }) else { return }
         if shortcut?.isCapsLock == true, sample.kind == .flagsChanged, sample.keyCode == 57 {
             if engine.isLocked {
                 engine.endLock()
@@ -375,6 +510,7 @@ final class HotkeyService {
         defer { mapper.lockedRecording = engine.isLocked }
         switch gesture {
         case .pressed:
+            takeStart = nanos
             setRecording(true)
             pressFromMouse = mouseHeld && !mapper.hotkeyHeld
             eventSink.yield(.pressed(at: nanos))
@@ -417,6 +553,7 @@ final class HotkeyService {
                 slots[.keys] = nil
             }
         }
+        if heldShortcut != nil { holdEscape(recording) }
         refreshHealth()
     }
 
@@ -540,7 +677,12 @@ final class HotkeyService {
 
     // MARK: - Health
 
-    private func monitorTick(runWatchdog: Bool) {
+    func monitorTick(runWatchdog: Bool) {
+        // Reading the grant never prompts.
+        if !system.isProcessTrusted {
+            onAccessibilityLost?()
+            return
+        }
         if runWatchdog {
             for (role, slot) in slots where slot.retry == nil {
                 if let tap = slot.tap, !tap.isEnabled { noteDisabled(role) }
@@ -553,7 +695,7 @@ final class HotkeyService {
 
     private func refreshHealth() {
         health = HotkeyHealth.resolve(
-            tapPresent: slots[.flags]?.tap != nil,
+            tapPresent: slots[.flags]?.tap != nil || heldShortcut != nil,
             recovering: slots.values.contains { $0.retry != nil },
             secureInput: secureInput,
             recording: engine.isRecording

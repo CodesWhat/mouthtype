@@ -135,6 +135,8 @@ Choose **Hold to talk** or **Press to toggle** under Recording behavior beside t
 > [!NOTE]
 > Changing behavior cancels an active recording instead of inserting it, and Settings says so under the row when it happens. If the listener cannot change mode, the previous mode remains saved and Settings shows the error.
 
+Without Accessibility access, the shortcut still works when it's a key with ⌘, ⌥ or ⌃, or a function key alone, and the take is left on the clipboard for you to paste with ⌘V. Fn, Caps Lock and a modifier key by itself need the access, and the recorder won't save one without it. <kbd>Escape</kbd> cancels only while you're recording, and the mouse button and Space to lock are off until you allow access. **Start Dictation** in the menu starts a take either way.
+
 ### Mouse button
 
 **Mouse button** (None, Middle, Back or Forward) sits under Recording behavior and is None by default. Pick a button and it dictates like the shortcut, in whichever recording behavior you chose.
