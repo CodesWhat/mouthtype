@@ -39,26 +39,38 @@ public struct SyncValue: Hashable, Sendable, Codable {
     public init(_ bytes: Data) { self.bytes = bytes }
 }
 
-/// A record as iCloud holds it. A deleted one stays, as a marker with no value.
+/// Which edits are in a record: for each Mac that made one, the highest of its counters. Order comes from these, never from a
+/// clock, and the same version always means the same content.
+public struct SyncVersion: Hashable, Sendable, Codable {
+    public var counters: [String: Int64]
+
+    public init(_ counters: [String: Int64] = [:]) { self.counters = counters }
+
+    /// Whether this has everything `other` has. Two versions where neither covers the other are concurrent.
+    public func covers(_ other: SyncVersion) -> Bool { other.counters.allSatisfy { mac, counter in counters[mac].map { $0 >= counter } == true } }
+
+    func joined(with other: SyncVersion) -> SyncVersion { SyncVersion(counters.merging(other.counters, uniquingKeysWith: max)) }
+}
+
+/// A record as iCloud and a Mac's memory hold it. A deleted one stays, as a marker with no value.
 public struct SyncRecord: Hashable, Sendable, Codable {
+    /// The `editedAt` of an entry that was on its Mac before the first sync. Its age isn't known, so any real edit beats it.
+    public static let distantPast = Int64.min
+
     /// Nil marks a delete.
     public var value: SyncValue?
-    /// When the Mac that sent it first noticed the edit or the delete. With the value it names this version, so the transport
-    /// has to hand it back unchanged.
-    public var editedAt: Date
-    /// The `editedAt` of the versions this one replaced, at most `historyLimit` of them, earliest first. It tells a version
-    /// made from another apart from one made without seeing it, whatever the Macs' clocks say.
-    public var history: [Date]
-    /// It was on its Mac before that Mac first synced the kind, so `editedAt` doesn't say how old it is.
-    public var predatesSync: Bool
+    /// Milliseconds since 1970, when the Mac that made this version first noticed the change. It only settles concurrent edits.
+    public var editedAt: Int64
+    /// The counter of the change that made `value`, which settling a conflict keeps. Two Macs' edits that made the same value
+    /// are both in it.
+    public var edit: SyncVersion
+    public var version: SyncVersion
 
-    public static let historyLimit = 32
-
-    public init(_ value: SyncValue?, editedAt: Date, history: [Date] = [], predatesSync: Bool = false) {
+    public init(_ value: SyncValue?, editedAt: Int64, edit: SyncVersion, version: SyncVersion) {
         self.value = value
         self.editedAt = editedAt
-        self.history = history
-        self.predatesSync = predatesSync
+        self.edit = edit
+        self.version = version
     }
 }
 
@@ -69,5 +81,5 @@ public enum SyncKindState: Sendable, Equatable {
 }
 
 /// What this Mac holds, by kind. List every kind this version knows, an empty one as `.records([:])`. A kind that isn't listed
-/// counts as unknown: it's never written, sent or deleted.
+/// counts as unknown: it's never remembered, written, sent or deleted.
 public typealias SyncLocalState = [SyncKind: SyncKindState]

@@ -2,752 +2,669 @@ import Foundation
 import Testing
 @testable import MouthtypeCore
 
-/// One record. The base was agreed at 100 and `now` is 1000.
+private let phraseID = SyncID(.phrase, "k")
+private let distantPast = SyncRecord.distantPast
+
+/// One record on one Mac. Times are milliseconds and it's 1000 now, so anything noticed during the run is from then. `t` is
+/// another Mac and `me` is this one.
 struct SyncRuleCase: Sendable, CustomTestStringConvertible {
-    enum Agreed: Sendable, Equatable {
-        case none, marker
-        case value(String)
-    }
-
-    enum Cloud: Sendable, Equatable {
-        case missing
-        case record(String?, at: Double)
-    }
-
-    /// How iCloud's version relates to the base's: made from it, made from an older one without seeing it, added from nothing,
-    /// added by a Mac's first sync, made from the change that's here, or the one the base's replaced.
-    enum History: Sendable { case follows, split, fresh, firstSync, fromMine, older }
-
     enum Outcome: Sendable, Equatable {
         case nothing
         case write(String?)
         /// A nil value is a delete marker.
-        case send(String?, at: Double)
+        case send(String?, at: Int64)
+        /// iCloud's side of a conflict is kept: written here and sent back with a version that takes in both.
+        case writeAndSend(String?, at: Int64)
     }
 
-    var name: String
-    var base: Agreed = .none
+    var rule: String
+    var memory: SyncRecord?
     var local: String?
-    var noticed: Double = 500
-    var cloud: Cloud = .missing
-    var history: History = .follows
+    var cloud: SyncRecord?
     var isFirstSync = false
     var expected: Outcome
 
-    var testDescription: String { name }
+    var testDescription: String { rule }
 
-    private static let a = Agreed.value("a")
-    private static let same = Cloud.record("a", at: 100)
+    private static let a = syncRecord("a", at: 100, ["t": 1])
+    private static let gone = syncRecord(nil, at: 100, ["t": 1])
+    private static func mine(_ text: String?, at: Int64) -> SyncRecord { syncRecord(text, at: at, ["me": 5]) }
+    private static func theirs(_ text: String?, at: Int64) -> SyncRecord { syncRecord(text, at: at, ["t": 2]) }
 
     static let all: [SyncRuleCase] = [
-        .init(name: "unchanged", base: a, local: "a", cloud: same, expected: .nothing),
-        .init(name: "edited here", base: a, local: "b", cloud: same, expected: .send("b", at: 500)),
-        .init(name: "added here", local: "b", expected: .send("b", at: 500)),
-        .init(name: "deleted here", base: a, cloud: same, expected: .send(nil, at: 500)),
-        .init(name: "edited here before the base's time", base: a, local: "b", noticed: 50, cloud: same, expected: .send("b", at: 50)),
-        .init(name: "edited there", base: a, local: "a", cloud: .record("c", at: 600), expected: .write("c")),
-        .init(name: "edited there by a slow clock", base: a, local: "a", cloud: .record("c", at: 50), expected: .write("c")),
-        .init(name: "added there", cloud: .record("c", at: 600), expected: .write("c")),
-        .init(name: "deleted there", base: a, local: "a", cloud: .record(nil, at: 600), expected: .write(nil)),
-        .init(name: "same edit on both", base: a, local: "b", cloud: .record("b", at: 600), expected: .nothing),
-        .init(name: "same add on both", local: "b", cloud: .record("b", at: 600), expected: .nothing),
-        .init(name: "deleted on both", base: a, cloud: .record(nil, at: 600), expected: .nothing),
-        .init(name: "a marker for a record never here", cloud: .record(nil, at: 600), expected: .nothing),
-        .init(name: "added here over a marker", local: "b", cloud: .record(nil, at: 600), expected: .send("b", at: 500)),
-        .init(name: "added again here", base: .marker, local: "b", cloud: .record(nil, at: 100), expected: .send("b", at: 500)),
-        .init(name: "added again there", base: .marker, cloud: .record("c", at: 600), expected: .write("c")),
-        .init(name: "edit beats a delete there", base: a, local: "b", noticed: 200, cloud: .record(nil, at: 900), expected: .send("b", at: 200)),
-        .init(name: "edit beats a delete here", base: a, noticed: 900, cloud: .record("c", at: 200), expected: .write("c")),
-        .init(name: "newer edit is here", base: a, local: "b", noticed: 700, cloud: .record("c", at: 600), expected: .send("b", at: 700)),
-        .init(name: "newer edit is there", base: a, local: "b", noticed: 600, cloud: .record("c", at: 700), expected: .write("c")),
-        .init(name: "newer of two adds", local: "b", noticed: 700, cloud: .record("c", at: 600), expected: .send("b", at: 700)),
-        .init(name: "a tie goes to the later bytes, here", base: a, local: "z", noticed: 600, cloud: .record("c", at: 600), expected: .send("z", at: 600)),
-        .init(name: "a tie goes to the later bytes, there", base: a, local: "c", noticed: 600, cloud: .record("z", at: 600), expected: .write("z")),
-        .init(name: "a future time there counts as now", base: a, local: "z", noticed: 2000, cloud: .record("c", at: 5000), expected: .send("z", at: 1000)),
-        .init(name: "a future time here counts as now", base: a, local: "c", noticed: 5000, cloud: .record("z", at: 2000), expected: .write("z")),
-        .init(name: "saved again there with the same bytes, then deleted here", base: a, cloud: .record("a", at: 300), expected: .write("a")),
-        .init(name: "saved again there with the same bytes, later than an edit here", base: a, local: "b", noticed: 200, cloud: .record("a", at: 300), expected: .write("a")),
-        .init(name: "first sync, iCloud wins a shared key", local: "b", noticed: 900, cloud: .record("c", at: 200), isFirstSync: true, expected: .write("c")),
-        .init(name: "first sync, only here", local: "b", isFirstSync: true, expected: .send("b", at: 500)),
-        .init(name: "first sync, only there", cloud: .record("c", at: 100), isFirstSync: true, expected: .write("c")),
-        .init(name: "first sync, the same on both", local: "b", cloud: .record("b", at: 100), isFirstSync: true, expected: .nothing),
-        .init(name: "first sync, an entry here beats a marker", local: "b", noticed: 200, cloud: .record(nil, at: 900), isFirstSync: true, expected: .send("b", at: 200)),
-        .init(name: "first sync, a marker and nothing here", cloud: .record(nil, at: 900), isFirstSync: true, expected: .nothing),
-        .init(name: "missing from iCloud", base: a, local: "a", expected: .send("a", at: 100)),
-        .init(name: "missing from iCloud and edited here", base: a, local: "b", expected: .send("b", at: 500)),
-        .init(name: "missing from iCloud and deleted here", base: a, expected: .send(nil, at: 500)),
-        .init(name: "a marker missing from iCloud", base: .marker, expected: .send(nil, at: 100)),
-        .init(name: "a marker missing from iCloud, added again here", base: .marker, local: "b", expected: .send("b", at: 500)),
-        .init(name: "an older copy there", base: a, local: "a", cloud: .record("old", at: 60), history: .older, expected: .send("a", at: 100)),
-        .init(name: "an older copy there with a later time", base: a, local: "a", cloud: .record("old", at: 900), history: .older, expected: .send("a", at: 100)),
-        .init(name: "an older copy there of something deleted", base: .marker, cloud: .record("old", at: 60), history: .older, expected: .send(nil, at: 100)),
-        .init(name: "split history, newer there", base: a, local: "a", cloud: .record("c", at: 600), history: .split, expected: .write("c")),
-        .init(name: "split history, newer here", base: a, local: "a", cloud: .record("c", at: 60), history: .split, expected: .send("a", at: 100)),
-        .init(name: "split history, a value beats a marker there", base: a, local: "a", cloud: .record(nil, at: 600), history: .split, expected: .send("a", at: 100)),
-        .init(name: "split history, a value beats a marker here", base: .marker, cloud: .record("c", at: 60), history: .split, expected: .write("c")),
-        .init(name: "deleted there after an add here had arrived", local: "b", cloud: .record(nil, at: 300), history: .fromMine, expected: .write(nil)),
-        .init(name: "edited there after an edit here had arrived", base: a, local: "b", cloud: .record("c", at: 300), history: .fromMine, expected: .write("c")),
-        .init(name: "added from nothing there, later", base: a, local: "a", cloud: .record("c", at: 600), history: .fresh, expected: .write("c")),
-        .init(name: "a first sync's entry there, later", base: a, local: "a", cloud: .record("c", at: 600), history: .firstSync, expected: .send("a", at: 100)),
-        .init(name: "a first sync's entry there, over a delete agreed here", base: .marker, cloud: .record("c", at: 60), history: .firstSync, expected: .write("c")),
-        .init(name: "a first sync's entry there, later than an edit here", base: a, local: "b", cloud: .record("c", at: 600), history: .firstSync, expected: .send("b", at: 500)),
-        .init(name: "a first sync's entry there, later than an add here", local: "b", cloud: .record("c", at: 600), history: .firstSync, expected: .send("b", at: 500)),
-        .init(name: "a first sync's entry there, a delete here", base: a, cloud: .record("c", at: 600), history: .firstSync, expected: .write("c")),
+        // Noticing
+        .init(rule: "unchanged", memory: a, local: "a", cloud: a, expected: .nothing),
+        .init(rule: "a different value is an edit", memory: a, local: "b", cloud: a, expected: .send("b", at: 1000)),
+        .init(rule: "a value with no record is an edit", local: "b", expected: .send("b", at: 1000)),
+        .init(rule: "a value over a marker is an edit", memory: gone, local: "b", cloud: gone, expected: .send("b", at: 1000)),
+        .init(rule: "a missing value is a delete", memory: a, cloud: a, expected: .send(nil, at: 1000)),
+        .init(rule: "first sync takes iCloud's live record", local: "b", cloud: theirs("c", at: 200), isFirstSync: true, expected: .write("c")),
+        .init(rule: "first sync adds what's only here at the distant past", local: "b", isFirstSync: true, expected: .send("b", at: distantPast)),
+        .init(rule: "first sync adds over a marker", local: "b", cloud: theirs(nil, at: 900), isFirstSync: true, expected: .send("b", at: distantPast)),
+        .init(rule: "first sync, the same on both", local: "b", cloud: theirs("b", at: 200), isFirstSync: true, expected: .nothing),
+        .init(rule: "first sync, only there", cloud: theirs("c", at: 200), isFirstSync: true, expected: .write("c")),
+        .init(rule: "first sync, a marker and nothing here", cloud: theirs(nil, at: 900), isFirstSync: true, expected: .nothing),
+        // Merging
+        .init(rule: "no record in iCloud sends memory's", memory: a, local: "a", expected: .send("a", at: 100)),
+        .init(rule: "a marker missing from iCloud is sent again", memory: gone, expected: .send(nil, at: 100)),
+        .init(rule: "memory covering iCloud sends it", memory: theirs("a", at: 100), local: "a", cloud: syncRecord("old", at: 900, ["t": 1]), expected: .send("a", at: 100)),
+        .init(rule: "equal versions are agreed", memory: a, local: "a", cloud: a, expected: .nothing),
+        .init(rule: "iCloud covering memory is written, whatever its time", memory: a, local: "a", cloud: theirs("c", at: 50), expected: .write("c")),
+        .init(rule: "a covering marker deletes", memory: a, local: "a", cloud: theirs(nil, at: 50), expected: .write(nil)),
+        .init(rule: "a covering version with the same value is just kept", memory: a, local: "a", cloud: theirs("a", at: 600), expected: .nothing),
+        .init(rule: "no memory takes iCloud's", cloud: theirs("c", at: 600), expected: .write("c")),
+        .init(rule: "a marker for a record never here", cloud: theirs(nil, at: 600), expected: .nothing),
+        .init(rule: "concurrent, same value, the later time is here", memory: mine("a", at: 700), local: "a", cloud: theirs("a", at: 600), expected: .send("a", at: 700)),
+        .init(rule: "concurrent, same value, the later time is there", memory: mine("a", at: 600), local: "a", cloud: theirs("a", at: 700), expected: .send("a", at: 700)),
+        .init(rule: "concurrent markers", memory: mine(nil, at: 600), cloud: theirs(nil, at: 700), expected: .send(nil, at: 700)),
+        .init(rule: "an edit here beats a later delete", memory: mine("b", at: 200), local: "b", cloud: theirs(nil, at: 900), expected: .send("b", at: 200)),
+        .init(rule: "an edit there beats a later delete", memory: mine(nil, at: 900), cloud: theirs("c", at: 200), expected: .writeAndSend("c", at: 200)),
+        .init(
+            rule: "a delete here that saw the edit there beats it", memory: syncRecord(nil, at: 100, ["me": 5, "t": 2]),
+            cloud: syncRecord("c", at: 900, ["t": 2, "u": 1], edit: ["t": 2]), expected: .send(nil, at: 100)),
+        .init(
+            rule: "a delete there that saw the edit here beats it", memory: syncRecord("b", at: 900, ["me": 5, "u": 1], edit: ["me": 5]), local: "b",
+            cloud: syncRecord(nil, at: 100, ["me": 5, "t": 2]), expected: .writeAndSend(nil, at: 100)),
+        .init(
+            rule: "an edit there that saw the one here beats it, whatever the clocks say", memory: syncRecord("b", at: 900, ["me": 5, "u": 1], edit: ["me": 5]),
+            local: "b", cloud: syncRecord("c", at: 100, ["me": 5, "t": 2], edit: ["t": 2]), expected: .writeAndSend("c", at: 100)),
+        .init(rule: "the later edit is here", memory: mine("b", at: 700), local: "b", cloud: theirs("c", at: 600), expected: .send("b", at: 700)),
+        .init(rule: "the later edit is there", memory: mine("b", at: 600), local: "b", cloud: theirs("c", at: 700), expected: .writeAndSend("c", at: 700)),
+        .init(rule: "a tie goes to the later bytes, here", memory: mine("z", at: 600), local: "z", cloud: theirs("c", at: 600), expected: .send("z", at: 600)),
+        .init(rule: "a tie goes to the later bytes, there", memory: mine("c", at: 600), local: "c", cloud: theirs("z", at: 600), expected: .writeAndSend("z", at: 600)),
+        .init(rule: "a future time isn't clamped", local: "b", cloud: theirs("c", at: 9_000_000), expected: .writeAndSend("c", at: 9_000_000)),
+        .init(rule: "one version with two contents is settled like a conflict", memory: a, local: "a", cloud: syncRecord("z", at: 100, ["t": 1]), expected: .writeAndSend("z", at: 100)),
     ]
 }
 
 @Suite struct SyncMergeTests {
-    private let id = SyncID(.phrase, "k")
-    private let now = syncTime(1000)
+    private let id = phraseID
+    private let now = syncTime(1)
 
     @Test(arguments: SyncRuleCase.all)
-    func oneRecord(_ test: SyncRuleCase) {
-        var last: SyncRecord?
-        switch test.base {
-        case .none: break
-        case .marker: last = syncRecord(nil, at: 100)
-        case .value(let text): last = syncRecord(text, at: 100)
-        }
-        var theirs: SyncRecord?
-        if case .record(let text, let time) = test.cloud {
-            var earlier: [Double] = []
-            if test.history == .split { earlier = [20] }
-            if test.history == .fromMine { earlier = [test.noticed] }
-            if test.history == .follows, last != nil, time != 100 { earlier = [100] }
-            theirs = syncRecord(text, at: time, after: earlier)
-            theirs?.predatesSync = test.history == .firstSync
-            if test.history == .older { last?.history = [syncTime(time)] }
-        }
-        var base = SyncBase(syncedKinds: test.isFirstSync ? [] : [.phrase])
-        base.entries[id] = last
-        let local: SyncLocalState = [.phrase: .records(test.local.map { ["k": syncValue($0)] } ?? [:])]
-        var earlier = SyncNoticed()
-        if test.local.map(syncValue) != last?.value { earlier.changes[id] = SyncChange(test.local.map(syncValue), noticedAt: syncTime(test.noticed)) }
+    func oneRule(_ test: SyncRuleCase) {
+        var mac = SimulatedMac("me", records: [.phrase: test.local.map { ["k": syncValue($0)] } ?? [:]])
+        mac.memory.entries[id] = test.memory.map { SyncEntry($0, isShared: false) }
+        if !test.isFirstSync { mac.memory.joinedKinds = [.phrase] }
 
-        let plan = SyncMerge.merge(base: base, local: local, noticed: earlier, remote: theirs.map { [id: $0] } ?? [:], now: now)
+        let plan = mac.plan(test.cloud.map { [id: $0] } ?? [:], now: now)
+        let after = plan.afterSending(accepted: [id])
 
-        var next = theirs
+        var kept = test.cloud
         switch test.expected {
         case .nothing:
             #expect(plan.writes.isEmpty && plan.sends.isEmpty)
         case .write(let value):
-            #expect(plan.writes == [SyncWrite(id: id, value: value.map(syncValue), expected: test.local.map(syncValue))])
+            #expect(plan.writes == [SyncWrite(id: id, value: value.map(syncValue))])
             #expect(plan.sends.isEmpty)
-        case .send(let value, let time):
-            #expect(plan.writes.isEmpty)
+        case .send(let value, let time), .writeAndSend(let value, let time):
+            if case .writeAndSend = test.expected { #expect(plan.writes == [SyncWrite(id: id, value: value.map(syncValue))]) } else { #expect(plan.writes.isEmpty) }
             #expect(plan.sends.map(\.id) == [id])
-            #expect(plan.sends.first?.expected == theirs)
-            next = plan.sends.first?.record
-            #expect(next?.value == value.map(syncValue))
-            #expect(next?.editedAt == syncTime(time))
-            // Only what was here before the first sync is marked as that.
-            #expect(next?.predatesSync == (test.isFirstSync && last == nil))
-            // The new version remembers both it replaces.
-            for older in [last, theirs].compactMap({ $0 }) where older.editedAt != syncTime(time) { #expect(next?.history.contains(older.editedAt) == true) }
+            #expect(plan.sends.first?.expected == test.cloud)
+            kept = plan.sends.first?.record
+            #expect(kept?.value == value.map(syncValue))
+            #expect(kept?.editedAt == time)
+            // The new version covers both it replaces.
+            for older in [test.memory, test.cloud].compactMap({ $0 }) { #expect(kept?.version.covers(older.version) == true) }
+            // One that already covers iCloud's goes up as it is.
+            var noticed = mac
+            noticed.notice(now: now)
+            if let mine = noticed.memory.entries[id]?.record, let cloud = test.cloud, mine.version != cloud.version, mine.version.covers(cloud.version) {
+                #expect(kept == mine)
+            }
         }
-        #expect(plan.afterSending.base.entries[id] == next)
-        #expect(plan.afterSending.base.syncedKinds == [.phrase])
-        #expect(plan.afterSending.noticed == SyncNoticed())
+        #expect(after.entries[id]?.record == kept)
+        #expect(after.entries[id]?.isShared == (kept == nil ? nil : true))
+        #expect(after.joinedKinds == [.phrase])
         #expect(plan.held.isEmpty)
     }
 
-    // MARK: Notice
-
-    private func noticed(_ value: String?, base: SyncBase, earlier: SyncNoticed, at seconds: Double) -> SyncNoticed {
-        let local: SyncLocalState = [.phrase: .records(value.map { ["k": syncValue($0)] } ?? [:])]
-        return SyncMerge.notice(base: base, local: local, earlier: earlier, now: syncTime(seconds))
+    @Test func versionsCoverEachOtherByCounters() {
+        let one = SyncVersion(["a": 1])
+        let both = SyncVersion(["a": 2, "b": 1])
+        #expect(both.covers(one) && !one.covers(both))
+        #expect(one.covers(SyncVersion()) && one.covers(one))
+        #expect(!SyncVersion(["b": 5]).covers(one) && !one.covers(SyncVersion(["b": 5])))
     }
 
-    @Test func aChangeKeepsItsTimeUntilItsValueChanges() {
-        let base = SyncBase(entries: [id: syncRecord("a", at: 1)], syncedKinds: [.phrase])
-        var seen = noticed("b", base: base, earlier: SyncNoticed(), at: 10)
-        seen = noticed("b", base: base, earlier: seen, at: 20)
-        #expect(seen.changes == [id: SyncChange(syncValue("b"), noticedAt: syncTime(10))])
-        seen = noticed("c", base: base, earlier: seen, at: 30)
-        #expect(seen.changes == [id: SyncChange(syncValue("c"), noticedAt: syncTime(30))])
-        seen = noticed(nil, base: base, earlier: seen, at: 40)
-        #expect(seen.changes == [id: SyncChange(nil, noticedAt: syncTime(40))])
-        #expect(noticed("a", base: base, earlier: seen, at: 50).changes.isEmpty)
+    // MARK: Noticing
+
+    private func joined(_ records: [String: SyncValue] = [:]) -> SimulatedMac {
+        var mac = SimulatedMac("me", records: [.phrase: records])
+        mac.memory.joinedKinds = [.phrase]
+        return mac
     }
 
-    @Test func withNoBaseNothingIsADelete() {
-        let seen = noticed("b", base: SyncBase(), earlier: SyncNoticed(), at: 10)
-        #expect(noticed(nil, base: SyncBase(), earlier: seen, at: 20).changes.isEmpty)
+    @Test func noticingKeepsAnEditsTimeWithoutICloud() {
+        var mac = joined()
+        mac.type(id, "b", at: 1)
+        mac.notice(now: syncTime(2))
+        #expect(mac.memory.entries[id]?.record.editedAt == 1000)
+        #expect(mac.memory.entries[id]?.isShared == false)
+        mac.type(id, "c", at: 3)
+        #expect(mac.memory.entries[id]?.record.editedAt == 3000)
+        mac.type(id, nil, at: 4)
+        #expect(mac.memory.entries[id]?.record.value == nil && mac.memory.entries[id]?.record.editedAt == 4000)
     }
 
-    @Test func aTimeInTheFutureComesBackToNow() {
-        let base = SyncBase(entries: [id: syncRecord("a", at: 1)], syncedKinds: [.phrase])
-        let ahead = noticed("b", base: base, earlier: SyncNoticed(), at: 5000)
-        #expect(noticed("b", base: base, earlier: ahead, at: 100).changes[id]?.noticedAt == syncTime(100))
+    @Test func aNewEntryWaitsForTheFirstMerge() {
+        var mac = SimulatedMac("me", records: [.phrase: ["k": syncValue("b")]])
+        mac.notice(now: now)
+        #expect(mac.memory.entries.isEmpty && mac.memory.joinedKinds.isEmpty)
     }
 
-    @Test func unreadableAndUnknownKindsKeepWhatWasNoticed() {
-        let earlier = SyncNoticed(changes: [id: SyncChange(syncValue("b"), noticedAt: syncTime(10))])
-        let base = SyncBase(entries: [id: syncRecord("a", at: 1)], syncedKinds: [.phrase])
-        #expect(SyncMerge.notice(base: base, local: [.phrase: .unreadable], earlier: earlier, now: now) == earlier)
-        #expect(SyncMerge.notice(base: base, local: [:], earlier: earlier, now: now) == earlier)
+    @Test func aCounterIsNeverUsedTwice() {
+        var mac = joined()
+        mac.type(id, "a", at: 5)
+        #expect(mac.memory.entries[id]?.record.version.counters == ["me": 5001])
+        mac.type(id, "b", at: 1)
+        #expect(mac.memory.entries[id]?.record.version.counters == ["me": 5002])
+        // A Mac restored from a backup, with its clock behind, finds its own later counter in iCloud.
+        var restored = joined(["new": syncValue("n")])
+        let cloud = [id: syncRecord("a", at: 100, ["me": 9000, "t": 3])]
+        #expect(restored.plan(cloud, now: now).sends.map(\.record.version.counters) == [["me": 9001]])
+        restored.memory.entries[id] = SyncEntry(syncRecord("a", at: 100, ["me": 7000]), isShared: true)
+        restored.set(id, syncValue("a"))
+        restored.notice(now: now)
+        #expect(restored.memory.entries[SyncID(.phrase, "new")]?.record.version.counters == ["me": 7001])
+    }
+
+    @Test func unreadableAndUnknownKindsAreLeftAsTheyWere() {
+        var mac = joined(["k": syncValue("a")])
+        mac.notice(now: now)
+        let before = mac.memory
+        mac.set(id, nil)
+        mac.unreadable = [.phrase]
+        mac.notice(now: syncTime(2))
+        #expect(mac.memory == before)
+
+        let future = SyncKind(rawValue: "future")
+        mac.records = [.spelling: [:]]
+        let plan = mac.plan([SyncID(future, "new"): syncRecord("b", at: 2, ["t": 1]), id: syncRecord("z", at: 2, ["t": 9])], now: now)
+        #expect(plan.writes.isEmpty && plan.sends.isEmpty && plan.held.isEmpty)
+        #expect(plan.afterWriting.entries == before.entries)
+    }
+
+    // MARK: Failures the first build had
+
+    private func pair(_ text: String = "a") -> (a: SimulatedMac, b: SimulatedMac, cloud: [SyncID: SyncRecord]) {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var a = SimulatedMac("A", records: [.phrase: ["k": syncValue(text)]])
+        var b = SimulatedMac("B")
+        simulateSync(&a, cloud: &cloud, now: syncTime(100))
+        simulateSync(&b, cloud: &cloud, now: syncTime(101))
+        return (a, b, cloud)
+    }
+
+    private func expectSettled(_ macs: inout [SimulatedMac], _ cloud: inout [SyncID: SyncRecord], at seconds: Double, holds value: String?) {
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: seconds))
+        #expect(cloud[id]?.value == value.map(syncValue))
+        for mac in macs { #expect(mac.value(id) == value.map(syncValue), "\(mac.memory.macID)") }
+    }
+
+    @Test(arguments: [true, false])
+    func aDeleteWithTheClockSetBackToAnOlderVersionsTimeSettles(deleterFirst: Bool) {
+        var (a, b, cloud) = pair()
+        a.type(id, "b", at: 500)
+        simulateSync(&a, cloud: &cloud, now: syncTime(501))
+        simulateSync(&b, cloud: &cloud, now: syncTime(502))
+        a.type(id, nil, at: 100)
+        var macs = deleterFirst ? [a, b] : [b, a]
+        expectSettled(&macs, &cloud, at: 600, holds: nil)
+    }
+
+    @Test func aMacThatMissedManyVersionsTakesTheDelete() {
+        var (a, b, cloud) = pair()
+        for round in 0..<40 {
+            a.type(id, "v\(round)", at: Double(200 + round))
+            simulateSync(&a, cloud: &cloud, now: syncTime(Double(200 + round)))
+        }
+        a.type(id, nil, at: 300)
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 400, holds: nil)
+    }
+
+    @Test(arguments: [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]])
+    func theNewestEditWinsWhenTwoMacsTypedTheSameValue(order: [Int]) {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var macs = ["A", "B", "C"].map { SimulatedMac($0) }
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 1))
+        macs[0].type(id, "x", at: 100)
+        macs[2].type(id, "y", at: 200)
+        macs[1].type(id, "x", at: 300)
+        var ordered = order.map { macs[$0] }
+        expectSettled(&ordered, &cloud, at: 400, holds: "x")
+    }
+
+    /// The send lands, this Mac never hears, the other deletes the record, and the retry is cut short at each step. Putting
+    /// exactly the old value back between the write and its save is the one case the design accepts.
+    @Test(arguments: 0...4, ["a", "another"])
+    func addingAgainAfterALostReplyAndADeleteSurvives(steps: Int, text: String) {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var a = SimulatedMac("A", records: [.phrase: ["k": syncValue("a")]])
+        var b = SimulatedMac("B")
+        simulateSync(&a, cloud: &cloud, now: syncTime(100), answer: { _ in .replyLost })
+        simulateSync(&b, cloud: &cloud, now: syncTime(200))
+        b.type(id, nil, at: 300)
+        simulateSync(&b, cloud: &cloud, now: syncTime(301))
+
+        simulateSync(&a, cloud: &cloud, now: syncTime(400), stopAfter: steps)
+        a.relaunch()
+        // The delete hasn't been written yet, so let it arrive first.
+        if a.value(id) != nil { simulateSync(&a, cloud: &cloud, now: syncTime(401)) }
+        a.type(id, text, at: 500)
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 600, holds: steps == 2 && text == "a" ? nil : text)
+    }
+
+    /// B deletes what it saw. C's delete of the older value, which the edit beat, mustn't bring the edit back over B's.
+    @Test func aDeleteStaysWhenItsValueBeatAnOlderDeleteAfterAReset() {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var macs = [SimulatedMac("A", records: [.phrase: ["k": syncValue("x")]]), SimulatedMac("B"), SimulatedMac("C")]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 1))
+        macs[0].type(id, "v", at: 100)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(101))
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(102))
+        cloud = [:]
+        macs[2].type(id, nil, at: 200)
+        simulateSync(&macs[2], cloud: &cloud, now: syncTime(201))
+        macs[1].type(id, nil, at: 300)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(400))
+        #expect(cloud[id]?.value == syncValue("v"))
+        expectSettled(&macs, &cloud, at: 500, holds: nil)
+    }
+
+    /// The same when the value is re-versioned by beating another value.
+    @Test func aDeleteStaysWhenItsValueBeatAnotherValueAfterAReset() {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var macs = [SimulatedMac("A", records: [.phrase: ["k": syncValue("x")]]), SimulatedMac("B"), SimulatedMac("C")]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 1))
+        macs[2].type(id, "w", at: 80)
+        macs[0].type(id, "v", at: 100)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(101))
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(102))
+        cloud = [:]
+        simulateSync(&macs[2], cloud: &cloud, now: syncTime(201))
+        macs[1].type(id, nil, at: 300)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(400))
+        #expect(cloud[id]?.value == syncValue("v"))
+        expectSettled(&macs, &cloud, at: 500, holds: nil)
+    }
+
+    /// A newer edit of a value stays when the value was re-versioned meanwhile and the newer edit's clock is behind.
+    @Test func anEditStaysWhenWhatItReplacedWasReVersionedAndItsClockIsBehind() {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var macs = [SimulatedMac("A", records: [.phrase: ["k": syncValue("x")]]), SimulatedMac("B"), SimulatedMac("C")]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 1))
+        macs[2].type(id, "w", at: 80)
+        macs[0].type(id, "v", at: 100)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(101))
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(102))
+        cloud = [:]
+        simulateSync(&macs[2], cloud: &cloud, now: syncTime(201))
+        macs[1].type(id, "after v", at: 50)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(400))
+        #expect(cloud[id]?.value == syncValue("v"))
+        expectSettled(&macs, &cloud, at: 500, holds: "after v")
+    }
+
+    /// A delete that loses to an edit it never saw still counts against what it did see.
+    @Test func aDeleteThatLostStillCoversWhatItRemoved() {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var macs = [SimulatedMac("A", records: [.phrase: ["k": syncValue("x")]]), SimulatedMac("B"), SimulatedMac("C")]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 1))
+        macs[2].type(id, "w", at: 80)
+        macs[0].type(id, "v", at: 100)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(101))
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(102))
+        cloud = [:]
+        simulateSync(&macs[2], cloud: &cloud, now: syncTime(201))
+        // B deletes v, meets C's edit and takes it. A still holds v, which is the newer of the two.
+        macs[1].type(id, nil, at: 300)
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(301))
+        #expect(macs[1].value(id) == syncValue("w"))
+        expectSettled(&macs, &cloud, at: 400, holds: "w")
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func aDeleteHoldsWhenICloudLosesARecordWhoseReplyWasLost(otherHasIt: Bool, deleterFirst: Bool) {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var a = SimulatedMac("A", records: [.phrase: ["k": syncValue("a")]])
+        var b = SimulatedMac("B")
+        simulateSync(&a, cloud: &cloud, now: syncTime(100), answer: { _ in .replyLost })
+        if otherHasIt { simulateSync(&b, cloud: &cloud, now: syncTime(200)) }
+        a.type(id, nil, at: 300)
+        cloud = [:]
+        var macs = deleterFirst ? [a, b] : [b, a]
+        expectSettled(&macs, &cloud, at: 400, holds: nil)
     }
 
     // MARK: Holds
 
+    private func spelling(_ index: Int) -> SyncID { SyncID(.spelling, "s\(index)") }
+
     /// A Mac and iCloud that agree on `count` spellings and one phrase.
     private func synced(_ count: Int) -> (mac: SimulatedMac, cloud: [SyncID: SyncRecord]) {
-        var cloud: [SyncID: SyncRecord] = [id: syncRecord("phrase", at: 100)]
-        for index in 0..<count { cloud[spelling(index)] = syncRecord("v\(index)", at: 100) }
-        var mac = SimulatedMac(records: [.spelling: [:], .phrase: [:]])
-        var copy = cloud
-        simulateSync(&mac, cloud: &copy, now: syncTime(200))
+        var cloud: [SyncID: SyncRecord] = [id: syncRecord("phrase", at: 100, ["t": 1])]
+        for index in 0..<count { cloud[spelling(index)] = syncRecord("v\(index)", at: 100, ["t": Int64(2 + index)]) }
+        var mac = SimulatedMac("me", records: [.spelling: [:], .phrase: [:]])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(200))
         return (mac, cloud)
     }
 
-    private func spelling(_ index: Int) -> SyncID { SyncID(.spelling, "s\(index)") }
-
-    private func remove(_ count: Int, from mac: inout SimulatedMac) {
-        for index in 0..<count { mac.set(spelling(index), nil) }
+    private func remove(_ indices: Range<Int>, from mac: inout SimulatedMac) {
+        for index in indices { mac.set(spelling(index), nil) }
     }
+
+    private func held(_ indices: Range<Int>) -> [SyncKind: SyncHold] { [.spelling: .manyDeletes(indices.map(spelling).sorted())] }
 
     @Test(arguments: [(9, 9, false), (10, 10, true), (10, 20, true), (10, 21, false), (25, 25, true), (39, 40, true)])
     func manyDeletesAreHeld(deleted: Int, of count: Int, isHeld: Bool) {
         var (mac, cloud) = synced(count)
-        remove(deleted, from: &mac)
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
-        #expect(plan?.held == (isHeld ? [.spelling: .manyDeletes] : [:]))
-        #expect(plan?.sends.count == (isHeld ? 0 : deleted))
+        remove(0..<deleted, from: &mac)
+        let plan = simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan
+        #expect(plan.held == (isHeld ? held(0..<deleted) : [:]))
+        #expect(plan.sends.count == (isHeld ? 0 : deleted))
         #expect(syncLive(cloud, .spelling).count == (isHeld ? count : count - deleted))
         #expect(cloud.count == count + 1)
     }
 
+    @Test func aTenthDeleteBeforeApplyingRefusesThePlanAndHoldsTheNext() {
+        var (mac, cloud) = synced(20)
+        let before = cloud
+        remove(0..<9, from: &mac)
+        let outcome = simulateSync(&mac, cloud: &cloud, now: syncTime(1000), beforeApplying: { self.remove(9..<10, from: &$0) })
+        #expect(outcome.plan.sends.count == 9 && outcome.end == .stale)
+        #expect(cloud == before)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan.held == held(0..<10))
+        #expect(cloud == before)
+    }
+
+    @Test func approvalIsForExactIDs() {
+        var (mac, cloud) = synced(20)
+        let approved = Set((0..<10).map(spelling))
+        remove(0..<20, from: &mac)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000), approved: approved).plan.held == held(0..<20))
+        #expect(syncLive(cloud, .spelling).count == 20)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001), approved: Set((0..<20).map(spelling))).plan.held.isEmpty)
+        #expect(syncLive(cloud, .spelling).isEmpty && cloud.count == 21)
+    }
+
     @Test(arguments: [0, 3, 25])
-    func anUnreadableKindIsHeldAtAnySizeAndCantBeConfirmed(count: Int) {
+    func anUnreadableKindIsHeldAtAnySizeAndCantBeApproved(count: Int) {
         var (mac, cloud) = synced(count)
         mac.unreadable = [.spelling]
-        let before = mac.saved.base
-        let plan = simulateSync(&mac, cloud: &cloud, now: now, confirmed: [.spelling]).plan
-        #expect(plan?.held == [.spelling: .unreadable])
-        #expect(plan?.sends.isEmpty == true && plan?.writes.isEmpty == true)
-        #expect(mac.saved.base == before)
+        let before = mac.memory
+        let plan = simulateSync(&mac, cloud: &cloud, now: syncTime(1000), approved: Set((0..<count).map(spelling))).plan
+        #expect(plan.held == [.spelling: .unreadable])
+        #expect(plan.sends.isEmpty && plan.writes.isEmpty)
+        #expect(mac.memory == before)
     }
 
-    @Test func confirmingSendsTheDeletesAsMarkers() {
+    @Test func aHeldKindWritesAndSendsNothingButKeepsEditTimes() {
         var (mac, cloud) = synced(12)
-        remove(12, from: &mac)
-        let plan = simulateSync(&mac, cloud: &cloud, now: now, confirmed: [.spelling]).plan
-        #expect(plan?.held.isEmpty == true)
-        #expect(syncLive(cloud, .spelling).isEmpty)
-        #expect(cloud.count == 13)
-        #expect(mac.saved.base.entries == cloud)
-    }
-
-    @Test func aHeldKindIsLeftAloneAndTheOthersGoOn() {
-        var (mac, cloud) = synced(12)
-        remove(12, from: &mac)
-        syncElsewhere(&cloud, spelling(0), "edited", at: 300)
-        syncElsewhere(&cloud, spelling(1), nil, at: 300)
-        syncElsewhere(&cloud, SyncID(.spelling, "new"), "added", at: 300)
-        syncElsewhere(&cloud, id, "phrase edited", at: 300)
-        let spellings = mac.saved.base.entries.filter { $0.key.kind == .spelling }
+        remove(0..<11, from: &mac)
+        mac.set(spelling(11), syncValue("edited here"))
+        cloud[spelling(0)] = syncRecord("edited there", at: 300_000, ["t": 100])
+        cloud[id] = syncRecord("phrase edited", at: 300_000, ["t": 101])
         let before = cloud
 
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
+        let plan = simulateSync(&mac, cloud: &cloud, now: syncTime(400)).plan
 
-        #expect(plan?.held == [.spelling: .manyDeletes])
-        #expect(plan?.writes.map(\.id) == [id])
-        #expect(plan?.sends.isEmpty == true)
-        #expect(cloud == before)
-        #expect(mac.saved.base.entries.filter { $0.key.kind == .spelling } == spellings)
+        #expect(plan.held == held(0..<11))
+        #expect(plan.writes.map(\.id) == [id])
+        #expect(plan.sends.isEmpty && cloud == before)
+        #expect(mac.memory.entries[spelling(11)]?.record.editedAt == 400_000)
+        for index in 0..<11 { #expect(mac.memory.entries[spelling(index)]?.record.value != nil) }
 
-        // Confirmed, the deletes go, and the edit and the add from the other Mac arrive.
-        simulateSync(&mac, cloud: &cloud, now: now, confirmed: [.spelling])
-        #expect(mac.records[.spelling] == ["s0": syncValue("edited"), "new": syncValue("added")])
+        // Approved, the deletes go and the other Mac's edit of one of them wins.
+        simulateSync(&mac, cloud: &cloud, now: syncTime(500), approved: Set((0..<11).map(spelling)))
+        #expect(mac.records[.spelling] == ["s0": syncValue("edited there"), "s11": syncValue("edited here")])
         #expect(syncLive(cloud, .spelling) == mac.records[.spelling])
     }
 
-    @Test func newRecordsDontEndTheHold() {
+    @Test func oneNewEntryDoesntEndAHoldAtExactlyHalf() {
+        var (mac, cloud) = synced(20)
+        remove(0..<10, from: &mac)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan.held == held(0..<10))
+        mac.set(SyncID(.spelling, "new"), syncValue("added"))
+        for round in 1...2 { #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000 + Double(round))).plan.held == held(0..<10)) }
+        #expect(syncLive(cloud, .spelling).count == 20)
+    }
+
+    @Test func enoughRecordsBackEndsTheHoldAndNewOnesDont() {
         var (mac, cloud) = synced(12)
-        remove(12, from: &mac)
-        simulateSync(&mac, cloud: &cloud, now: now)
+        remove(0..<12, from: &mac)
         for index in 0..<30 { mac.set(SyncID(.spelling, "new\(index)"), syncValue("added")) }
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
-        #expect(plan?.held == [.spelling: .manyDeletes])
-        #expect(plan?.sends.isEmpty == true)
-        #expect(syncLive(cloud, .spelling).count == 12)
-    }
-
-    @Test func enoughRecordsBackEndsTheHold() {
-        var (mac, cloud) = synced(12)
-        remove(12, from: &mac)
         for index in 0..<2 { mac.set(spelling(index), syncValue("v\(index)")) }
-        #expect(simulateSync(&mac, cloud: &cloud, now: now).plan?.held == [.spelling: .manyDeletes])
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan.held == held(2..<12))
         mac.set(spelling(2), syncValue("v2"))
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
-        #expect(plan?.held.isEmpty == true)
-        #expect(plan?.sends.count == 9)
-        #expect(syncLive(cloud, .spelling).count == 3)
+        // Nine deletes are under the threshold.
+        let plan = simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan
+        #expect(plan.held.isEmpty)
+        #expect(plan.sends.count == 39)
     }
 
-    @Test func manyMarkersThatArriveAreAppliedWithoutAHold() {
+    @Test func manyMarkersThatArriveAreApplied() {
         var (mac, cloud) = synced(12)
-        for index in 0..<12 { syncElsewhere(&cloud, spelling(index), nil, at: 300) }
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
-        #expect(plan?.held.isEmpty == true)
+        for index in 0..<12 { cloud[spelling(index)] = syncRecord(nil, at: 300, ["t": Int64(100 + index)]) }
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan.held.isEmpty)
         #expect(mac.records[.spelling] == [:])
     }
 
-    @Test func deletesICloudAlreadyHasArentHeld() {
-        var (mac, cloud) = synced(12)
-        remove(12, from: &mac)
-        for index in 0..<12 { syncElsewhere(&cloud, spelling(index), nil, at: 300) }
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
-        #expect(plan?.held.isEmpty == true)
-        #expect(plan?.sends.isEmpty == true && plan?.writes.isEmpty == true)
-    }
-
-    // MARK: Reset
-
-    /// Two Macs that have agreed, then one has moved on: it edited `edited` and deleted `deleted`. The other hasn't run since.
-    private func oneBehind() -> (ahead: SimulatedMac, behind: SimulatedMac, cloud: [SyncID: SyncRecord]) {
-        var cloud: [SyncID: SyncRecord] = [:]
-        var ahead = SimulatedMac(records: [.phrase: ["kept": syncValue("k"), "edited": syncValue("old"), "deleted": syncValue("gone")]])
-        var behind = SimulatedMac(records: [.phrase: [:]])
-        ahead.notice(now: syncTime(100))
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(100))
-        simulateSync(&behind, cloud: &cloud, now: syncTime(200))
-        ahead.set(SyncID(.phrase, "edited"), syncValue("new"))
-        ahead.set(SyncID(.phrase, "deleted"), nil)
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(300))
-        return (ahead, behind, cloud)
-    }
-
+    /// Markers already in iCloud aren't deletes waiting, whether or not this Mac heard they got there.
     @Test(arguments: [true, false])
-    func aResetLosesNothingWhicheverMacRunsFirst(behindFirst: Bool) {
-        var (ahead, behind, cloud) = oneBehind()
-        cloud = [:]
-        for round in 0..<2 {
-            for isBehind in [behindFirst, !behindFirst] {
-                if isBehind {
-                    simulateSync(&behind, cloud: &cloud, now: syncTime(400 + Double(round)))
-                } else {
-                    simulateSync(&ahead, cloud: &cloud, now: syncTime(400 + Double(round)))
-                }
-            }
+    func deletesICloudHasArentHeldAgain(isStopped: Bool) {
+        var (mac, cloud) = synced(12)
+        let approved = Set((0..<12).map(spelling))
+        remove(0..<12, from: &mac)
+        if isStopped {
+            simulateSync(&mac, cloud: &cloud, now: syncTime(1000), approved: approved, stopAfter: 14)
+        } else {
+            simulateSync(&mac, cloud: &cloud, now: syncTime(1000), approved: approved, answer: { _ in .replyLost })
         }
-        let expected = ["kept": syncValue("k"), "edited": syncValue("new")]
-        #expect(ahead.records[.phrase] == expected)
-        #expect(behind.records[.phrase] == expected)
-        #expect(syncLive(cloud, .phrase) == expected)
-        #expect(cloud[SyncID(.phrase, "deleted")] != nil)
-    }
-
-    @Test(arguments: ["kept", "edited", "deleted"])
-    func aPartialResetLosesNothing(missing: String) {
-        var (ahead, behind, cloud) = oneBehind()
-        cloud[SyncID(.phrase, missing)] = nil
-        simulateSync(&behind, cloud: &cloud, now: syncTime(400))
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(500))
-        simulateSync(&behind, cloud: &cloud, now: syncTime(600))
-        let expected = ["kept": syncValue("k"), "edited": syncValue("new")]
-        #expect(ahead.records[.phrase] == expected)
-        #expect(behind.records[.phrase] == expected)
-        #expect(syncLive(cloud, .phrase) == expected)
-    }
-
-    @Test(arguments: [true, false])
-    func aSyncedMacsNewEntryAfterAResetStillWins(newFirst: Bool) {
-        var (ahead, behind, cloud) = oneBehind()
+        #expect(syncLive(cloud, .spelling).isEmpty)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan.held.isEmpty)
+        // And after a reset, markers sent again aren't new deletes.
         cloud = [:]
-        // `behind` synced long ago and adds a key the other also has, having lost track of it.
-        behind.saved.base.entries[SyncID(.phrase, "edited")] = nil
-        behind.set(SyncID(.phrase, "edited"), syncValue("newest"))
-        if newFirst { simulateSync(&behind, cloud: &cloud, now: syncTime(400)) }
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(500))
-        simulateSync(&behind, cloud: &cloud, now: syncTime(600))
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(700))
-        #expect(ahead.value(SyncID(.phrase, "edited")) == syncValue("newest"))
-        #expect(behind.value(SyncID(.phrase, "edited")) == syncValue("newest"))
-    }
-
-    /// The joiner's first run is stopped before it sends, so the next one mustn't take its entry for a fresh edit.
-    @Test func aStoppedFirstSyncStillCountsAsOne() throws {
-        var (ahead, _, cloud) = oneBehind()
-        cloud = [:]
-        var joiner = SimulatedMac(records: [.phrase: ["edited": syncValue("its own")]])
-        simulateSync(&joiner, cloud: &cloud, now: syncTime(400), stopAfter: 5)
-        #expect(joiner.saved.base.syncedKinds == [.phrase])
-        #expect(cloud.isEmpty)
-        try joiner.relaunch()
-        simulateSync(&joiner, cloud: &cloud, now: syncTime(450))
-        #expect(cloud[SyncID(.phrase, "edited")]?.predatesSync == true)
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(500))
-        simulateSync(&joiner, cloud: &cloud, now: syncTime(600))
-        #expect(ahead.value(SyncID(.phrase, "edited")) == syncValue("new"))
-        #expect(joiner.value(SyncID(.phrase, "edited")) == syncValue("new"))
-    }
-
-    @Test(arguments: [true, false])
-    func aMacJoiningAfterAResetDoesntReplaceWhatTheOthersHad(joinerFirst: Bool) {
-        var (ahead, _, cloud) = oneBehind()
-        cloud = [:]
-        var joiner = SimulatedMac(records: [.phrase: ["edited": syncValue("its own")]])
-        if joinerFirst { simulateSync(&joiner, cloud: &cloud, now: syncTime(400)) }
-        simulateSync(&ahead, cloud: &cloud, now: syncTime(500))
-        simulateSync(&joiner, cloud: &cloud, now: syncTime(600))
-        #expect(ahead.value(SyncID(.phrase, "edited")) == syncValue("new"))
-        #expect(joiner.value(SyncID(.phrase, "edited")) == syncValue("new"))
-        #expect(cloud[SyncID(.phrase, "edited")]?.value == syncValue("new"))
-    }
-
-    @Test func markersSentAgainAfterAResetArentHeld() {
-        var (mac, cloud) = synced(12)
-        remove(12, from: &mac)
-        simulateSync(&mac, cloud: &cloud, now: now, confirmed: [.spelling])
-        cloud = [:]
-        let plan = simulateSync(&mac, cloud: &cloud, now: now).plan
-        #expect(plan?.held.isEmpty == true)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1002)).plan.held.isEmpty)
         #expect(cloud.count == 13 && syncLive(cloud, .spelling).isEmpty)
     }
 
-    /// A send lands without this Mac hearing, another Mac deletes the record, and the note of the send is gone. Sending it
-    /// again under the same time would leave two Macs overwriting each other for good.
-    @Test func aDeletedSendIsntSentAgainWhenItsNoteIsLost() {
+    // MARK: Off and on, restored and copied Macs
+
+    @Test func aMacTurnedOnAgainWithItsMemoryHonorsDeletesBothWays() {
         var cloud: [SyncID: SyncRecord] = [:]
-        var mac = SimulatedMac(records: [.phrase: ["k": syncValue("mine")]])
-        var other = SimulatedMac(records: [.phrase: [:]])
-        simulateSync(&mac, cloud: &cloud, now: syncTime(100), stopAfter: 6)
-        #expect(cloud[id]?.value == syncValue("mine"))
-        simulateSync(&other, cloud: &cloud, now: syncTime(200))
-        other.set(id, nil)
-        simulateSync(&other, cloud: &cloud, now: syncTime(300))
-        mac.saved.noticed = SyncNoticed(changes: mac.saved.noticed.changes)
-        simulateSync(&mac, cloud: &cloud, now: syncTime(400))
-        #expect(mac.value(id) == nil)
-        #expect(cloud[id]?.value == nil)
-        #expect(simulateSync(&other, cloud: &cloud, now: syncTime(500)).plan?.sends.isEmpty == true)
+        var a = SimulatedMac("A", records: [.phrase: ["here": syncValue("1"), "there": syncValue("2"), "kept": syncValue("3")]])
+        var b = SimulatedMac("B")
+        simulateSync(&a, cloud: &cloud, now: syncTime(100))
+        simulateSync(&b, cloud: &cloud, now: syncTime(101))
+        // Off on A: it doesn't run while both delete, then starts again from its saved memory.
+        a.set(SyncID(.phrase, "here"), nil)
+        b.type(SyncID(.phrase, "there"), nil, at: 200)
+        simulateSync(&b, cloud: &cloud, now: syncTime(201))
+        var macs = [a, b]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 300))
+        for mac in macs { #expect(mac.records[.phrase] == ["kept": syncValue("3")]) }
     }
 
-    @Test func aRecordsHistoryIsCapped() {
-        var cloud: [SyncID: SyncRecord] = [:]
-        var mac = SimulatedMac(records: [.phrase: [:]])
-        for round in 0..<40 {
-            mac.set(id, syncValue("v\(round)"))
-            simulateSync(&mac, cloud: &cloud, now: syncTime(Double(100 + round)))
-        }
-        #expect(cloud[id]?.history == (107..<139).map { syncTime(Double($0)) })
+    @Test(arguments: [true, false])
+    func aRestoredMacLosesNoNewerEdit(restoredFirst: Bool) {
+        var (a, b, cloud) = pair()
+        let backup = a
+        b.type(id, "newer", at: 200)
+        simulateSync(&b, cloud: &cloud, now: syncTime(201))
+        simulateSync(&a, cloud: &cloud, now: syncTime(202))
+        // The whole Mac goes back, stores and memory together.
+        var macs = restoredFirst ? [backup, b] : [b, backup]
+        expectSettled(&macs, &cloud, at: 300, holds: "newer")
     }
 
-    // MARK: Unknown kinds
-
-    @Test func anUnknownKindIsKeptAndNeverTouched() {
-        let future = SyncKind(rawValue: "future")
-        let kept = SyncID(future, "old")
-        let other = SyncID(future, "new")
-        let base = SyncBase(entries: [kept: syncRecord("a", at: 1)], syncedKinds: [future])
-        let remote = [other: syncRecord("b", at: 2)]
-
-        let plan = SyncMerge.merge(base: base, local: [.phrase: .records([:])], noticed: SyncNoticed(), remote: remote, now: now)
-
-        #expect(plan.writes.isEmpty && plan.sends.isEmpty && plan.held.isEmpty)
-        #expect(plan.afterSending.base.entries == base.entries)
-        #expect(plan.afterSending.base.syncedKinds == [future, .phrase])
+    /// The stores stay and only memory goes back. What iCloud holds matches the stores, so nothing is taken for an older edit.
+    @Test func aRestoredMemoryAloneSettles() {
+        var (a, b, cloud) = pair()
+        let memory = a.memory
+        b.type(id, "newer", at: 200)
+        b.set(SyncID(.phrase, "added"), syncValue("new"))
+        simulateSync(&b, cloud: &cloud, now: syncTime(201))
+        simulateSync(&a, cloud: &cloud, now: syncTime(202))
+        a.memory = memory
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 300, holds: "newer")
+        #expect(macs[0].records == macs[1].records && macs[0].records[.phrase]?.count == 2)
     }
 
-    // MARK: Changes during a run
+    @Test(arguments: [true, false])
+    func aCopiedMacWithANewIDSettles(copyFirst: Bool) {
+        var (a, b, cloud) = pair()
+        a.type(SyncID(.phrase, "unsent"), "u", at: 150)
+        var copy = a
+        copy.memory = a.memory.copied(toMac: "C")
+        a.type(SyncID(.phrase, "one"), "from A", at: 200)
+        a.type(id, "older", at: 210)
+        copy.type(SyncID(.phrase, "two"), "from the copy", at: 220)
+        copy.type(id, "newer", at: 230)
+        var macs = copyFirst ? [copy, a, b] : [a, copy, b]
+        expectSettled(&macs, &cloud, at: 300, holds: "newer")
+        #expect(macs[2].records[.phrase] == ["k": syncValue("newer"), "unsent": syncValue("u"), "one": syncValue("from A"), "two": syncValue("from the copy")])
+    }
 
-    @Test func aPlanStopsApplyingWhenARecordItWritesHasChanged() {
+    /// A first sync writes iCloud's value and stops before saving, and the user types over it. The kind hasn't joined, so
+    /// without the note it would count as a first-sync entry and be replaced again.
+    @Test(arguments: [0, 1, 2])
+    func whatsTypedAfterAStoppedFirstSyncIsAnEdit(steps: Int) {
+        var cloud = [id: syncRecord("theirs", at: 100, ["t": 1])]
+        var mac = SimulatedMac("A", records: [.phrase: ["k": syncValue("own")]])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(200), stopAfter: steps)
+        #expect(mac.memory.joinedKinds.isEmpty)
+        mac.relaunch()
+        mac.type(id, "typed", at: 300)
+        var macs = [mac]
+        expectSettled(&macs, &cloud, at: 400, holds: steps == 0 ? "theirs" : "typed")
+    }
+
+    // MARK: Applying
+
+    @Test func aPlanStopsApplyingWhenAKindItTouchesHasChanged() {
         var (mac, cloud) = synced(3)
-        syncElsewhere(&cloud, SyncID(.spelling, "s0"), "edited", at: 300)
-        let plan = SyncMerge.merge(base: mac.saved.base, local: mac.local, noticed: mac.saved.noticed, remote: cloud, now: now)
+        cloud[spelling(0)] = syncRecord("edited", at: 300, ["t": 100])
+        let plan = mac.plan(cloud, now: syncTime(1000))
         #expect(plan.stillApplies(to: mac.local))
-        mac.set(SyncID(.spelling, "s1"), syncValue("typed meanwhile"))
+        mac.set(id, syncValue("a kind the plan leaves alone"))
         #expect(plan.stillApplies(to: mac.local))
-        mac.set(SyncID(.spelling, "s0"), syncValue("typed meanwhile"))
+        mac.set(spelling(1), syncValue("typed meanwhile"))
         #expect(!plan.stillApplies(to: mac.local))
-        mac.set(SyncID(.spelling, "s0"), syncValue("v0"))
+        mac.set(spelling(1), syncValue("v1"))
         mac.unreadable = [.spelling]
         #expect(!plan.stillApplies(to: mac.local))
     }
 
-    @Test func aPlanDoesntWriteIntoAKindThatHasLostRecords() {
-        var (mac, cloud) = synced(12)
-        for index in 0..<5 { syncElsewhere(&cloud, SyncID(.spelling, "new\(index)"), "added", at: 300) }
-        let outcome = simulateSync(&mac, cloud: &cloud, now: now, beforeApplying: { self.remove(12, from: &$0) })
+    /// The plan was refused because the user typed the very value it was about to write. That's still their edit.
+    @Test func typingTheIncomingValueBeforeApplyingIsAnEdit() {
+        var (mac, cloud) = synced(3)
+        cloud[spelling(0)] = syncRecord("incoming", at: 300_000, ["t": 100])
+        let outcome = simulateSync(&mac, cloud: &cloud, now: syncTime(1000), beforeApplying: { $0.set(self.spelling(0), syncValue("incoming")) })
         #expect(outcome.end == .stale)
-        #expect(simulateSync(&mac, cloud: &cloud, now: now).plan?.held == [.spelling: .manyDeletes])
-        #expect(syncLive(cloud, .spelling).count == 17)
+        mac.notice(now: syncTime(1001))
+        #expect(mac.memory.entries[spelling(0)]?.record.editedAt == 1_001_000)
     }
 
-    @Test func aSendIsRefusedWhenICloudMovedOnAndTheNextRunMerges() {
+    @Test func onlyAcceptedSendsAreShared() {
         var (mac, cloud) = synced(3)
-        mac.set(SyncID(.spelling, "s0"), syncValue("here"))
-        mac.notice(now: syncTime(300))
-        let outcome = simulateSync(&mac, cloud: &cloud, now: now, beforeSending: { _, cloud in syncElsewhere(&cloud, SyncID(.spelling, "s0"), "there", at: 400) })
-        #expect(outcome.end == .refused)
-        simulateSync(&mac, cloud: &cloud, now: now)
-        #expect(mac.value(SyncID(.spelling, "s0")) == syncValue("there"))
-        #expect(cloud[SyncID(.spelling, "s0")]?.value == syncValue("there"))
+        mac.set(spelling(0), syncValue("one"))
+        mac.set(spelling(1), syncValue("two"))
+        simulateSync(&mac, cloud: &cloud, now: syncTime(1000), answer: { $0 == self.spelling(1) ? .failed : .saved })
+        #expect(mac.memory.entries[spelling(0)]?.isShared == true)
+        #expect(mac.memory.entries[spelling(1)]?.isShared == false)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan.sends.map(\.id) == [spelling(1)])
     }
 }
 
 /// Stops one run after every step it takes and checks what the next run makes of it.
 @Suite struct SyncCrashTests {
-    private let added = SyncID(.spelling, "added-here")
-    private let edited = SyncID(.spelling, "edited-here")
-    private let removed = SyncID(.spelling, "removed-here")
-    private let changedThere = SyncID(.spelling, "edited-there")
-    private let gone = SyncID(.spelling, "removed-there")
-    private let addedThere = SyncID(.spelling, "added-there")
+    private func id(_ key: String) -> SyncID { SyncID(.spelling, key) }
 
-    private var sent: [SyncID] { [added, edited, removed] }
-    private var written: [SyncID] { [addedThere, changedThere, gone] }
-
-    // Steps: 1 notice; 2, 3 save; 4-6 write (in ID order); 7, 8 save; 9-11 send (in ID order); 12, 13 save.
-    private let baseAfterWritingStep = 7
-    private let baseAfterSendingStep = 12
-
-    private func writeStep(_ id: SyncID) -> Int { 4 + written.firstIndex(of: id)! }
-    private func sendStep(_ id: SyncID) -> Int { 9 + sent.firstIndex(of: id)! }
-
+    /// A Mac with three records to send and three to write: nine steps.
     private func start() -> (mac: SimulatedMac, cloud: [SyncID: SyncRecord]) {
         var cloud: [SyncID: SyncRecord] = [:]
-        for id in [edited, removed, changedThere, gone] { cloud[id] = syncRecord("base", at: 100) }
-        var mac = SimulatedMac(records: [.spelling: [:]])
+        for (index, key) in ["edited-here", "removed-here", "edited-there", "removed-there"].enumerated() { cloud[id(key)] = syncRecord("base", at: 100, ["t": Int64(index + 1)]) }
+        var mac = SimulatedMac("me", records: [.spelling: [:]])
         simulateSync(&mac, cloud: &cloud, now: syncTime(200))
-        mac.set(added, syncValue("new here"))
-        mac.set(edited, syncValue("edit here"))
-        mac.set(removed, nil)
+        mac.set(id("added-here"), syncValue("new here"))
+        mac.set(id("edited-here"), syncValue("edit here"))
+        mac.set(id("removed-here"), nil)
         mac.notice(now: syncTime(500))
-        syncElsewhere(&cloud, changedThere, "edit there", at: 600)
-        syncElsewhere(&cloud, gone, nil, at: 600)
-        syncElsewhere(&cloud, addedThere, "new there", at: 600)
+        cloud[id("edited-there")] = syncRecord("edit there", at: 600_000, ["t": 10])
+        cloud[id("removed-there")] = syncRecord(nil, at: 600_000, ["t": 11])
+        cloud[id("added-there")] = syncRecord("new there", at: 600_000, ["t": 12])
         return (mac, cloud)
     }
 
-    /// Stops a run after `steps`, lets `meanwhile` happen, then runs to the end after a relaunch.
-    private func interrupted(after steps: Int, _ meanwhile: (inout SimulatedMac, inout [SyncID: SyncRecord]) -> Void) throws -> (SimulatedMac, [SyncID: SyncRecord]) {
+    @Test(arguments: 0...9)
+    func everyChangeArrives(steps: Int) {
+        var (mac, cloud) = start()
+        let outcome = simulateSync(&mac, cloud: &cloud, now: syncTime(1000), stopAfter: steps)
+        #expect(outcome.plan.writes.count == 3 && outcome.plan.sends.count == 3)
+        #expect(outcome.end == (steps < 9 ? .stopped : .finished))
+        var macs = [mac]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 2000))
+        let arrived = ["added-here": "new here", "edited-here": "edit here", "edited-there": "edit there", "added-there": "new there"]
+        #expect(macs[0].records[.spelling] == arrived.mapValues(syncValue))
+        #expect(macs[0].records[.spelling] == syncLive(cloud, .spelling))
+        #expect(macs[0].memory.entries.mapValues(\.record) == cloud)
+        for entry in macs[0].memory.entries.values { #expect(entry.isShared) }
+    }
+
+    /// Writes made and not saved: a later delete on another Mac still holds.
+    @Test(arguments: 0...9)
+    func aDeleteOnAnotherMacOfSomethingJustWrittenStays(steps: Int) {
         var (mac, cloud) = start()
         simulateSync(&mac, cloud: &cloud, now: syncTime(1000), stopAfter: steps)
-        try mac.relaunch()
-        meanwhile(&mac, &cloud)
-        mac.notice(now: syncTime(1500))
-        simulateSync(&mac, cloud: &cloud, now: syncTime(2000))
-        #expect(mac.records[.spelling] == syncLive(cloud, .spelling), "stopped after \(steps)")
-        #expect(mac.saved.base.entries == cloud, "stopped after \(steps)")
-        #expect(mac.saved.noticed == SyncNoticed(), "stopped after \(steps)")
-        return (mac, cloud)
-    }
-
-    @Test func theStepsAreAsNumbered() {
-        var (mac, cloud) = start()
-        let outcome = simulateSync(&mac, cloud: &cloud, now: syncTime(1000))
-        #expect(outcome.steps == 13)
-        #expect(outcome.plan?.writes.map(\.id) == written)
-        #expect(outcome.plan?.sends.map(\.id) == sent)
-    }
-
-    @Test(arguments: 0...13)
-    func everyChangeArrives(steps: Int) throws {
-        let (mac, _) = try interrupted(after: steps) { _, _ in }
-        #expect(mac.records[.spelling] == [added.key: syncValue("new here"), edited.key: syncValue("edit here"), changedThere.key: syncValue("edit there"), addedThere.key: syncValue("new there")])
-    }
-
-    @Test(arguments: 0...13)
-    func aLaterEditOnAnotherMacWins(steps: Int) throws {
-        let ids = sent + written
-        let (mac, _) = try interrupted(after: steps) { _, cloud in
-            for id in ids { syncElsewhere(&cloud, id, "later", at: 1200) }
+        for key in ["edited-there", "added-there"] {
+            var version = cloud[id(key)]?.version.counters ?? [:]
+            version["t", default: 0] += 100
+            cloud[id(key)] = syncRecord(nil, at: 1_200_000, version)
         }
-        for id in ids { #expect(mac.value(id) == syncValue("later"), "\(id.key)") }
-    }
-
-    @Test(arguments: 0...13)
-    func aLaterEditHereWins(steps: Int) throws {
-        let ids = sent + written
-        let (mac, _) = try interrupted(after: steps) { mac, _ in
-            for id in ids { mac.set(id, syncValue("later")) }
-        }
-        for id in ids { #expect(mac.value(id) == syncValue("later"), "\(id.key)") }
-    }
-
-    @Test(arguments: 0...13)
-    func aLaterDeleteOnAnotherMacOfSomethingWrittenHereStays(steps: Int) throws {
-        let (mac, cloud) = try interrupted(after: steps) { _, cloud in
-            syncElsewhere(&cloud, changedThere, nil, at: 1200)
-            syncElsewhere(&cloud, addedThere, nil, at: 1200)
-        }
-        for id in [changedThere, addedThere] { #expect(mac.value(id) == nil && cloud[id]?.value == nil, "\(id.key)") }
-    }
-
-    @Test(arguments: 0...13)
-    func aLaterDeleteHereOfSomethingSentStays(steps: Int) throws {
-        let (mac, cloud) = try interrupted(after: steps) { mac, _ in
-            mac.set(added, nil)
-            mac.set(edited, nil)
-        }
-        // Before the edit was sent, iCloud still holds what the delete was made against.
-        for id in [added, edited] { #expect(mac.value(id) == nil && cloud[id]?.value == nil, "\(id.key)") }
-    }
-
-    /// The send lands, this Mac never hears, and the other Mac deletes the record. Its marker was made from what was sent, so
-    /// the delete holds.
-    @Test(arguments: 0...13)
-    func aDeleteOnAnotherMacOfSomethingJustSentStays(steps: Int) throws {
-        for id in [added, edited] where steps >= sendStep(id) {
-            let (mac, cloud) = try interrupted(after: steps) { _, cloud in syncElsewhere(&cloud, id, nil, at: 1200) }
-            #expect(mac.value(id) == nil && cloud[id]?.value == nil, "\(id.key)")
-        }
-    }
-
-    @Test(arguments: 0...13)
-    func anEditThenADeleteOnAnotherMacOfSomethingJustSentStays(steps: Int) throws {
-        for id in [added, edited] where steps >= sendStep(id) {
-            let (mac, cloud) = try interrupted(after: steps) { _, cloud in
-                syncElsewhere(&cloud, id, "changed", at: 1100)
-                syncElsewhere(&cloud, id, nil, at: 1200)
-            }
-            #expect(mac.value(id) == nil && cloud[id]?.value == nil, "\(id.key)")
-        }
-    }
-
-    /// Once the edit has been sent, putting the old value back is a new edit, which beats the other Mac's delete. Before that
-    /// it's no change at all.
-    @Test(arguments: 0...13)
-    func puttingTheOldValueBackAfterASendIsAnEdit(steps: Int) throws {
-        let (mac, cloud) = try interrupted(after: steps) { mac, cloud in
-            syncElsewhere(&cloud, edited, nil, at: 1200)
-            mac.set(edited, syncValue("base"))
-        }
-        #expect(mac.value(edited) == (steps >= sendStep(edited) ? syncValue("base") : nil))
-        #expect(cloud[edited]?.value == mac.value(edited))
-    }
-
-    /// The same, with iCloud reset before this Mac runs again. This Mac adds its copy back, and the other one's marker, made
-    /// from it, goes over that again.
-    @Test(arguments: 0...13)
-    func aDeleteOfSomethingJustSentStaysThroughAReset(steps: Int) throws {
-        for id in [added, edited] where steps >= sendStep(id) {
-            let (mac, cloud) = try interrupted(after: steps) { mac, cloud in
-                var other = SimulatedMac(records: [.spelling: [:]])
-                simulateSync(&other, cloud: &cloud, now: syncTime(1100))
-                other.set(id, nil)
-                simulateSync(&other, cloud: &cloud, now: syncTime(1200))
-                cloud = [:]
-                simulateSync(&mac, cloud: &cloud, now: syncTime(1300))
-                simulateSync(&other, cloud: &cloud, now: syncTime(1400))
-            }
-            #expect(mac.value(id) == nil && cloud[id]?.value == nil, "\(id.key)")
-        }
-    }
-
-    /// The case `SyncPlan` says can't be closed: deleted by hand.
-    @Test(arguments: 0...13)
-    func aDeleteHereOfSomethingJustWrittenComesBackOnlyBeforeTheBaseIsSaved(steps: Int) throws {
-        for id in [addedThere, changedThere] where steps >= writeStep(id) {
-            let (mac, _) = try interrupted(after: steps) { mac, _ in mac.set(id, nil) }
-            #expect((mac.value(id) != nil) == (steps < baseAfterWritingStep), "\(id.key)")
-        }
-    }
-
-    /// The same case the other way round: put back by hand after a delete was written.
-    @Test(arguments: 0...13)
-    func aRecordPutBackAfterAWrittenDeleteIsLostOnlyBeforeTheBaseIsSaved(steps: Int) throws {
-        guard steps >= writeStep(gone) else { return }
-        let (mac, _) = try interrupted(after: steps) { mac, _ in mac.set(gone, syncValue("base")) }
-        #expect((mac.value(gone) == nil) == (steps < baseAfterWritingStep))
-    }
-
-    @Test(arguments: 0...13)
-    func aDeleteOnAnotherMacStaysWhenTheNextRunStopsToo(steps: Int) throws {
-        // The first run stops with all three writes made and the base not saved.
-        let (mac, cloud) = try interrupted(after: 6) { mac, cloud in
-            syncElsewhere(&cloud, changedThere, nil, at: 1200)
-            syncElsewhere(&cloud, addedThere, nil, at: 1200)
-            mac.notice(now: syncTime(1300))
-            simulateSync(&mac, cloud: &cloud, now: syncTime(1400), stopAfter: steps)
-        }
-        for id in [changedThere, addedThere] { #expect(mac.value(id) == nil && cloud[id]?.value == nil, "\(id.key)") }
-    }
-
-    @Test func aWriteStaysNotedWhileItsKindIsHeld() throws {
-        var cloud: [SyncID: SyncRecord] = [:]
-        for index in 0..<12 { cloud[SyncID(.spelling, "s\(index)")] = syncRecord("v\(index)", at: 100) }
-        var mac = SimulatedMac(records: [.spelling: [:]])
-        simulateSync(&mac, cloud: &cloud, now: syncTime(200))
-        let new = SyncID(.spelling, "new")
-        syncElsewhere(&cloud, new, "added there", at: 600)
-        simulateSync(&mac, cloud: &cloud, now: syncTime(1000), stopAfter: 4)
-        let whole = mac.records
-        mac.records[.spelling] = [:]
-        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1100)).plan?.held == [.spelling: .manyDeletes])
-        try mac.relaunch()
-        mac.records = whole
-        syncElsewhere(&cloud, new, nil, at: 1150)
-        simulateSync(&mac, cloud: &cloud, now: syncTime(1200))
-        #expect(mac.value(new) == nil && cloud[new]?.value == nil)
-    }
-
-    @Test func aWriteStaysNotedWhileItsKindCantBeRead() throws {
-        var (mac, cloud) = start()
-        simulateSync(&mac, cloud: &cloud, now: syncTime(1000), stopAfter: 6)
-        mac.unreadable = [.spelling]
-        simulateSync(&mac, cloud: &cloud, now: syncTime(1100))
-        try mac.relaunch()
-        mac.unreadable = []
-        syncElsewhere(&cloud, addedThere, nil, at: 1150)
-        simulateSync(&mac, cloud: &cloud, now: syncTime(1200))
-        #expect(mac.value(addedThere) == nil && cloud[addedThere]?.value == nil)
+        var macs = [mac]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 2000))
+        for key in ["edited-there", "added-there"] { #expect(macs[0].value(id(key)) == nil && cloud[id(key)]?.value == nil, "\(key)") }
     }
 }
 
 @Suite struct SyncStorageTests {
-    private let base = SyncBase(
-        entries: [SyncID(.phrase, "k"): syncRecord("a", at: 12.3456789, after: [1.5, 2.25]), SyncID(SyncKind(rawValue: "future"), "x"): syncRecord(nil, at: 2)], syncedKinds: [.phrase])
-
-    @Test func theBaseRoundTrips() throws {
-        #expect(SyncBase.decode(try base.encoded()) == .usable(base))
-        #expect(try base.encoded() == base.encoded())
+    private var memory: SyncMemory {
+        var mac = SimulatedMac("A", records: [.phrase: ["mine": syncValue("m"), "k": syncValue("own")]])
+        let plan = mac.plan([SyncID(.phrase, "k"): syncRecord("theirs", at: 1, ["t": 1]), SyncID(.phrase, "gone"): syncRecord(nil, at: SyncRecord.distantPast, ["t": 2])], now: syncTime(12.3456789))
+        return plan.beforeWriting
     }
 
-    @Test func noticedChangesRoundTripWithAnUnfinishedRun() throws {
-        let local: SyncLocalState = [.phrase: .records(["mine": syncValue("m")])]
-        let noticed = SyncMerge.notice(base: SyncBase(), local: local, earlier: SyncNoticed(), now: syncTime(5))
-        let remote = [SyncID(.phrase, "theirs"): syncRecord("t", at: 1)]
-        let plan = SyncMerge.merge(base: SyncBase(), local: local, noticed: noticed, remote: remote, now: syncTime(10))
-        for saved in [noticed, plan.beforeWriting.noticed, plan.afterWriting.noticed] {
-            #expect(SyncNoticed.decode(try saved.encoded()) == .usable(saved))
-        }
-        #expect(plan.beforeWriting.noticed != plan.afterWriting.noticed)
+    @Test func memoryRoundTripsWithAnUnfinishedRun() throws {
+        let memory = memory
+        #expect(!memory.writing.isEmpty && !memory.entries.isEmpty)
+        #expect(SyncMemory.decode(try memory.encoded()) == .usable(memory))
+        #expect(try memory.encoded() == memory.encoded())
     }
 
-    @Test func aMarkerRoundTripsInAnUnfinishedRun() throws {
-        let id = SyncID(.phrase, "k")
-        let base = SyncBase(entries: [id: syncRecord("a", at: 1)], syncedKinds: [.phrase])
-        let plan = SyncMerge.merge(base: base, local: [.phrase: .records([:])], noticed: SyncNoticed(), remote: base.entries, now: syncTime(10))
-        let saved = plan.beforeWriting.noticed
-        #expect(SyncNoticed.decode(try saved.encoded()) == .usable(saved))
-    }
-
-    @Test func aNewerVersionIsReportedAsSuch() {
-        let data = Data(#"{"version":2,"somethingElse":true}"#.utf8)
-        #expect(SyncBase.decode(data) == .newerVersion(2))
-        #expect(SyncNoticed.decode(data) == .newerVersion(2))
+    @Test func aNewerFormatIsReportedAsSuch() {
+        #expect(SyncMemory.decode(Data(#"{"format":2,"somethingElse":true}"#.utf8)) == .newerVersion(2))
     }
 
     @Test(arguments: [
-        "", "{}", "[]", "not json", #"{"version":0,"entries":[],"syncedKinds":[],"changes":[],"writing":[],"sending":[]}"#, #"{"version":1}"#,
-        #"{"entries":[],"syncedKinds":[],"changes":[],"writing":[],"sending":[]}"#,
+        "", "{}", "[]", "not json", #"{"format":0,"macID":"A","lastCounter":0,"joinedKinds":[],"entries":[],"writing":[]}"#, #"{"format":1}"#,
+        #"{"macID":"A","lastCounter":0,"joinedKinds":[],"entries":[],"writing":[]}"#,
     ])
     func damagedDataIsUnreadableNotEmpty(text: String) {
-        #expect(SyncBase.decode(Data(text.utf8)) == .unreadable)
-        #expect(SyncNoticed.decode(Data(text.utf8)) == .unreadable)
+        #expect(SyncMemory.decode(Data(text.utf8)) == .unreadable)
     }
 
-    @Test func aRepeatedIDIsUnreadable() throws {
-        let row = #"{"id":{"kind":"phrase","key":"k"},"record":{"value":{"bytes":"YQ=="},"editedAt":1,"history":[],"predatesSync":false}}"#
-        let once = Data(#"{"version":1,"syncedKinds":[],"entries":[\#(row)]}"#.utf8)
-        let twice = Data(#"{"version":1,"syncedKinds":[],"entries":[\#(row),\#(row)]}"#.utf8)
-        guard case .usable = SyncBase.decode(once) else {
+    @Test func aRepeatedIDIsUnreadable() {
+        let row = #"{"id":{"kind":"phrase","key":"k"},"value":{"isShared":true,"record":{"editedAt":1,"edit":{"counters":{"A":1}},"version":{"counters":{"A":1}}}}}"#
+        let once = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"entries":[\#(row)]}"#
+        let twice = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"entries":[\#(row),\#(row)]}"#
+        guard case .usable = SyncMemory.decode(Data(once.utf8)) else {
             Issue.record("a single row should read")
             return
         }
-        #expect(SyncBase.decode(twice) == .unreadable)
+        #expect(SyncMemory.decode(Data(twice.utf8)) == .unreadable)
     }
 }
