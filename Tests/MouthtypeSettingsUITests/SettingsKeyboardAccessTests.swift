@@ -1,6 +1,5 @@
 import AppKit
 import MouthtypeTestSupport
-import ObjectiveC
 import SwiftUI
 import Testing
 @testable import MouthtypeCore
@@ -44,8 +43,7 @@ import Testing
         spellings: SpellingEditor? = nil, suggestions: SpellingSuggestionsModel? = nil
     ) async throws -> (SettingsWindow, SettingsNSWindow) {
         _ = NSApplication.shared
-        Self.installSystemFullKeyboardAccessOverride
-        Self.forcedSystemFullKeyboardAccess = fullKeyboardAccess
+        FullKeyboardAccessOverride.forced = fullKeyboardAccess
         let controller = makeWindow(
             page: page, fullKeyboardAccess: fullKeyboardAccess, home: home, spellings: spellings, suggestions: suggestions)
         let window = try #require(controller.window as? SettingsNSWindow)
@@ -64,18 +62,6 @@ import Testing
         window.contentView?.layoutSubtreeIfNeeded()
         return (controller, window)
     }
-
-    /// `NSApp.isFullKeyboardAccessEnabled` can't be flipped from a test, and SwiftUI consults it when deciding which controls are Tab stops.
-    /// The getter is replaced once with one that reports `forcedSystemFullKeyboardAccess` (falling back to the real value).
-    private nonisolated(unsafe) static var forcedSystemFullKeyboardAccess: Bool?
-    private static let installSystemFullKeyboardAccessOverride: Void = {
-        let selector = NSSelectorFromString("isFullKeyboardAccessEnabled")
-        guard let method = class_getInstanceMethod(NSApplication.self, selector) else { return }
-        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
-        let replacement: @convention(block) (AnyObject) -> Bool = { app in forcedSystemFullKeyboardAccess ?? original(app, selector) }
-        method_setImplementation(method, imp_implementationWithBlock(replacement))
-    }()
 
     private struct LoopStop { let isProxy: Bool; let x: CGFloat }
 
@@ -107,7 +93,7 @@ import Testing
     /// proxies in the loop. Tab must walk the sidebar and then reach all of them: five style tiles, two preview swatches, three sizes at least.
     @Test func tabReachesTheAppearanceStyleTilesAndSegmentsUnderFullKeyboardAccess() async throws {
         let (controller, window) = try await keyWindow(page: .appearance, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let stops = try tabOrder(window)
         let sidebar = stops.prefix { $0.isProxy && $0.x < SettingsTheme.sidebarWidth }
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
@@ -133,7 +119,7 @@ import Testing
         await home.loadText()
         home.attach([RecoverableDictation(id: firstID, startedAt: Date(), audioURL: URL(fileURLWithPath: "/tmp/a.wav"), seconds: 3, isPartial: false)])
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true, home: home)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let stops = try tabOrder(window)
         let sidebar = stops.prefix { $0.isProxy && $0.x < SettingsTheme.sidebarWidth }
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
@@ -159,7 +145,7 @@ import Testing
         await home.loadText()
         home.attach([RecoverableDictation(id: id, startedAt: Date(), audioURL: URL(fileURLWithPath: "/tmp/a.wav"), seconds: 3, isPartial: false)])
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true, home: home)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
         guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
         let content = try #require(window.contentView)
@@ -195,25 +181,20 @@ import Testing
     /// from the keyboard must draw the second.
     @Test func keyboardFocusInAStyleRowDrawsItsHiddenActions() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
         guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
-        let content = NSHostingView(
-            rootView: StyleRuleRow(
-                member: StyleMember(kind: .app, name: "Example", keys: ["test.mouthtype.none"], isBuiltIn: false), detail: "Added by you",
-                instructionsSet: false, instructionsOpen: false, removeLabel: "Remove", toggleInstructions: {}, remove: {}
-            ) { _ in EmptyView() }
-            .frame(width: 700, height: 80))
-        window.contentView = content
-        content.layoutSubtreeIfNeeded()
-        func proxies(_ view: NSView) -> [NSView] {
-            (String(describing: type(of: view)) == "KeyViewProxy" ? [view] : []) + view.subviews.flatMap(proxies)
+        let content = try #require(window.contentView)
+        func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+        // The page opens on Personal, where `makeWindow` added website rules. A row's two buttons are the only 30 pt stops.
+        let buttons = try keyViewChain(window).filter {
+            String(describing: type(of: $0)) == "KeyViewProxy" && frame($0).minX >= SettingsTheme.sidebarWidth && frame($0).width == 30
         }
-        // SwiftUI adds the two buttons to the key view chain some time after layout, later on a slow Mac.
-        _ = await awaitCondition(timeout: .seconds(5)) { proxies(content).count == 2 }
-        let buttons = proxies(content).sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
-        try #require(buttons.count == 2)
-        let remove = buttons[1]
+        try #require(buttons.count >= 2, "\(buttons.map(frame))")
+        let (instructions, remove) = (buttons[0], buttons[1])
+        #expect(abs(frame(instructions).midY - frame(remove).midY) < 4 && frame(instructions).minX < frame(remove).minX)
+        // A small screen can leave the first row below the fold.
+        remove.scrollToVisible(remove.bounds)
         func inked() throws -> Bool {
             content.layoutSubtreeIfNeeded()
             let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
@@ -231,14 +212,14 @@ import Testing
         }
         _ = window.makeFirstResponder(nil)
         #expect(await awaitCondition(timeout: .seconds(5)) { (try? inked()) == false }, "Remove is not drawn without hover or focus")
-        #expect(window.makeFirstResponder(buttons[0]))
+        #expect(window.makeFirstResponder(instructions))
         let drawn = await awaitCondition(timeout: .seconds(5)) { (try? inked()) == true }
         #expect(drawn, "focusing Instructions draws Remove")
     }
 
     @Test func shiftTabSelectsTheHostedWebsiteDomain() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let host = NSHostingView(
             rootView: HStack {
                 TextField("Domain, e.g. slack.com", text: .constant("slack.com"))
@@ -266,7 +247,7 @@ import Testing
     /// The Style page is built from buttons, so its tabs, tone cards and rows are proxy stops after the sidebar.
     @Test func tabReachesStyleTabsAndToneCardsAfterTheSidebar() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let stops = try tabOrder(window)
         let sidebar = stops.prefix { $0.isProxy && $0.x < SettingsTheme.sidebarWidth }
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
@@ -276,7 +257,7 @@ import Testing
     /// With Keyboard navigation off the list is itself the focus target, ahead of the rows, and Tab still continues into the page.
     @Test func tabLoopStillReachesPageControlsWithKeyboardNavigationOff() async throws {
         let (controller, window) = try await keyWindow(page: .appearance, fullKeyboardAccess: false)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let stops = try tabOrder(window)
         #expect(stops.contains { $0.x >= SettingsTheme.sidebarWidth })
         #expect(stops.filter { $0.isProxy && $0.x < SettingsTheme.sidebarWidth }.count == SettingsPage.allCases.count + 2)
@@ -294,7 +275,7 @@ import Testing
         let (controller, window) = try await keyWindow(
             page: .dictionary, fullKeyboardAccess: true, spellings: SpellingEditor(store: store),
             suggestions: SpellingSuggestionsModel(vocabulary: store, dismissedURL: dir.appendingPathComponent("dismissed.json")))
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let content = try #require(window.contentView)
         func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
         let proxies = try keyViewChain(window).filter {
@@ -379,7 +360,7 @@ import Testing
     /// Tab (and the Shift-Tab path) must bring a control below the fold into view.
     @Test func keyboardFocusScrollsTheControlIntoView() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let (scroll, target) = try pageScrollAndOffscreenStop(window)
         let document = try #require(scroll.documentView)
         let chain = try keyViewChain(window)
@@ -396,7 +377,7 @@ import Testing
     /// A click (plain makeFirstResponder) must not move the page.
     @Test func nonKeyboardFocusDoesNotScroll() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let (scroll, target) = try pageScrollAndOffscreenStop(window)
         let before = scroll.contentView.bounds.origin
         #expect(window.makeFirstResponder(target))
@@ -449,7 +430,7 @@ import Testing
     /// window, so deleting `onKeyPress` (or the list's focus) leaves the page where it was and fails this.
     @Test func arrowKeysMoveSidebarSelectionWithKeyboardNavigationOff() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: false, requireKey: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let model = controller.model
         try await focusSidebarList(in: window, model: model, from: .style, probe: .appearance)
         try await press(UInt32(NSDownArrowFunctionKey), keyCode: 125, in: window, expecting: { model.page == .appearance })
@@ -463,7 +444,7 @@ import Testing
     /// Hiding the sidebar while a row has focus hands focus to the toggle; after showing it again arrows move the selection as before.
     @Test func hidingTheSidebarMovesFocusToTheToggleAndArrowsWorkAfterShowingIt() async throws {
         let (controller, window) = try await keyWindow(page: .stats, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         var rows = SettingsView.sidebarRowProxies(in: window)
         let stats = try #require(SettingsPage.allCases.firstIndex(of: .stats)), dictionary = try #require(SettingsPage.allCases.firstIndex(of: .dictionary))
         #expect(window.makeFirstResponder(rows[stats]))
@@ -487,7 +468,7 @@ import Testing
     /// With Keyboard navigation off the list is what holds focus, and hiding the sidebar still moves it to the toggle.
     @Test func hidingTheSidebarMovesListFocusToTheToggleWithKeyboardNavigationOff() async throws {
         let (controller, window) = try await keyWindow(page: .stats, fullKeyboardAccess: false)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let sidebar = try keyViewChain(window).filter {
             String(describing: type(of: $0)) == "KeyViewProxy" && $0.convert($0.bounds, to: nil).minX < SettingsTheme.sidebarWidth
         }
@@ -501,7 +482,7 @@ import Testing
     /// Warm open: the window already exists with the ring on one row, and a URL or menu route reopens it on another page. No row may keep the ring.
     @Test func warmPresentLeavesNoSidebarRowFocused() async throws {
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let rows = SettingsView.sidebarRowProxies(in: window)
         let home = try #require(SettingsPage.allCases.firstIndex(of: .home)), stats = try #require(SettingsPage.allCases.firstIndex(of: .stats))
         #expect(window.makeFirstResponder(rows[home]))
@@ -523,7 +504,7 @@ import Testing
     /// lands here as a plain select) drops a ring left on the old row.
     @Test func selectionChangeNeverLeavesTheRingOnAnotherRow() async throws {
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let rows = SettingsView.sidebarRowProxies(in: window)
         let home = try #require(SettingsPage.allCases.firstIndex(of: .home))
         #expect(window.makeFirstResponder(rows[home]))
@@ -537,7 +518,7 @@ import Testing
     /// Arrow keys with a row focused move the selection and the ring together.
     @Test func arrowKeysMoveRingWithSelectionUnderFullKeyboardAccess() async throws {
         let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let rows = SettingsView.sidebarRowProxies(in: window)
         let home = try #require(SettingsPage.allCases.firstIndex(of: .home))
         #expect(window.makeFirstResponder(rows[home]))
@@ -553,7 +534,7 @@ import Testing
     /// The ring is AppKit's first responder, not the @FocusState, so a page change has to move the responder itself.
     @Test func ringMovesToTheNewPageRowOnlyWhenASidebarRowHasIt() async throws {
         let (controller, window) = try await keyWindow(page: .stats, fullKeyboardAccess: true)
-        defer { window.close(); _ = controller; Self.forcedSystemFullKeyboardAccess = nil }
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
         let rows = SettingsView.sidebarRowProxies(in: window)
         #expect(rows.count == SettingsPage.allCases.count)
         let stats = try #require(SettingsPage.allCases.firstIndex(of: .stats)), dictionary = try #require(SettingsPage.allCases.firstIndex(of: .dictionary))
