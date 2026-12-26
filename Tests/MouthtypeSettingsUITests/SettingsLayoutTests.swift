@@ -24,16 +24,18 @@ import MouthtypeCore
 
     // MARK: Window
 
-    @Test func windowIs900By620WithMinimum860By600() throws {
+    @Test func windowIs1350By850WithMinimum900By620() throws {
         let model = try makeModel()
-        let controller = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
+        let controller = SettingsWindow(
+            model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons,
+            visibleFrame: { _ in NSRect(x: 0, y: 0, width: 1920, height: 1050) })
         let window = try #require(controller.window)
-        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 900, height: 620))
-        #expect(window.contentMinSize == NSSize(width: 860, height: 600))
+        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 1350, height: 850))
+        #expect(window.contentMinSize == NSSize(width: 900, height: 620))
         #expect(window.styleMask.contains(.fullSizeContentView) && window.styleMask.contains(.resizable))
         #expect(window.titlebarAppearsTransparent && window.titleVisibility == .hidden)
         #expect(window.title == "Mouthtype Settings" && !window.isVisible)
-        #expect(SettingsTheme.sidebarWidth == 212)
+        #expect(SettingsTheme.sidebarWidth == 216)
     }
 
     @Test func sidebarIsGlassUnlessReduceTransparencyIsOn() throws {
@@ -53,7 +55,7 @@ import MouthtypeCore
         #expect(SettingsModalPage.visible(advanced: false).map(\.title) == ["General", "Microphone", "Mac", "Health"])
         #expect(SettingsModalPage.visible(advanced: true).map(\.title) == ["General", "Microphone", "Mac", "Health", "Advanced"])
         #expect(SettingsPage.allCases.map(\.symbol) == ["house", "chart.bar", "book.closed", "wand.and.stars", "textformat", "capsule"])
-        #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart.text.square", "slider.horizontal.3"])
+        #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart", "slider.horizontal.3"])
     }
 
     @Test func advancedSwitchPersistsAndAddsThePage() throws {
@@ -174,17 +176,16 @@ import MouthtypeCore
 
     // MARK: Layout
 
-    @Test func generalFitsTheModalWithoutScrolling() throws {
+    /// The redrawn General page is taller than the panel, so it scrolls, but never sideways.
+    @Test func generalScrollsDownOnlyInsideTheModal() throws {
         let model = try makeModel()
         for dark in [false, true] {
             model.modalPage = .general
             let (view, _) = SettingsRender.hostModal(model: model, actions: actions(), dark: dark)
             let scroll = try #require(descendants(of: view).compactMap { $0 as? NSScrollView }.first)
             let document = try #require(scroll.documentView)
-            print("MEASURED General dark=\(dark) content=\(document.frame.height) visible=\(scroll.contentView.bounds.height)")
-            #expect(
-                document.frame.height <= scroll.contentView.bounds.height + 1,
-                "General needs \(document.frame.height) pt but only \(scroll.contentView.bounds.height) pt is visible")
+            #expect(document.frame.width <= scroll.contentView.bounds.width + 1)
+            #expect(textsAreUntruncated(in: view).isEmpty, "\(textsAreUntruncated(in: view))")
         }
     }
 
@@ -299,7 +300,7 @@ import MouthtypeCore
         let titles = [
             "Microphone", "Shortcut", "Recording behavior", "Cleanup", "Quiet other audio", "Live words",
             "Recording sounds", "Launch at login", "Updates", "Remove fillers", "Spoken commands and lists", "Format numbers", "Learn from my corrections",
-            "Lowercase sentence starts", "Drop the final full stop", "Edit dictionary file…", "Pill style", "Pill size",
+            "Lowercase sentence starts", "Drop the final period", "Edit dictionary file…", "Pill style", "Pill size",
             "Text font", "Choose Font…", "Override individual fonts", "Keep completed recordings",
             "Completed audio size limit", "Download…", "Check for Updates…", "Set Up Mouthtype…", "Transcribe a file…",
         ]

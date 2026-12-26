@@ -20,14 +20,6 @@ enum PreviewWallpaper: String, CaseIterable, Identifiable {
         case .dark: NSAppearance(named: .darkAqua)
         }
     }
-
-    /// The caption sits on the swatch, so it flips with it.
-    var captionColor: Color {
-        switch self {
-        case .light: Color.black.opacity(0.65)
-        case .dark: .white.opacity(0.8)
-        }
-    }
 }
 
 /// The two drawn swatches as pixels: two soft radial washes over a diagonal base, light or dark. Drawn once with Core
@@ -49,6 +41,13 @@ enum PreviewSwatch {
     private static func colour(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
         CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
+
+    /// The preview's usual size on the page.
+    static let stageSize = CGSize(width: 612, height: 180)
+
+    /// The whole preview background, small, for a thumbnail to shrink into itself. Drawing the washes at the thumbnail's own
+    /// size would let their fixed radii flood it.
+    static func miniature(_ wallpaper: PreviewWallpaper) -> CGImage? { image(wallpaper, size: stageSize, scale: 0.5) }
 
     /// The swatch at `size` points, top-left pixel origin.
     static func image(_ wallpaper: PreviewWallpaper, size: CGSize, scale: CGFloat = 2) -> CGImage? {
@@ -129,7 +128,7 @@ enum PreviewFit {
 
     /// The line under the preview of the Notch style, which has no size of its own.
     static func notchCaption(scale: CGFloat) -> String {
-        var text = "Hangs from the top centre of the screen at the size of your notch. Pill size and position don\u{2019}t apply."
+        var text = "Hangs from the top center of the screen at the size of your notch. Pill size and position don\u{2019}t apply."
         if scale < 0.995 { text += " Shown at \(Int((scale * 100).rounded()))% to fit." }
         return text
     }
@@ -204,6 +203,8 @@ final class PillPreviewStage: NSView {
 
     private let canvas = NSView(frame: NSRect(origin: .zero, size: PreviewFit.canvas))
     private(set) var skin: (any PillSkinView)?
+    /// The pause button the app draws beside a recording pill, here for the picture only: no clicks, not spoken.
+    let pauseButton = PreviewPauseButton.make()
     private(set) var kind: PillSkinKind?
     private(set) var scale: PillScale?
     private(set) var readout: PillReadoutColour?
@@ -283,6 +284,8 @@ final class PillPreviewStage: NSView {
         self.scale = scale
         self.readout = readout
         canvas.addSubview(next)
+        pauseButton.isHidden = true
+        canvas.addSubview(pauseButton)
         frozen = false
         next.layer?.speed = 1
         entrancePending = true
@@ -301,7 +304,8 @@ final class PillPreviewStage: NSView {
     private func skinFrame(kind: PillSkinKind, scale: PillScale) -> NSRect {
         let size = PreviewFit.canvas
         let height = (kind.pillHeight * scale.factor) + 2 * PillGeometry.verticalMargin
-        return NSRect(x: 0, y: ((size.height - height) / 2).rounded(), width: size.width, height: height)
+        let shift = PreviewPauseButton.shift(kind: kind, scale: scale)
+        return NSRect(x: -shift, y: ((size.height - height) / 2).rounded(), width: size.width, height: height)
     }
 
     private var swatchSize: CGSize { bounds.width > 0 && bounds.height > 0 ? bounds.size : Self.defaultSize }
@@ -345,7 +349,7 @@ final class PillPreviewStage: NSView {
             lastAppearance = effective
             snapshot.image = SettingsPillImage.make(
                 skin: kind, size: scale.size, readout: readout ?? .default,
-                wallpaper: effective, glassEnvironment: glassEnvironment)
+                wallpaper: effective, glassEnvironment: glassEnvironment, pauseButton: true)
         }
         let next = PreviewStatus(source: source, decision: decision, backdrop: backdropSource.backdrop)
         if next != status {
@@ -432,6 +436,10 @@ final class PillPreviewStage: NSView {
         skin.showRecording(locked: false)
         skin.showFractions(PreviewLevel.still)
         skin.setElapsed(0)
+        if let scale {
+            pauseButton.frame = PillPauseButton.frame(beside: skin.bodyFrame, scale: scale.factor).offsetBy(dx: skin.frame.minX, dy: skin.frame.minY)
+            pauseButton.isHidden = false
+        }
         started = CACurrentMediaTime()
     }
 
@@ -479,6 +487,23 @@ final class PillPreviewStage: NSView {
         let elapsed = max(0, timestamp - started)
         skin.showFractions(PreviewLevel.fractions(at: elapsed))
         skin.setElapsed(elapsed.truncatingRemainder(dividingBy: 600))
+    }
+}
+
+@MainActor enum PreviewPauseButton {
+    /// How far left the pill moves so it and the button sit in the middle together. The Notch stays centred, as it is on a screen.
+    static func shift(kind: PillSkinKind, scale: PillScale) -> CGFloat {
+        kind == .notch ? 0 : PillPauseButton.extraWidth(scale: scale.factor) / 2
+    }
+
+    static func make() -> PillPauseButton {
+        let button = PillPauseButton(frame: .zero)
+        button.configure(paused: false)
+        button.toolTip = nil
+        button.refusesFirstResponder = true
+        button.setAccessibilityElement(false)
+        button.cell?.setAccessibilityElement(false)
+        return button
     }
 }
 

@@ -22,21 +22,60 @@ struct StylePage: View {
     @Bindable var model: SettingsModel
     var actions = SettingsActions()
     @State var tab: StyleTab
+    /// True while the domain field for Add a website is open.
+    @State private var addingSite: Bool
 
-    init(model: SettingsModel, actions: SettingsActions = SettingsActions(), initialTab: StyleTab = .context(.personal)) {
+    init(
+        model: SettingsModel, actions: SettingsActions = SettingsActions(), initialTab: StyleTab = .context(.personal),
+        addingSite: Bool = false
+    ) {
+        _addingSite = State(initialValue: addingSite)
         self.model = model
         self.actions = actions
         _tab = State(initialValue: initialTab)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        DesignPage(title: SettingsPage.style.headline, titleIdentifier: "style-title") {
+            if case .context(let id) = tab, id.hasList { addMenu(id) }
+        } content: {
             StyleTabBar(selection: $tab)
             switch tab {
-            case .context(let id): StyleContextTab(model: model, actions: actions, context: id, openCleanup: { tab = .cleanup })
+            case .context(let id):
+                StyleContextTab(model: model, actions: actions, context: id, addingSite: $addingSite, openCleanup: { tab = .cleanup })
+                    .id(id)
             case .cleanup: StyleCleanupTab(model: model, actions: actions, open: { tab = .context($0) })
             }
         }
+        .onChange(of: tab) {
+            // Leaving the tab puts the domain box away like Cancel does, a refused domain's error with it.
+            if addingSite { model.reloadAppStyles() }
+            addingSite = false
+        }
+        .onChange(of: model.revealedInstructions, initial: true) { reveal() }
+    }
+
+    /// Shows the tab of the draft Keep Editing came back for. The list on that tab opens the row.
+    private func reveal() {
+        guard let editor = model.revealedInstructions else { return }
+        if let context = model.instructionsContext(editor) {
+            tab = .context(context)
+        } else {
+            tab = .cleanup
+            model.revealedInstructions = nil
+        }
+    }
+
+    private func addMenu(_ context: StyleContextID) -> some View {
+        Menu {
+            Button("Choose an application…") { model.chooseApplication(for: context) }
+            Button("Add a website…") { addingSite = true }
+        } label: {
+            Label("Add an app or website", systemImage: "plus")
+        }
+        .menuStyle(.button).buttonStyle(.designPrimaryLarge).menuIndicator(.hidden).fixedSize()
+        .disabled(model.appStylesError != nil)
+        .accessibilityLabel("Add an app or website to \(context.noun)").accessibilityIdentifier("style-add-member")
     }
 }
 
@@ -52,10 +91,10 @@ struct StyleTabBar: View {
                 Button {
                     selection = tab
                 } label: {
-                    Text(tab.title).font(DesignFont.sans(DesignFont.body, .medium))
-                        .foregroundStyle(selected ? DesignPalette.ink : DesignPalette.ink2)
+                    Text(tab.title).font(DesignFont.sans(14.5, .medium))
+                        .foregroundStyle(selected ? DesignPalette.ink : DesignPalette.sideGlyph)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 2).padding(.top, 2).padding(.bottom, 10)
+                        .padding(.horizontal, 2).padding(.bottom, 10)
                         .overlay(alignment: .bottom) { Rectangle().fill(selected ? DesignPalette.ink : Color.clear).frame(height: 2) }
                         .contentShape(Rectangle())
                 }
@@ -92,8 +131,8 @@ private extension StylePreset {
     var blurb: String {
         switch self {
         case .formal: "Sentence case, your punctuation, softened swearing (English only)."
-        case .casual: "Sentence case. No full stop at the end."
-        case .veryCasual: "Lowercase starts. No full stop at the end."
+        case .casual: "Sentence case. No period at the end."
+        case .veryCasual: "Lowercase starts. No period at the end."
         case .excited: "Sentence case. Exclamation marks, more with Thorough."
         }
     }
@@ -103,15 +142,22 @@ struct StyleContextTab: View {
     @Bindable var model: SettingsModel
     var actions: SettingsActions
     let context: StyleContextID
+    @Binding var addingSite: Bool
     var openCleanup: () -> Void = {}
 
     private var tone: StylePreset? { context == .other ? model.cleanup.style.preset : model.appStyles.contexts.tone(context) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
+            // Above the cards, so what the header's Add menu opens is on screen at any window size.
+            if addingSite || model.appStylesError != nil {
+                DesignList {
+                    if addingSite { StyleSiteField(model: model, context: context, adding: $addingSite) }
+                    if let error = model.appStylesError { errorRow(error) }
+                }
+            }
             VStack(alignment: .leading, spacing: 8) {
-                DesignEyebrow(toneEyebrow)
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
                     ForEach(StylePreset.allCases, id: \.rawValue) { preset in
                         StyleToneCard(
                             preset: preset, selected: tone == preset,
@@ -121,63 +167,51 @@ struct StyleContextTab: View {
                         }
                     }
                 }
-                if context == .other, tone == nil {
-                    Text("A custom tone is active. Choose a preset to replace it.")
-                        .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).padding(.horizontal, 4)
-                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .contain).accessibilityLabel(toneLabel)
+                if context == .other, tone == nil { PageNote("A custom tone is active. Choose a preset to replace it.") }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    members.frame(minWidth: 280, maxWidth: .infinity); aside.frame(width: 260)
-                }
-                VStack(alignment: .leading, spacing: 18) {
-                    members; aside
-                }
-            }
-            if context == .other { StyleOwnRules(model: model) }
-        }
-    }
-
-    @ViewBuilder private var members: some View {
-        if context.hasList {
-            StyleMembersCard(model: model, context: context)
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                DesignEyebrow("Counts as other")
-                DesignCard {
-                    DesignRow(
+            cleanupHere.padding(.top, 14)
+            if context.hasList {
+                StyleMembersCard(model: model, context: context)
+            } else {
+                DesignList {
+                    PageRow(
                         title: "Everything not listed under Personal, Work or Email",
                         detail: "Terminals, editors and anything unlisted. Uses the tone above."
                     ) { EmptyView() }
                 }
             }
+            if context == .email { PageNote("Say \"new paragraph\" to break lines. Works at every tone.") }
+            if context == .other { StyleOwnRules(model: model) }
         }
     }
 
-    private var aside: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Cleanup here").font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
-                    Text(cleanupDetail).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                DesignPopup(
-                    title: "Cleanup for \(context.noun)",
-                    selection: Binding(
-                        get: { model.appStyles.contexts.level(context) }, set: { model.setContextLevel(context, $0) }), choices: levelChoices
-                )
-                .accessibilityIdentifier("style-cleanup-here")
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(DesignPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DesignPalette.hair2, lineWidth: 1))
-            Text(footnote).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-        }.padding(.top, context.hasList ? 22 : 0)
+    private func errorRow(_ error: String) -> some View {
+        HStack {
+            Text(error).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.danger).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Reload") { model.refresh() }.buttonStyle(.designSecondary)
+        }.padding(.horizontal, 14).padding(.vertical, 8)
     }
 
-    private var toneEyebrow: String {
+    private var cleanupHere: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Cleanup here").font(DesignFont.sans(14.5, .semibold)).foregroundStyle(DesignPalette.ink)
+                PageNote(cleanupDetail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            DesignPopup(
+                title: "Cleanup for \(context.noun)",
+                selection: Binding(get: { model.appStyles.contexts.level(context) }, set: { model.setContextLevel(context, $0) }),
+                choices: levelChoices, width: 250, large: true
+            )
+            .accessibilityIdentifier("style-cleanup-here")
+        }
+    }
+
+    private var toneLabel: String {
         switch context {
         case .personal: "Tone for personal messages"
         case .work: "Tone for work messages"
@@ -193,18 +227,44 @@ struct StyleContextTab: View {
 
     private var cleanupDetail: String {
         switch context {
-        case .personal: "Set on the Cleanup tab. Change it here only for personal messages."
-        case .work: "Set on the Cleanup tab. Change it here only for work messages."
-        case .email: "Set on the Cleanup tab. Set Thorough here if only long emails need it."
-        case .other: "Set on the Cleanup tab. Basic here keeps a model from rewriting a terminal command."
+        case .personal: "Only for personal messages."
+        case .work: "Only for work messages."
+        case .email: "Only for email. Set Thorough here if only long emails need it."
+        case .other: "Only for everything else. Basic here keeps a model from rewriting a terminal command."
         }
     }
+}
 
-    private var footnote: String {
-        switch context {
-        case .email: "Say \"new paragraph\" to break lines. Works at every tone."
-        default: "Anything not under Personal, Work or Email counts as Other."
+/// The domain box for Add a website. It takes focus when it opens, and Escape puts it away.
+struct StyleSiteField: View {
+    @Bindable var model: SettingsModel
+    let context: StyleContextID
+    @Binding var adding: Bool
+    @State private var domain = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Domain, e.g. slack.com", text: $domain).textFieldStyle(.roundedBorder).accessibilityLabel("Website domain")
+                .accessibilityIdentifier("style-website-domain").onSubmit(commit)
+                .focused($focused).onExitCommand(perform: cancel)
+            Button("Add", action: commit).buttonStyle(.designPrimary)
+                .disabled(domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", action: cancel).buttonStyle(.designSecondary)
         }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .onAppear { focused = true }
+    }
+
+    private func cancel() {
+        adding = false
+        domain = ""
+        model.reloadAppStyles()
+    }
+
+    private func commit() {
+        model.addContextSite(context, domain: domain)
+        if model.appStylesError == nil { cancel() }
     }
 }
 
@@ -231,25 +291,17 @@ struct StyleToneCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(preset.title).font(DesignFont.serif(DesignFont.display)).foregroundStyle(DesignPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(preset.blurb).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                ChoiceCardTitle(title: preset.title, selected: selected)
+                PageNote(preset.blurb).frame(minHeight: 56, alignment: .topLeading)
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(rendered.indices, id: \.self) { index in
                         Text(Self.attributed(rendered[index])).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2).lineSpacing(2)
-                .padding(.horizontal, 11).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.bg))
+                .font(DesignFont.sans(13.5)).foregroundStyle(DesignPalette.ink).lineSpacing(2).padding(.top, 8)
             }
-            .padding(.top, 14).padding(.horizontal, 14).padding(.bottom, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(DesignPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? DesignPalette.ink : DesignPalette.hair2, lineWidth: selected ? 1.5 : 1))
-            .overlay(alignment: .topTrailing) { if selected { StyleCheck().padding(12) } }
+            .choiceCard(selected: selected)
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -261,41 +313,37 @@ struct StyleToneCard: View {
     }
 }
 
-struct StyleCheck: View {
-    var body: some View {
-        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DesignPalette.surface)
-            .frame(width: 18, height: 18).background(Circle().fill(DesignPalette.ink)).accessibilityHidden(true)
-    }
-}
-
 // MARK: Members
 
 struct StyleMembersCard: View {
     @Bindable var model: SettingsModel
     let context: StyleContextID
-    @State private var addingSite = false
-    @State private var domain = ""
-
     @State private var installRevision = 0
     /// The row whose instructions box is open.
     @State private var editingInstructions: String?
 
-    private var rows: [StyleRows.Row] { _ = installRevision; return StyleRows.rows(for: context, in: model.appStyles) }
+    private var rows: [StyleRows.Row] {
+        _ = installRevision
+        return StyleRows.rows(for: context, in: model.appStyles, installed: model.appInstalled)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow("Counts as \(context.noun)")
-            DesignCard {
-                ForEach(rows) { row in
-                    VStack(alignment: .leading, spacing: 0) {
-                        memberRow(row)
-                        if editingInstructions == row.id { instructionsEditor(row) }
-                    }
+        DesignList {
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 0) {
+                    memberRow(row)
+                    if editingInstructions == row.id { instructionsEditor(row) }
                 }
-                if addingSite { siteField }
-                addRow
-                if let error = model.appStylesError { errorRow(error) }
             }
+            if rows.isEmpty {
+                PageRow(title: "Nothing listed yet", detail: "Add an app or website.") { EmptyView() }
+            }
+        }
+        .accessibilityElement(children: .contain).accessibilityLabel("Counts as \(context.noun)")
+        .onChange(of: model.revealedInstructions, initial: true) {
+            guard let row = rows.first(where: { StyleInstructionsEditor.prefix + $0.id == model.revealedInstructions }) else { return }
+            editingInstructions = row.id
+            model.revealedInstructions = nil
         }
         .onAppear {
             AppIconResolver.invalidateMisses(); installRevision += 1
@@ -310,23 +358,31 @@ struct StyleMembersCard: View {
         let key = member.keys.first ?? member.name
         let isApp = member.kind == .app
         let contextTone = model.appStyles.contexts.tone(context)
-        return HStack(spacing: 12) {
-            StyleMemberIcon(member: member)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(member.name).font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(row.isBuiltIn ? "BUILT IN" : "ADDED BY YOU").font(DesignFont.mono(10)).tracking(0.9).foregroundStyle(DesignPalette.ink3)
-                    .fixedSize(horizontal: false, vertical: true)
+        return StyleRuleRow(
+            member: member, detail: row.isBuiltIn ? "Built in" : "Added by you", instructionsSet: row.ruleInstructions != nil,
+            instructionsUnsaved: model.unsavedInstructions.contains("style-instructions-" + row.id),
+            instructionsOpen: editingInstructions == row.id, removeLabel: "Remove \(member.name) from \(context.noun)",
+            toggleInstructions: { editingInstructions = editingInstructions == row.id ? nil : row.id },
+            remove: {
+                model.removeRow(withInstructions: "style-instructions-" + row.id) {
+                    if row.ownRule {
+                        if isApp { model.removeAppStyles(bundleIDs: row.targets) } else { model.removeWebsiteStyle(domain: key) }
+                    } else {
+                        model.removeContextMember(member, bundleIDs: isApp ? row.targets : nil, from: context)
+                    }
+                }
             }
-            Spacer(minLength: 8)
+        ) { narrow in
             DesignPopup(
                 title: "Tone for \(member.name)",
                 selection: Binding(
                     get: { row.ruleStyle.map { $0.preset?.rawValue ?? "custom" } ?? "same" },
                     set: { value in
                         let tone = StylePreset(rawValue: value)
-                        if isApp { model.setAppStyle(bundleIDs: row.targets, appName: member.name, tone: tone) } else { model.setWebsiteStyle(domain: key, tone: tone) }
-                    }), choices: toneChoices(row, contextTone: contextTone)
+                        model.removeRow(withInstructions: "style-instructions-" + row.id) {
+                            if isApp { model.setAppStyle(bundleIDs: row.targets, appName: member.name, tone: tone) } else { model.setWebsiteStyle(domain: key, tone: tone) }
+                        }
+                    }), choices: toneChoices(row, contextTone: contextTone), width: StyleRuleRow<EmptyView>.toneWidth(narrow: narrow, site: !isApp), large: true
             )
             .accessibilityIdentifier("style-member-tone")
             DesignPopup(
@@ -334,44 +390,14 @@ struct StyleMembersCard: View {
                 selection: Binding(
                     get: { row.ruleLevel },
                     set: { level in
-                        if isApp { model.setAppCleanupLevel(bundleIDs: row.targets, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
-                    }), choices: levelChoices(for: row)
+                        model.removeRow(withInstructions: "style-instructions-" + row.id) {
+                            if isApp { model.setAppCleanupLevel(bundleIDs: row.targets, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
+                        }
+                    }), choices: levelChoices(for: row), width: StyleRuleRow<EmptyView>.levelWidth, large: true
             )
             .accessibilityIdentifier("style-member-cleanup")
-            instructionsButton(row)
-            Button {
-                if row.ownRule {
-                    if isApp { model.removeAppStyles(bundleIDs: row.targets) } else { model.removeWebsiteStyle(domain: key) }
-                } else {
-                    model.removeContextMember(member, bundleIDs: isApp ? row.targets : nil, from: context)
-                }
-            } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DesignPalette.ink3)
-                    .frame(width: 28, height: 28).contentShape(RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain).accessibilityLabel("Remove \(member.name) from \(context.noun)")
         }
-        .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 6).frame(minHeight: 40)
         .disabled(model.appStylesError != nil)
-    }
-
-    private func instructionsButton(_ row: StyleRows.Row) -> some View {
-        let open = editingInstructions == row.id
-        return Button {
-            editingInstructions = open ? nil : row.id
-        } label: {
-            Image(systemName: "text.alignleft").font(.system(size: 11, weight: .medium))
-                .foregroundStyle(row.ruleInstructions == nil ? DesignPalette.ink3 : DesignPalette.ink)
-                .frame(width: 28, height: 28).background(RoundedRectangle(cornerRadius: 7).fill(open ? DesignPalette.sel : Color.clear))
-                .overlay(alignment: .topTrailing) {
-                    if row.ruleInstructions != nil { Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4) }
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Instructions for \(row.member.name)")
-        .accessibilityValue(row.ruleInstructions == nil ? "None" : "Set")
-        .accessibilityIdentifier("style-member-instructions")
     }
 
     private func instructionsEditor(_ row: StyleRows.Row) -> some View {
@@ -379,8 +405,7 @@ struct StyleMembersCard: View {
         let key = member.keys.first ?? member.name
         return StyleInstructionsEditor(
             saved: row.ruleInstructions, placeholder: context.instructionsExample, label: "Instructions for \(member.name)",
-            identifier: "style-instructions-" + row.id,
-            unsaved: { model.noteInstructions("style-instructions-" + row.id, unsaved: $0) }
+            identifier: "style-instructions-" + row.id, model: model, name: member.name
         ) { text in
             if member.kind == .app {
                 model.setAppInstructions(bundleIDs: row.targets, appName: member.name, instructions: text)
@@ -405,48 +430,6 @@ struct StyleMembersCard: View {
             + CleanupLevel.allCases.map { DesignChoice<CleanupLevel?>($0.title, $0) }
     }
 
-    private var addRow: some View {
-        Menu {
-            Button("Choose an application…") { model.chooseApplication(for: context) }
-            Button("Add a website…") { addingSite = true }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(DesignPalette.ink)
-                    .frame(width: 24, height: 24).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
-                Text("Add an app or website").font(DesignFont.sans(DesignFont.body, .medium)).foregroundStyle(DesignPalette.ink)
-            }
-            .padding(.horizontal, 6).frame(minHeight: 32).contentShape(Rectangle())
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .padding(.horizontal, 8).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(model.appStylesError != nil)
-        .accessibilityLabel("Add an app or website to \(context.noun)").accessibilityIdentifier("style-add-member")
-    }
-
-    private var siteField: some View {
-        HStack(spacing: 8) {
-            TextField("Domain, e.g. slack.com", text: $domain).textFieldStyle(.roundedBorder).accessibilityLabel("Website domain")
-                .accessibilityIdentifier("style-website-domain").onSubmit(commit)
-            Button("Add", action: commit).buttonStyle(.designPrimary)
-                .disabled(domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Cancel") {
-                addingSite = false; domain = ""
-            }.buttonStyle(.designSecondary)
-        }.padding(.horizontal, 14).padding(.vertical, 8)
-    }
-
-    private func commit() {
-        model.addContextSite(context, domain: domain)
-        if model.appStylesError == nil { domain = ""; addingSite = false }
-    }
-
-    private func errorRow(_ error: String) -> some View {
-        HStack {
-            Text(error).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.danger).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            Button("Reload") { model.refresh() }.buttonStyle(.designSecondary)
-        }.padding(.horizontal, 14).padding(.vertical, 8)
-    }
 }
 
 /// Looks up an app's real icon by bundle ID, caching hits and misses. Nil means not installed.
@@ -477,17 +460,12 @@ enum AppIconResolver {
     }
 }
 
-/// The app's real icon, a letter tile in the app's colour when it isn't installed, or a website's own favicon with a globe until it loads.
+/// The app's real icon, a plain letter tile when it isn't installed, or a website's own favicon with a globe until it loads.
 struct StyleMemberIcon: View {
     let member: StyleMember
     @Environment(\.siteFavicons) private var siteFavicons
     @State private var loaded: NSImage?
     @State private var favicon: NSImage?
-
-    private static let brand: [String: UInt32] = [
-        "Messages": 0x34C759, "WhatsApp": 0x25D366, "Telegram": 0x2AABEE, "Discord": 0x5865F2, "Signal": 0x3A76F0,
-        "Slack": 0x4A154B, "Microsoft Teams": 0x5059C9, "Mail": 0x1E6FD9, "Outlook": 0x0F6CBD,
-    ]
 
     /// Only sites the user added get an icon request. Built-in sites keep the globe, so opening the page contacts nobody they didn't list.
     static func fetchesFavicon(for member: StyleMember) -> Bool { member.kind == .site && !member.isBuiltIn }
@@ -497,17 +475,16 @@ struct StyleMemberIcon: View {
             if member.kind == .site {
                 if let favicon {
                     Image(nsImage: favicon).resizable().interpolation(.high).scaledToFit().frame(width: 18, height: 18)
-                        .frame(width: 24, height: 24).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
+                        .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
                 } else {
-                    Image(systemName: "globe").font(.system(size: 12)).foregroundStyle(DesignPalette.ink2)
-                        .frame(width: 24, height: 24).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
+                    Image(systemName: "globe").font(.system(size: 13)).foregroundStyle(DesignPalette.sideGlyph)
+                        .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
                 }
             } else if let icon = loaded ?? AppIconResolver.cachedIcon(bundleIDs: member.keys) {
-                Image(nsImage: icon).resizable().frame(width: 24, height: 24)
+                Image(nsImage: icon).resizable().frame(width: 26, height: 26)
             } else {
-                Text(String(member.name.prefix(1)).uppercased()).font(DesignFont.sans(11, .semibold)).foregroundStyle(Color.white)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Self.brand[member.name].map { Color(hex: $0) } ?? DesignPalette.ink3))
+                Text(String(member.name.prefix(1)).uppercased()).font(DesignFont.sans(13, .semibold)).foregroundStyle(DesignPalette.ink)
+                    .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
             }
         }
         .accessibilityHidden(true)
@@ -525,12 +502,6 @@ struct StyleMemberIcon: View {
     }
 }
 
-private extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
-    }
-}
-
 // MARK: Own rules
 
 /// Rules made before contexts existed that no context's tone matches. They keep winning over the contexts, and stay editable here.
@@ -541,20 +512,20 @@ struct StyleOwnRules: View {
     var body: some View {
         let rules = StyleRows.ownRules(in: model.appStyles)
         if !rules.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                DesignEyebrow("Your own rules")
-                DesignCard {
-                    ForEach(rules) { rule in
-                        VStack(alignment: .leading, spacing: 0) {
-                            row(rule)
-                            if editingInstructions == rule.id { instructionsEditor(rule) }
-                        }
+            PageSection(title: "Your own rules") {
+                ForEach(rules) { rule in
+                    VStack(alignment: .leading, spacing: 0) {
+                        row(rule)
+                        if editingInstructions == rule.id { instructionsEditor(rule) }
                     }
                 }
-                Text("Your own app or website rules win over its list. A website wins over its browser.")
-                    .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
+            PageNote("Your own app or website rules win over its list. A website wins over its browser.")
+                .onChange(of: model.revealedInstructions, initial: true) {
+                    guard let rule = rules.first(where: { StyleInstructionsEditor.prefix + $0.id == model.revealedInstructions }) else { return }
+                    editingInstructions = rule.id
+                    model.revealedInstructions = nil
+                }
         }
     }
 
@@ -562,42 +533,38 @@ struct StyleOwnRules: View {
         let member = rule.member
         let isApp = member.kind == .app
         let key = member.keys.first ?? member.name
-        return DesignRow(title: member.name, detail: isApp ? key : nil) {
+        return StyleRuleRow(
+            member: member, detail: isApp ? key : "Website", instructionsSet: rule.instructions != nil,
+            instructionsUnsaved: model.unsavedInstructions.contains("style-instructions-" + rule.id),
+            instructionsOpen: editingInstructions == rule.id, removeLabel: "Remove rule for \(member.name)",
+            toggleInstructions: { editingInstructions = editingInstructions == rule.id ? nil : rule.id },
+            remove: {
+                model.removeRow(withInstructions: "style-instructions-" + rule.id) {
+                    if isApp { model.removeAppStyle(bundleID: key) } else { model.removeWebsiteStyle(domain: key) }
+                }
+            }
+        ) { narrow in
             DesignPopup(
                 title: "Tone for \(member.name)",
                 selection: Binding(
                     get: { rule.style.map { $0.preset?.rawValue ?? "custom" } ?? "default" },
                     set: { value in
                         let tone = StylePreset(rawValue: value)
-                        if isApp { model.setAppStyle(bundleID: key, appName: member.name, tone: tone) } else { model.setWebsiteStyle(domain: key, tone: tone) }
-                    }), choices: toneChoices(rule))
+                        model.removeRow(withInstructions: "style-instructions-" + rule.id) {
+                            if isApp { model.setAppStyle(bundleID: key, appName: member.name, tone: tone) } else { model.setWebsiteStyle(domain: key, tone: tone) }
+                        }
+                    }), choices: toneChoices(rule), width: StyleRuleRow<EmptyView>.toneWidth(narrow: narrow, site: !isApp), large: true)
             DesignPopup(
                 title: "Cleanup for \(member.name)",
                 selection: Binding(
                     get: { rule.level },
                     set: { level in
-                        if isApp { model.setAppCleanupLevel(bundleID: key, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
-                    }), choices: levelChoices)
-            Button {
-                editingInstructions = editingInstructions == rule.id ? nil : rule.id
-            } label: {
-                Image(systemName: "text.alignleft").font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(rule.instructions == nil ? DesignPalette.ink3 : DesignPalette.ink)
-                    .frame(width: 28, height: 28).overlay(alignment: .topTrailing) {
-                        if rule.instructions != nil { Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4) }
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain).accessibilityLabel("Instructions for \(member.name)")
-            .accessibilityValue(rule.instructions == nil ? "None" : "Set")
-            Button {
-                if isApp { model.removeAppStyle(bundleID: key) } else { model.removeWebsiteStyle(domain: key) }
-            } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DesignPalette.ink3)
-                    .frame(width: 28, height: 28).contentShape(RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain).accessibilityLabel("Remove rule for \(member.name)")
-        }.disabled(model.appStylesError != nil)
+                        model.removeRow(withInstructions: "style-instructions-" + rule.id) {
+                            if isApp { model.setAppCleanupLevel(bundleID: key, appName: member.name, level: level) } else { model.setWebsiteCleanupLevel(domain: key, level: level) }
+                        }
+                    }), choices: levelChoices, width: StyleRuleRow<EmptyView>.levelWidth, large: true)
+        }
+        .disabled(model.appStylesError != nil)
     }
 
     private func instructionsEditor(_ rule: StyleRows.OwnRule) -> some View {
@@ -605,8 +572,7 @@ struct StyleOwnRules: View {
         let key = member.keys.first ?? member.name
         return StyleInstructionsEditor(
             saved: rule.instructions, placeholder: StyleContextID.other.instructionsExample, label: "Instructions for \(member.name)",
-            identifier: "style-instructions-" + rule.id,
-            unsaved: { model.noteInstructions("style-instructions-" + rule.id, unsaved: $0) }
+            identifier: "style-instructions-" + rule.id, model: model, name: member.name
         ) { text in
             if member.kind == .app {
                 model.setAppInstructions(bundleIDs: [key], appName: member.name, instructions: text)
@@ -626,5 +592,90 @@ struct StyleOwnRules: View {
 
     private var levelChoices: [DesignChoice<CleanupLevel?>] {
         [DesignChoice<CleanupLevel?>("Cleanup: use default", nil)] + CleanupLevel.allCases.map { DesignChoice<CleanupLevel?>("Cleanup: \($0.title)", $0) }
+    }
+}
+
+// MARK: Rule row
+
+/// One app or website: who it is, its tone and cleanup popups, then instructions and remove. Those two are drawn on hover or
+/// while the row holds keyboard focus, and instructions that are set stay drawn; they keep their place either way.
+struct StyleRuleRow<Popups: View>: View {
+    /// Wide enough for "Default \u{00B7} Very casual", which only an app says. A website's narrow row takes less, to stay on one line.
+    static func toneWidth(narrow: Bool, site: Bool) -> CGFloat { narrow ? (site ? 150 : 170) : 176 }
+    /// Room for "Cleanup: use default".
+    static var levelWidth: CGFloat { 170 }
+
+    let member: StyleMember
+    let detail: String
+    let instructionsSet: Bool
+    /// Text typed in this row's box and not saved.
+    var instructionsUnsaved = false
+    let instructionsOpen: Bool
+    let removeLabel: String
+    let toggleInstructions: () -> Void
+    let remove: () -> Void
+    /// The popups, narrowed when `true` so a long name still fits beside them in the smallest window.
+    @ViewBuilder var popups: (_ narrow: Bool) -> Popups
+
+    private var identity: some View {
+        HStack(spacing: 12) {
+            StyleMemberIcon(member: member)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(member.name).font(DesignFont.sans(15, .medium)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                PageNote(detail)
+            }
+        }
+    }
+
+    private func actions(shown: Bool, focus: FocusState<Int?>.Binding) -> some View {
+        HStack(spacing: 6) {
+            Button(action: toggleInstructions) { Image(systemName: "text.alignleft") }
+                .buttonStyle(WordsIconButtonStyle(shown: shown || instructionsSet || instructionsUnsaved || instructionsOpen))
+                .background(RoundedRectangle(cornerRadius: 8).fill(instructionsOpen ? DesignPalette.sel : Color.clear))
+                .overlay(alignment: .topTrailing) {
+                    // A pencil for unsaved and a dot for set, so the two differ by shape.
+                    if instructionsUnsaved {
+                        Image(systemName: "pencil").font(.system(size: 10, weight: .bold)).foregroundStyle(DesignPalette.ink).padding(2)
+                    } else if instructionsSet {
+                        Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4)
+                    }
+                }
+                .focused(focus, equals: 3)
+                .accessibilityLabel("Instructions for \(member.name)")
+                .accessibilityValue(instructionsUnsaved ? "Unsaved" : instructionsSet ? "Set" : "None")
+                .accessibilityIdentifier("style-member-instructions")
+            Button(action: remove) { Image(systemName: "xmark") }
+                .buttonStyle(WordsIconButtonStyle(shown: shown))
+                .focused(focus, equals: 4)
+                .accessibilityLabel(removeLabel)
+        }
+        .frame(width: 66)
+    }
+
+    /// The row on one line. The name is never wrapped here, so `ViewThatFits` moves on when it has no room.
+    private func line(narrow: Bool, shown: Bool, focus: FocusState<Int?>.Binding) -> some View {
+        HStack(spacing: narrow ? 8 : 12) {
+            identity.fixedSize(horizontal: true, vertical: false).frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: narrow ? 8 : 12) { popups(narrow) }.focused(focus, equals: 1)
+            actions(shown: shown, focus: focus)
+        }
+    }
+
+    var body: some View {
+        WordsRow { shown, focus in
+            ViewThatFits(in: .horizontal) {
+                line(narrow: false, shown: shown, focus: focus)
+                line(narrow: true, shown: shown, focus: focus)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        identity.frame(maxWidth: .infinity, alignment: .leading)
+                        actions(shown: shown, focus: focus)
+                    }
+                    HStack(spacing: 12) { popups(false) }.focused(focus, equals: 1).padding(.leading, 38)
+                }
+            }
+            .padding(.vertical, 8)
+        }
     }
 }

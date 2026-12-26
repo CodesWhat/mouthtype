@@ -6,25 +6,20 @@ struct TypedDeliverySection: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
-        DesignSection(
-            eyebrow: "TYPE INSTEAD OF PASTE",
-            footer:
-                "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't confirm typed text landed, so Send after inserting doesn't follow it."
+        SettingsSection(
+            title: "Type instead of paste",
+            footer: SettingsFootnote.typed
         ) {
-            if model.typedDeliveryBundleIDs.isEmpty {
-                DesignRow(title: "Off", detail: "No apps yet. Every app gets a paste.") { addButton }
-            } else {
-                ForEach(model.typedDeliveryBundleIDs, id: \.self) { bundleID in
-                    appRow(bundleID)
-                }
-                DesignRow(title: "Add app") { addButton }
+            ForEach(model.typedDeliveryBundleIDs, id: \.self) { bundleID in
+                appRow(bundleID)
             }
+            SettingsRow(.typedApps) { addButton }
             if let error = model.typedDeliveryError { ModalCardNote(text: error, tone: .red) }
         }
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseTypedDeliveryApplication).buttonStyle(.designSecondary).fixedSize()
+        Button("Add App…", action: model.chooseTypedDeliveryApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that gets typed text instead of a paste").accessibilityIdentifier("settings-typed-delivery-add")
     }
 
@@ -44,6 +39,6 @@ struct TypedDeliverySection: View {
             .buttonStyle(.plain).accessibilityLabel("Remove \(name) from Type instead of paste")
             .accessibilityIdentifier("settings-typed-delivery-remove")
         }
-        .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 6).frame(minHeight: 40)
+        .padding(.vertical, 6).frame(minHeight: 48)
     }
 }

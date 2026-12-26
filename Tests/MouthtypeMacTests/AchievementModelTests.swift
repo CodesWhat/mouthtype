@@ -218,9 +218,10 @@ private final class CallCounter: @unchecked Sendable {
     }
 
     @Test func tilesFlowIntoAsManyColumnsAsFit() {
-        #expect(AchievementFlow.columns(for: 700) == 3)
-        #expect(AchievementFlow.columns(for: 450) == 2)
-        #expect(AchievementFlow.columns(for: 300) == 1)
+        // Six columns across the 800 pt page, fewer as it narrows.
+        #expect(AchievementFlow.columns(for: 800) == 6)
+        #expect(AchievementFlow.columns(for: 700) == 5)
+        #expect(AchievementFlow.columns(for: 300) == 2)
         #expect(AchievementFlow.columns(for: 0) == 1)
     }
 }

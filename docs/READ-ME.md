@@ -7,7 +7,7 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 1. Download the DMG from https://mouthtype.app/download and open it.
 2. Drag Mouthtype.app into Applications. Quit an older running Mouthtype before replacing it.
 3. Open Mouthtype from Applications.
-4. Follow Set Up Mouthtype, one card at a time. Allow Microphone access, then grant Accessibility in System Settings and return to the app. Each card advances when its prerequisite is ready. Reopen setup from Settings → Health → Set Up Mouthtype if you defer it.
+4. Follow Set Up Mouthtype, one step at a time. Allow Microphone access, then grant Accessibility in System Settings and return to the app. A permission moves on by itself once granted; press Continue for the rest. Reopen setup from Settings → Health → Set Up Mouthtype if you defer it.
 5. Wait for the speech model to download and prepare. Downloads need internet access; transcription and cleanup run on your Mac. Basic cleanup works without a cleanup-model download. Optional Fast is roughly 1.4 GB; Thorough is roughly 5.2 GB.
 6. Click a blank TextEdit document. Hold Fn, say a sentence, then release. Wait for text to appear. Dictate another sentence without clicking or typing between takes. Confirm one insertion per take and a space between them.
 
@@ -257,7 +257,7 @@ Home gets your recent takes and stats, and saved spellings get suggestions.
 Transform Selection chips, optional boosted recognition and per-rule cleanup levels.
 
 - Added: The Fix grammar, Make shorter, More formal and More casual chips in the Transform Selection panel rewrite a selection on the Thorough model. You get an editable result with Accept, Retry and Cancel. Accept replaces the text only if the original app, field and selection still match, and <kbd>Command</kbd>+<kbd>Z</kbd> or Copy original gets the old text back.
-- Added: Boost my saved words while recognising is off by default. It favours your saved spellings during recognition. First use downloads an English speech model of about 100 MB, and dictation never waits for it.
+- Added: Boost my saved words while recognizing is off by default. It favors your saved spellings during recognition. First use downloads an English speech model of about 100 MB, and dictation never waits for it.
 - Added: App and website rules can set a cleanup level as well as a tone, so cleanup can be on for one app while it's off elsewhere.
 - Changed: Formal tone now removes or softens swearing at Basic, Fast and Thorough.
 - Changed: Saved spellings warn when a heard form is an everyday word, like "win", and those aren't used as boost hints.
@@ -302,7 +302,7 @@ RC.3 fixes what the rc.2 reviews found.
 - Added: The menu bar icon is lips that open with your voice. The app icon and the first-run setup window are redrawn, and Settings has a new layout with a glass sidebar.
 - Added: Pill size is Automatic, Standard or Large, and Pill style adds Glass, Matrix and Minimal beside Classic and Hi-Fi.
 - Added: Delivery cards follow the chosen style and size, including a pixel-art card for Hi-Fi.
-- Added: Appearance has a live preview with a Light or Dark swatch, and Hi-Fi has a readout colour. Glass and the glass windows use a solid background under Reduce Transparency.
+- Added: Appearance has a live preview with a Light or Dark swatch, and Hi-Fi has a readout color. Glass and the glass windows use a solid background under Reduce Transparency.
 - Changed: Update checks are now on by default without a prompt. Dictation, cleanup and delivery behavior did not change.
 
 > [!NOTE]
@@ -443,7 +443,7 @@ Cleanup is off when the config has no `cleanup` key (`setup_speech.py` writes `b
 
 History, dictionary, settings and recordings stay on your Mac. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
-- In **Settings > Advanced > Storage**, choose 1, 7, 14, 30 or 90 days, or No age limit, plus a 2 GB or 10 GB limit. Defaults stay 90 days and 2 GB.
+- In **Settings > Advanced > History and storage**, choose 1, 7, 14, 30 or 90 days, or No age limit, plus a 2 GB or 10 GB limit. Defaults stay 90 days and 2 GB.
 - Changes apply at the next launch to eligible files in the current archive. Completed recordings follow the selected age and size limits; recovery audio joins that policy after a 30-day grace period. Files without a matching database record and recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.
 - Removed audio cannot be restored. See [saved audio](https://docs.mouthtype.app/privacy-and-data/saved-audio/).
 - The data directory is `~/Library/Application Support/Mouthtype`. Uninstalling the app does not remove it.

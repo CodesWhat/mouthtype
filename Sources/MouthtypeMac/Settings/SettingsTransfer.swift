@@ -154,6 +154,8 @@ struct SettingsImportResult: Equatable {
     static func apply(_ plan: SettingsImportPlan, to model: SettingsModel) throws -> SettingsImportResult {
         if let problem = plan.problem { throw SettingsFile.Refusal(message: problem) }
         try saveLibraries(plan, model: model)
+        // A box's leftover spaces must not cover what the file brings.
+        model.dropUnchangedDrafts()
         var result = SettingsImportResult(spellings: plan.spellings.count, phrases: plan.phrases.count)
         // The setters compare with what the model holds, so it has to match what is saved.
         model.refresh()

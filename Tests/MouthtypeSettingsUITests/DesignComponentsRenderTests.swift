@@ -125,6 +125,7 @@ import Testing
         #expect(hex(DesignPalette.NS.c0, .aqua) == "EFF4E4" && hex(DesignPalette.NS.c4, .aqua) == "3B4F0E")
         #expect(hex(DesignPalette.NS.c1, .darkAqua) == "556535" && hex(DesignPalette.NS.c4, .darkAqua) == "DBEBBA")
         #expect(hex(DesignPalette.NS.track, .aqua) == "D9D9DE" && hex(DesignPalette.NS.key, .darkAqua) == "38383B")
+        #expect(hex(DesignPalette.NS.switchOff, .aqua) == "7F7F85" && hex(DesignPalette.NS.switchOff, .darkAqua) == "7C7C82")
     }
 
     @Test func limeFillCarriesDarkInkAndAccentMarkClearsThreeToOne() {
@@ -155,12 +156,18 @@ import Testing
             (DesignPalette.NS.warningText, DesignPalette.NS.bg), (DesignPalette.NS.warningText, DesignPalette.NS.surface),
             (DesignPalette.NS.danger, DesignPalette.NS.surface),
         ]
+        // The capsule of a switch that is off is a control's edge, not text.
+        let switchGrounds = [DesignPalette.NS.bg, DesignPalette.NS.surface, DesignPalette.NS.panel, DesignPalette.NS.soft]
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let appearance = try #require(NSAppearance(named: name))
             appearance.performAsCurrentDrawingAppearance {
                 for (text, ground) in pairs {
                     let (a, b) = (luminance(text.usingColorSpace(.sRGB)!), luminance(ground.usingColorSpace(.sRGB)!))
                     #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(text) on \(ground), \(name.rawValue)")
+                }
+                for ground in switchGrounds {
+                    let a = luminance(DesignPalette.NS.switchOff.usingColorSpace(.sRGB)!), b = luminance(ground.usingColorSpace(.sRGB)!)
+                    #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 3, "switch off on \(ground), \(name.rawValue)")
                 }
             }
         }

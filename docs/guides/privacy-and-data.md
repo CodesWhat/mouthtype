@@ -48,7 +48,7 @@ If you set `HF_HUB_CACHE` or `HF_HOME`, the cleanup models may be in that locati
 
 ## Retention
 
-Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → Storage**.
+Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → History and storage**.
 
 - **Keep text for:** Forever (the default), 1 year, 90 days, 30 days, 7 days or 1 day. A take older than the limit loses its text, the text from before cleanup, its search entry, word timings, page title and website, and the words in its edit and correction records.
 - The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export. An [imported take](#importing-history) counts in none of those, so its row is deleted.
@@ -74,7 +74,7 @@ To take an import back out, choose **Remove imported history…** in the same pl
 
 ## Deleting a take
 
-To remove several takes from Home, click **Select takes**, check the ones you want to remove, then click **Delete selected** and confirm. Changing the search clears your selection. Takes being recovered or inserted stay in your history.
+To remove several takes from Home, choose **Manage takes > Select takes**, check the ones you want to remove, then click **Delete selected** and confirm. Changing the search clears your selection. Takes being recovered or inserted stay in your history.
 
 On Home, right-click the take, choose **Delete this take** and confirm on the row within three seconds. Delete is permanent: the text, the saved audio and the history row are removed, and the take's words leave Stats. Paste Last falls back to your previous take. A take that is being recovered can't be deleted until recovery finishes.
 

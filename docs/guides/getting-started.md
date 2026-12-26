@@ -35,13 +35,13 @@ Mouthtype needs both.
 | Microphone | How it hears you. |
 | Accessibility | How the shortcut works and how text gets into the app you're using. |
 
-On the first launch with either one missing, **Set Up Mouthtype** opens and walks you through it one card at a time.
+On the first launch with either one missing, **Set Up Mouthtype** opens and walks you through it one step at a time.
 
 1. Allow Microphone when macOS asks.
 2. Turn Mouthtype on under System Settings → Privacy & Security → Accessibility.
 3. Come back to the app.
 
-Each card moves on once its step is done, and Mouthtype checks Accessibility about once a second, so you don't need to relaunch.
+A permission step moves on once it's granted, and Mouthtype checks Accessibility about once a second, so you don't need to relaunch.
 
 > [!TIP]
 > If you close setup, it doesn't nag again on the next launch. Reopen it any time from **Settings → Health → Set Up Mouthtype**.
@@ -50,7 +50,7 @@ Each card moves on once its step is done, and Mouthtype checks Accessibility abo
 
 The speech model and a small speech detector download on first launch. Setup shows the progress. Downloads need internet access. After that, recognition runs on your Mac.
 
-Choose **Try a test take** in Setup to see what Mouthtype hears. Speak for up to four seconds. The result stays in Setup, and Mouthtype saves neither the audio nor the transcript. You can skip the test.
+Choose **Try a test take** in Setup to see what Mouthtype hears. Speak for up to 15 seconds and press Stop when you're done. Setup then shows how fast you spoke next to typing, if the take was long enough to measure. The result stays in Setup, and Mouthtype saves neither the audio nor the transcript. You can skip the test.
 
 Basic cleanup works with no extra download. The optional Fast and Thorough cleanup models download only when you ask for them. Until the one you picked is ready, Mouthtype uses Basic. See [Cleanup and Style](cleanup-and-style.md).
 

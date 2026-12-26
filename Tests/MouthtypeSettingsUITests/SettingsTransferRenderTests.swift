@@ -10,9 +10,9 @@ import Testing
         let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         FontRegistry.registerBundledFonts()
-        #expect(AdvancedSection.allCases.last == .settingsFile)
+        #expect(AdvancedSection.allCases.last == .files, "the settings file rows end this section")
         for dark in [false, true] {
-            let row = SettingsFileSection(transfer: fixture.model.transfer)
+            let row = SettingsFileSection(transfer: fixture.model.transfer).panelRows(fixture.model)
                 .environment(\.designReading, DesignReading(enlarged: enlarged))
                 .padding(16).frame(width: 540).background(DesignPalette.bg)
             try render(row, width: 540, name: "settings-file-row\(enlarged ? "-easy" : "")", dark: dark)
@@ -170,7 +170,7 @@ import Testing
         let size = host.fittingSize
         #expect(size.width == width)
         // The Settings window can't be shorter than this, so a sheet that fits it fits the screen.
-        #expect(size.height <= SettingsTheme.windowSize.height, "\(name) is \(size.height) tall")
+        #expect(size.height <= SettingsTheme.minimumSize.height, "\(name) is \(size.height) tall")
         host.setFrameSize(size)
         host.layoutSubtreeIfNeeded()
         if atEnd {

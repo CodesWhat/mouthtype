@@ -107,10 +107,7 @@ final class PillController {
         let button = host.pauseButton
         button.isHidden = !pauseAvailable || (state != .recording && state != .handsFree)
         guard !button.isHidden else { return }
-        let body = skin.bodyFrame
-        let scale = pillScale.factor
-        let size = 28 * scale
-        let frame = CGRect(x: body.maxX + 8 * scale, y: body.midY - size / 2, width: size, height: size)
+        let frame = PillPauseButton.frame(beside: skin.bodyFrame, scale: pillScale.factor)
         if button.frame != frame { button.frame = frame }
     }
 

@@ -21,7 +21,7 @@ import UniformTypeIdentifiers
     private let translationAvailability: TranslationAvailability
     private let missingTranslationSources: MissingTranslationSources
     private let onTranslateShortcutChanged: @MainActor () -> Void
-    private var capsLockShortcut = false
+    private(set) var capsLockShortcut = false
     private var escapeShortcut = false
     let microphone: MicrophoneSettingsModel
     let dictationHook: DictationHook
@@ -50,10 +50,81 @@ import UniformTypeIdentifiers
         defaults.set($0, forKey: FileTranscriptionQueue.identifySpeakersKey)
         return nil
     }
-    /// The cleanup instruction boxes on screen that hold text which isn't saved.
-    private(set) var unsavedInstructions: Set<String> = []
-    func noteInstructions(_ editor: String, unsaved: Bool) {
-        if unsaved { unsavedInstructions.insert(editor) } else { unsavedInstructions.remove(editor) }
+    /// Instructions typed but not saved, by editor, so leaving a tab, row or page keeps them.
+    struct InstructionDraft: Equatable {
+        var text: String
+        /// False when it differs from what is saved only in ways saving would drop.
+        var isChange: Bool
+        /// The app or website it was typed for; nil for the box that covers every app.
+        var name: String?
+        /// Where it falls among the drafts, oldest first.
+        var order: Int
+    }
+    private(set) var instructionDrafts: [String: InstructionDraft] = [:]
+    @ObservationIgnored private var draftsStarted = 0
+    var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
+    /// The editor whose row Style should open, after Keep Editing.
+    var revealedInstructions: String?
+    /// Tells which built-in apps Style lists. Tests replace it.
+    @ObservationIgnored var appInstalled: (String) -> Bool = StyleRows.isInstalled
+    /// While set, style edits land here and nothing is saved.
+    @ObservationIgnored private var previewedStyles: AppCleanupStyles?
+
+    /// What `editor` holds now; nil, or the saved text, means there is no draft.
+    func keepInstructions(_ editor: String, _ text: String?, saved: String?, name: String? = nil) {
+        guard let text, text != saved ?? "" else { instructionDrafts[editor] = nil; return }
+        if instructionDrafts[editor] == nil { draftsStarted += 1 }
+        instructionDrafts[editor] = InstructionDraft(
+            text: text, isChange: CleanupInstructions.normalize(text) != saved, name: name,
+            order: instructionDrafts[editor]?.order ?? draftsStarted)
+    }
+
+    /// Forgets the drafts saving wouldn't change anything with, for `editor` or for all of them.
+    func dropUnchangedDrafts(_ editor: String? = nil) {
+        instructionDrafts = instructionDrafts.filter { $0.value.isChange || (editor != nil && $0.key != editor) }
+    }
+
+    /// Saves or clears what `editor` holds (nil clears) and drops its draft unless the save was refused. The box can't do this
+    /// itself by watching what is saved: clearing can take the row, and the box with it.
+    func commitInstructions(_ editor: String, _ text: String?, save: (String?) -> Void) {
+        save(text)
+        if appStylesError == nil { instructionDrafts[editor] = nil }
+    }
+
+    /// The Style context whose tab holds `editor`'s row; nil when no row does, as for the box on the Cleanup tab.
+    func instructionsContext(_ editor: String, in styles: AppCleanupStyles? = nil) -> StyleContextID? {
+        StyleRows.context(holding: String(editor.dropFirst(StyleInstructionsEditor.prefix.count)), in: styles ?? appStyles, installed: appInstalled)
+    }
+
+    /// Unsaved row drafts whose row Style no longer lists, so the Cleanup tab has to.
+    var strandedInstructions: [(editor: String, draft: InstructionDraft)] {
+        orderedDrafts.filter { $0.editor != StyleInstructionsEditor.global && instructionsContext($0.editor) == nil }
+    }
+
+    private var orderedDrafts: [(editor: String, draft: InstructionDraft)] {
+        instructionDrafts.filter(\.value.isChange).map { (editor: $0.key, draft: $0.value) }.sorted { $0.draft.order < $1.draft.order }
+    }
+
+    /// Where the drafts are, for the question that would drop them: the first, and how many more.
+    private func instructionsSubject(_ drafts: [(editor: String, draft: InstructionDraft)]) -> String {
+        guard let first = drafts.first else { return "" }
+        let subject = first.draft.name.map { "for \($0)" } ?? "on the Cleanup tab"
+        return drafts.count == 1 ? subject : "\(subject) and \(drafts.count - 1) more"
+    }
+
+    /// Runs `change` on the row `editor` belongs to. When it would take that row off the Style page and the row holds a draft,
+    /// it asks first.
+    func removeRow(withInstructions editor: String, _ change: () -> Void) {
+        guard instructionDrafts[editor] != nil else { return change() }
+        previewedStyles = appStyles
+        change()
+        let after = previewedStyles ?? appStyles
+        previewedStyles = nil
+        let vanishes = instructionsContext(editor) != nil && instructionsContext(editor, in: after) == nil
+        let asked = orderedDrafts.filter { $0.editor == editor }
+        if vanishes, !asked.isEmpty, !confirmDiscard(.removing, .instructions(instructionsSubject(asked))) { return }
+        change()
+        if vanishes, appStylesError == nil { instructionDrafts[editor] = nil }
     }
     /// Export and import of the settings file.
     @ObservationIgnored private(set) lazy var transfer = SettingsTransferModel(settings: self)
@@ -62,6 +133,16 @@ import UniformTypeIdentifiers
     /// The Settings modal over the window: whether it is up, and which of its pages shows.
     var settingsOpen = false
     var modalPage = SettingsModalPage.general
+    /// What's typed in the panel's search field. While it isn't empty the panel lists matches in place of the page.
+    var settingsQuery = "" { didSet { if settingsQuery != oldValue { settingsHighlight = 0 } } }
+    /// The match Return opens.
+    private(set) var settingsHighlight = 0
+    /// The row search last took the user to.
+    private(set) var settingsRevealed: SettingID?
+    /// Speaks search results to VoiceOver, whose focus stays in the search field.
+    @ObservationIgnored var announcer: any Announcer = SystemAnnouncer()
+    @ObservationIgnored var announcementDelay = Duration.milliseconds(700)
+    @ObservationIgnored private var searchAnnouncement: Task<Void, Never>?
     var previewWallpaper = PreviewWallpaper.dark
     var previewStatus: PreviewStatus?
     var websiteDomain = ""
@@ -87,6 +168,8 @@ import UniformTypeIdentifiers
     /// The Settings modal's footer switch. Adds the Advanced page to its nav.
     private(set) var easyReader = false
     private(set) var advancedOptions = false
+    /// Whether the main window's sidebar is hidden.
+    private(set) var sidebarHidden = false
     private(set) var sounds: Bool
     private(set) var quietAudioMode = QuietAudioMode.mute
     private(set) var matchKeyboardLanguage = false
@@ -215,11 +298,22 @@ import UniformTypeIdentifiers
         }
     }
 
-    enum DraftExit { case leaving, closing, quitting }
-    enum DraftKind { case spelling, phrase, customTransform }
+    enum DraftExit { case leaving, closing, quitting, removing }
+    enum DraftKind: Equatable {
+        case spelling, phrase, customTransform
+        /// Cleanup instructions, with where they are.
+        case instructions(String)
+    }
+
+    /// The draft closing or quitting would lose, if any.
+    var unsavedDraft: DraftKind? { pageDraft ?? instructionsDraft }
+
+    private var instructionsDraft: DraftKind? {
+        unsavedInstructions.isEmpty ? nil : .instructions(instructionsSubject(orderedDrafts))
+    }
 
     /// The draft on the current page that has unsaved edits, if any.
-    var unsavedDraft: DraftKind? {
+    private var pageDraft: DraftKind? {
         switch page {
         case .dictionary: spellings?.isDirty == true ? .spelling : nil
         case .transforms:
@@ -255,20 +349,63 @@ import UniformTypeIdentifiers
     /// Opens the Settings modal on `target`. Advanced falls back to General while the switch is off.
     func openSettings(_ target: SettingsModalPage = .general) {
         modalPage = target == .advanced && !advancedOptions ? .general : target
+        settingsQuery = ""
+        settingsRevealed = nil
         settingsOpen = true
     }
 
-    /// Turns the Advanced switch on and opens the Settings modal on it, for hints that point there.
-    func revealAdvanced() {
+    /// Turns the Advanced switch on and opens the Settings modal at `row` there, for hints that point at it.
+    func revealAdvanced(_ row: SettingID) {
         setAdvancedOptions(true)
         openSettings(.advanced)
+        settingsRevealed = row
     }
 
-    func closeSettings() { settingsOpen = false }
+    func closeSettings() {
+        settingsOpen = false
+        settingsQuery = ""
+        settingsRevealed = nil
+    }
+
+    /// Escape: an unfinished search goes first, then the panel.
+    func escapeSettings() {
+        if settingsQuery.isEmpty { closeSettings() } else { settingsQuery = "" }
+    }
+
+    func moveSettingsHighlight(by offset: Int, among matches: [SettingEntry]) {
+        let target = min(max(settingsHighlight + offset, 0), max(matches.count - 1, 0))
+        guard target != settingsHighlight, matches.indices.contains(target) else { return }
+        settingsHighlight = target
+        // The match moved to is worth more than a count still waiting to be read.
+        searchAnnouncement?.cancel()
+        announcer.announce("\(matches[target].title), \(matches[target].place)")
+    }
+
+    /// Reads out how many settings match, once the typing has settled.
+    func announceSearch(matches: Int) {
+        searchAnnouncement?.cancel()
+        guard !settingsQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let text = matches == 0 ? "No settings match" : matches == 1 ? "1 setting" : "\(matches) settings"
+        searchAnnouncement = Task { [announcementDelay, announcer] in
+            try? await Task.sleep(for: announcementDelay)
+            guard !Task.isCancelled else { return }
+            announcer.announce(text)
+        }
+    }
+
+    /// Opens the page a search result is on and shows its row, turning Advanced on for a result that lives there.
+    func chooseSetting(_ entry: SettingEntry) {
+        settingsQuery = ""
+        if entry.page == .advanced, !advancedOptions { setAdvancedOptions(true) }
+        if let page = entry.page { modalPage = page }
+        settingsRevealed = entry.anchor
+    }
 
     func selectModal(_ target: SettingsModalPage) {
         guard target != .advanced || advancedOptions else { return }
         modalPage = target
+        settingsQuery = ""
+        settingsRevealed = nil
     }
 
     func setAdvancedOptions(_ enabled: Bool) {
@@ -284,18 +421,36 @@ import UniformTypeIdentifiers
         easyReader = enabled
     }
 
+    static let sidebarHiddenKey = "settingsSidebarHidden"
+
+    func setSidebarHidden(_ hidden: Bool) {
+        sidebarHidden = hidden
+        defaults.set(hidden, forKey: Self.sidebarHiddenKey)
+    }
+
     static let advancedOptionsKey = "settingsAdvancedOptions"
 
     /// True when it is fine to leave the current page or close the window: there is no unsaved draft, or the user chose to discard it.
     func resolveDraft(_ exit: DraftExit, discard: Bool = true) -> Bool {
-        guard let kind = unsavedDraft else { return true }
-        guard confirmDiscard(exit, kind) else { return false }
-        if discard { discardDraft(kind) }
+        var kinds = [pageDraft].compactMap { $0 }
+        // Instructions are kept across pages, so only leaving the window or the app can lose them.
+        if exit != .leaving, let instructionsDraft { kinds.append(instructionsDraft) }
+        for kind in kinds where !confirmDiscard(exit, kind) {
+            // Keep Editing: the instructions may be rows away from what is showing.
+            if case .instructions = kind {
+                page = .style
+                settingsOpen = false
+                revealedInstructions = orderedDrafts.first?.editor
+            }
+            return false
+        }
+        if discard { kinds.forEach(discardDraft) }
         return true
     }
 
     func discardUnsavedDraft() {
-        if let kind = unsavedDraft { discardDraft(kind) }
+        if let kind = pageDraft { discardDraft(kind) }
+        instructionDrafts = [:]
     }
 
     private func discardDraft(_ kind: DraftKind) {
@@ -303,23 +458,35 @@ import UniformTypeIdentifiers
         case .spelling: spellings?.cancel()
         case .phrase: phrases?.cancel()
         case .customTransform: customTransforms?.cancel()
+        case .instructions: instructionDrafts = [:]
         }
         // A page can hold two drafts; dropping one must not leave the other to be lost silently on the next exit.
-        if let rest = unsavedDraft, rest != kind { discardDraft(rest) }
+        if case .instructions = kind { return }
+        if let rest = pageDraft, rest != kind { discardDraft(rest) }
+    }
+
+    static func question(_ exit: DraftExit, _ kind: DraftKind) -> (message: String, detail: String) {
+        let message =
+            switch kind {
+            case .spelling: "Discard this unsaved spelling?"
+            case .phrase: "Discard this unsaved phrase?"
+            case .customTransform: "Discard this unsaved transform?"
+            case .instructions(let subject): "Discard your unsaved cleanup instructions \(subject)?"
+            }
+        let save = if case .instructions = kind { "Save them" } else { "Save it" }
+        let detail =
+            switch exit {
+            case .closing: "\(save) before closing, or discard the draft."
+            case .quitting: "\(save) before quitting, or discard the draft."
+            case .leaving: "\(save) before leaving this page, or discard the draft."
+            case .removing: "Removing this row drops them."
+            }
+        return (message, detail)
     }
 
     static func askToDiscard(_ exit: DraftExit, _ kind: DraftKind) -> Bool {
         let alert = NSAlert()
-        switch kind {
-        case .spelling: alert.messageText = "Discard this unsaved spelling?"
-        case .phrase: alert.messageText = "Discard this unsaved phrase?"
-        case .customTransform: alert.messageText = "Discard this unsaved transform?"
-        }
-        switch exit {
-        case .closing: alert.informativeText = "Save it before closing, or discard the draft."
-        case .quitting: alert.informativeText = "Save it before quitting, or discard the draft."
-        case .leaving: alert.informativeText = "Save it before leaving this page, or discard the draft."
-        }
+        (alert.messageText, alert.informativeText) = question(exit, kind)
         alert.addButton(withTitle: "Keep Editing")
         alert.addButton(withTitle: "Discard")
         return alert.runModal() == .alertSecondButtonReturn
@@ -501,6 +668,7 @@ import UniformTypeIdentifiers
         dictationHook.recheck()
         easyReader = defaults.bool(forKey: Self.easyReaderKey)
         advancedOptions = defaults.bool(forKey: Self.advancedOptionsKey)
+        sidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
         audioRetention = AudioRetentionPreference.load(defaults)
         textRetention = TextRetentionPreference.load(defaults)
         livePreview = LivePreviewPreference.isEnabled(defaults)
@@ -547,6 +715,11 @@ import UniformTypeIdentifiers
         spokenSendEnabled = sendSettings.spokenSendEnabled
         spokenSendPhrases = sendSettings.spokenSendPhrases
         spokenToneEnabled = SpokenToneSettings(defaults: defaults).enabled
+        reloadAppStyles()
+    }
+
+    /// Reads the saved rules again. This clears a refused edit's error, and keeps one for rules that can't be read.
+    func reloadAppStyles() {
         do { appStyles = try AppCleanupStyles.load(defaults); appStylesError = nil } catch { appStylesError = error.localizedDescription }
     }
 
@@ -590,6 +763,11 @@ import UniformTypeIdentifiers
     }
 
     func updateAppStyles(_ change: (inout AppCleanupStyles) throws -> Void) {
+        if var preview = previewedStyles {
+            try? change(&preview)
+            previewedStyles = preview
+            return
+        }
         do {
             var current = try AppCleanupStyles.load(defaults)
             try change(&current)

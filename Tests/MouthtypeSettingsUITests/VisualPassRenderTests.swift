@@ -6,6 +6,24 @@ import Testing
 
 @testable import MouthtypeMac
 
+extension SetupModel {
+    /// Opens on Welcome and continues to `target`, pressing the shortcut on the way past its check.
+    func walk(to target: SetupStep) {
+        open(welcome: true)
+        while step < target {
+            let before = step
+            if before == .shortcut, !shortcutPressed {
+                windowKeyChanged(true)
+                _ = interceptShortcut(.pressed(at: 0), recording: false)
+                _ = interceptShortcut(.released(at: 1), recording: false)
+                windowKeyChanged(false)
+            }
+            advance()
+            if step == before { break }
+        }
+    }
+}
+
 /// Offscreen renders of the 0.6.0 UI pieces for an eyes pass. Runs only when `MOUTHTYPE_VISUAL_PASS_DIR` names a
 /// directory, and writes one light and one dark PNG per piece there. Every model runs on a throwaway defaults suite, and
 /// no window is ever shown. Open menus and a live sheet cannot draw offscreen, so those are not faked here.
@@ -168,7 +186,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
 
     private func setupBitmap(_ model: SetupModel, dark: Bool, size: NSSize) throws -> NSBitmapImageRep {
         let host = NSHostingView(
-            rootView: SetupView(model: model, actions: SetupActions(), solid: true).environment(\.colorScheme, dark ? .dark : .light))
+            rootView: SetupView(model: model, actions: SetupActions()).environment(\.colorScheme, dark ? .dark : .light))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host
@@ -205,7 +223,8 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
                 CleanupModelStatus(level: .medium, name: "Gemma 4 E4B", sizeMB: 5150, status: .available, selected: false),
             ])
         let model = SetupModel(diagnostics: diagnostics, engine: host, microphone: mic, cleanup: listing, testTake: take, defaults: defaults)
-        #expect(model.readiness.step == .ready)
+        #expect(model.readiness.isReady)
+        model.walk(to: .testTake)
         #expect(model.step == .testTake)
         return model
     }
@@ -228,8 +247,7 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         let idle = take(level: 0.3, text: "")
         let idleModel = try await readyModel(defaults: defaults, take: idle)
         try both("e2-setup-take-idle") { try setupBitmap(idleModel, dark: $0, size: size) }
-        // The real window is fixed at `contentSize`; this taller frame shows whatever the last card holds below it.
-        try both("e2b-setup-ready-tall") { try setupBitmap(idleModel, dark: $0, size: NSSize(width: size.width, height: 800)) }
+        try both("e2b-setup-take-minimum") { try setupBitmap(idleModel, dark: $0, size: SetupWindow.minimumSize) }
 
         let ticks = TickGate(limit: 6)
         let recording = take(level: 0.3, text: "", sleep: { _ in try await ticks.tick() })
@@ -277,10 +295,9 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
             return
         }
         try both("e0-setup-test-take-download") { try setupBitmap(mixed, dark: $0, size: size) }
-        mixed.finishTestTake()
+        mixed.advance()
         #expect(mixed.step == .models)
         try both("e1-setup-models-mixed") { try setupBitmap(mixed, dark: $0, size: size) }
-        // The window scrolls its card at `contentSize`, so the Names row sits below the fold. The list alone shows all four rows.
         let list = SetupModelsList(
             entries: mixed.modelEntries, retrySpeech: {}, downloadNames: {}, downloadCleanup: { _ in }, cancelCleanup: { _ in }
         ).padding(24)
@@ -290,9 +307,12 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
     // MARK: f, g. Style page
 
     private func stylePage(_ model: SettingsModel, _ tab: StyleTab) -> some View {
-        DesignPage(title: "Your words. Your way.", summary: "A tone for each kind of writing, and the apps that count as each kind.") {
-            StylePage(model: model, actions: SettingsActions(cleaner: VisualCleaner()), initialTab: tab)
-        }
+        StylePage(model: model, actions: SettingsActions(cleaner: VisualCleaner()), initialTab: tab)
+    }
+
+    /// The store a standalone instructions box keeps its draft in.
+    private func editorModel() throws -> SettingsModel {
+        SettingsModel(defaults: try #require(TestDefaults.suite(TestDefaults.name("VisualPassEditor"))))
     }
 
     @Test func cleanupInstructions() throws {
@@ -313,9 +333,10 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
         }
         // The per-app box opens from a private @State on the row, so it renders as the editor itself with that rule's text.
         for (label, saved) in [("short", "Short and friendly. No bullet points in channels."), ("near-cap", String("x".repeated(to: CleanupInstructions.maxLength - 3)))] {
+            let model = try editorModel()
             let content = DesignCard {
                 StyleInstructionsEditor(
-                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions for Slack", identifier: "visual-pass-\(label)"
+                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions for Slack", identifier: "visual-pass-\(label)", model: model
                 ) { _ in }
                 .padding(.horizontal, 14).padding(.vertical, 12)
             }.padding(20)
@@ -384,9 +405,10 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
     @Test func startFromPresetButton() throws {
         let chosen = try #require(CleanupInstructionPresets.all.first)
         for (label, saved) in [("empty", nil), ("preset-text", StyleInstructionsEditor.draft(startingFrom: chosen))] as [(String, String?)] {
+            let model = try editorModel()
             let content = DesignCard {
                 StyleInstructionsEditor(
-                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions", identifier: "visual-pass-preset-\(label)"
+                    saved: saved, placeholder: StyleContextID.work.instructionsExample, label: "Instructions", identifier: "visual-pass-preset-\(label)", model: model
                 ) { _ in }
                 .padding(.horizontal, 14).padding(.vertical, 12)
             }.padding(20)
@@ -412,11 +434,12 @@ private let visualPassDirectory = ProcessInfo.processInfo.environment["MOUTHTYPE
             SendAfterInsertSettings(defaults: defaults).add("com.tinyspeck.slackmacgap")
             let model = SettingsModel(defaults: defaults)
             model.setSendChord(.commandReturn)
-            let section = ScrollView { SendAfterInsertSection(model: model).padding(20) }
+            let section = ScrollView { SendAfterInsertSection(model: model).panelRows(model).padding(20) }
             try both("k-press-return-after-inserting") { try SettingsRender.render(section, dark: $0, size: NSSize(width: 720, height: 420)) }
         }
         try throwaway { defaults in
-            let section = ScrollView { SendAfterInsertSection(model: SettingsModel(defaults: defaults)).padding(20) }
+            let empty = SettingsModel(defaults: defaults)
+            let section = ScrollView { SendAfterInsertSection(model: empty).panelRows(empty).padding(20) }
             try both("k-press-return-after-inserting-empty") { try SettingsRender.render(section, dark: $0, size: NSSize(width: 720, height: 350)) }
         }
     }

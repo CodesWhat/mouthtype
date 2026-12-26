@@ -78,14 +78,14 @@ Open **Dictionary** in the Mouthtype window sidebar to add, edit or delete words
 - Leaving Heard as empty fixes capitalization only.
 - Rules match whole words and phrases regardless of capitalization, so use a specific phrase for ambiguous common words. An exact “geoff → Jeff” rule leaves “Geoffrey” alone through model cleanup too.
 - The editor uses the existing local dictionary and learned corrections. It rejects blank or duplicate rules, preserves other entries, and keeps your draft if the file changes outside the editor.
-- **Edit dictionary file…** under Settings > Advanced > Files and keys still opens the file for manual repair.
+- **Edit dictionary file…** under Settings > Advanced > Files and automation still opens the file for manual repair.
 - Cleanup Off leaves words unchanged.
 
-Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on one line (long text fades out at the edge), and a tag: TEXT, n LINES, CLIPBOARD or DATE.
+Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on up to two lines, and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
 
 - **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
-- Below the phrases, **On selected text** lists the menu bar transforms and whether the Thorough model they need is ready.
-- **Your transforms** saves your own instructions for Transform Selection. The same page has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
+- The **On selected text** tab lists the menu bar transforms and whether the Thorough model they need is ready.
+- The **Your transforms** tab saves your own instructions for Transform Selection. **On selected text** has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
 - To revise your last take, leave the cursor at its end and choose **Edit Last Take by Voice**. To start from an empty field, choose **Draft by Voice**. Both menu commands show a preview. Only **Accept** changes the field.
 - For example, set “my work email” to your email address, then say it alone or inside a sentence. Matching ignores capitalization, uses whole phrases, and picks the longest match.
 - The library starts empty and is stored locally in `~/Library/Application Support/Mouthtype/phrases.json`.
@@ -108,7 +108,7 @@ To send a message as soon as you stop talking, open **Settings > Advanced > Send
 
 ## Match keyboard language
 
-If you switch keyboards to write in different languages, tick **Match keyboard** next to the Language picker in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
+If you switch keyboards to write in different languages, turn on the **Match keyboard** switch in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
 
 ## Type instead of paste
 
@@ -122,7 +122,7 @@ Normally every paste is plain text, so a phrase or cleanup instruction that writ
 
 It reads bold, italic, inline code, web and mail links, headings, bulleted and numbered lists with one nested level, and line breaks. Everything else stays as you said it. Markdown you typed into a phrase works too, so a phrase can paste a formatted signature or checklist.
 
-In apps that take rich text, the paste uses the font and size of the text by the cursor when the field reports them. An empty field usually doesn't, and an empty line after large text (over 18 points) gets Helvetica 12. Text colour isn't copied.
+In apps that take rich text, the paste uses the font and size of the text by the cursor when the field reports them. An empty field usually doesn't, and an empty line after large text (over 18 points) gets Helvetica 12. Text color isn't copied.
 
 It's careful, because dictated text is full of symbols. `2 * 3 * 4`, `snake_case_name`, `*.swift`, `#1` and file paths stay as they are. A list needs at least two lines, so one line starting with "- " or "1. " isn't one.
 
@@ -161,7 +161,7 @@ Open the **Cleanup** tab on the **Style** page to choose the cleanup path: Off k
 | Tone | What it does |
 | --- | --- |
 | Formal | Keeps sentence capitalization and punctuation, and removes or softens swearing at Basic, Fast and Thorough (Off bypasses cleanup). |
-| Casual | Keeps sentence capitalization and drops the final full stop. |
+| Casual | Keeps sentence capitalization and drops the final period. |
 | Very Casual | Also relaxes sentence capitalization while protecting names and technical spellings. |
 
 > [!NOTE]
@@ -171,7 +171,7 @@ Questions still keep their question marks. These presets don't add enthusiasm or
 
 To change the tone for one take, turn on **Switch tone by voice** on the Cleanup tab. It is off by default. Then start a take with "formal mode", "casual mode" or "very casual mode", and pause after it (the comma or period in the text comes from the pause), and that take is cleaned in that tone instead of the app's. The phrase is cut from the text and History keeps the text without it. Only the start of a take counts, so "Casual Friday is fun" and "I'm in formal mode now" are left alone, and a take that is only the phrase delivers nothing. With cleanup Off the phrase is still cut but no tone applies. Your saved tones don't change.
 
-To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone · by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
+To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
 
 ## Microphone, live words and files
 
@@ -211,11 +211,11 @@ Click is the default sound set: a bright key-down thunk to start, a duller key-u
 
 History, settings, dictionary and audio stay on this Mac. The default store is `~/Library/Application Support/Mouthtype/mouthtype.sqlite`; recordings are in its sibling `audio` directory. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
-**Settings > Advanced > Storage** offers 1, 7, 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
+**Settings > Advanced > History and storage** offers 1, 7, 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
 
 ## Move your settings to another Mac
 
-Open **Settings > Advanced > Settings file** and choose **Export…**. On the other Mac, choose **Import…**, check the list and click **Import**. The file carries your settings, dictionary and phrases, never your history or audio. [What's in the file](SETTINGS.md#settings-file).
+Open **Settings > Advanced > Files and automation** and choose **Export…**. On the other Mac, choose **Import…**, check the list and click **Import**. The file carries your settings, dictionary and phrases, never your history or audio. [What's in the file](SETTINGS.md#settings-file).
 
 ## Website
 

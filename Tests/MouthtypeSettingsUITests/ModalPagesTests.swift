@@ -11,7 +11,7 @@ import MouthtypeCore
     private func source(_ files: [String]) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let directory = root.appendingPathComponent("Sources/MouthtypeMac/Settings")
-        return try files.map { try String(contentsOf: directory.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
+        return try (files + ["SettingsSearch"]).map { try String(contentsOf: directory.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
     }
 
     private func makeModel() throws -> SettingsModel {
@@ -63,15 +63,18 @@ import MouthtypeCore
         ] {
             #expect(text.contains(needle), "Health is missing \(needle)")
         }
-        #expect(!text.contains("AudioRetentionSection"), "audio retention moved to Advanced")
+        // Read from the page alone: the search list, which the other needles include, names the retention footnote.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let page = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/Settings/SettingsDiagnosticsView.swift"), encoding: .utf8)
+        #expect(!page.contains("AudioRetentionSection"), "audio retention moved to Advanced")
     }
 
     @Test func advancedHoldsEveryOptionTheReadmeMovesThere() throws {
         let text = try source(["SettingsAdvancedPage", "AudioRetentionSection", "SendAfterInsertSection"])
         for needle in [
-            "SEND AFTER INSERTING", "settings-send-chord", "settings-send-after-insert-add", "settings-send-after-insert-remove",
+            "Send after inserting", "settings-send-chord", "settings-send-after-insert-add", "settings-send-after-insert-remove",
             "Boost saved words", "Learn from my corrections", "Remove fillers", "Spoken commands and lists",
-            "Format numbers", "Lowercase sentence starts", "Drop the final full stop", "Split long pastes", "Keep finished audio for",
+            "Format numbers", "Lowercase sentence starts", "Drop the final period", "Split long pastes", "Keep finished audio for",
             "Dictionary file", "Remap Fn to hide the emoji picker", "settings-audio-age", "settings-audio-size", "settings-remap-fn",
             "setBoostSavedWords", "setLearnCorrections", "setChunks", "toggleRemap", "editDictionary",
         ] {

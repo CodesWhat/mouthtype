@@ -122,17 +122,17 @@ import Testing
         preferences.set("hifi", forKey: "pillSkin")
         preferences.set("standard", forKey: "pillSize")
         let pill = PillController(level: { .silence }, defaults: preferences)
-        var backing: CGFloat = 1
+        let backing = Captured<CGFloat>(1)
         pill.screensSource = {
             [
                 PillPlacement.Screen(
                     frame: CGRect(x: 0, y: 0, width: 1280, height: 800), visibleFrame: CGRect(x: 0, y: 70, width: 1280, height: 705),
-                    backing: backing)
+                    backing: backing.value)
             ]
         }
         defer { pill.hide() }
         for next in [CGFloat(1), 2, 1] {
-            backing = next
+            backing.value = next
             pill.showRecording()
             #expect((pill.skin as? HiFiPillView)?.pillSize == CGSize(width: 219, height: 48))
             pill.hide()

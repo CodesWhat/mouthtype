@@ -135,13 +135,15 @@ final class MouthtypeSmokeTests: XCTestCase {
         try openMouthtypeWindow(page: "home")
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: Self.uiTimeout), "the Mouthtype window did not open")
 
-        // The sidebar pages and the heading each one shows (SettingsPage.headline).
-        let pages: [(id: String, heading: String)] = [
-            ("home", "Your recent takes."),
-            ("stats", "Your numbers."),
-            ("dictionary", "Your names, spelled right."),
-            ("transforms", "Say this, get that."),
-            ("style", "Your words. Your way."),
+        // The sidebar pages and what each one shows: a heading (SettingsPage.headline), or the heading's identifier where the
+        // heading is the user's shortcut (Home) or a word the sidebar also says.
+        let pages: [(id: String, heading: String?, identifier: String?)] = [
+            ("home", nil, "home-title"),
+            ("stats", nil, "stats-title"),
+            ("dictionary", nil, "dictionary-title"),
+            ("transforms", nil, "transforms-title"),
+            ("style", nil, "style-title"),
+            ("appearance", nil, "appearance-title"),
         ]
         // Reversed so the first click leaves Home and every later click really changes the page.
         var shown = 0
@@ -149,7 +151,8 @@ final class MouthtypeSmokeTests: XCTestCase {
             let row = element("settings-page-" + page.id)
             XCTAssertTrue(row.waitForExistence(timeout: Self.uiTimeout), "no sidebar row for \(page.id)")
             row.click()
-            XCTAssertTrue(app.staticTexts[page.heading].waitForExistence(timeout: Self.uiTimeout), "\(page.id) did not show \"\(page.heading)\"")
+            let title = page.identifier.map { element($0) } ?? app.staticTexts[page.heading ?? ""]
+            XCTAssertTrue(title.waitForExistence(timeout: Self.uiTimeout), "\(page.id) did not show its heading")
             shown += 1
         }
         XCTAssertGreaterThanOrEqual(shown, 3)

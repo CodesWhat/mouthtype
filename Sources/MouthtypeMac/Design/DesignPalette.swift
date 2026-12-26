@@ -43,7 +43,14 @@ enum DesignPalette {
         static let c3 = pair(light: 0x5C7E14, dark: 0xA6CD52)
         static let c4 = pair(light: 0x3B4F0E, dark: 0xDBEBBA)
         static let track = pair(light: 0xD9D9DE, dark: 0x3C3C40)
+        /// The capsule of a switch that is off, dark enough to see on the surfaces switches sit on.
+        static let switchOff = pair(light: 0x7F7F85, dark: 0x7C7C82)
         static let key = pair(light: 0xFFFFFF, dark: 0x38383B)
+        /// The page panel inset in the main window, and its hairline edge.
+        static let panel = pair(light: 0xFFFFFF, dark: 0x1F1F21)
+        static let panelEdge = pair(light: (0, 0, 0, 0.09), dark: (1, 1, 1, 0.10), contrastLight: (0, 0, 0, 0.45), contrastDark: (1, 1, 1, 0.5))
+        /// Icons and the version in the main window's sidebar: the Increase Contrast secondary ink, for easier reading.
+        static let sideGlyph = pair(light: 0x45454A, dark: 0xC8C8CC)
         /// The opaque ground under the sidebar tint (the last layer of `--side`).
         static let sideBase = pair(light: 0xE8E8EC, dark: 0x19191B)
         /// The two translucent stops of the `--side` 165deg gradient.
@@ -52,6 +59,8 @@ enum DesignPalette {
         /// Small secondary text on the sidebar wash. `ink2` light is 4.48:1 at the gradient's top end, so this steps just darker to hold 4.5:1.
         static let sideInk = pair(light: 0x58585C, dark: 0xB0B0B5, contrastLight: 0x3A3A3E, contrastDark: 0xD8D8DC)
         static let sideDanger = pair(light: 0xA90017, dark: 0xFF9A92)
+        /// The quiet fill on Home and Stats: a hovered row, the stats panel and the attention line.
+        static let soft = pair(light: 0xF3F3F5, dark: 0x2A2A2C)
     }
 
     static let bg = Color(nsColor: NS.bg)
@@ -61,6 +70,10 @@ enum DesignPalette {
     static let ink3 = Color(nsColor: NS.ink3)
     static let sideInk = Color(nsColor: NS.sideInk)
     static let sideDanger = Color(nsColor: NS.sideDanger)
+    static let soft = Color(nsColor: NS.soft)
+    static let panel = Color(nsColor: NS.panel)
+    static let panelEdge = Color(nsColor: NS.panelEdge)
+    static let sideGlyph = Color(nsColor: NS.sideGlyph)
     static let hair = Color(nsColor: NS.hair)
     static let hair2 = Color(nsColor: NS.hair2)
     static let accent = Color(nsColor: NS.accent)
@@ -80,6 +93,7 @@ enum DesignPalette {
     static let c3 = Color(nsColor: NS.c3)
     static let c4 = Color(nsColor: NS.c4)
     static let track = Color(nsColor: NS.track)
+    static let switchOff = Color(nsColor: NS.switchOff)
     static let key = Color(nsColor: NS.key)
     /// The chart ramp, one lime hue from light (c0) to dark. Charts draw non-highlighted marks in `track`, not from this ramp.
     static let chart: [Color] = [c0, c1, c2, c3, c4]
@@ -129,11 +143,15 @@ extension NSAppearance {
 /// The frosted sidebar ground (`--side`): a 165deg wash of two translucent tints. `solid` lays it over the opaque base, for Reduce
 /// Transparency and offscreen renders where glass cannot draw; otherwise the window's glass shows through the tint.
 struct DesignSidebarBackground: View {
+    /// How much of the opaque ground stays under the wash on glass. Enough that sidebar text holds 4.5:1 with anything, black or
+    /// white, behind the window.
+    static let glassVeil = 0.9
+
     var solid: Bool
 
     var body: some View {
         ZStack {
-            if solid { Color(nsColor: DesignPalette.NS.sideBase) }
+            Color(nsColor: DesignPalette.NS.sideBase).opacity(solid ? 1 : Self.glassVeil)
             LinearGradient(
                 colors: [Color(nsColor: DesignPalette.NS.sideTop), Color(nsColor: DesignPalette.NS.sideBottom)],
                 startPoint: UnitPoint(x: 0.37, y: 0), endPoint: UnitPoint(x: 0.63, y: 1))

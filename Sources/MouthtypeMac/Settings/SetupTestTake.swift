@@ -16,6 +16,8 @@ import Observation
         var micName: String?
         var peakDb: Double
         var kind: SilentTakeKind
+        /// The voiced audio, which is the time Stats measures a dictation by.
+        var speechMs: Int
 
         /// A take with words in it, whatever the level.
         var heardSpeech: Bool { !transcript.isEmpty }
@@ -24,8 +26,8 @@ import Observation
     /// The screen a take was started from, so closing one screen leaves the other's take alone.
     enum Owner: Equatable { case setup, settings }
 
-    /// How long a take records unless it is stopped sooner.
-    static let duration: Duration = .seconds(4)
+    /// How long a take records unless it is stopped sooner. Setup's is longer, so there is room to say enough to measure.
+    static func duration(for owner: Owner) -> Duration { owner == .setup ? .seconds(15) : .seconds(4) }
     /// The level shown while recording runs from this floor up to 0 dB.
     static let meterFloorDb = -60.0
 
@@ -42,6 +44,8 @@ import Observation
     private let sleep: @Sendable (Duration) async throws -> Void
     private var task: Task<Void, Never>?
     private var stopRequested = false
+    /// The input went away or changed while recording.
+    private var interrupted = false
     /// Runs when a take lets go of the microphone, so anything that was held off during the take can run.
     var onCaptureReleased: (@MainActor () -> Void)?
 
@@ -57,6 +61,7 @@ import Observation
         self.canStart = canStart
         self.language = language
         self.sleep = sleep
+        capture.onInterrupted = { [weak self] in self?.interrupt() }
     }
 
     var isBusy: Bool { state == .recording || state == .transcribing }
@@ -67,6 +72,7 @@ import Observation
     }
 
     static let busyMessage = "Mouthtype is busy with a dictation or a file. Try again in a moment."
+    static let interruptedMessage = "Your microphone changed. Try again."
 
     /// Starts a take. Does nothing while one runs or while a dictation holds the microphone.
     func start(owner: Owner = .setup) {
@@ -77,6 +83,7 @@ import Observation
             return
         }
         stopRequested = false
+        interrupted = false
         level = 0
         state = .recording
         let request = language()
@@ -86,6 +93,12 @@ import Observation
     /// Ends a recording early and goes on to transcribe it.
     func stop() {
         guard state == .recording else { return }
+        stopRequested = true
+    }
+
+    private func interrupt() {
+        guard state == .recording else { return }
+        interrupted = true
         stopRequested = true
     }
 
@@ -118,7 +131,7 @@ import Observation
         var peakDb = AudioFeatures.silenceDb
         var elapsed = Duration.zero
         let tick = Duration.milliseconds(100)
-        while elapsed < Self.duration, !stopRequested, !Task.isCancelled {
+        while elapsed < Self.duration(for: owner ?? .setup), !stopRequested, !Task.isCancelled {
             try? await sleep(tick)
             elapsed += tick
             let db = Double(readLevel())
@@ -128,6 +141,13 @@ import Observation
         if Task.isCancelled {
             await capture.cancel()
             state = .idle
+            onCaptureReleased?()
+            return
+        }
+        if interrupted {
+            await capture.cancel()
+            level = 0
+            state = .failed(Self.interruptedMessage)
             onCaptureReleased?()
             return
         }
@@ -154,6 +174,9 @@ import Observation
                 return
             }
         }
-        state = .finished(Outcome(transcript: transcript, micName: audio.deviceName, peakDb: features.peakDb, kind: kind))
+        state = .finished(
+            Outcome(
+                transcript: transcript, micName: audio.deviceName, peakDb: features.peakDb, kind: kind,
+                speechMs: Int(features.voicedMs.rounded())))
     }
 }

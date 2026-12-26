@@ -30,7 +30,7 @@ A size change applies the next time the pill shows up.
 
 ## Pill position
 
-**Bottom** (the default) puts the pill at the bottom centre of the screen the pointer is on. **Top** puts it at the top centre, just under the menu bar, with messages growing downward and delivery cards opening below it. A change applies the next time the pill shows up.
+**Bottom** (the default) puts the pill at the bottom center of the screen the pointer is on. **Top** puts it at the top center, just under the menu bar, with messages growing downward and delivery cards opening below it. A change applies the next time the pill shows up.
 
 ## Fonts and colors
 
@@ -40,7 +40,7 @@ Classic, Glass, Matrix, Minimal and Notch get a **Text font** choice. **Override
 | --- | --- | --- |
 | **Text font** | Classic, Glass, Matrix, Minimal, Notch | Your font choice. |
 | **Override individual fonts** | Classic, Glass, Matrix, Minimal, Notch | Heading, Body and Readout separately. Off by default. |
-| **Readout colour** | Hi-Fi | Amber, Cool white or Red. |
+| **Readout color** | Hi-Fi | Amber, Cool white or Red. |
 
 Hi-Fi's bitmap readouts keep their own artwork.
 
@@ -55,6 +55,6 @@ Hi-Fi's bitmap readouts keep their own artwork.
 ## Known quirks
 
 - Glass picks clear or smoked from the wallpaper behind it, so a dark window over a bright wallpaper can lower contrast. Try switching styles.
-- The Hi-Fi card falls back to the Classic card for text its pixel font can't draw.
+- The Hi-Fi card falls back to the Classic card for text its pixel font can't draw, including any accented letter.
 
 See the [known limits](../KNOWN-LIMITS.md).

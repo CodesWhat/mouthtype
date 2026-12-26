@@ -406,9 +406,9 @@ import Testing
             try store.recordInsertion(id, InsertionRecord(finalText: final))
             return id
         }
-        try take(0, raw: "um hello there", final: "Hello there.", app: "Notes")
-        try take(1, raw: "same words", final: "same words", app: nil)
-        try take(24 * 60 + 5, raw: "next day raw", final: "Next day.", app: "Mail")
+        _ = try take(0, raw: "um hello there", final: "Hello there.", app: "Notes")
+        _ = try take(1, raw: "same words", final: "same words", app: nil)
+        _ = try take(24 * 60 + 5, raw: "next day raw", final: "Next day.", app: "Mail")
         let secure = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120), timeZone: utc))
         try store.finishSecureTake(secure, InsertionRecord(finalText: "", target: DictationTarget(isSecure: true)))
         let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(180), timeZone: utc))
@@ -600,7 +600,68 @@ import Testing
         model.query = "zebra"
         #expect(model.emptyMessage == "Searching…")
         await model.reload()
-        #expect(model.emptyMessage == "No takes match \"zebra\".")
+        #expect(model.emptyMessage == "No takes match “zebra”.")
+    }
+
+    @Test func noTakesShowsOnlyAfterAnEmptyFirstAnswer() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        #expect(model.emptyMessage == "" && model.showsFirstTimeOutline)
+        await model.reload()
+        #expect(model.emptyMessage == "No takes yet. Use your shortcut and talk, and they land here.")
+        #expect(model.showsFirstTimeOutline)
+    }
+
+    @Test func clearingASearchKeepsWhatIsOnScreenUntilTheAnswer() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "planning agenda")
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+
+        model.query = "agenda"
+        await model.reload()
+        model.query = ""
+        #expect(model.takes.map(\.text) == ["planning agenda"])
+        await model.reload()
+        #expect(model.takes.map(\.text) == ["planning agenda"])
+
+        model.query = "zebra"
+        await model.reload()
+        model.query = ""
+        #expect(model.emptyMessage == "No takes match “zebra”.")
+        #expect(!model.showsFirstTimeOutline)
+        await model.reload()
+        #expect(model.takes.map(\.text) == ["planning agenda"])
+
+        // Cleared before the search answered.
+        model.query = "quartz"
+        model.query = ""
+        #expect(model.emptyMessage == "Searching…" && !model.showsFirstTimeOutline)
+    }
+
+    @Test func anAnswerForAnOldQueryArrivingLateIsDropped() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "planning agenda")
+        let model = HomeLogModel(store: store, observing: false)
+        let stale = FetchProbe()
+        defer { stale.release() }
+        model.fetchRecent = { store, limit in
+            let rows = try store.recentTakes(limit: limit)
+            stale.hold()
+            return rows
+        }
+        let old = Task { await model.loadText() }
+        await pollUntil { stale.started }
+        try #require(stale.started, "the read never started")
+        model.query = "zebra"
+        stale.release()
+        await old.value
+        #expect(model.takes.isEmpty && model.emptyMessage == "Searching…")
+        await model.loadText()
+        #expect(model.emptyMessage == "No takes match “zebra”.")
     }
 
     @Test func deleteIsRefusedWhileThatTakeIsBeingRecovered() async throws {
@@ -740,11 +801,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = HomeLogModel(store: store, observing: false)
         await model.reload()
-        #expect(model.emptyMessage == "No takes yet. Hold your shortcut and talk, and they land here.")
+        #expect(model.emptyMessage == "No takes yet. Use your shortcut and talk, and they land here.")
         model.query = "zebra"
         await model.reload()
         #expect(model.takes.isEmpty)
-        #expect(model.emptyMessage == "No takes match \"zebra\".")
+        #expect(model.emptyMessage == "No takes match “zebra”.")
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {

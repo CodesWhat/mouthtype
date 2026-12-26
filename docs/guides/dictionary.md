@@ -34,7 +34,7 @@ The editor rejects blank or duplicate rules, keeps your other entries, and holds
 
 At the top of the page, Mouthtype looks at your last 1,000 takes and suggests words to save: names it keeps mishearing, brand names that come out lowercase, and compounds that get split like "dry doc" for Drydock. It never reads takes from secure fields and never suggests an everyday word as something you said.
 
-Each suggestion shows what it would save, how often it was heard, and **Examples** from your takes.
+Each suggestion shows what it would save. **Examples** shows how often it was heard, with short fragments from your takes.
 
 - **Add** saves it. A brief **Undo** appears under the list.
 - **Dismiss** hides it. It only comes back if its count doubles.

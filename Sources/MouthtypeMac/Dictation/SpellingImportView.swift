@@ -11,17 +11,12 @@ struct SpellingImportView: View {
     static let previewRows = 6
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                DesignEyebrow(editor.importFileName.isEmpty ? editor.importSource.sheetEyebrow : "\(editor.importSource.sheetEyebrow) · \(editor.importFileName)").padding(.leading, 0)
-                Spacer(minLength: 12)
-                DesignCloseButton(label: "Close without importing") { editor.cancelImport() }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Import spellings.").font(DesignFont.serif(24)).foregroundStyle(DesignPalette.ink)
-                    .accessibilityAddTraits(.isHeader)
+        WordsSheet(title: "Import spellings", width: Self.width, closeLabel: "Close without importing", close: { editor.cancelImport() }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(editor.importFileName.isEmpty ? editor.importSource.sheetEyebrow : "\(editor.importSource.sheetEyebrow) · \(editor.importFileName)")
+                    .font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
                 Text(editor.importSource.summaryLine)
-                    .font(DesignFont.sans(12.5)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
+                    .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
             }
             if let preview = editor.importPreview, !preview.rows.isEmpty {
                 summary(preview)
@@ -36,21 +31,18 @@ struct SpellingImportView: View {
                     .font(DesignFont.sans(DesignFont.detail)).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .center, spacing: 12) {
-                Text(footnote).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                Text(footnote).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    Button("Cancel") { editor.cancelImport() }.buttonStyle(.designSecondary).keyboardShortcut(.cancelAction)
+                    Button("Cancel") { editor.cancelImport() }.buttonStyle(HomeQuietButtonStyle()).keyboardShortcut(.cancelAction)
                     let count = editor.importPreview?.additions.count ?? 0
                     Button("Import \(count) spelling\(count == 1 ? "" : "s")") { editor.confirmImport() }
-                        .buttonStyle(.designPrimary).disabled(!editor.canImport)
+                        .buttonStyle(.designPrimaryLarge).disabled(!editor.canImport)
                         .accessibilityIdentifier("spelling-confirm-import")
                 }.fixedSize()
             }
         }
-        .padding(EdgeInsets(top: 22, leading: 24, bottom: 20, trailing: 24))
-        .frame(width: Self.width)
-        .background(DesignPalette.bg)
     }
 
     // MARK: Summary

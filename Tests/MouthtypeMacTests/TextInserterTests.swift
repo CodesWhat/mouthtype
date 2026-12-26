@@ -1129,7 +1129,7 @@ private struct Rig {
             }
         }
         let result = await rig.inserter.pasteLast()
-        let dropped = try? #require(result)
+        let dropped: DeliveryResult? = result
         #expect(cleared)
         #expect(dropped?.method == DeliveryResult.Method.none && dropped?.finalText == "")
         #expect(dropped.flatMap { DeliveryCard.forDelivery($0, transcript: "") } == nil)
@@ -1494,14 +1494,14 @@ private struct Rig {
         let rig = Rig()
         primed(rig)
         rig.pasteboard.contents = original
-        var live = true
-        rig.inserter.liveScreenAway = { live }
+        let live = Captured(true)
+        rig.inserter.liveScreenAway = { live.value }
         let held = await rig.inserter.deliver("world", startFocus: nil)
         #expect(held.outcome == .failed(DeliveryResult.screenAwayReason) && rig.poster.posts == 0)
         // No timer or read-back is needed to get the user's clipboard back.
         #expect(rig.pasteboard.contents == original)
         #expect(!rig.inserter.clipboard.holdsPaste(rig.inserter.clipboard.pasteGeneration))
-        live = false
+        live.value = false
         let next = await rig.inserter.deliver("again", startFocus: nil)
         rig.inserter.cancelVerification()
         #expect(next.method == .paste && next.outcome == .unknown && rig.poster.posts == 1)
@@ -4023,12 +4023,12 @@ private struct Rig {
 
     @Test func aReturnIsDroppedWhenTheSystemSaysTheScreenIsAwayBeforeTheNotificationRuns() async {
         let rig = rig()
-        var live = false
-        rig.inserter.liveScreenAway = { live }
+        let live = Captured(false)
+        rig.inserter.liveScreenAway = { live.value }
         let start = FocusSnapshot(pid: 100, bundleID: app, role: "AXTextArea", element: element(100))
         let result = await rig.inserter.deliver("world", startFocus: start)
         rig.inserter.armReturn(after: result)
-        live = true
+        live.value = true
         await finish(rig)
         #expect(rig.poster.returns.isEmpty)
     }

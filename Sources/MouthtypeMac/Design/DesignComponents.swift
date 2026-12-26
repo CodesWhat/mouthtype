@@ -3,7 +3,8 @@ import SwiftUI
 
 // Shared redesign components ("Components as drawn" in the handoff). Page code reuses these instead of inventing its own:
 //
-//   DesignPage            scrolling page body: serif headline + summary over stacked sections, 32 pt side margins
+//   DesignPage            scrolling page body: serif headline + summary over stacked sections, centred up to a maximum width
+//   DesignList            bordered list with a hairline between rows; `.designListRow()` spaces a row, DesignListHeading names a group
 //   DesignPageHeader      the serif headline (28, or 24 in the Settings modal) and one summary line
 //   DesignSection         eyebrow label over a card, with an optional footer note
 //   DesignEyebrow         JetBrains Mono 10 uppercase label, .12em tracking
@@ -136,25 +137,55 @@ struct DesignInfoButton: View {
     }
 }
 
+/// The titles of the page headers on screen, so a test can read what a page calls itself.
+struct DesignPageTitles: PreferenceKey {
+    static let defaultValue: [String] = []
+    static func reduce(value: inout [String], nextValue: () -> [String]) { value += nextValue() }
+}
+
 struct DesignPageHeader<Trailing: View>: View {
     @Environment(\.designReading) private var reading
     let title: String
     var summary: String?
     var titleSize: CGFloat = DesignFont.headline
+    /// When set, the actions centre on a title row at least this tall and the summary runs under both.
+    var titleRowHeight: CGFloat?
+    var titleIdentifier: String?
     @ViewBuilder var trailing: () -> Trailing
 
+    private var heading: some View {
+        Text(title).font(DesignFont.serif(titleSize)).foregroundStyle(DesignPalette.ink)
+            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(titleIdentifier ?? "")
+            .preference(key: DesignPageTitles.self, value: [title])
+    }
+
+    @ViewBuilder private var subheading: some View {
+        if let summary {
+            Text(summary).font(DesignFont.sans(reading.body)).foregroundStyle(reading.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
+        if let titleRowHeight {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(DesignFont.serif(titleSize)).foregroundStyle(DesignPalette.ink)
-                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                if let summary {
-                    Text(summary).font(DesignFont.sans(reading.body)).foregroundStyle(reading.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    heading.frame(maxWidth: .infinity, alignment: .leading)
+                    trailing()
                 }
+                .frame(minHeight: titleRowHeight)
+                subheading
             }
-            Spacer(minLength: 0)
-            trailing()
+        } else {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    subheading
+                }
+                Spacer(minLength: 0)
+                trailing()
+            }
         }
     }
 }
@@ -165,29 +196,86 @@ extension DesignPageHeader where Trailing == EmptyView {
     }
 }
 
+/// The main window page measurements.
+enum DesignFrame {
+    /// Widest a single-column page gets, and Home with its side column.
+    static let columnWidth: CGFloat = 800
+    static let homeWidth: CGFloat = 1044
+    /// The least side margin, reached as the window narrows.
+    static let margin: CGFloat = 32
+    static let top: CGFloat = 36
+    static let bottom: CGFloat = 32
+    static let titleRow: CGFloat = 36
+    static let headerGap: CGFloat = 22
+    static let sectionGap: CGFloat = 18
+}
+
 /// A scrolling page: header, then sections 18 pt apart.
 struct DesignPage<Trailing: View, Content: View>: View {
     let title: String
     var summary: String?
+    var maxWidth: CGFloat = DesignFrame.columnWidth
+    var titleIdentifier: String?
     @ViewBuilder var trailing: () -> Trailing
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                DesignPageHeader(title: title, summary: summary, trailing: trailing)
-                content()
+            VStack(alignment: .leading, spacing: DesignFrame.headerGap) {
+                DesignPageHeader(
+                    title: title, summary: summary, titleRowHeight: DesignFrame.titleRow, titleIdentifier: titleIdentifier, trailing: trailing)
+                VStack(alignment: .leading, spacing: DesignFrame.sectionGap) { content() }
             }
-            .padding(.horizontal, 32).padding(.top, 40).padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .padding(.horizontal, DesignFrame.margin).padding(.top, DesignFrame.top).padding(.bottom, DesignFrame.bottom)
+            .frame(maxWidth: .infinity)
         }
-        .background(DesignPalette.bg)
+        .background(DesignPalette.panel)
     }
 }
 
 extension DesignPage where Trailing == EmptyView {
-    init(title: String, summary: String? = nil, @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: title, summary: summary, trailing: { EmptyView() }, content: content)
+    init(title: String, summary: String? = nil, titleIdentifier: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, summary: summary, titleIdentifier: titleIdentifier, trailing: { EmptyView() }, content: content)
+    }
+}
+
+/// A hairline-bordered list with a hairline between rows. Unlike `DesignCard` it has no fill or shadow of its own.
+struct DesignList<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Group(subviews: content()) { rows in
+            VStack(spacing: 0) {
+                ForEach(rows.indices, id: \.self) { index in
+                    if index > 0 { DesignHairline() }
+                    rows[index]
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
+    }
+}
+
+/// A group name inside a `DesignList`, such as a day.
+struct DesignListHeading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(DesignFont.sans(DesignFont.body, .semibold)).foregroundStyle(DesignPalette.ink2)
+            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            .padding(.init(top: 14, leading: 16, bottom: 6, trailing: 16))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension View {
+    /// The spacing of one `DesignList` row: 53 pt at least, 14 pt sides.
+    func designListRow() -> some View {
+        padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 53, alignment: .leading)
     }
 }
 
@@ -209,7 +297,7 @@ struct DesignSwitchStyle: ToggleStyle {
                     Capsule().fill(DesignPalette.accentMark)
                     Capsule().fill(DesignPalette.accent).padding(1)
                 } else {
-                    Capsule().fill(DesignPalette.track)
+                    Capsule().fill(DesignPalette.switchOff)
                 }
                 Circle().fill(Color.white).frame(width: knob, height: knob).shadow(color: .black.opacity(0.25), radius: 0.5, y: 1).padding(2)
             }
@@ -242,6 +330,12 @@ struct DesignPopup<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let choices: [DesignChoice<Value>]
+    /// A fixed width for the drawn control, with the value on the left and the chevron on the right.
+    var width: CGFloat?
+    /// When set, `width` is the smallest the control gets and it grows with a long value up to this.
+    var maxWidth: CGFloat?
+    /// The 32 pt popups on the Style and Appearance pages.
+    var large = false
 
     private var current: String { choices.first { $0.value == selection }?.label ?? "" }
 
@@ -252,12 +346,15 @@ struct DesignPopup<Value: Hashable>: View {
             }.pickerStyle(.inline).labelsHidden()
         } label: {
             HStack(spacing: 8) {
-                Text(current).font(DesignFont.sans(reading.detail)).foregroundStyle(DesignPalette.ink)
+                Text(current).font(DesignFont.sans(large ? 13.5 : reading.detail)).foregroundStyle(DesignPalette.ink).lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if width != nil { Spacer(minLength: 0) }
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(reading.secondary)
             }
-            .padding(.leading, 10).padding(.trailing, 8).frame(minHeight: reading.enlarged ? 32 : 28)
-            .background(RoundedRectangle(cornerRadius: 7).fill(DesignPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
+            .padding(.leading, 10).padding(.trailing, 8).frame(minWidth: width, maxWidth: maxWidth ?? width)
+            .fixedSize(horizontal: maxWidth != nil, vertical: false).frame(minHeight: reading.enlarged || large ? 32 : 28)
+            .background(RoundedRectangle(cornerRadius: large ? 8 : 7).fill(DesignPalette.surface))
+            .overlay(RoundedRectangle(cornerRadius: large ? 8 : 7).strokeBorder(DesignPalette.hair, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -271,6 +368,8 @@ struct DesignSegmented<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let choices: [DesignChoice<Value>]
+    /// 13.5 pt labels, as on the Appearance page.
+    var large = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -281,7 +380,7 @@ struct DesignSegmented<Value: Hashable>: View {
                 } label: {
                     HStack(spacing: 6) {
                         if let dot = choice.dot { Circle().fill(dot).frame(width: 9, height: 9) }
-                        Text(choice.label).font(DesignFont.sans(reading.detail, selected ? .medium : .regular))
+                        Text(choice.label).font(DesignFont.sans(large ? 13.5 : reading.detail, selected ? .medium : .regular))
                             .foregroundStyle(selected ? DesignPalette.ink : reading.secondary).fixedSize()
                     }
                     .padding(.horizontal, 12).frame(minHeight: 24)
@@ -331,6 +430,8 @@ struct DesignButtonStyle: ButtonStyle {
     @Environment(\.designReading) private var reading
     enum Kind { case primary, secondary }
     var kind: Kind = .secondary
+    /// The 32 pt buttons in a page's title row and a sheet's footer.
+    var large = false
     @Environment(\.isEnabled) private var isEnabled
 
     private func labelColour(_ role: ButtonRole?) -> Color {
@@ -339,11 +440,11 @@ struct DesignButtonStyle: ButtonStyle {
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7)
+        let shape = RoundedRectangle(cornerRadius: large ? 8 : 7)
         configuration.label
-            .font(DesignFont.sans(reading.detail, .medium))
+            .font(DesignFont.sans(large ? 13.5 : reading.detail, .medium))
             .foregroundStyle(labelColour(configuration.role))
-            .padding(.horizontal, 10).frame(minHeight: reading.enlarged ? 32 : 28)
+            .padding(.horizontal, large ? 13 : 10).frame(minHeight: reading.enlarged || large ? 32 : 28)
             .background(shape.fill(kind == .primary ? DesignPalette.accent : DesignPalette.surface))
             .overlay { shape.strokeBorder(kind == .secondary ? DesignPalette.hair : DesignPalette.accentMark, lineWidth: 1) }
             .overlay { if configuration.isPressed { shape.fill(Color.black.opacity(0.1)) } }
@@ -355,6 +456,8 @@ struct DesignButtonStyle: ButtonStyle {
 extension ButtonStyle where Self == DesignButtonStyle {
     static var designPrimary: DesignButtonStyle { DesignButtonStyle(kind: .primary) }
     static var designSecondary: DesignButtonStyle { DesignButtonStyle(kind: .secondary) }
+    static var designPrimaryLarge: DesignButtonStyle { DesignButtonStyle(kind: .primary, large: true) }
+    static var designSecondaryLarge: DesignButtonStyle { DesignButtonStyle(kind: .secondary, large: true) }
 }
 
 // MARK: Navigation
@@ -364,18 +467,23 @@ struct DesignNavRow: View {
     @Environment(\.designReading) private var reading
     let title: String
     let symbol: String
+    /// Drawn in place of `symbol` where SF Symbols has no match for the design.
+    var glyph: SidebarGlyph?
     var selected = false
     var height: CGFloat = 34
     /// A small accent dot at the trailing edge: something new is waiting on this page.
     var badge: String?
+    /// The main window draws larger rows than the Settings modal.
+    var titleSize: CGFloat?
+    var symbolSize: CGFloat = 16
+    var symbolColour: Color?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(selected ? DesignPalette.ink : reading.secondary).frame(width: 20).accessibilityHidden(true)
-                Text(title).font(DesignFont.sans(reading.body, .medium)).foregroundStyle(DesignPalette.ink)
+                icon.foregroundStyle(selected ? DesignPalette.ink : symbolColour ?? reading.secondary).frame(width: 20).accessibilityHidden(true)
+                Text(title).font(DesignFont.sans(titleSize ?? reading.body, .medium)).foregroundStyle(DesignPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if badge != nil { Circle().fill(DesignPalette.accentMark).frame(width: 8, height: 8).accessibilityHidden(true) }
@@ -386,6 +494,15 @@ struct DesignNavRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(badge.map { "\(title), \($0)" } ?? title).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private var icon: some View {
+        if let glyph {
+            SidebarGlyphShape(glyph: glyph).stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+                .frame(width: symbolSize + 3, height: symbolSize + 3)
+        } else {
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: symbolSize, weight: .regular))
+        }
     }
 }
 

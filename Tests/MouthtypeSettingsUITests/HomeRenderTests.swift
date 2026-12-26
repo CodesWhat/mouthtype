@@ -76,7 +76,7 @@ import SwiftUI
         empty.query = "no such words"
         await empty.loadText()
         #expect(empty.takes.isEmpty)
-        #expect(empty.emptyMessage == "No takes match \"no such words\".")
+        #expect(empty.emptyMessage == "No takes match “no such words”.")
         let emptyModel = SettingsModel(defaults: defaults, home: empty)
         emptyModel.page = .home
         try SettingsRender.save(try SettingsRender.render(model: emptyModel, actions: actions, dark: false), name: "home-no-match-light")
@@ -169,14 +169,14 @@ import SwiftUI
         diagnostics.accessibilityGranted = true
         diagnostics.hotkeyHealth = .listening
         #expect(diagnostics.attentionText == "Microphone access needed…")
-        func height(_ attention: String?) -> CGFloat {
+        func height(_ attention: SettingsDiagnostics.Attention?) -> CGFloat {
             let page = HomePage(model: HomeLogModel(store: nil, observing: false), attention: attention)
             return NSHostingView(rootView: page.frame(width: 700)).fittingSize.height
         }
-        let withBanner = height(diagnostics.attentionText)
+        let withBanner = height(diagnostics.attention)
         diagnostics.microphoneStatus = .authorized
         #expect(diagnostics.attentionText == nil)
-        let without = height(diagnostics.attentionText)
+        let without = height(diagnostics.attention)
         #expect(withBanner > without, "the banner adds a row only while attentionText is set")
     }
 

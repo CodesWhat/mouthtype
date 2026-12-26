@@ -228,7 +228,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     // MARK: Actions
 
     @Test func copyCopiesTheOriginalCaseText() throws {
-        let text = "Send the mockups to Sean, café-side, before Friday."
+        let text = "Send the mockups to Sean, “cafe-side”, before Friday."
         let rig = HiFiRig()
         rig.presenter.present(.pasteFailed(text))
         let copy = try #require(rig.cards.view.hifi?.buttonViews[.copy])
@@ -344,12 +344,29 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
     @Test func displayTextKeepsItsCaseInTheMixedFaceAndCapitalisesForTheCapsFace() throws {
         let assets = try #require(HiFiCardAssets.shared(.standard))
         let caps = assets.labelFont.metrics, body = assets.bodyFont.metrics
-        let typed = "Café “quoted” \u{2192} it\u{2019}s\u{2026}"
+        let typed = "Cafe “quoted” \u{2192} it\u{2019}s\u{2026}"
         #expect(HiFiCardText.display(typed, metrics: body) == "Cafe \"quoted\" \u{2192} it's...")
         #expect(HiFiCardText.display(typed, metrics: caps) == "CAFE \"QUOTED\" \u{2192} IT'S...")
         #expect(HiFiCardText.display("日本", metrics: body) == "??")
         // A letter the mixed face has no glyph for is not swapped for other letters.
         #expect(!HiFiCardText.canDraw("Straße", metrics: body))
+    }
+
+    /// French, Spanish, German, Polish and Vietnamese words: the faces hold no accented glyph, typed composed or not.
+    @Test(arguments: ["café", "cafe\u{301}", "Ça va", "mañana", "¿Qué?", "Köln", "Straße", "żółć", "Łódź", "tiếng Việt", "😀"])
+    func aLetterTheFaceHasNoGlyphForCantBeDrawn(text: String) throws {
+        let assets = try #require(HiFiCardAssets.shared(.standard))
+        #expect(!HiFiCardText.canDraw(text, metrics: assets.bodyFont.metrics))
+        // The title face is capitals only, and capitals write ß as SS, which is right German.
+        if !text.contains("ß") { #expect(!HiFiCardText.canDraw(text, metrics: assets.labelFont.metrics)) }
+    }
+
+    @Test(arguments: ["Send the notes by 5.", "“Quoted” and ‘single’", "it\u{2019}s 9\u{2013}5 \u{2014} done\u{2026}"])
+    func plainEnglishWithCurlyQuotesAndDashesStaysDrawable(text: String) throws {
+        let assets = try #require(HiFiCardAssets.shared(.standard))
+        #expect(HiFiCardText.canDraw(text, metrics: assets.bodyFont.metrics))
+        #expect(HiFiCardText.canDraw(text, metrics: assets.labelFont.metrics))
+        #expect(try #require(hifiView(.pasteFailed(text)).hifi).isHidden == false)
     }
 
     @Test func lineEndingsAreNormalizedBeforeDrawing() throws {
@@ -379,7 +396,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         let view = hifiView(.pasteFailed("Hello there."))
         #expect(view.showsHiFi && view.hifiCanDraw)
         let hifiSize = view.faceSize
-        for text in ["こんにちは、世界", "Привет мир", "Straße", "50 \u{20AC} \u{2022} done", "emoji \u{1F600}"] {
+        for text in ["こんにちは、世界", "Привет мир", "Straße", "Un café, s'il vous plaît", "50 \u{20AC} \u{2022} done", "emoji \u{1F600}"] {
             let card = DeliveryCard.pasteFailed(text)
             view.render(CardViewState(card: card), typography: Typography.current())
             #expect(!view.showsHiFi && !view.hifiCanDraw && view.hifi?.isHidden == true, "\(text)")
@@ -392,7 +409,7 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
         let pair = DeliveryCard.rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Шон"))
         view.render(CardViewState(card: pair), typography: Typography.current())
         #expect(!view.showsHiFi)
-        view.render(CardViewState(card: .pasteFailed("Back to Latin, café.")), typography: Typography.current())
+        view.render(CardViewState(card: .pasteFailed("Back to “plain” English \u{2014} done.")), typography: Typography.current())
         #expect(view.showsHiFi && view.hifi?.isHidden == false && view.faceSize.width == 224)
     }
 

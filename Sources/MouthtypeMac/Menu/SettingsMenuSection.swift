@@ -60,6 +60,10 @@ import AppKit
                 NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"),
                 NSMenuItem(title: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: ""),
             ])
+        // No target: the Mouthtype window takes it through the responder chain and names it Hide or Show.
+        let sidebar = NSMenuItem(title: SidebarToggle.label(hidden: false), action: #selector(SettingsNSWindow.toggleMouthtypeSidebar(_:)), keyEquivalent: "s")
+        sidebar.keyEquivalentModifierMask = [.command, .control]
+        add("View", [sidebar])
         add(
             "Window",
             [

@@ -138,9 +138,9 @@ import Testing
 
     @Test func aTestTakeFromSettingsReportsLevelThenText() async throws {
         var levels: [Double] = []
-        var holder: SetupTestTake?
-        let (model, take, capture) = try testModel(onTick: { if let holder { levels.append(holder.level) } })
-        holder = take
+        let holder = Captured<SetupTestTake?>(nil)
+        let (model, take, capture) = try testModel(onTick: { if let holder = holder.value { levels.append(holder.level) } })
+        holder.value = take
         model.testTake?.start()
         await settle(take)
         #expect(levels.contains { $0 > 0 }, "the level bar moves while recording")

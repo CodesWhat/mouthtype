@@ -83,6 +83,15 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
+    /// The trash on a phrase's row, which leaves the draft alone.
+    func delete(_ phrase: Snippet) {
+        guard !isDirty, !loadFailed else { return }
+        do {
+            try store.remove(phrase)
+            reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
     func draftSnapshot() -> DraftRecovery.Draft? {
         isDirty ? DraftRecovery.Draft(kind: .phrase, trigger: trigger, expansion: expansion) : nil
     }

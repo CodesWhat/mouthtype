@@ -7414,10 +7414,10 @@ private struct RewritingSmart: SmartCleaning {
     func aScriptChosenAfterTheTakeEndedGetsNoAppOrText(path: String) async {
         let rig = Rig()
         let events = watch(rig)
-        var chosen = false
-        rig.controller.wantsTakeEvents = { chosen }
+        let chosen = Captured(false)
+        rig.controller.wantsTakeEvents = { chosen.value }
         await endForLater(rig, path)
-        chosen = true
+        chosen.value = true
         await runAgain(rig, path)
         #expect(events.all.last?.outcome == .inserted)
         #expect(events.all.last?.app == nil && events.all.last?.text == nil)

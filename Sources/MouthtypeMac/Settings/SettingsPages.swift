@@ -32,12 +32,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     }
     var headline: String {
         switch self {
-        case .home: "Your recent takes."
-        case .stats: "Your numbers."
-        case .dictionary: "Names, spelled your way."
-        case .transforms: "Say this, get that."
-        case .style: "Your words. Your way."
-        case .appearance: "Clean by default. Personal by choice."
+        case .home: "Home"
+        case .stats: "Stats"
+        case .dictionary: "Dictionary"
+        case .transforms: "Transforms"
+        case .style: "Style"
+        case .appearance: "Appearance"
         }
     }
     var summary: String {
@@ -63,7 +63,7 @@ enum SettingsModalPage: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .microphone: "mic"
         case .mac: "laptopcomputer"
-        case .health: "heart.text.square"
+        case .health: "heart"
         case .advanced: "slider.horizontal.3"
         }
     }

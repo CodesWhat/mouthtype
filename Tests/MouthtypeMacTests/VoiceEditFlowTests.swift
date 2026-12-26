@@ -360,7 +360,7 @@ private final class Counter: @unchecked Sendable {
     }
 
     @Test func micLiveIsFalseWhileStartIsPendingAndTrueAfter() async {
-        var rig = Rig()
+        let rig = Rig()
         rig.recorder.holdStart = true
         let flow = rig.coordinator()
         let beginning = Task { await flow.begin() }
@@ -400,7 +400,7 @@ private final class Counter: @unchecked Sendable {
     }
 
     @Test func doneDuringSlowMicStartStillTranscribesExactlyOnce() async {
-        var rig = Rig()
+        let rig = Rig()
         rig.recorder.holdStart = true
         let flow = rig.coordinator()
         let beginning = Task { await flow.begin() }
@@ -417,7 +417,7 @@ private final class Counter: @unchecked Sendable {
     }
 
     @Test func cancelDuringSlowMicStartLeavesTheMicDeadAndDropsThePendingStop() async {
-        var rig = Rig()
+        let rig = Rig()
         rig.recorder.holdStart = true
         let flow = rig.coordinator()
         let beginning = Task { await flow.begin() }
@@ -436,7 +436,7 @@ private final class Counter: @unchecked Sendable {
     }
 
     @Test func aStartThatThrowsLeavesTheMicDead() async {
-        var rig = Rig()
+        let rig = Rig()
         rig.recorder.holdStart = true
         rig.recorder.startError = CocoaError(.fileReadUnknown)
         let flow = rig.coordinator()

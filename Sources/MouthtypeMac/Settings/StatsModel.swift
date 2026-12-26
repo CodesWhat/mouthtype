@@ -55,6 +55,9 @@ import Observation
     @ObservationIgnored private var achievementTask: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var counterObserver: NSObjectProtocol?
     @ObservationIgnored private nonisolated(unsafe) var inputsObserver: NSObjectProtocol?
+    /// Trophies are only looked at once Stats has been on screen, so showing the numbers on Home can't raise a trophy toast.
+    @ObservationIgnored private var trophiesDeferred = false
+    @ObservationIgnored private var statsWasShown = false
     /// Nil until the first load finishes.
     private(set) var snapshot: StatsSnapshot?
     private(set) var error: String?
@@ -101,6 +104,27 @@ import Observation
         if let counterObserver { NotificationCenter.default.removeObserver(counterObserver) }
         if let inputsObserver { NotificationCenter.default.removeObserver(inputsObserver) }
         removeRolloverObservers()
+    }
+
+    /// Watches the store while a page that shows numbers is up: Stats, or Home for its side panel. Elsewhere it stops.
+    func follow(_ page: SettingsPage) {
+        switch page {
+        case .stats:
+            // Only the evaluation Home held back runs here. Another one would drop the NEW tags the shelf is still showing.
+            let held = trophiesDeferred
+            trophiesDeferred = false
+            statsWasShown = true
+            if isActive {
+                if held, let snapshot { refreshAchievements(snapshot) }
+            } else {
+                activate()
+            }
+        case .home:
+            if !statsWasShown { trophiesDeferred = true }
+            activate()
+        default:
+            deactivate()
+        }
     }
 
     /// Starts watching the store. Delivers the current numbers right away, so a reopened page begins from a fresh read.
@@ -208,7 +232,7 @@ import Observation
     }
 
     private func refreshAchievements(_ snapshot: StatsSnapshot) {
-        guard achievements.isEnabled, let store else { return }
+        guard achievements.isEnabled, !trophiesDeferred, let store else { return }
         achievementTask?.cancel()
         let (instant, zone) = (now(), timeZoneProvider())
         let revision = store.inputsRevision

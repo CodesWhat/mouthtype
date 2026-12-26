@@ -15,30 +15,22 @@ struct StyleCleanupTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    DesignEyebrow("Cleanup · every take, in every app")
-                    Spacer(minLength: 8)
-                    Text("RUNS ON THIS MAC").font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8).foregroundStyle(DesignPalette.ink3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
                     ForEach(CleanupLevel.allCases, id: \.rawValue) { level in card(level) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .contain).accessibilityLabel("Cleanup for every take, in every app")
+                PageNote("Fast and Thorough run on this Mac. Takes use Basic until a model is ready.\(modelNote)")
+                if model.showsFastLanguageNote {
+                    PageNote(DictationLanguageSetting.fastEnglishOnlyNote).accessibilityIdentifier("style-fast-language-note")
                 }
             }
             differences
             spokenTone
             translation
+            stranded
             instructions
-            if model.showsFastLanguageNote {
-                Text(DictationLanguageSetting.fastEnglishOnlyNote)
-                    .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-                    .accessibilityIdentifier("style-fast-language-note")
-            }
-            Text("Fast and Thorough run on this Mac. Takes use Basic until a model is ready.\(modelNote)")
-                .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
         }
     }
 
@@ -50,14 +42,11 @@ struct StyleCleanupTab: View {
             Button {
                 model.setLevel(level)
             } label: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(level.title).font(DesignFont.serif(20)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
-                    Text(blurb(level)).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
+                VStack(alignment: .leading, spacing: 6) {
+                    ChoiceCardTitle(title: level.title, selected: selected)
+                    PageNote(blurb(level)).frame(minHeight: 56, alignment: .topLeading)
+                    Text(sample(level)).font(DesignFont.sans(13.5)).foregroundStyle(DesignPalette.ink).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(sample(level)).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 11).padding(.vertical, 9).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.bg))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(Rectangle())
             }
@@ -67,11 +56,7 @@ struct StyleCleanupTab: View {
             .accessibilityIdentifier("style-level-" + level.rawValue)
             status(level, selected: selected)
         }
-        .padding(.top, 14).padding(.horizontal, 14).padding(.bottom, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DesignPalette.surface))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? DesignPalette.ink : DesignPalette.hair2, lineWidth: selected ? 1.5 : 1))
-        .overlay(alignment: .topTrailing) { if selected { StyleCheck().padding(12) } }
+        .choiceCard(selected: selected)
     }
 
     private func blurb(_ level: CleanupLevel) -> String {
@@ -94,38 +79,32 @@ struct StyleCleanupTab: View {
 
     @ViewBuilder private func status(_ level: CleanupLevel, selected: Bool) -> some View {
         if !level.needsModel {
-            statusText("NO MODEL · INSTANT")
+            PageNote("No model, instant")
         } else if selected, let cleaner = actions.cleaner {
             switch cleaner.state {
             case .ready:
                 HStack(spacing: 6) {
-                    Circle().fill(DesignPalette.success).frame(width: 6, height: 6).accessibilityHidden(true); statusText("READY")
+                    Circle().fill(DesignPalette.success).frame(width: 6, height: 6).accessibilityHidden(true); PageNote("Ready")
                 }
             case .absent, .failed:
-                HStack(spacing: 8) {
-                    statusText(cleaner.state == .absent ? "NOT DOWNLOADED" : "FAILED")
-                    Button("DOWNLOAD…") {
+                VStack(alignment: .leading, spacing: 4) {
+                    PageNote(cleaner.state == .absent ? "Not downloaded" : "Failed")
+                    Button("Download…") {
                         let target = cleaner.downloadTarget
                         if CleanupModelDownloadConfirmation.askToDownload(name: target.modelName, sizeMB: target.downloadSizeMB) { target.startDownload() }
-                    }.buttonStyle(.plain).font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8).foregroundStyle(DesignPalette.ink)
-                        .underline().accessibilityLabel("Download the cleanup model")
+                    }.buttonStyle(.designSecondary).accessibilityLabel("Download the cleanup model")
                 }
             case .downloading(let fraction):
-                HStack(spacing: 8) {
-                    statusText("DOWNLOADING \(Int(fraction * 100))%")
-                    Button("CANCEL") { cleaner.cancelDownload() }.buttonStyle(.plain).font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8)
-                        .foregroundStyle(DesignPalette.ink).underline().accessibilityLabel("Cancel the model download")
+                VStack(alignment: .leading, spacing: 4) {
+                    PageNote("Downloading \(Int(fraction * 100))%")
+                    Button("Cancel") { cleaner.cancelDownload() }.buttonStyle(.designSecondary).accessibilityLabel("Cancel the model download")
                 }
-            case .loading: statusText("LOADING")
-            case .unloaded: statusText("DOWNLOADED · LOADS WHEN NEEDED")
+            case .loading: PageNote("Loading")
+            case .unloaded: PageNote("Downloaded, loads when needed")
             }
         } else {
-            statusText("LOCAL MODEL · EXAMPLE")
+            PageNote("Local model, example")
         }
-    }
-
-    private func statusText(_ text: String) -> some View {
-        Text(text).font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8).foregroundStyle(DesignPalette.ink3).fixedSize(horizontal: false, vertical: true)
     }
 
     /// The model's full state line, including the failure message a short status can't carry.
@@ -146,35 +125,32 @@ struct StyleCleanupTab: View {
 
     private var spokenTone: some View {
         VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow("Tone · by voice")
-            DesignCard {
-                ModalToggleRow(
+            PageSection(title: "Tone by voice") {
+                PageRow(
                     title: "Switch tone by voice",
-                    detail: "Start a take with \"formal mode\", \"casual mode\" or \"very casual mode\", and pause after it. That take is cleaned in that tone. The phrase is cut from the text.",
-                    isOn: Binding(get: { model.spokenToneEnabled }, set: { model.setSpokenToneEnabled($0) }),
-                    identifier: "style-spoken-tone")
+                    detail: "Start a take with \u{201C}formal mode\u{201D}, \u{201C}casual mode\u{201D} or \u{201C}very casual mode\u{201D}, then pause."
+                ) {
+                    Toggle("Switch tone by voice", isOn: Binding(get: { model.spokenToneEnabled }, set: { model.setSpokenToneEnabled($0) }))
+                        .labelsHidden().toggleStyle(.designSwitch).accessibilityIdentifier("style-spoken-tone")
+                }
                 ForEach(ToneShortcut.tones, id: \.rawValue) { tone in toneShortcutRow(tone) }
             }
-            if let notice = model.toneShortcutNotice {
-                Text(notice).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-                    .accessibilityIdentifier("style-tone-shortcut-notice")
-            }
+            if let notice = model.toneShortcutNotice { PageNote(notice).accessibilityIdentifier("style-tone-shortcut-notice") }
         }
     }
 
     private func toneShortcutRow(_ tone: StylePreset) -> some View {
-        DesignRow(
+        PageRow(
             title: "\(tone.title) shortcut",
-            detail: tone == .formal
-                ? "Optional. One press starts a take in this tone and the next press ends it. Hold mode isn't supported." : ""
+            detail: tone == .formal ? "Optional. One press starts a take in this tone, the next ends it." : nil
         ) {
             DesignPopup(
                 title: "\(tone.title) shortcut",
                 selection: Binding(
                     get: { (model.toneShortcuts[tone] ?? .off).rawValue },
                     set: { if let value = ToneShortcut.Choice(rawValue: $0) { model.setToneShortcut(value, for: tone) } }),
-                choices: ToneShortcut.Choice.allCases.map { DesignChoice(ToneShortcut.displayName($0, tone: tone), $0.rawValue) }
+                choices: ToneShortcut.Choice.allCases.map { DesignChoice(ToneShortcut.displayName($0, tone: tone), $0.rawValue) },
+                width: 164, large: true
             )
             .accessibilityIdentifier("style-tone-shortcut-\(tone.rawValue)")
         }
@@ -184,31 +160,25 @@ struct StyleCleanupTab: View {
 
     private var translation: some View {
         VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow("Translation")
-            DesignCard {
+            PageSection(title: "Translation") {
                 translateTargetRow
                 translateShortcutRow
             }
-            if let notice = model.translateShortcutNotice {
-                Text(notice).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink3)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-                    .accessibilityIdentifier("style-translate-shortcut-notice")
-            }
+            if let notice = model.translateShortcutNotice { PageNote(notice).accessibilityIdentifier("style-translate-shortcut-notice") }
         }
     }
 
     private var translateTargetRow: some View {
-        DesignRow(title: "Translate to", detail: model.translationStatusText) {
+        PageRow(title: "Translate to", detail: model.translationStatusText) {
             if let source = model.translationDownloadSource {
-                Button("Download") { startDownload(source) }.buttonStyle(.plain)
-                    .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink).underline()
+                Button("Download") { startDownload(source) }.buttonStyle(.designSecondaryLarge)
                     .accessibilityLabel("Download the translation language")
                     .accessibilityIdentifier("style-translate-download")
             }
             DesignPopup(
                 title: "Translate to",
                 selection: Binding(get: { model.translateTarget }, set: { model.setTranslateTarget($0) }),
-                choices: targetChoices
+                choices: targetChoices, width: 164, maxWidth: 240, large: true
             )
             .accessibilityIdentifier("style-translate-target")
         }
@@ -251,16 +221,17 @@ struct StyleCleanupTab: View {
     }
 
     private var translateShortcutRow: some View {
-        DesignRow(
+        PageRow(
             title: "Translate shortcut",
-            detail: "Optional. One press starts a take that is translated and the next press ends it. Hold mode isn't supported."
+            detail: "Optional. One press starts a take that is translated, the next ends it."
         ) {
             DesignPopup(
                 title: "Translate shortcut",
                 selection: Binding(
                     get: { model.translateShortcut.rawValue },
                     set: { if let value = TranslateShortcut.Choice(rawValue: $0) { model.setTranslateShortcut(value) } }),
-                choices: TranslateShortcut.Choice.allCases.map { DesignChoice(TranslateShortcut.displayName($0), $0.rawValue) }
+                choices: TranslateShortcut.Choice.allCases.map { DesignChoice(TranslateShortcut.displayName($0), $0.rawValue) },
+                width: 164, large: true
             )
             .accessibilityIdentifier("style-translate-shortcut")
         }
@@ -268,22 +239,32 @@ struct StyleCleanupTab: View {
 
     // MARK: Instructions
 
-    private var instructions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow("Instructions · Thorough only")
-            DesignCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Tell Thorough how your text should read. Apps and websites can have their own.")
-                        .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    StyleInstructionsEditor(
-                        saved: CleanupInstructions.normalize(model.cleanup.instructions), placeholder: StyleContextID.other.instructionsExample,
-                        label: "Instructions for every app", identifier: "style-instructions-global",
-                        unsaved: { model.noteInstructions("style-instructions-global", unsaved: $0) }
-                    ) { model.setInstructions($0 ?? "") }
+    /// Drafts whose app or website is no longer listed, so there is no row left to open.
+    @ViewBuilder private var stranded: some View {
+        let drafts = model.strandedInstructions
+        if !drafts.isEmpty {
+            PageSection(title: "Unsaved instructions") {
+                ForEach(drafts, id: \.editor) { entry in
+                    let name = entry.draft.name ?? "Removed row"
+                    PageRow(title: name, detail: entry.draft.text) {
+                        Button("Discard") { model.keepInstructions(entry.editor, nil, saved: nil) }.buttonStyle(.designSecondary)
+                            .accessibilityLabel("Discard unsaved instructions for \(name)")
+                    }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
             }
+        }
+    }
+
+    private var instructions: some View {
+        PageSection(title: "Instructions, Thorough only") {
+            VStack(alignment: .leading, spacing: 8) {
+                PageNote("Tell Thorough how your text should read. Apps and websites can have their own.")
+                StyleInstructionsEditor(
+                    saved: CleanupInstructions.normalize(model.cleanup.instructions), placeholder: StyleContextID.other.instructionsExample,
+                    label: "Instructions for every app", identifier: "style-instructions-global", model: model
+                ) { model.setInstructions($0 ?? "") }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
         }
     }
 
@@ -294,26 +275,21 @@ struct StyleCleanupTab: View {
         let overrides = styles.contexts.overridingLevels
         let following = StyleContextID.allCases.filter { id in !overrides.contains { $0.context == id } }
         let ownLevels = styles.entries.filter { $0.level != nil }.count + styles.websites.filter { $0.level != nil }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow("Where it's different")
-            DesignCard {
-                ForEach(overrides, id: \.context) { override in
-                    DesignRow(title: override.context.title, detail: detail(override.context)) {
-                        Text(override.level.title.uppercased()).font(DesignFont.mono(11)).foregroundStyle(DesignPalette.ink)
-                        Button("Change on its tab") { open(override.context) }.buttonStyle(.plain)
-                            .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink).underline()
-                    }
+        return PageSection(title: "Where it\u{2019}s different") {
+            ForEach(overrides, id: \.context) { override in
+                PageRow(title: override.context.title, detail: detail(override.context)) {
+                    PageNote(override.level.title)
+                    Button("Change on its tab") { open(override.context) }.buttonStyle(HomeQuietButtonStyle())
                 }
-                if ownLevels > 0 {
-                    DesignRow(
-                        title: "\(ownLevels) of your own app or website \(ownLevels == 1 ? "rule sets" : "rules set") a cleanup level",
-                        detail: "They win over the lists. Look under the matching tab."
-                    ) { EmptyView() }
-                }
-                DesignRow(title: followText(following, level: model.cleanup.level)) {
-                    Text("\(following.count) OF \(StyleContextID.allCases.count) FOLLOW").font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8)
-                        .foregroundStyle(DesignPalette.ink3)
-                }
+            }
+            if ownLevels > 0 {
+                PageRow(
+                    title: "\(ownLevels) of your own app or website \(ownLevels == 1 ? "rule sets" : "rules set") a cleanup level",
+                    detail: "They win over the lists. Look under the matching tab."
+                ) { EmptyView() }
+            }
+            PageRow(title: followText(following, level: model.cleanup.level)) {
+                PageNote("\(following.count) of \(StyleContextID.allCases.count) follow").fixedSize()
             }
         }
     }

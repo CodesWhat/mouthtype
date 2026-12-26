@@ -36,7 +36,7 @@
 | The Matrix padlock sprite is low-detail at its 9 px size. It's a pixel-art sprite. | Choose Pill size Large (Settings → Appearance) for more room. |
 | The Hi-Fi ears and 4 px gap were positioned by eye and haven't had a physical display check. | Use Classic if the spacing looks wrong on your display. |
 | The Notch style's wing widths come from the notch measurements macOS reports, and the tab's top-flush placement under AppKit and its fallback in a scaled display mode (such as Scale to Fit Below Built-in Camera) were only checked with stubbed screen metrics. None of it has had a physical check on a notched Mac or after a display change. | Use another style if the tab doesn't line up with your notch. |
-| The Hi-Fi card falls back to the Classic card for text its pixel font can't draw. Characters outside the font's range would turn into question marks. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
+| The Hi-Fi card falls back to the Classic card for text its pixel font can't draw, including any accented letter. The font would drop the accent or show a question mark. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
 
 ## Paste with formatting
 
@@ -49,7 +49,7 @@
 - A field that only takes plain text gets a link's words without its address.
 - Each app decides what to keep. Apps that take rich text (RTF) rather than HTML show inline code as ordinary text and headings as bold.
 - In Mac apps that take rich text (RTF), the pasted text uses the font and size of the text by the cursor when the field reports them. An empty field, an empty line after large text (over 18 points), or a field that doesn't report its font gets Helvetica 12, and what you type next may keep it. Taking the app off the list stops that.
-- No text colour is pasted, so some dark text fields may show the pasted text in black. A field reports the colour it's showing, not whether that changes with light and dark mode, and a fixed copy can turn unreadable. Taking the app off the list stops it.
+- No text color is pasted, so some dark text fields may show the pasted text in black. A field reports the color it's showing, not whether that changes with light and dark mode, and a fixed copy can turn unreadable. Taking the app off the list stops it.
 - A paste with a numbered list isn't watched by Learn from my corrections, because an app that draws the list itself doesn't keep the numbers as text.
 - An editor that turns a formatted paste back into Markdown, or rewrites it in some other way, can't be confirmed, so Send after inserting and the spoken send phrase don't send there.
 

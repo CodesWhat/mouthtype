@@ -196,7 +196,7 @@ Or use Raycast's "Open URL" quicklink with `mouthtype://paste-last`.
 
 ## Run a script (unreleased)
 
-Choose a script under **Settings > Advanced > Automation** and Mouthtype runs it when a recording starts, stops and finishes. Choosing the file is what turns this on, so it doesn't need the automation switch. No link, command or settings file can choose it.
+Choose a script under **Settings > Advanced > Files and automation** and Mouthtype runs it when a recording starts, stops and finishes. Choosing the file is what turns this on, so it doesn't need the automation switch. No link, command or settings file can choose it.
 
 Mouthtype runs the file itself, with no shell, as `<script> <event>`. It has to be executable (`chmod +x`) and, if it's a script, start with a `#!` line. One JSON object arrives on standard input, followed by end of file.
 

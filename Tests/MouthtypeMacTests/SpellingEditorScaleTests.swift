@@ -5,7 +5,7 @@ import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct SpellingEditorScaleTests {
-    /// Lays the Dictionary page out inside a scroll view, as the app does, with 5,000 saved words.
+    /// Lays the Dictionary page out, scroll view and all, as the app does, with 5,000 saved words.
     private func layoutSeconds(rows: Int) throws -> (seconds: Double, rowViews: Int) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -18,9 +18,7 @@ import Testing
         editor.confirmImport()
         #expect(editor.words.count == rows)
         FontRegistry.registerBundledFonts()
-        let page = DesignPage(title: "Your names, spelled right.") {
-            SpellingEditorView(editor: editor, suggestions: SpellingSuggestionsModel(vocabulary: store))
-        }
+        let page = SpellingEditorView(editor: editor, suggestions: SpellingSuggestionsModel(vocabulary: store))
         let host = NSHostingView(rootView: page)
         host.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)

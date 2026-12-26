@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The Mouthtype window content: a frosted 212 pt sidebar (Home, Stats, Dictionary, Transforms, Style, Appearance, and a Settings row
-/// that opens the modal) beside the page. `solid` swaps the glass sidebar for an opaque fill (Reduce Transparency, and offscreen
+/// The Mouthtype window content: a frosted ground holding a header strip, a 216 pt sidebar (Home, Stats, Dictionary, Transforms, Style,
+/// Appearance, and a Settings row that opens the modal) and the page in an inset panel. `solid` swaps the glass ground for an opaque fill (Reduce Transparency, and offscreen
 /// renders where glass cannot draw). Pages live in `SettingsPageHosts.swift`; the modal in `SettingsModalView.swift`.
 struct SettingsView: View {
     @Bindable var model: SettingsModel
@@ -12,20 +12,35 @@ struct SettingsView: View {
     var fullKeyboardAccess: @MainActor () -> Bool = SettingsView.systemFullKeyboardAccess
     /// Where website rows load favicons from. Tests inject a store with no network.
     var favicons: SiteFaviconStore = .shared
+    /// The version under the sidebar. The screenshot renders pass one in, since a test run has no app bundle to read it from.
+    var version = AppInfo.version
+    /// The tab the Style page opens on.
+    var styleTab = StyleTab.context(.personal)
     @State private var keyboardNavigation: Bool?
     @State var previewWidth: CGFloat = 0
     @FocusState private var sidebarFocus: SettingsPage?
     @State private var seededSidebarFocus = false
     @State private var arrowMovedPage = false
+    @State private var contentSize = SettingsTheme.windowSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 0) {
-            // The window can open already on the selected page (URL route), so no onChange fires; start focus on that row, not the first.
-            sidebar.frame(width: SettingsTheme.sidebarWidth)
-                .defaultFocus($sidebarFocus, model.page)
-            pageContent.frame(maxWidth: .infinity, maxHeight: .infinity).background(DesignPalette.bg)
-                .focusSection()
+        VStack(spacing: 0) {
+            header
+            HStack(spacing: 0) {
+                if !model.sidebarHidden {
+                    // The window can open already on the selected page (URL route), so no onChange fires; start focus on that row, not the first.
+                    sidebar.frame(width: SettingsTheme.sidebarWidth)
+                        .defaultFocus($sidebarFocus, model.page)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                panel
+                    .padding(.leading, model.sidebarHidden ? SettingsTheme.panelInset : 0)
+                    .padding([.trailing, .bottom], SettingsTheme.panelInset)
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.sidebarHidden)
         }
+        .background { ground }
         .font(DesignFont.sans(DesignFont.body))
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
@@ -35,14 +50,22 @@ struct SettingsView: View {
                 center: model.stats.achievements.toasts, skin: model.skin, readout: model.readoutColour,
                 scale: model.pillSize.resolved(visibleWidth: 0))
         }
+        // Measured before the safe area is ignored, so this is the whole window, titlebar included.
+        .onGeometryChange(for: CGSize.self) {
+            $0.size
+        } action: {
+            contentSize = $0
+        }
         .ignoresSafeArea()
-        .frame(minWidth: SettingsTheme.minimumSize.width, minHeight: SettingsTheme.minimumSize.height)
+        .onChange(of: model.sidebarHidden) { _, hidden in if hidden { sidebarFocus = nil } }
         .sheet(isPresented: $model.settingsOpen) {
-            SettingsModalView(model: model, actions: actions, fullKeyboardAccess: fullKeyboardAccess)
+            SettingsModalView(
+                model: model, actions: actions, fullKeyboardAccess: fullKeyboardAccess, panelSize: SettingsModalView.size(in: contentSize),
+                version: version)
         }
         .onChange(of: model.page) { _, page in
             // The stats are watched only on their own page.
-            if page == .stats { model.stats.activate() } else { model.stats.deactivate() }
+            model.stats.follow(page)
             model.stats.achievements.toasts.statsOpen = page == .stats
             model.syncWords()
             // A page change from outside the sidebar (URL route, menu) shows no ring: SettingsWindow.present clears sidebar focus.
@@ -77,6 +100,34 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in model.scheduleRefresh() }
     }
 
+    // MARK: Frame
+
+    private var header: some View {
+        ZStack(alignment: .topLeading) {
+            WindowDragStrip()
+            SidebarToggle(hidden: model.sidebarHidden)
+                .frame(width: SidebarToggle.size.width, height: SidebarToggle.size.height)
+                .offset(x: SidebarToggle.origin.x, y: SidebarToggle.origin.y)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: SettingsTheme.headerHeight)
+    }
+
+    /// The drawn tint when solid. On glass the translucent wash lets the glass through.
+    @ViewBuilder private var ground: some View {
+        if solid { Color(nsColor: DesignPalette.NS.sideBase) } else { DesignSidebarBackground(solid: false) }
+    }
+
+    private var panel: some View {
+        pageContent.frame(maxWidth: .infinity, maxHeight: .infinity).background(DesignPalette.panel)
+            .clipShape(RoundedRectangle(cornerRadius: SettingsTheme.panelRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: SettingsTheme.panelRadius + 1).strokeBorder(DesignPalette.panelEdge, lineWidth: 1)
+                    .padding(-1).allowsHitTesting(false)
+            }
+            .focusSection()
+    }
+
     // MARK: Sidebar
 
     private var sidebar: some View {
@@ -87,33 +138,36 @@ struct SettingsView: View {
                         .accessibilityHidden(true)
                 }
                 Text("mouthtype").font(DesignFont.serif(24)).foregroundStyle(DesignPalette.ink)
-            }.padding(.horizontal, 8).padding(.top, 52).padding(.bottom, 20)
+            }.padding(.horizontal, 8).padding(.bottom, 18)
             // Arrows bubble up from the focused row (Full Keyboard Access on) and move both selection and focus. With it off,
             // plain buttons never take focus, so the list itself is the focus target and arrows step from the selection.
             // With it on the list stays out of the loop, so Tab walks on into the page instead of cycling in the sidebar.
             // The flag is re-read each time the window becomes key, so toggling Keyboard navigation applies on the next focus.
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(SettingsPage.allCases) { page in sidebarPageRow(page) }
             }
             .modifier(SidebarListFocus(focusable: SettingsView.sidebarListFocusable(fullKeyboardAccess: keyboardNavigation ?? fullKeyboardAccess())))
             .onKeyPress(.upArrow) { moveSidebar(by: -1) }
             .onKeyPress(.downArrow) { moveSidebar(by: 1) }
             Spacer(minLength: 12)
-            DesignNavRow(title: "Settings", symbol: "gearshape", selected: model.settingsOpen) { model.openSettings() }
-                .accessibilityIdentifier("settings-open")
-            Text(AppInfo.version.first?.isNumber == true ? "v\(AppInfo.version)" : AppInfo.version).font(DesignFont.mono(DesignFont.eyebrow)).tracking(1).foregroundStyle(DesignPalette.ink2)
+            DesignNavRow(
+                title: "Settings", symbol: "gearshape", selected: model.settingsOpen, height: 36, titleSize: 14.5, symbolSize: 15,
+                symbolColour: DesignPalette.sideGlyph
+            ) { model.openSettings() }
+            .accessibilityIdentifier("settings-open")
+            Text(version.first?.isNumber == true ? "Version \(version)" : version)
+                .font(DesignFont.sans(12.5)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10).padding(.top, 14)
-        }.padding(.horizontal, 12).padding(.bottom, 16).frame(maxHeight: .infinity, alignment: .topLeading)
+        }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 14).frame(maxHeight: .infinity, alignment: .topLeading)
             .focusSection()
-            .background { DesignSidebarBackground(solid: solid) }
-            .overlay(alignment: .trailing) { Rectangle().fill(DesignPalette.hair2).frame(width: 1) }
     }
 
     private func sidebarPageRow(_ page: SettingsPage) -> some View {
         DesignNavRow(
-            title: page.title, symbol: page.symbol, selected: model.page == page,
-            badge: page == .stats && model.stats.achievements.toasts.hasQueued ? "new trophy" : nil
+            title: page.title, symbol: page.symbol, glyph: SidebarGlyph.forPage(page), selected: model.page == page,
+            height: 36, badge: page == .stats && model.stats.achievements.toasts.hasQueued ? "new trophy" : nil,
+            titleSize: 14.5, symbolSize: 15, symbolColour: DesignPalette.sideGlyph
         ) {
             model.select(page)
             // A mouse click selects without a keyboard ring; Space or Return on a focused row keeps it.
@@ -143,11 +197,17 @@ struct SettingsView: View {
         return .handled
     }
 
+    /// Where the sidebar ends and the page starts, in window coordinates: zero while the sidebar is hidden.
+    static func sidebarEdge(in window: NSWindow) -> CGFloat {
+        (window as? SettingsNSWindow)?.model?.sidebarHidden == true ? 0 : SettingsTheme.sidebarWidth
+    }
+
     /// The page rows' key view proxies, top to bottom. Empty when the rows are not Tab stops (Keyboard navigation off).
     static func sidebarRowProxies(in window: NSWindow) -> [NSView] {
         var proxies: [NSView] = []
+        let edge = sidebarEdge(in: window)
         func collect(_ view: NSView) {
-            if String(describing: type(of: view)) == "KeyViewProxy", view.convert(view.bounds, to: nil).minX < SettingsTheme.sidebarWidth { proxies.append(view) }
+            if String(describing: type(of: view)) == "KeyViewProxy", view.convert(view.bounds, to: nil).minX < edge { proxies.append(view) }
             view.subviews.forEach(collect)
         }
         if let content = window.contentView { collect(content) }
@@ -221,18 +281,31 @@ struct SidebarListFocus: ViewModifier {
 /// a bundle icon, such as tests and previews, fall back to the exported art clipped to the same shape.
 @MainActor
 enum SidebarMark {
-    static let size: CGFloat = 36
+    static let size: CGFloat = 32
 
     static var image: NSImage? {
         if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") != nil
             || Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") != nil
         {
-            return NSApp.applicationIconImage
+            return tile(of: NSApp.applicationIconImage)
         }
         guard let url = Bundle.module.url(forResource: "mouthtype", withExtension: "png", subdirectory: "Settings"),
             let art = NSImage(contentsOf: url)
         else { return nil }
         return clipped(art)
+    }
+
+    /// The system draws a bundle icon with a margin round its tile: 100 points of a 1024 canvas on each side. Cropped, the tile
+    /// fills `size` as drawn.
+    static let iconMargin: CGFloat = 100.0 / 1024
+
+    static func tile(of icon: NSImage) -> NSImage {
+        let side: CGFloat = 256
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let source = NSRect(origin: .zero, size: icon.size).insetBy(dx: icon.size.width * iconMargin, dy: icon.size.height * iconMargin)
+            icon.draw(in: rect, from: source, operation: .sourceOver, fraction: 1)
+            return true
+        }
     }
 
     private static func clipped(_ art: NSImage) -> NSImage {
