@@ -1341,6 +1341,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         service.onWatchdog = { [weak self] in self?.verifyRemap() }
         service.onAccessibilityLost = { [weak self] in _ = self?.accessibility.tick() }
+        service.onStopped = { [weak self] in
+            self?.inputStarted = false
+            self?.startInput()
+        }
         hotkeyService = service
         if hotkeyLogTask == nil, let dictation { hotkeyLogTask = Task { await dictation.consume(service.events) } }
         return service

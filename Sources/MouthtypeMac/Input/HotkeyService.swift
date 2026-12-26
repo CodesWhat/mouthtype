@@ -47,6 +47,8 @@ final class HotkeyService {
     var onWatchdog: (@MainActor () -> Void)?
     /// The one-second check saw the Accessibility grant gone while the taps were up.
     var onAccessibilityLost: (@MainActor () -> Void)?
+    /// A move from the held hot key to the taps failed both ways, so nothing is listening.
+    var onStopped: (@MainActor () -> Void)?
     /// Every sample either tap delivers, before it reaches the processor. For the probes.
     var sampleObserver: (@MainActor (TapSample) -> Void)?
 
@@ -280,7 +282,11 @@ final class HotkeyService {
         stop()
         do { try start() } catch {
             Log.hotkey.error("taps not started: \(String(describing: error), privacy: .public)")
-            try? startWithoutTaps()
+            do { try startWithoutTaps() } catch {
+                Log.hotkey.error("hotkey off: \(String(describing: error), privacy: .public)")
+                onStopped?()
+                return
+            }
             // Tried again at the next key event or take end.
             tapsDue = true
         }
@@ -334,12 +340,15 @@ final class HotkeyService {
         guard mode != options.configuration.recordingMode || nextSource != options.source else { return }
         let previous = options
         let wasRunning = isRunning
-        let interrupted = engine.isRecording
+        // As in `switchSource`: a take adopted while nothing listened carries over.
+        let adopted = !wasRunning && engine.isLocked
+        let interrupted = !adopted && engine.isRecording
         stop()
         options.source = nextSource
         options.configuration.recordingMode = mode
         engine = GestureEngine(configuration: options.configuration)
         mapper = HotkeyInputMapper(source: nextSource)
+        if adopted { adoptLockedRecording() }
         if interrupted { eventSink.yield(.cancelled(reason: .inputLost)) }
         do {
             if wasRunning { try start() }
@@ -363,10 +372,13 @@ final class HotkeyService {
         }
         let previous = options.mouseTrigger
         let wasRunning = thread != nil
-        let interrupted = engine.isRecording
+        // As in `switchSource`: a take adopted while nothing listened carries over.
+        let adopted = !wasRunning && engine.isLocked
+        let interrupted = !adopted && engine.isRecording
         stop()
         options.mouseTrigger = trigger
         engine = GestureEngine(configuration: options.configuration)
+        if adopted { adoptLockedRecording() }
         if interrupted { eventSink.yield(.cancelled(reason: .inputLost)) }
         do {
             if wasRunning { try start() }
