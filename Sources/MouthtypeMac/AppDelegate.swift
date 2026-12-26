@@ -697,15 +697,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         history.onItemsChanged = { [weak menuBar] in menuBar?.relayout() }
         settingsStore = store
         settingsArchive = archive
+        let showHelp: @MainActor () -> Void = { [weak self] in HelpMenuSection.showGuide(copyOnly: self?.diagnostics.copyOnly == true) }
         let settingsSection = SettingsMenuSection(
             open: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) },
-            openHome: { [weak self] in self?.settingsWindow.present(page: .home) })
+            openHome: { [weak self] in self?.settingsWindow.present(page: .home) }, showHelp: showHelp)
         menuBar.add(
             section: AttentionMenuSection(
                 diagnostics: diagnostics,
                 open: { [weak self] in
                     guard let self else { return }
-                    if self.diagnostics.microphoneStatus != .authorized || !self.diagnostics.accessibilityGranted {
+                    if self.diagnostics.microphoneStatus != .authorized
+                        || (!self.diagnostics.accessibilityGranted && !self.diagnostics.copyOnly)
+                    {
                         self.showSetup(welcome: false)
                     } else {
                         self.settingsWindow.present(destination: .settings(.health))
@@ -776,7 +779,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         menuBar.add(section: UpdateMenuSection(updater: appUpdater), isFooter: true)
-        menuBar.add(section: HelpMenuSection(), isFooter: true)
+        menuBar.add(section: HelpMenuSection(onShow: showHelp), isFooter: true)
         self.menuBar = menuBar
         menuBar.onRefresh = { [weak self] in self?.refreshDiagnostics() }
         microphoneSection.onStatusChanged = { [weak self] status in
@@ -807,6 +810,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
         dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
         dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
+        dictation.copyOnly = { [weak self] in self?.diagnostics.copyOnly == true }
+        diagnostics.onCopyOnlyChange = { [weak self] in
+            guard let self else { return }
+            systemSection.update(accessibilityGranted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly)
+        }
         dictation.onTakeEnded = { [weak self] in self?.hotkeyService?.takeEnded(startedAt: $0) }
         dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
         menuBar.onStartDictation = { [weak dictation] in dictation?.enqueueAutomation(.toggle) }
@@ -1231,16 +1239,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.setIcon(
             StatusIcon.resolve(
                 phase: dictation.phase, engineFailed: engineFailed,
-                microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted
+                microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted,
+                inputListening: diagnostics.hotkeyHealth == .listening
             ))
     }
 
-    /// Re-draws the icon whenever the dictation phase or the engine state changes.
+    /// Re-draws the icon whenever the dictation phase, the engine state or the input's health changes.
     private func trackStatus() {
         refreshStatusIcon()
         withObservationTracking {
             _ = dictation?.phase
             _ = engineHost.state
+            _ = diagnostics.hotkeyHealth
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackStatus() }
         }
@@ -1268,8 +1278,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func accessibilityChanged(_ granted: Bool) {
         Log.permissions.info("accessibility \(granted ? "allowed" : "needed", privacy: .public)")
-        systemSection.update(accessibilityGranted: granted)
         diagnostics.accessibilityGranted = granted
+        systemSection.update(accessibilityGranted: granted, copyOnly: diagnostics.copyOnly)
         refreshStatusIcon()
         // The remap needs a tap to swallow its key.
         if !granted, remapCoordinator.isActive { remapCoordinator.deactivate() }

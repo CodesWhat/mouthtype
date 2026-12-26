@@ -114,10 +114,11 @@ struct DeliveryCard: Equatable, Sendable {
     }
 
     /// The text is on the clipboard because Mouthtype can't press Command-V without Accessibility access.
-    static func needsAccessibility(_ text: String) -> DeliveryCard {
-        DeliveryCard(
-            kind: .needsAccessibility,
-            header: "Copied. Press \(pasteShortcut) to paste\nAllow Accessibility and Mouthtype pastes for you.",
+    /// `copyOnly` leaves out the ask, for a user who chose to go on without it.
+    static func needsAccessibility(_ text: String, copyOnly: Bool = false) -> DeliveryCard {
+        let ask = copyOnly ? "" : "\nAllow Accessibility and Mouthtype pastes for you."
+        return DeliveryCard(
+            kind: .needsAccessibility, header: "Copied. Press \(pasteShortcut) to paste" + ask,
             transcript: text, actions: [.copy], countdown: offerWindow)
     }
 
@@ -232,7 +233,7 @@ struct DeliveryCard: Equatable, Sendable {
     }
 
     /// The card a delivery outcome calls for, nil when the text went where it was meant to.
-    static func forDelivery(_ result: DeliveryResult, transcript: String) -> DeliveryCard? {
+    static func forDelivery(_ result: DeliveryResult, transcript: String, copyOnly: Bool = false) -> DeliveryCard? {
         let text = result.finalText.isEmpty ? transcript : result.finalText
         switch (result.method, result.outcome) {
         case (_, .secureDiscard) where result.withholdsTranscript && !result.secureInputBlocked: return .secureDiscarded
@@ -251,7 +252,7 @@ struct DeliveryCard: Equatable, Sendable {
             return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? transcript, partial: result.untypedText != nil)
         case (_, .failed(let reason)):
             return TakeTranslationError.allCases.first { $0.reason == reason }.map { .notTranslated(text, $0) } ?? .pasteFailed(text)
-        case (.clipboardOnly, _): return result.needsAccessibility ? .needsAccessibility(text) : .nowhere(text)
+        case (.clipboardOnly, _): return result.needsAccessibility ? .needsAccessibility(text, copyOnly: copyOnly) : .nowhere(text)
         default: return nil
         }
     }

@@ -101,7 +101,7 @@ final class UntrustedSystem: HotkeySystem {
 
         /// The next event's name.
         @MainActor func next() async -> String {
-            await pollUntil(deadline: .seconds(2)) { !seen.isEmpty }
+            await pollUntil { !seen.isEmpty }
             guard !seen.isEmpty else { return "nothing" }
             return switch seen.removeFirst() {
             case .pressed: "pressed"
@@ -575,6 +575,26 @@ final class UntrustedSystem: HotkeySystem {
             service.process(TapSample(kind: .keyDown, keyCode: 80, flags: 0, timestamp: 1_000_000_000))
             let first = await events.next(isolation: #isolation)
             #expect(first == .released(at: 1_000_000_000))
+        }
+    }
+
+    /// With the remap off the grant moves no source, so starting the taps has to give the take its Esc tap.
+    @Test func theGrantArrivingDuringAStartedTakeOnThePlainFnKeyGivesEscItsTap() async throws {
+        try await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            let preferences = TestDefaults.make("input-wiring-remap-off")
+            preferences.set(false, forKey: FnRemapCoordinator.preferenceKey)
+            rig.delegate.remapCoordinator = FnRemapCoordinator(
+                remap: FnRemap(store: FakeKeyMapping(), defaults: TestDefaults.make("input-wiring-remap-off-state")),
+                preferences: preferences)
+            rig.grant(false)
+            let service = try #require(rig.services.first)
+            service.adoptLockedRecording()
+            rig.grant(true)
+            #expect(service.source == .fnFlag)
+            #expect(service.isRunning)
+            #expect(service.keyTapInstalled)
         }
     }
 

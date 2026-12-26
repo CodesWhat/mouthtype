@@ -56,6 +56,7 @@
 ## Secure Input
 
 - Secure Input safeguards depend on the destination's accessibility metadata. A missing subrole can still be accepted when the app reports an allowed text role without secure or protected markers and no lookup failed. Requiring a writable value or a caret range has not been validated as a stronger discriminator.
+- Without Accessibility access on Mac, password fields are only noticed when the app turns on Secure Input, and a take from one that doesn't is copied like any other.
 
 ## Recognition and cleanup
 

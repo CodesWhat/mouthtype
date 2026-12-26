@@ -43,6 +43,8 @@ struct SetupReadiness {
     var speech: EngineState
     var captureReady: Bool
     var globeConflict: Bool = false
+    /// The user chose to go on without Accessibility, which meets that step.
+    var copyOnly: Bool = false
 
     static let requirements: [SetupStep] = [.microphone, .accessibility, .speech, .shortcut]
 
@@ -50,7 +52,7 @@ struct SetupReadiness {
     func isMet(_ step: SetupStep) -> Bool {
         switch step {
         case .microphone: return microphone == .authorized && captureReady
-        case .accessibility: return accessibility
+        case .accessibility: return accessibility || copyOnly
         case .speech:
             if case .ready = speech { return true }
             return false

@@ -12,7 +12,9 @@ import Observation
     var capturePreparing: Bool { microphone.isPreparing }
     var captureError: String? { microphone.error }
     private let defaults: UserDefaults
-    private(set) var instructions = ""
+    var instructions: String { diagnostics.copyOnly ? copyInstructions : pasteInstructions }
+    private var pasteInstructions = ""
+    private var copyInstructions = ""
     /// The optional test take. Nil where setup has no capture to record with.
     let testTake: SetupTestTake?
     /// The live level on the microphone check. Nil where setup has no capture to listen with.
@@ -140,15 +142,31 @@ import Observation
         settle()
     }
 
+    /// Saves the choice to go on without the grant and leaves the Accessibility step.
+    func continueWithoutAccessibility() {
+        guard step == .accessibility, let next = neighbour(of: .accessibility, by: 1) else { return }
+        diagnostics.goOnWithoutAccessibility()
+        cursor = next
+        settle()
+    }
+
+    /// Copy only, on a key macOS can't report without the grant.
+    var needsAnotherShortcut: Bool { diagnostics.copyOnly && diagnostics.shortcut?.worksWithoutAccessibility != true }
+
+    /// Whether what a step waits for has really arrived. Going on without Accessibility doesn't count as it arriving.
+    private func arrived(_ step: SetupStep) -> Bool {
+        step == .accessibility ? diagnostics.accessibilityGranted : readiness.isMet(step)
+    }
+
     /// Runs after anything that can change the step: moves on from a permission that arrived, starts or stops the live
     /// checks and tells VoiceOver what changed.
     func settle() {
-        if let waiting = waitingFor, cursor == waiting, readiness.isMet(waiting), let next = neighbour(of: waiting, by: 1) {
+        if let waiting = waitingFor, cursor == waiting, arrived(waiting), let next = neighbour(of: waiting, by: 1) {
             cursor = next
         }
         let shown = step
         let permission = shown == .microphone || shown == .accessibility
-        waitingFor = permission && shown == cursor && !readiness.isMet(shown) ? shown : nil
+        waitingFor = permission && shown == cursor && !arrived(shown) ? shown : nil
         syncLiveChecks()
         announce()
     }
@@ -221,7 +239,7 @@ import Observation
     var resultLine: String? {
         switch step {
         case .microphone: readiness.isMet(.microphone) ? "Microphone allowed." : captureError
-        case .accessibility: readiness.isMet(.accessibility) ? "Accessibility is on." : nil
+        case .accessibility: diagnostics.accessibilityGranted ? "Accessibility is on." : nil
         case .microphoneCheck: micCheck?.error ?? (micCheck?.heard == true ? "The bars are moving." : nil)
         case .speech:
             if readiness.isMet(.speech) { "The speech model is ready." } else if case .failed = engine.downloadStatus { engine.statusText } else { nil }
@@ -290,7 +308,10 @@ import Observation
         switch step {
         case .welcome: "Speech is transcribed on this Mac."
         case .microphone: "Audio stays on this Mac."
-        case .accessibility: "Accessibility lets your shortcut work and puts text into your chosen app."
+        case .accessibility:
+            diagnostics.accessibilityGranted
+                ? "Accessibility lets your shortcut work and puts text into your chosen app."
+                : "Accessibility pastes your words for you and lets you use the Fn key."
         case .microphoneCheck: micCheck?.error == nil ? "Listening. Nothing is pasted or saved." : "Nothing is pasted or saved."
         case .speech: "Downloaded once. Recognition runs on your Mac."
         case .shortcut:
@@ -357,19 +378,29 @@ import Observation
             microphone: diagnostics.microphoneStatus, accessibility: diagnostics.accessibilityGranted,
             input: diagnostics.hotkeyHealth, speech: engine.state,
             captureReady: captureReady || failureHoldsStep,
-            globeConflict: diagnostics.canRemapFn && !diagnostics.remapChecked && diagnostics.globe?.hasConflict == true)
+            globeConflict: diagnostics.canRemapFn && !diagnostics.remapChecked && diagnostics.globe?.hasConflict == true,
+            copyOnly: diagnostics.copyOnly)
     }
 
     var inputDetail: String {
         if diagnostics.hotkeyHealth == .secureInputOn { return "Leave the password or other secure field to use dictation." }
+        if needsAnotherShortcut { return "\(shortcutName) needs Accessibility. Pick a key with ⌘, ⌥ or ⌃, or a function key." }
+        // Without the grant, a key that could be held and isn't listening was refused.
+        if diagnostics.copyOnly, diagnostics.hotkeyHealth == .off { return "Another app is using \(shortcutName). Pick a different one." }
         if readiness.globeConflict { return "Fn also opens a system action. Choose Fn remapping or another shortcut with Change shortcut." }
         return diagnostics.inputDescription
     }
 
     func refreshInstructions() {
-        instructions =
-            HelpMenuSection.instructions(for: ShortcutSettings.load(defaults), mode: RecordingModePreference.current(defaults))
-            .components(separatedBy: "\n\n").dropFirst().first
+        pasteInstructions = dictatingInstructions(copyOnly: false)
+        copyInstructions = dictatingInstructions(copyOnly: true)
+    }
+
+    private func dictatingInstructions(copyOnly: Bool) -> String {
+        HelpMenuSection.instructions(
+            for: ShortcutSettings.load(defaults), mode: RecordingModePreference.current(defaults), copyOnly: copyOnly
+        )
+        .components(separatedBy: "\n\n").dropFirst().first
             ?? "Click a text field in another app, then use your dictation shortcut."
     }
 

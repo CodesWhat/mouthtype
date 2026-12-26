@@ -596,7 +596,11 @@ On the first ordinary launch with missing Microphone or Accessibility access, **
 - Existing users with both grants do not get an upgrade window.
 - Reopen it from **Settings > Health > Set Up Mouthtype**. A permission attention item in the menu also opens setup.
 
-Setup opens in a window the size of the Mouthtype window and goes one step at a time: Welcome, Microphone, Accessibility, a microphone check, the speech model, a shortcut check, a test take and its result, the optional models and Done. **Continue** and **Back** move one step, and Back never undoes a permission, download or setting. A step that needs something (Microphone access, Accessibility, the speech model or a working shortcut) keeps later steps from showing until it has it, and losing it takes you back there. A permission granted while its step is showing moves on by itself. **Set up later** is on every step but the last. Welcome shows on a first run and when you open Setup from Settings. A permission item in the menu opens it at the step that's missing. No permission is requested merely by moving between steps.
+The Accessibility step has **Continue without it**. It saves that choice, so Setup no longer stops there, and Mouthtype copies your words for you to paste with ⌘V. Voice editing, learned corrections and nearby-text hints stay off, and password fields are only noticed when the app turns on Secure Input. The menu line and Health then read "Copies your words · Accessibility adds pasting", and nothing flags the missing access while your shortcut is listening. Allowing Accessibility ends the choice, so losing it later is reported as a problem again. The choice isn't part of exported settings.
+
+With Fn, Caps Lock or a modifier key by itself, the shortcut check asks for another key: one with ⌘, ⌥ or ⌃, or a function key.
+
+Setup opens in a window the size of the Mouthtype window and goes one step at a time: Welcome, Microphone, Accessibility, a microphone check, the speech model, a shortcut check, a test take and its result, the optional models and Done. **Continue** and **Back** move one step, and Back never undoes a permission, download or setting. A step that needs something (Microphone access, Accessibility or your choice to go on without it, the speech model or a working shortcut) keeps later steps from showing until it has it, and losing it takes you back there. A permission granted while its step is showing moves on by itself. **Set up later** is on every step but the last. Welcome shows on a first run and when you open Setup from Settings. A permission item in the menu opens it at the step that's missing. No permission is requested merely by moving between steps.
 
 The **microphone check** shows the live input level and names the microphone. Nothing is recorded, saved or pasted, and it stops when you leave the step or the window, or the Mac sleeps or locks. **Microphone Settings…** opens Settings > Microphone.
 
@@ -613,7 +617,7 @@ Setup shows real speech download/preparation/warm-up status and a retry after fa
 Ready to dictate requires:
 
 - Microphone authorization and preparation.
-- Accessibility.
+- Accessibility, or your choice to go on without it.
 - An active shortcut listener.
 - No unresolved Fn/Globe conflict.
 - A warmed speech engine.

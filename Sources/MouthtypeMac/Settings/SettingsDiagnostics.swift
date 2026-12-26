@@ -6,7 +6,13 @@ import MouthtypeCore
     var engineStatus = "Loading model…"
     var engineFailed = false
     var microphoneStatus = AVAuthorizationStatus.notDetermined
-    var accessibilityGranted = false
+    /// The grant arriving ends the choice to go on without it, so a grant lost later is a fault again.
+    var accessibilityGranted = false {
+        didSet { if accessibilityGranted, choseCopyOnly { setCopyOnlyChoice(false) } }
+    }
+    private(set) var choseCopyOnly: Bool
+    @ObservationIgnored var onCopyOnlyChange: (@MainActor () -> Void)?
+    @ObservationIgnored private let defaults: UserDefaults
     var hotkeyHealth = HotkeyHealth.off
     var globe: GlobeKeyCheck?
     var remapChecked = false
@@ -24,6 +30,25 @@ import MouthtypeCore
     var historyWriteFailure = false
     /// Median stage times over recent takes. Nil until there are enough takes to say anything.
     var latency: LatencySummary?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        choseCopyOnly = CopyOnlyPreference.isChosen(defaults)
+    }
+
+    /// Not granted, and the user chose to go on without it: takes are copied for them to paste.
+    var copyOnly: Bool { !accessibilityGranted && choseCopyOnly }
+
+    func goOnWithoutAccessibility() {
+        guard !accessibilityGranted else { return }
+        setCopyOnlyChoice(true)
+    }
+
+    private func setCopyOnlyChoice(_ chosen: Bool) {
+        CopyOnlyPreference.set(chosen, in: defaults)
+        choseCopyOnly = chosen
+        onCopyOnlyChange?()
+    }
 
     func refreshModels(speech: String, failed: Bool, cleaner: any CleanupModelManaging, level: CleanupLevel) {
         engineStatus = speech
@@ -49,12 +74,14 @@ import MouthtypeCore
     var attention: Attention? {
         if microphoneStatus != .authorized { return .serious("Microphone access needed…") }
         // A held hot key still dictates without the grant, so that is worth a look and not an outage.
-        if !accessibilityGranted, hotkeyHealth != .listening { return .serious("Accessibility access needed…") }
+        if !accessibilityGranted, hotkeyHealth != .listening {
+            return .serious(copyOnly ? "Dictation input is off…" : "Accessibility access needed…")
+        }
         if engineFailed { return .serious("Speech model needs attention…") }
         if hotkeyHealth == .off { return .serious("Dictation input is off…") }
         if historyOpenFailure != nil { return .serious("History couldn't be opened…") }
         if historyWriteFailure { return .serious("History isn't saving…") }
-        if !accessibilityGranted { return .minor("Accessibility access needed…") }
+        if !accessibilityGranted, !copyOnly { return .minor("Accessibility access needed…") }
         switch hotkeyHealth {
         case .recovering: return .minor("Dictation input is recovering…")
         case .secureInputOn: return .minor("Dictation is paused by Secure Input…")

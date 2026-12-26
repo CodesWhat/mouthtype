@@ -92,7 +92,7 @@ The Mac app is at 0.13.8, a stable release. It supports **Apple Silicon and macO
 
 1. Download the signed, notarized DMG from [mouthtype.app/download](https://mouthtype.app/download).
 2. Open the DMG, drag Mouthtype to Applications and open it.
-3. Grant Microphone and Accessibility access when prompted. Wait for the speech model and speech detector to finish downloading. Setup shows the progress. You can try a test take in Setup without saving or pasting anything.
+3. Grant Microphone and Accessibility access when prompted. You can go on without Accessibility, and then Mouthtype copies your words for you to paste with ⌘V. Wait for the speech model and speech detector to finish downloading. Setup shows the progress. You can try a test take in Setup without saving or pasting anything.
 4. Click an ordinary text field, hold **Fn**, speak, then release.
 
 Prefer Homebrew? `brew install --cask codeswhat/tap/mouthtype` installs the same signed DMG build from the CodesWhat tap. The app still updates itself.
@@ -169,7 +169,7 @@ See [the usage reference](https://docs.mouthtype.app/reference/usage-overview/) 
 
 Audio, transcripts, settings, spellings and phrases stay on this Mac. The default data directory is `~/Library/Application Support/Mouthtype/`. Text history is retained forever unless you set **Keep text for** in Settings → Advanced. Completed audio defaults to 90 days and 2 GB; recovery audio is kept 30 days, then follows the same age and size limit. The local database and recordings aren't encrypted by Mouthtype, so protect the Mac and its backups accordingly.
 
-Microphone access records a take. Accessibility access handles the global shortcut, examines the destination and inserts text. Cleanup can read a small amount of nearby text for formatting and spelling hints, excluding secure fields. Phrase rules can explicitly insert the clipboard's text. These are powerful permissions; grant them only to a build you trust.
+Microphone access records a take. Accessibility access handles the Fn key and other keys macOS can't hold for an app, examines the destination and inserts text. Without it, takes are copied instead of inserted. Cleanup can read a small amount of nearby text for formatting and spelling hints, excluding secure fields. Phrase rules can explicitly insert the clipboard's text. These are powerful permissions; grant them only to a build you trust.
 
 Model downloads, optional update checks, and an icon request to each website you add to a Style list (only to that site) use the network. Dictation and cleanup run locally. The [security policy](SECURITY.md) and [security controls and limits](https://docs.mouthtype.app/reference/security/) describe reporting, distribution integrity and the boundaries of those claims.
 

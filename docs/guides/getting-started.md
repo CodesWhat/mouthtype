@@ -28,12 +28,12 @@ It installs the same signed, notarized build. Mouthtype updates itself from the 
 
 ## Allow Microphone and Accessibility
 
-Mouthtype needs both.
+Mouthtype needs the Microphone. Accessibility is what lets it paste for you.
 
 | Permission | What it's for |
 | --- | --- |
 | Microphone | How it hears you. |
-| Accessibility | How the shortcut works and how text gets into the app you're using. |
+| Accessibility | How text gets into the app you're using, and how Fn and other keys macOS can't hold for an app work. |
 
 On the first launch with either one missing, **Set Up Mouthtype** opens and walks you through it one step at a time.
 
@@ -42,6 +42,8 @@ On the first launch with either one missing, **Set Up Mouthtype** opens and walk
 3. Come back to the app.
 
 A permission step moves on once it's granted, and Mouthtype checks Accessibility about once a second, so you don't need to relaunch.
+
+To go on without Accessibility, choose **Continue without it**. Mouthtype copies your words and you press ⌘V. Voice editing, learned corrections and nearby-text hints stay off, and password fields are only noticed when the app turns on Secure Input. Your shortcut then has to be a key with ⌘, ⌥ or ⌃, or a function key.
 
 > [!TIP]
 > If you close setup, it doesn't nag again on the next launch. Reopen it any time from **Settings → Health → Set Up Mouthtype**.

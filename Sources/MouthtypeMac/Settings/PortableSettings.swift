@@ -72,6 +72,7 @@ import MouthtypeCore
             DefaultsQuietMuteMarker.volumeKey: "State of a lowered volume on this Mac.",
             AccessibilityAccess.promptedKey: "Permission bookkeeping.",
             SetupLaunchPolicy.presentedKey: "Setup bookkeeping.",
+            CopyOnlyPreference.key: "A choice about this Mac's Accessibility grant.",
             TypingBaselinePreference.key: "Your typing baseline, measured on this Mac.",
             CleanupSettings.Key.legacyEnabled: "Replaced by the cleanup level and only read once.",
             PillSizePreference.legacyKey: "Replaced by the pill size and only read once.",

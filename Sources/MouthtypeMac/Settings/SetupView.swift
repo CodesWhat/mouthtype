@@ -48,7 +48,7 @@ struct SetupView: View {
 
     private var liveKey: String {
         let readiness = model.readiness
-        return "\(step.rawValue) \(readiness.isMet(.microphone)) \(readiness.isMet(.accessibility)) \(model.resultLine ?? "")"
+        return "\(step.rawValue) \(readiness.isMet(.microphone)) \(readiness.isMet(.accessibility)) \(model.diagnostics.accessibilityGranted) \(model.resultLine ?? "")"
     }
 
     private var header: some View {
@@ -230,12 +230,16 @@ struct SetupView: View {
         case .welcome: EmptyView()
         case .microphone: microphoneContent
         case .accessibility:
-            if model.readiness.isMet(.accessibility) {
+            if model.diagnostics.accessibilityGranted {
                 done("Accessibility is on.")
             } else {
                 Text("In Privacy & Security, open Accessibility and switch Mouthtype on.").font(DesignFont.sans(15))
                     .fixedSize(horizontal: false, vertical: true)
                 note("Checking every few seconds")
+                note(
+                    "Without it, Mouthtype copies your words and you press ⌘V. Voice editing, learned corrections and nearby-text hints stay off, and password fields are only noticed when the app turns on Secure Input."
+                )
+                .padding(.top, 10)
             }
         case .microphoneCheck: meterContent
         case .speech: speechContent
@@ -254,7 +258,10 @@ struct SetupView: View {
         case .done:
             if model.holdsToTalk {
                 ViewThatFits(in: .horizontal) {
-                    shortcutSentence(before: "Click a text field, hold", after: "and speak, then release to paste.", size: 16)
+                    shortcutSentence(
+                        before: "Click a text field, hold",
+                        after: model.diagnostics.copyOnly ? "and speak, release, then press ⌘V to paste." : "and speak, then release to paste.",
+                        size: 16)
                     Text(model.instructions).font(DesignFont.sans(16)).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
@@ -418,9 +425,12 @@ struct SetupView: View {
                     .disabled(model.capturePreparing)
             }
         case .accessibility:
-            if model.readiness.isMet(.accessibility) {
+            if model.diagnostics.accessibilityGranted {
                 continueButton()
             } else {
+                Button("Continue without it", action: model.continueWithoutAccessibility)
+                    .buttonStyle(SetupButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("setup-without-accessibility")
                 primary("Open System Settings…", identifier: "setup-accessibility", perform: actions.accessibility)
             }
         case .microphoneCheck:
@@ -442,9 +452,15 @@ struct SetupView: View {
                 continueButton()
             }
         case .shortcut:
-            Button("Change shortcut…", action: actions.inputSettings).buttonStyle(SetupButtonStyle(kind: .quiet))
-                .accessibilityIdentifier("setup-input-settings")
-            continueButton()
+            if model.needsAnotherShortcut {
+                Button("Continue", action: model.advance).buttonStyle(SetupButtonStyle(kind: .quiet)).disabled(true)
+                    .accessibilityIdentifier("setup-continue")
+                primary("Change shortcut…", identifier: "setup-input-settings", perform: actions.inputSettings)
+            } else {
+                Button("Change shortcut…", action: actions.inputSettings).buttonStyle(SetupButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("setup-input-settings")
+                continueButton()
+            }
         case .testTake: testTakeButtons
         case .speed:
             Button("Try again", action: model.revisitTestTake).buttonStyle(SetupButtonStyle(kind: .quiet))
