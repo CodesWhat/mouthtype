@@ -4,20 +4,20 @@ import Testing
 
 @Suite struct AppIconResolverTests {
     @Test func unknownBundleIDFallsBackToNil() {
-        #expect(AppIconResolver.icon(bundleIDs: ["com.example.not-installed-\(UUID().uuidString)"]) == nil)
-        #expect(AppIconResolver.icon(bundleIDs: []) == nil)
+        #expect(AppIconResolver.shared.icon(bundleIDs: ["com.example.not-installed-\(UUID().uuidString)"]) == nil)
+        #expect(AppIconResolver.shared.icon(bundleIDs: []) == nil)
     }
 
     @Test func installedAppResolvesAndCaches() {
-        let first = AppIconResolver.icon(bundleIDs: ["com.apple.finder"])
+        let first = AppIconResolver.shared.icon(bundleIDs: ["com.apple.finder"])
         #expect(first != nil)
-        #expect(AppIconResolver.cachedIcon(bundleIDs: ["com.apple.finder"]) === first)
+        #expect(AppIconResolver.shared.cachedIcon(bundleIDs: ["com.apple.finder"]) === first)
     }
 
     @Test func skipsUninstalledIDsAndUsesTheInstalledOne() {
         let missing = "com.example.not-installed-\(UUID().uuidString)"
-        let icon = AppIconResolver.icon(bundleIDs: [missing, "com.apple.Safari"])
+        let icon = AppIconResolver.shared.icon(bundleIDs: [missing, "com.apple.Safari"])
         #expect(icon != nil)
-        #expect(AppIconResolver.cachedIcon(bundleIDs: [missing]) == nil)
+        #expect(AppIconResolver.shared.cachedIcon(bundleIDs: [missing]) == nil)
     }
 }

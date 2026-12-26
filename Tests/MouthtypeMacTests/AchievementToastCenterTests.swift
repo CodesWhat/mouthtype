@@ -27,8 +27,8 @@ import MouthtypeCore
     private func entry(_ id: String, isNew: Bool = true, day: String = "2026-11-02") -> AchievementShelfEntry {
         let definition = AchievementCatalog.definition(id: id)!
         return AchievementShelfEntry(
-            id: id, group: definition.group, tier: definition.tier, name: definition.name, copy: definition.copy,
-            state: .earned(day: day), isApproximate: false, isNew: isNew)
+            id: id, tier: definition.tier, name: definition.name, copy: definition.copy,
+            state: .earned(day: day), isApproximate: false, isNew: isNew, trophy: definition.trophy)
     }
 
     private func center(_ box: Box, _ defaults: UserDefaults) -> AchievementToastCenter {
@@ -113,6 +113,27 @@ import MouthtypeCore
         box.now.addTimeInterval(600)
         center.poll()
         #expect(center.current?.title.hasSuffix("and 2 more") == true)
+    }
+
+    @Test func aQueuedLevelThatStopsBeingNewNeverShows() {
+        let box = Box()
+        let center = center(box, isolated())
+        center.ingest([entry("monologue")])
+        #expect(center.hasQueued)
+        center.ingest([entry("monologue", isNew: false), entry("keynote", isNew: false)])
+        #expect(!center.hasQueued)
+        center.windowIsKey = true
+        #expect(center.current == nil && box.cues == 0 && box.announcements.isEmpty)
+    }
+
+    @Test func twoWaitingLevelsAnnounceTheHigherOnce() {
+        let box = Box()
+        let center = center(box, isolated())
+        center.windowIsKey = true
+        center.ingest([entry("long_story"), entry("monologue")])
+        #expect(center.current?.title == "Monologue")
+        #expect(center.current?.ids == ["long_story", "monologue"])
+        #expect(box.announcements.count == 1)
     }
 
     @Test func hoverPausesAndResumeKeepsTheRemainingTime() {

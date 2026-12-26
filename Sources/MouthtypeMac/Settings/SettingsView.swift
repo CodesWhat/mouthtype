@@ -12,6 +12,8 @@ struct SettingsView: View {
     var fullKeyboardAccess: @MainActor () -> Bool = SettingsView.systemFullKeyboardAccess
     /// Where website rows load favicons from. Tests inject a store with no network.
     var favicons: SiteFaviconStore = .shared
+    /// Where app rows get their icons from. The screenshot renders inject one that finds no apps.
+    var appIcons: AppIconResolver = .shared
     /// The version under the sidebar. The screenshot renders pass one in, since a test run has no app bundle to read it from.
     var version = AppInfo.version
     /// The tab the Style page opens on.
@@ -45,6 +47,7 @@ struct SettingsView: View {
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
         .environment(\.siteFavicons, favicons)
+        .environment(\.appIcons, appIcons)
         .overlay(alignment: .bottomTrailing) {
             AchievementToastHost(
                 center: model.stats.achievements.toasts, skin: model.skin, readout: model.readoutColour,

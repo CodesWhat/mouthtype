@@ -319,6 +319,7 @@ struct StyleMembersCard: View {
     @Bindable var model: SettingsModel
     let context: StyleContextID
     @State private var installRevision = 0
+    @Environment(\.appIcons) private var appIcons
     /// The row whose instructions box is open.
     @State private var editingInstructions: String?
 
@@ -346,10 +347,10 @@ struct StyleMembersCard: View {
             model.revealedInstructions = nil
         }
         .onAppear {
-            AppIconResolver.invalidateMisses(); installRevision += 1
+            appIcons.invalidateMisses(); installRevision += 1
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
-            AppIconResolver.invalidateMisses(); installRevision += 1
+            appIcons.invalidateMisses(); installRevision += 1
         }
     }
 
@@ -432,24 +433,32 @@ struct StyleMembersCard: View {
 
 }
 
-/// Looks up an app's real icon by bundle ID, caching hits and misses. Nil means not installed.
-enum AppIconResolver {
-    nonisolated(unsafe) private static let cache = NSCache<NSString, NSImage>()
-    nonisolated(unsafe) private static let misses = NSCache<NSString, NSNumber>()
+/// Looks up an app's real icon by bundle ID, caching hits and misses. Nil means not installed. NSCache is thread safe.
+final class AppIconResolver: @unchecked Sendable {
+    static let shared = AppIconResolver()
 
-    static func cachedIcon(bundleIDs: [String]) -> NSImage? {
+    /// Where an app is installed.
+    private let locate: @Sendable (String) -> URL?
+    private let cache = NSCache<NSString, NSImage>()
+    private let misses = NSCache<NSString, NSNumber>()
+
+    init(locate: @escaping @Sendable (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
+        self.locate = locate
+    }
+
+    func cachedIcon(bundleIDs: [String]) -> NSImage? {
         for id in bundleIDs { if let icon = cache.object(forKey: id as NSString) { return icon } }
         return nil
     }
 
-    static func invalidateMisses() { misses.removeAllObjects() }
+    func invalidateMisses() { misses.removeAllObjects() }
 
-    static func icon(bundleIDs: [String]) -> NSImage? {
+    func icon(bundleIDs: [String]) -> NSImage? {
         for id in bundleIDs {
             let key = id as NSString
             if let icon = cache.object(forKey: key) { return icon }
             if misses.object(forKey: key) != nil { continue }
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            if let url = locate(id) {
                 let icon = NSWorkspace.shared.icon(forFile: url.path)
                 cache.setObject(icon, forKey: key)
                 return icon
@@ -460,10 +469,23 @@ enum AppIconResolver {
     }
 }
 
+private struct AppIconResolverKey: EnvironmentKey {
+    static var defaultValue: AppIconResolver { AppIconResolver.shared }
+}
+
+extension EnvironmentValues {
+    /// Where app rows get their icons. The app uses the shared one; the screenshot renders inject one that finds no apps.
+    var appIcons: AppIconResolver {
+        get { self[AppIconResolverKey.self] }
+        set { self[AppIconResolverKey.self] = newValue }
+    }
+}
+
 /// The app's real icon, a plain letter tile when it isn't installed, or a website's own favicon with a globe until it loads.
 struct StyleMemberIcon: View {
     let member: StyleMember
     @Environment(\.siteFavicons) private var siteFavicons
+    @Environment(\.appIcons) private var appIcons
     @State private var loaded: NSImage?
     @State private var favicon: NSImage?
 
@@ -480,7 +502,7 @@ struct StyleMemberIcon: View {
                     Image(systemName: "globe").font(.system(size: 13)).foregroundStyle(DesignPalette.sideGlyph)
                         .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 6).fill(DesignPalette.sel))
                 }
-            } else if let icon = loaded ?? AppIconResolver.cachedIcon(bundleIDs: member.keys) {
+            } else if let icon = loaded ?? appIcons.cachedIcon(bundleIDs: member.keys) {
                 Image(nsImage: icon).resizable().frame(width: 26, height: 26)
             } else {
                 Text(String(member.name.prefix(1)).uppercased()).font(DesignFont.sans(13, .semibold)).foregroundStyle(DesignPalette.ink)
@@ -496,8 +518,8 @@ struct StyleMemberIcon: View {
                 return
             }
             guard member.kind == .app, loaded == nil else { return }
-            let ids = member.keys
-            loaded = await Task.detached(priority: .userInitiated) { AppIconResolver.icon(bundleIDs: ids) }.value
+            let (ids, resolver) = (member.keys, appIcons)
+            loaded = await Task.detached(priority: .userInitiated) { resolver.icon(bundleIDs: ids) }.value
         }
     }
 }
