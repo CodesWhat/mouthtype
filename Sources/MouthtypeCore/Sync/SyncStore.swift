@@ -1,0 +1,81 @@
+import Darwin
+import Foundation
+
+/// What a library file holds, in sync's terms.
+public enum SyncFileState: Sendable, Equatable {
+    /// No file. The app writes an empty list when the last entry goes, so this isn't an empty library.
+    case missing
+    case records([String: SyncValue])
+    /// It doesn't parse, breaks its store's rules or can't be opened. Never the same as empty.
+    case unreadable
+}
+
+/// A library file that sync can read and change.
+public protocol SyncStore: Sendable {
+    var syncKind: SyncKind { get }
+    /// A plain read, which doesn't need the lock.
+    func syncState() -> SyncFileState
+    /// Makes the writes it can in one atomic replacement of the file, and returns the IDs that read back as asked. A value it
+    /// would refuse or change is left out on its own. Call with the library lock held.
+    func syncApply(_ writes: [SyncWrite]) -> Set<SyncID>
+}
+
+/// A note beside a library that its file was started from nothing while sync had memory. The file before it was lost, so what
+/// the new one doesn't hold wasn't deleted.
+public enum SyncMarker {
+    static func url(_ kind: SyncKind, in folder: URL) -> URL { folder.appendingPathComponent("sync-started-\(kind.rawValue)") }
+
+    /// Call under the library lock, before an app change writes `file`. It does nothing when the file is there or sync has no
+    /// memory, and a marker that can't be written doesn't stop the save.
+    public static func noteStart(of file: URL, kind: SyncKind) {
+        let folder = file.deletingLastPathComponent()
+        guard !FileManager.default.fileExists(atPath: file.path),
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent(SyncMemoryFile.fileName).path)
+        else { return }
+        let marker = url(kind, in: folder)
+        guard (try? Data().write(to: marker)) != nil else { return }
+        _ = SyncFile.flush(marker)
+    }
+
+    static func exists(_ kind: SyncKind, in folder: URL) -> Bool { FileManager.default.fileExists(atPath: url(kind, in: folder).path) }
+
+    static func remove(_ kind: SyncKind, in folder: URL) throws {
+        do { try FileManager.default.removeItem(at: url(kind, in: folder)) } catch let error as CocoaError where error.code == .fileNoSuchFile {}
+    }
+}
+
+/// What the stores share.
+public enum SyncFile {
+    public static func read(_ url: URL, records: (Data) -> [String: SyncValue]?) -> SyncFileState {
+        do {
+            guard let records = records(try Data(contentsOf: url)) else { return .unreadable }
+            return .records(records)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return .unreadable
+        }
+    }
+
+    /// The same value gives the same bytes on every Mac.
+    public static func encode(_ value: some Encodable) -> SyncValue? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(value)).map(SyncValue.init)
+    }
+
+    /// Gets a written file onto the disk, so memory is never saved as having made a write that a power cut then takes back.
+    public static func flush(_ url: URL) -> Bool {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        // Some volumes can't do the full flush.
+        return fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0
+    }
+
+    /// The writes the file now reads back as asked.
+    public static func verified(_ writes: [SyncWrite], in state: SyncFileState) -> Set<SyncID> {
+        guard case .records(let records) = state else { return [] }
+        return Set(writes.filter { records[$0.id.key] == $0.value }.map(\.id))
+    }
+}

@@ -113,36 +113,49 @@ public final class CustomTransformStore: @unchecked Sendable {
     /// Adds a transform, or replaces the saved one whose id is `replacing`. Validates against the saved list first.
     @discardableResult
     public func save(name: String, instruction: String, replacing id: String? = nil) throws -> CustomTransform {
-        try lock.withLock {
-            let current = try read()
-            let made = try CustomTransform.make(name: name, instruction: instruction, existing: current, replacing: id)
-            var next = current
-            if let index = next.firstIndex(where: { $0.id == made.id }) { next[index] = made } else { next.append(made) }
-            try write(next)
-            return made
+        try LibraryLock.saving(in: url.deletingLastPathComponent()) {
+            try lock.withLock {
+                let current = try read()
+                let made = try CustomTransform.make(name: name, instruction: instruction, existing: current, replacing: id)
+                var next = current
+                if let index = next.firstIndex(where: { $0.id == made.id }) { next[index] = made } else { next.append(made) }
+                try write(next)
+                return made
+            }
         }
     }
 
     public func remove(id: String) throws {
-        try lock.withLock {
-            let current = try read()
-            guard current.contains(where: { $0.id == id }) else { return }
-            try write(current.filter { $0.id != id })
+        try LibraryLock.saving(in: url.deletingLastPathComponent()) {
+            try lock.withLock {
+                let current = try read()
+                guard current.contains(where: { $0.id == id }) else { return }
+                try write(current.filter { $0.id != id })
+            }
         }
+    }
+
+    /// Writes the whole list, for sync, which already holds the library lock.
+    func replace(with transforms: [CustomTransform]) throws {
+        try lock.withLock { try write(transforms, isSync: true) }
     }
 
     private func read() throws -> [CustomTransform] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         do {
-            let data = try Data(contentsOf: url)
-            return try JSONDecoder().decode(FileFormat.self, from: data).transforms
+            return try Self.transforms(in: Data(contentsOf: url))
         } catch {
             throw Failure.unreadable(error.localizedDescription)
         }
     }
 
-    private func write(_ transforms: [CustomTransform]) throws {
+    static func transforms(in data: Data) throws -> [CustomTransform] {
+        try JSONDecoder().decode(FileFormat.self, from: data).transforms
+    }
+
+    private func write(_ transforms: [CustomTransform], isSync: Bool = false) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !isSync { SyncMarker.noteStart(of: url, kind: .transform) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(FileFormat(transforms: transforms)).write(to: url, options: .atomic)
