@@ -93,7 +93,7 @@ final class FileVocabulary: VocabularyProviding, Sendable {
                 // Another writer may have made it while this waited.
                 guard !FileManager.default.fileExists(atPath: url.path) else { return }
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                SyncMarker.noteStart(of: url, kind: .spelling)
+                try SyncMarker.noteStart(of: url, kind: .spelling)
                 try Self.exampleContents.write(to: url, atomically: true, encoding: .utf8)
             }
         }
@@ -441,7 +441,7 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     func restoreHoldingLock(contents: Data?) throws {
         do {
             if let contents {
-                SyncMarker.noteStart(of: url, kind: .spelling)
+                try SyncMarker.noteStart(of: url, kind: .spelling)
                 try contents.write(to: url, options: .atomic)
             } else {
                 try FileManager.default.removeItem(at: url)
@@ -510,7 +510,7 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     func write(_ text: String, marks: Bool = true) throws {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if marks { SyncMarker.noteStart(of: url, kind: .spelling) }
+            if marks { try SyncMarker.noteStart(of: url, kind: .spelling) }
             try Data(text.utf8).write(to: url, options: .atomic)
         } catch {
             throw WriteError.failed(error.localizedDescription)

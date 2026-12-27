@@ -181,7 +181,7 @@ final class FilePhrases: Sendable {
         let data = try Self.encoded(entries)
         guard data.count <= Self.sizeLimit else { throw Failure.invalid("The phrase library is larger than 1 MB.") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if marks { SyncMarker.noteStart(of: url, kind: .phrase) }
+        if marks { try SyncMarker.noteStart(of: url, kind: .phrase) }
         try data.write(to: url, options: .atomic)
     }
 }

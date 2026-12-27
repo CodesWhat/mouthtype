@@ -631,7 +631,7 @@ extension Mac {
         let files = try FileManager.default.contentsOfDirectory(atPath: a.folder.path).sorted()
         // The marker goes to the memory before a run gets as far as fetching, so leave another.
         let reset: @Sendable () async throws -> Void = {
-            SyncMarker.noteStart(of: a.transforms.url, kind: .transform)
+            try SyncMarker.noteStart(of: a.transforms.url, kind: .transform)
             try await a.runner.reset()
         }
         await cloud.during(fetch: duringSend ? nil : reset, send: duringSend ? reset : nil)
@@ -827,19 +827,26 @@ extension Mac {
         #expect(a.phraseList.count == 64 && b.phraseList.count == 64 && a.markers.isEmpty)
     }
 
-    /// A marker that can't be written leaves nothing behind, so sync carries on as if none was due.
-    @Test func aMarkerThatCantBeWrittenDoesntStopTheSaveOrTheSync() async throws {
+    @Test func aSaveThatCantBeMarkedWritesNothingAndDeletesNothing() async throws {
         let a = try mac("a"), b = try mac("b")
-        try a.phrase("p", "0")
+        let words = ["one": "1", "two": "2", "three": "3"]
+        for (heard, written) in words { try a.word(heard, written) }
         try await syncAll(a, b)
+        try FileManager.default.removeItem(at: a.words.url)
         let marker = SyncMarker.url(.spelling, in: a.folder)
         // A link into a folder that isn't there: writing through it fails.
         try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: a.folder.appendingPathComponent("nowhere/marker"))
-        try a.word("w", "W")
-        #expect(!SyncMarker.exists(.spelling, in: a.folder))
+        #expect(throws: FileVocabulary.WriteError.failed(SyncMarker.Failed().localizedDescription)) { try a.word("four", "4") }
+        #expect(!FileManager.default.fileExists(atPath: a.words.url.path))
+        // Nor can sync put them back, so it leaves the kind alone.
+        let report = try await a.sync()
+        #expect(report.held == [.spelling: .unreadable])
+        try await b.sync()
+        #expect(b.wordList == words)
         try FileManager.default.removeItem(at: marker)
+        try a.word("four", "4")
         try await syncAll(a, b)
-        expectSame(a, b, words: ["w": "W"], phrases: ["p": "0"])
+        expectSame(a, b, words: words.merging(["four": "4"]) { $1 })
     }
 
     /// The records match what the plan read, and the marker alone ends it.
@@ -855,6 +862,28 @@ extension Mac {
         let report = try await b.sync()
         #expect(tries.withLock { $0 } == 2)
         #expect(!report.isStale && b.phraseList == ["p": "from a"] && b.markers.isEmpty)
+    }
+
+    /// Only the phrases have something to write, so for the others the records alone wouldn't end the plan.
+    @Test(arguments: Library.allCases)
+    private func aFileThatGoesBeforeWritingStartsOver(_ library: Library) async throws {
+        let a = try mac("a"), b = try mac("b")
+        for each in Library.allCases { try a.add("one", to: each) }
+        try await syncAll(a, b)
+        try a.add("two", to: .phrases)
+        try await a.sync()
+        let tries = Calls(initialState: 0)
+        await b.runner.onStep { step in
+            guard step == .savedBeforeWriting, tries.next() == 1 else { return }
+            try FileManager.default.removeItem(at: b.url(of: library))
+        }
+        let report = try await b.sync()
+        #expect(tries.withLock { $0 } == 2 && !report.isStale)
+        for mac in [a, b] {
+            if mac.folder == b.folder { try await syncAll(a, b) }
+            #expect(mac.names(in: .phrases) == ["one", "two"])
+            #expect(mac.names(in: .spellings) == ["one"] && mac.names(in: .transforms) == ["one"])
+        }
     }
 
     /// The file didn't exist, so what's typed starts it and marks it, with the first sync still going.
@@ -881,8 +910,9 @@ extension Mac {
         try await a.sync()
         try b.word("mine", "B")
         let records = await cloud.records
+        // The dictionary was just started, and is flushed before the run uses it.
         await #expect(throws: SyncStop.unconfirmed) {
-            try await SyncFile.$afterReplacing.withValue({ _ in false }) { try await b.sync() }
+            try await SyncFile.$onLibraryFlush.withValue({ $0.lastPathComponent != "phrases.json" }) { try await b.sync() }
         }
         #expect(await cloud.records == records)
         #expect(b.memory?.writing.isEmpty == false)
@@ -894,15 +924,78 @@ extension Mac {
         expectSame(a, b, words: ["mine": "B"], phrases: ["p": "2"])
     }
 
+    /// The new file reads back, so only the flush tells that it isn't on the disk.
+    @Test func anUnconfirmedWriteIsntUsedUntilItsFlushed() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.phrase("p", "0")
+        try await syncAll(a, b)
+        try a.phrase("p", "1")
+        try await a.sync()
+        try b.word("mine", "B")
+        let records = await cloud.records
+        let fetches = Calls(initialState: 0)
+        await cloud.during(fetch: {
+            guard fetches.next() == 1 else { return }
+            let queued = try await b.runner.sync()
+            #expect(queued == nil)
+        })
+        func expectKept(_ run: @Sendable () async throws -> Void) async throws {
+            await #expect(throws: SyncStop.unconfirmed) {
+                try await SyncFile.$onLibraryFlush.withValue({ $0.lastPathComponent != "phrases.json" }) { try await run() }
+            }
+            #expect(await cloud.records == records)
+            #expect(b.memory?.writing.keys.map(\.kind) == [.phrase])
+        }
+        try await expectKept { try await b.sync() }
+        // The queued pass ran, and was stopped too.
+        #expect(fetches.withLock { $0 } == 2)
+        try await expectKept { try await b.sync() }
+        try await expectKept { try await b.runner.notice() }
+        try await b.sync()
+        #expect(b.memory?.writing.isEmpty == true)
+        try a.phrase("p", "2")
+        try await a.sync()
+        try await syncAll(b, a)
+        expectSame(a, b, words: ["mine": "B"], phrases: ["p": "2"])
+    }
+
+    @Test func theSecondOfTwoLibrariesThatCantBeConfirmedKeepsBothNotes() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try a.phrase("p", "0")
+        try await syncAll(a, b)
+        try a.word("w", "1")
+        try a.phrase("p", "1")
+        try await a.sync()
+        try b.transforms.save(name: "Mine", instruction: "x")
+        let records = await cloud.records
+        for _ in 0..<2 {
+            await #expect(throws: SyncStop.unconfirmed) {
+                try await SyncFile.$onLibraryFlush.withValue({ $0.lastPathComponent != "phrases.json" }) { try await b.sync() }
+            }
+            #expect(await cloud.records == records)
+            #expect(Set((b.memory?.writing.keys.map(\.kind)) ?? []) == [.spelling, .phrase])
+        }
+        try await b.sync()
+        try a.word("w", "2")
+        try a.phrase("p", "2")
+        try await a.sync()
+        try await syncAll(b, a)
+        expectSame(a, b, words: ["w": "2"], phrases: ["p": "2"], transforms: ["Mine": "x"])
+    }
+
     @Test func aPutBackThatCantBeConfirmedIsFinishedNextTime() async throws {
         let a = try mac("a")
         try a.phrase("p", "0")
         try await a.sync()
         try FileManager.default.removeItem(at: a.phrases.url)
-        await #expect(throws: SyncStop.unconfirmed) {
-            try await SyncFile.$afterReplacing.withValue({ _ in false }) { try await a.runner.notice() }
+        // The second time nothing is missing, and the marker still waits for a flush.
+        for _ in 0..<2 {
+            await #expect(throws: SyncStop.unconfirmed) {
+                try await SyncFile.$onLibraryFlush.withValue({ _ in false }) { try await a.runner.notice() }
+            }
+            #expect(a.markers == ["sync-started-phrase"])
         }
-        #expect(a.markers == ["sync-started-phrase"])
         try await a.runner.notice()
         #expect(a.markers.isEmpty && a.phraseList == ["p": "0"])
     }
@@ -959,11 +1052,12 @@ extension Mac {
         #expect(asked.withLock { $0 } == 0 && a.memory == nil)
         await a.runner.turnOn()
         await cloud.during(send: {
-            await a.runner.turnOff()
+            if isReset { try await a.runner.reset() } else { await a.runner.turnOff() }
             throw FakeCloud.Offline()
         })
         let report = try await a.sync()
         #expect(report.sendError == nil && report.unsent.isEmpty)
+        #expect((a.memory == nil) == isReset)
     }
 
     @Test func turningOffWhileAskingToApplySavesNothing() async throws {
@@ -1016,9 +1110,9 @@ extension Mac {
         for library in Library.allCases { try a.add("one", to: library) }
         try await syncAll(a, b)
         for library in Library.allCases { try FileManager.default.removeItem(at: a.url(of: library)) }
-        SyncMarker.noteStart(of: a.words.url, kind: .spelling)
-        SyncMarker.noteStart(of: a.phrases.url, kind: .phrase)
-        SyncMarker.noteStart(of: a.transforms.url, kind: .transform)
+        try SyncMarker.noteStart(of: a.words.url, kind: .spelling)
+        try SyncMarker.noteStart(of: a.phrases.url, kind: .phrase)
+        try SyncMarker.noteStart(of: a.transforms.url, kind: .transform)
         #expect(a.markers.count == 3)
         try await syncAll(a, b)
         for mac in [a, b] {
@@ -1085,7 +1179,8 @@ extension Mac {
         let a = try mac("a"), b = try mac("b")
         try a.phrase("p", "0")
         try await a.sync()
-        try FileManager.default.createDirectory(at: b.folder.appendingPathComponent(LibraryLock.fileName), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(
+            at: b.folder.appendingPathComponent(LibraryLock.fileName), withDestinationURL: b.folder.appendingPathComponent("nowhere/lock"))
         await #expect(throws: SyncStop.noLock) { try await b.sync() }
         await #expect(throws: SyncStop.noLock) { try await b.runner.notice() }
         #expect(!FileManager.default.fileExists(atPath: b.phrases.url.path))

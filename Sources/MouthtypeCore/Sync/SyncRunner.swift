@@ -211,6 +211,9 @@ public actor SyncRunner {
             for store in stores {
                 let kind = store.syncKind
                 var found = store.syncState()
+                // A write whose flush failed reads like any other, so what's still pending is flushed before it's used.
+                let isPending = SyncMarker.exists(kind, in: folder) || memory.writing.keys.contains { $0.kind == kind }
+                if isPending, case .records = found, !SyncFile.flushLibrary(store.url) { throw SyncStop.unconfirmed }
                 if isLost(kind, found, in: memory) {
                     try putBack(store, found, from: memory)
                     found = store.syncState()

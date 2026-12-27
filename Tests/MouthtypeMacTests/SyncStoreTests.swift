@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import MouthtypeTestSupport
 import Testing
+import os
 @testable import MouthtypeCore
 @testable import MouthtypeMac
 
@@ -307,7 +308,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         for item in try cases() {
             let kind = item.store.syncKind
             #expect(throws: SyncStop.unconfirmed, "\(kind)") {
-                try SyncFile.$afterReplacing.withValue({ url in
+                try SyncFile.$onLibraryFlush.withValue({ url in
                     switch damage {
                     case .flushFails: return false
                     case .unreadable: try? Data("junk".utf8).write(to: url)
@@ -389,6 +390,48 @@ private func records(_ store: any SyncStore) -> [String: String] {
         #expect(try markers(folder).isEmpty)
     }
 
+    /// Each marker's path is a link into a folder that isn't there, so none can be written.
+    private func blockMarkers(_ folder: URL) throws {
+        for kind in [SyncKind.spelling, .phrase, .transform] {
+            try FileManager.default.createSymbolicLink(
+                at: SyncMarker.url(kind, in: folder), withDestinationURL: folder.appendingPathComponent("nowhere/marker"))
+        }
+    }
+
+    @Test func noFileIsStartedWithoutItsMarker() throws {
+        let folder = try folder()
+        try blockMarkers(folder)
+        let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
+        let phrases = FilePhrases(url: folder.appendingPathComponent("phrases.json"))
+        let transforms = CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json"))
+        let a = DictionaryRule(heard: "a", written: "A")
+        let phrase = Snippet(trigger: "a", expansion: "A")
+        let preview = try words.previewImport(Data("heard,written\nc,C\n".utf8))
+        let removed = FileVocabulary.RemovedEntry(rule: a, index: 0, json: Data(#"{"heard":"a","written":"A"}"#.utf8))
+        let changes: [(String, () throws -> Void)] = [
+            ("createIfMissing", { try words.createIfMissing() }),
+            ("save heard", { try words.save(heard: "x", written: "X") }),
+            ("save rule", { try words.save(original: nil, rule: a) }),
+            ("saveWord", { try words.saveWord(original: [], rules: [a]) }),
+            ("restore removed", { try words.restore([removed]) }),
+            ("import", { try words.importSpellings(preview) }),
+            ("restore contents", { try words.restore(contents: Data("[]\n".utf8)) }),
+            ("save phrase", { try phrases.save(original: nil, phrase: phrase) }),
+            ("import phrases", { try phrases.importPhrases([phrase], expecting: []) }),
+            ("save transform", { try transforms.save(name: "T", instruction: "x") }),
+        ]
+        for (name, change) in changes {
+            #expect(throws: (any Error).self, "\(name)") { try change() }
+        }
+        for url in [words.url, phrases.url, transforms.url] { #expect(!FileManager.default.fileExists(atPath: url.path), "\(url.lastPathComponent)") }
+    }
+
+    @Test func withoutSyncMemoryNoMarkerIsNeeded() throws {
+        let folder = try folder(synced: false)
+        try blockMarkers(folder)
+        #expect(throws: Never.self) { try changeEach(folder) }
+    }
+
     /// Sync has already dealt with a lost file before it writes one.
     @Test func syncsOwnWritesArentMarked() throws {
         let folder = try folder()
@@ -405,26 +448,19 @@ private func records(_ store: any SyncStore) -> [String: String] {
 
 /// Every change the app makes to a library waits for the lock that sync holds.
 @Suite struct SyncStoreLockTests {
-    /// Holds the lock of `folder` on another thread while `change` starts, and checks that it doesn't finish until then.
+    /// Holds the lock of `folder` while `change` starts, and lets go only once `change` has found it held.
     private func expectWaits(_ folder: URL, _ name: String, _ change: @escaping @Sendable () throws -> Void) {
-        let held = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        let done = DispatchSemaphore(value: 0)
+        let descriptor = stuck(folder)
+        let contended = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            _ = LibraryLock.required(in: folder) {
-                held.signal()
-                release.wait()
+            LibraryLock.$onContention.withValue({ contended.signal() }) {
+                do { try change() } catch { Issue.record("\(name): \(error)") }
             }
-        }
-        held.wait()
-        Thread.detachNewThread {
-            do { try change() } catch { Issue.record("\(name): \(error)") }
             done.signal()
         }
-        let finished = done.wait(timeout: .now() + 0.2) == .success
-        #expect(!finished, "\(name) didn't wait for the lock")
-        release.signal()
-        if !finished { done.wait() }
+        #expect(contended.wait(timeout: .now() + 10) == .success, "\(name) didn't wait for the lock")
+        close(descriptor)
+        #expect(done.wait(timeout: .now() + 10) == .success, "\(name) never returned")
     }
 
     @Test func everySpellingChangeWaits() throws {
@@ -482,7 +518,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let finished = done.wait(timeout: .now() + 10) == .success
         #expect(finished, "\(name) never returned")
         unblock()
-        if !finished { done.wait() }
+        if !finished { _ = done.wait(timeout: .now() + 10) }
     }
 
     @Test func aLockThatIsNeverLetGoIsGivenUpOn() throws {
@@ -531,14 +567,22 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let files = [words.url, phrases.url, transforms.url]
         let before = try files.map { try Data(contentsOf: $0) }
         let descriptor = stuck(folder)
-        expectReturns("changes", unblock: { close(descriptor) }) {
-            let waited = ContinuousClock().measure {
-                DispatchQueue.concurrentPerform(iterations: changes.count) { index in
-                    #expect(throws: LibraryLock.Busy.self, "\(changes[index].0)") { try changes[index].1() }
+        let done = DispatchSemaphore(value: 0)
+        let refused = OSAllocatedUnfairLock(initialState: Set<String>())
+        let waited = ContinuousClock().measure {
+            // A thread each, so they all wait at once however few cores there are.
+            for (name, change) in changes {
+                Thread.detachNewThread {
+                    do { try change() } catch is LibraryLock.Busy { _ = refused.withLock { $0.insert(name) } } catch {}
+                    done.signal()
                 }
             }
-            #expect(waited >= LibraryLock.patience)
+            let deadline = DispatchTime.now() + 20
+            for (name, _) in changes { #expect(done.wait(timeout: deadline) == .success, "\(name) never returned") }
         }
+        close(descriptor)
+        #expect(refused.withLock { $0 } == Set(changes.map(\.0)))
+        #expect(waited >= LibraryLock.patience)
         #expect(try files.map { try Data(contentsOf: $0) } == before)
         #expect(LibraryLock.patience == .seconds(2))
         #expect(LibraryLock.Busy().errorDescription == "Another program is changing your library. Try again.")
@@ -566,16 +610,16 @@ private func records(_ store: any SyncStore) -> [String: String] {
             _ = LibraryLock.required(in: folder) {
                 let text = String(decoding: (try? Data(contentsOf: words.url)) ?? Data(), as: UTF8.self)
                 read.signal()
-                resume.wait()
+                _ = resume.wait(timeout: .now() + 10)
                 let added = text.replacingOccurrences(of: "\n]", with: ",\n  { \"heard\": \"b\", \"written\": \"B\" }\n]")
                 try? Data(added.utf8).write(to: words.url, options: .atomic)
             }
             done.signal()
         }
-        read.wait()
+        #expect(read.wait(timeout: .now() + 10) == .success)
         #expect(throws: LibraryLock.Busy.self) { try words.save(heard: "c", written: "C") }
         resume.signal()
-        done.wait()
+        #expect(done.wait(timeout: .now() + 10) == .success)
         #expect(try words.allRules().map(\.heard) == ["a", "b"])
         try words.save(heard: "c", written: "C")
         #expect(try words.allRules().map(\.heard) == ["a", "b", "c"])
@@ -585,16 +629,34 @@ private func records(_ store: any SyncStore) -> [String: String] {
     func aShortWaitStillGetsTheLock(isRequired: Bool) throws {
         let folder = try scratch()
         let descriptor = stuck(folder)
-        Thread.detachNewThread {
-            Thread.sleep(forTimeInterval: 0.1)
-            close(descriptor)
+        let isLetGo = OSAllocatedUnfairLock(initialState: false)
+        let letGo: @Sendable () -> Void = {
+            isLetGo.withLock {
+                guard !$0 else { return }
+                close(descriptor)
+                $0 = true
+            }
         }
-        let body = { #expect(isHeld(folder)) }
-        if isRequired {
-            #expect(LibraryLock.required(in: folder, waiting: .seconds(10), body) != nil)
-        } else {
-            try LibraryLock.saving(in: folder, waiting: .seconds(10), body)
+        defer { letGo() }
+        let body = { #expect(isLetGo.withLock { $0 } && isHeld(folder)) }
+        // The holder lets go when the wait finds it, so it was held and then had.
+        try LibraryLock.$onContention.withValue(letGo) {
+            if isRequired {
+                #expect(LibraryLock.required(in: folder, waiting: .seconds(10), body) != nil)
+            } else {
+                try LibraryLock.saving(in: folder, waiting: .seconds(10), body)
+            }
         }
+    }
+
+    /// `flock` doesn't need to write, so a lock file that lost its write permission still keeps others out.
+    @Test func aLockFileThatCantBeWrittenStillLocks() throws {
+        let folder = try scratch()
+        let descriptor = stuck(folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: folder.appendingPathComponent(LibraryLock.fileName).path)
+        #expect(throws: LibraryLock.Busy.self) { try LibraryLock.saving(in: folder, waiting: .milliseconds(50)) {} }
+        close(descriptor)
+        #expect(LibraryLock.required(in: folder) { true } == true)
     }
 
     /// Dictation reads while sync writes.
@@ -628,7 +690,9 @@ private func records(_ store: any SyncStore) -> [String: String] {
 
     @Test func savingStillWorksWhenTheLockCantBeMade() throws {
         let folder = try scratch()
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent(LibraryLock.fileName), withIntermediateDirectories: false)
+        // A link into a folder that isn't there: the lock can't be opened.
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent(LibraryLock.fileName), withDestinationURL: folder.appendingPathComponent("nowhere/lock"))
         let store = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
         try store.save(heard: "a", written: "A")
         #expect(try store.allRules().count == 1)

@@ -32,6 +32,9 @@ public enum LibraryLock {
         return try body()
     }
 
+    /// Run once when a wait finds the lock held. For tests.
+    @TaskLocal static var onContention: (@Sendable () -> Void)?
+
     private enum Attempt {
         case held(Int32)
         case busy, unavailable
@@ -40,16 +43,20 @@ public enum LibraryLock {
     /// Tries for the lock until `limit` has passed. Closing the descriptor lets it go.
     private static func acquire(_ folder: URL, waiting limit: Duration) -> Attempt {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let descriptor = open(folder.appendingPathComponent(fileName).path, O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        // `flock` needs no write access, so a lock file that lost its write permission still locks.
+        let descriptor = open(folder.appendingPathComponent(fileName).path, O_RDONLY | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { return .unavailable }
         let clock = ContinuousClock()
         let deadline = clock.now + limit
+        var onContention = onContention
         while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
             let isHeld = errno == EWOULDBLOCK || errno == EINTR
             guard isHeld, clock.now < deadline else {
                 close(descriptor)
                 return isHeld ? .busy : .unavailable
             }
+            onContention?()
+            onContention = nil
             usleep(5_000)
         }
         return .held(descriptor)

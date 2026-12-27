@@ -62,20 +62,4 @@ struct HeldLock {
         editor.confirmImport()
         #expect(!editor.showingImport && editor.items.map(\.written) == ["Sean"])
     }
-
-    @Test func aSuggestionThatCantBeAddedAddsNothingAndStays() throws {
-        let folder = try folder()
-        let vocabulary = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
-        let model = SpellingSuggestionsModel(vocabulary: vocabulary, store: nil, dismissedURL: folder.appendingPathComponent("dismissed.json"))
-        let suggestion = SpellingSuggestion(
-            written: "Siobhan", heardForms: ["shaban", "shivon"], kind: .misheardVariant, evidence: [], count: 3, confidence: 0.8)
-        let held = try HeldLock(folder)
-        model.add(suggestion)
-        held.release()
-        #expect(model.error == busy && model.undo == nil)
-        #expect(try vocabulary.allRules().isEmpty)
-        model.add(suggestion)
-        #expect(model.error == nil && model.undo != nil)
-        #expect(try vocabulary.allRules().map(\.heard) == ["shaban", "shivon"])
-    }
 }

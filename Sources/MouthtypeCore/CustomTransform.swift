@@ -155,7 +155,7 @@ public final class CustomTransformStore: @unchecked Sendable {
 
     private func write(_ transforms: [CustomTransform], marks: Bool = true) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if marks { SyncMarker.noteStart(of: url, kind: .transform) }
+        if marks { try SyncMarker.noteStart(of: url, kind: .transform) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(FileFormat(transforms: transforms)).write(to: url, options: .atomic)
