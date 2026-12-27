@@ -564,7 +564,7 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
         mac.type(spelling(0), "mine", at: 300)
         cloud[spelling(0)] = syncRecord("theirs", at: 400_000, ["t": 100])
         simulateSync(&mac, cloud: &cloud, now: syncTime(500), answer: { _ in .failed })
-        #expect(mac.memory.entries[spelling(0)]?.wasShared == true)
+        #expect(mac.memory.entries[spelling(0)]?.sharedLive == true)
     }
 
     @Test func aWriteAStoreRefusesDoesntBlockTheRest() {
@@ -581,15 +581,139 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
         #expect(mac.value(spelling(0)) == syncValue("refused"))
     }
 
-    /// Joined with the write refused, what the store kept would look like a new edit and replace iCloud's.
-    @Test func aRefusedFirstSyncWriteLeavesTheKindUnjoined() {
+    /// What the store kept isn't a new edit, so iCloud's still goes over it.
+    @Test func aRefusedFirstSyncValueStaysICloudsToReplace() {
         var cloud = [id: syncRecord("theirs", at: 100, ["t": 1])]
         var mac = SimulatedMac("A", records: [.phrase: ["k": syncValue("own")]])
         simulateSync(&mac, cloud: &cloud, now: syncTime(200), takes: { _ in false })
-        #expect(mac.memory.joinedKinds.isEmpty && mac.memory.writing.isEmpty)
+        #expect(mac.memory.joinedKinds == [.phrase] && mac.memory.writing.isEmpty)
+        mac.relaunch()
         mac.notice(now: syncTime(300))
+        simulateSync(&mac, cloud: &cloud, now: syncTime(400))
+        #expect(mac.value(id) == syncValue("theirs") && mac.memory.refused.isEmpty)
+    }
+
+    // MARK: Failures the third review found
+
+    /// A's red beat B's blue, but blue never got here, so deleting red doesn't delete it. The plan is either refused by the
+    /// reread or cut short before it.
+    @Test(arguments: [false, true])
+    func aConflictNotYetAppliedDoesntCountAsSeen(isStopped: Bool) {
+        var (a, b, cloud) = pair("x")
+        b.type(id, "blue", at: 110)
+        simulateSync(&b, cloud: &cloud, now: syncTime(111))
+        a.type(id, "red", at: 120)
+        if isStopped {
+            simulateSync(&a, cloud: &cloud, now: syncTime(121), stopAfter: 1)
+            a.type(id, nil, at: 122)
+        } else {
+            #expect(simulateSync(&a, cloud: &cloud, now: syncTime(121), beforeApplying: { $0.set(self.id, nil) }).end == .stale)
+        }
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 200, holds: "blue")
+    }
+
+    @Test(arguments: ["own", nil])
+    func whatsTypedOverARefusedFirstSyncWriteIsAnEdit(had: String?) {
+        var cloud = [id: syncRecord("theirs", at: 100, ["t": 1]), SyncID(.phrase, "other"): syncRecord("other", at: 100, ["t": 2])]
+        var mac = SimulatedMac("A", records: [.phrase: had.map { ["k": syncValue($0)] } ?? [:]])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(200), takes: { $0 != self.id })
+        #expect(mac.value(SyncID(.phrase, "other")) == syncValue("other"))
+        mac.relaunch()
+        mac.type(id, "typed", at: 300)
+        var macs = [mac]
+        expectSettled(&macs, &cloud, at: 400, holds: "typed")
+    }
+
+    @Test func aKeyAddedAfterARefusedFirstSyncWriteIsAnEdit() {
+        let new = SyncID(.phrase, "new")
+        var cloud = [id: syncRecord("theirs", at: 100, ["t": 1])]
+        var mac = SimulatedMac("A", records: [.phrase: ["k": syncValue("own")]])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(200), takes: { _ in false })
+        mac.type(new, "typed", at: 300)
+        // Another Mac added the same key, earlier.
+        cloud[new] = syncRecord("earlier", at: 250_000, ["t": 2])
         var macs = [mac]
         expectSettled(&macs, &cloud, at: 400, holds: "theirs")
+        #expect(macs[0].value(new) == syncValue("typed"))
+    }
+
+    /// Deleted and put back, the old value is the user's again and no longer iCloud's to replace.
+    @Test(arguments: [false, true])
+    func aRefusedFirstSyncValueThatChangedIsTheUsers(isPutBack: Bool) {
+        var cloud = [id: syncRecord("theirs", at: 100, ["t": 1])]
+        var mac = SimulatedMac("A", records: [.phrase: ["k": syncValue("own")]])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(200), takes: { _ in false })
+        mac.type(id, nil, at: 300)
+        if isPutBack { mac.type(id, "own", at: 301) }
+        var macs = [mac]
+        expectSettled(&macs, &cloud, at: 400, holds: isPutBack ? "own" : "theirs")
+    }
+
+    /// A marker, this Mac's or another's, whose last shared state wasn't live adds nothing to the total.
+    @Test(arguments: [false, true])
+    func aWordUnderASharedMarkerDoesntEndAHold(isOthers: Bool) {
+        var (mac, cloud) = synced(20)
+        if isOthers {
+            cloud[spelling(20)] = syncRecord(nil, at: 300, ["t": 100])
+        } else {
+            mac.type(spelling(20), "never sent", at: 300)
+            mac.type(spelling(20), nil, at: 301)
+        }
+        simulateSync(&mac, cloud: &cloud, now: syncTime(400))
+        remove(0..<10, from: &mac)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan.held == held(0..<10))
+        mac.set(spelling(20), syncValue("added"))
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan.held == held(0..<10))
+        #expect(syncLive(cloud, .spelling).count == 20)
+    }
+
+    @Test func anEditOverAnInterruptedWriteKeepsItsSharingHistory() {
+        var (mac, cloud) = synced(20)
+        cloud[spelling(20)] = syncRecord("theirs", at: 300, ["t": 100])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(400), stopAfter: 2)
+        mac.type(spelling(20), "edited", at: 500)
+        remove(0..<10, from: &mac)
+        mac.set(spelling(20), nil)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan.held == [.spelling: .manyDeletes((Array(0..<10) + [20]).map(spelling).sorted())])
+        mac.set(spelling(20), syncValue("different"))
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan.held.isEmpty)
+        #expect(syncLive(cloud, .spelling).count == 11)
+    }
+
+    /// Offline there's no iCloud to ask, so an entry has to know from the start whether it's live.
+    @Test(arguments: [(20, true), (21, false)])
+    func offlineAnIncomingMarkerDoesntCountAsLive(count: Int, isHeld: Bool) {
+        var (mac, cloud) = synced(count)
+        cloud[spelling(count)] = syncRecord(nil, at: 300, ["t": 100])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(400))
+        remove(0..<10, from: &mac)
+        mac.set(spelling(count), syncValue("added"))
+        #expect((mac.memory.noticing(mac.local, now: syncTime(500)).entries[spelling(0)]?.record.value != nil) == isHeld)
+    }
+
+    /// An edit keeps what the entry knew, and one over an interrupted write what the incoming record knew.
+    @Test(arguments: [false, true])
+    func offlineAnEditedWordStillCountsAsLive(isInterrupted: Bool) {
+        var (mac, cloud) = synced(isInterrupted ? 20 : 21)
+        if isInterrupted {
+            cloud[spelling(20)] = syncRecord("theirs", at: 300, ["t": 100])
+            simulateSync(&mac, cloud: &cloud, now: syncTime(400), stopAfter: 2)
+        }
+        mac.type(spelling(20), "edited", at: 500)
+        remove(0..<10, from: &mac)
+        // 10 of 21 isn't half.
+        #expect(mac.memory.noticing(mac.local, now: syncTime(600)).entries[spelling(0)]?.record.value == nil)
+    }
+
+    /// The store refused iCloud's side of a conflict, so memory still has this Mac's. What iCloud took comes after that.
+    @Test func anAcceptedSendThatCoversWhatsSavedIsShared() {
+        var (a, b, cloud) = pair("x")
+        b.type(id, "theirs", at: 300)
+        simulateSync(&b, cloud: &cloud, now: syncTime(301))
+        a.type(id, "mine", at: 200)
+        simulateSync(&a, cloud: &cloud, now: syncTime(400), takes: { _ in false })
+        #expect(a.memory.entries[id]?.record.value == syncValue("mine") && a.memory.entries[id]?.isShared == true)
     }
 
     // MARK: Known and not fixed
@@ -836,9 +960,9 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
     }
 
     @Test func aRepeatedIDIsUnreadable() {
-        let row = #"{"id":{"kind":"phrase","key":"k"},"value":{"isShared":true,"wasShared":true,"record":{"editedAt":1,"edit":{"counters":{"A":1}},"version":{"counters":{"A":1}}}}}"#
-        let once = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"entries":[\#(row)]}"#
-        let twice = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"entries":[\#(row),\#(row)]}"#
+        let row = #"{"id":{"kind":"phrase","key":"k"},"value":{"isShared":true,"sharedLive":true,"record":{"editedAt":1,"edit":{"counters":{"A":1}},"version":{"counters":{"A":1}}}}}"#
+        let once = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"refused":[],"entries":[\#(row)]}"#
+        let twice = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"refused":[],"entries":[\#(row),\#(row)]}"#
         guard case .usable = SyncMemory.decode(Data(once.utf8)) else {
             Issue.record("a single row should read")
             return

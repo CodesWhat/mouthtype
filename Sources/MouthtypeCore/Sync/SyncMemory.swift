@@ -5,13 +5,14 @@ public struct SyncEntry: Hashable, Sendable, Codable {
     public var record: SyncRecord
     /// iCloud is known to have had this version or a later one. A delete that isn't shared is still waiting.
     public var isShared: Bool
-    /// iCloud is known to have had some version under this ID. The hold on mass deletes counts these.
-    public var wasShared: Bool
+    /// The last thing iCloud is known to have had under this ID was a value, not a delete marker. The hold on mass deletes
+    /// counts these.
+    public var sharedLive: Bool
 
-    public init(_ record: SyncRecord, isShared: Bool, wasShared: Bool = false) {
+    public init(_ record: SyncRecord, isShared: Bool, sharedLive: Bool = false) {
         self.record = record
         self.isShared = isShared
-        self.wasShared = wasShared || isShared
+        self.sharedLive = isShared ? record.value != nil : sharedLive
     }
 }
 
@@ -38,6 +39,8 @@ public struct SyncMemory: Sendable, Equatable, Codable {
     /// The kinds whose first sync has finished.
     public var joinedKinds: Set<SyncKind> = []
     var writing: [SyncID: SyncIncoming] = [:]
+    /// First entries a store refused to take. While it still holds `replacing`, iCloud wins the ID.
+    var refused: [SyncID: SyncIncoming] = [:]
 
     public init(macID: String) { self.macID = macID }
 
@@ -68,7 +71,7 @@ public struct SyncMemory: Sendable, Equatable, Codable {
     private struct NewerFormat: Error { var format: Int }
     private struct Malformed: Error {}
 
-    private enum CodingKeys: String, CodingKey { case format, macID, lastCounter, joinedKinds, entries, writing }
+    private enum CodingKeys: String, CodingKey { case format, macID, lastCounter, joinedKinds, entries, writing, refused }
 
     private struct Row<Value: Codable>: Codable {
         var id: SyncID
@@ -85,6 +88,7 @@ public struct SyncMemory: Sendable, Equatable, Codable {
         joinedKinds = Set(try container.decode([SyncKind].self, forKey: .joinedKinds))
         entries = try Self.dictionary(container.decode([Row<SyncEntry>].self, forKey: .entries))
         writing = try Self.dictionary(container.decode([Row<SyncIncoming>].self, forKey: .writing))
+        refused = try Self.dictionary(container.decode([Row<SyncIncoming>].self, forKey: .refused))
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -95,6 +99,7 @@ public struct SyncMemory: Sendable, Equatable, Codable {
         try container.encode(joinedKinds.sorted(), forKey: .joinedKinds)
         try container.encode(Self.rows(entries), forKey: .entries)
         try container.encode(Self.rows(writing), forKey: .writing)
+        try container.encode(Self.rows(refused), forKey: .refused)
     }
 
     private static func rows<Value>(_ values: [SyncID: Value]) -> [Row<Value>] { values.sorted { $0.key < $1.key }.map { Row(id: $0.key, value: $0.value) } }

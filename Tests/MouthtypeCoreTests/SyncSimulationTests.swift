@@ -29,7 +29,9 @@ private struct SyncAction {
     /// Changed and then changed back before anything noticed, which is no change at all.
     var isNothing = false
     /// It reached iCloud or a copy of its Mac, so it happened, whatever is typed later.
-    var isOut = false
+    /// Set to how many changes had been made by then.
+    var outAt: Int?
+    var isOut: Bool { outAt != nil }
 }
 
 /// How one record can end up wrong.
@@ -86,6 +88,8 @@ private struct SyncWorld {
     var counters: [String: [SyncID: [(counter: Int64, value: SyncValue?, at: Int64)]]] = [:]
     /// Records that have had one counter used for two contents.
     var reused: Set<SyncID> = []
+    /// Macs whose memory alone has gone back.
+    var wentBack: Set<Int> = []
 
     init(seed: UInt64) {
         random = SyncRandom(state: seed)
@@ -108,6 +112,11 @@ private struct SyncWorld {
 
     func ids(_ mac: SimulatedMac) -> [SyncID] {
         Self.keyCounts.filter { mac.records[$0.0] != nil }.flatMap { kind, count in (0..<count).map { SyncID(kind, "k\($0)") } }
+    }
+
+    /// What a Mac's memory takes its store to hold. A first-sync value the store kept counts, until it changes.
+    func believed(_ memory: SyncMemory, _ id: SyncID) -> SyncValue? {
+        if let entry = memory.entries[id] { entry.record.value } else { memory.refused[id]?.replacing }
     }
 
     func listed(_ held: [SyncKind: SyncHold]) -> [SyncID] {
@@ -149,8 +158,17 @@ private struct SyncWorld {
                 if let replaced = note.replaced { excuse(id, .returned(replaced), reason) }
             }
         }
-        let believed = mac.memory.entries[id]?.record.value
-        if previous == believed { changedSince[index][id] = actions.count }
+        // Deleting a value whose first sync a store refused leaves no entry to delete, so the same value in iCloud comes back.
+        if value == nil, mac.memory.entries[id] == nil, mac.memory.refused[id] != nil, let previous {
+            excuse(id, .returned(previous), "deleted while its first sync was refused")
+        }
+        let known = believed(mac.memory, id)
+        // Where the app wrote over what memory has, not the user, typing that back is still no change.
+        if previous == known {
+            changedSince[index][id] = actions.count
+        } else if value == known {
+            changedSince[index][id] = changedSince[index][id] ?? actions.count
+        }
         let isFirstSync = !mac.memory.joinedKinds.contains(id.kind) && mac.memory.entries[id] == nil && mac.memory.writing[id] == nil
         actions.append(SyncAction(mac: index, id: id, value: value, saw: had[index][id] ?? [], at: isFirstSync ? -.infinity : time))
         if let value {
@@ -158,11 +176,13 @@ private struct SyncWorld {
             had[index][id, default: []].insert(value)
         }
         mac.set(id, value)
-        if value == believed, mac.memory.writing[id] == nil, let start = changedSince[index][id] {
+        if value == known, mac.memory.writing[id] == nil, let start = changedSince[index][id] {
             for position in start..<actions.count where actions[position].mac == index && actions[position].id == id && !actions[position].isOut {
                 actions[position].isNothing = true
             }
             count("changed back before anything noticed")
+            // To the merge nothing happened, though its memory has forgotten what was done to the value since.
+            if wentBack.contains(index), let value { excuse(id, .returned(value), "typed back after its memory went back") }
         }
     }
 
@@ -174,20 +194,12 @@ private struct SyncWorld {
 
     /// Called wherever a Mac's memory has been saved: what it has taken in is no longer unnoticed.
     mutating func noteTaken(_ index: Int, _ mac: SimulatedMac) {
-        changedSince[index] = changedSince[index].filter { id, _ in mac.memory.entries[id]?.record.value != mac.value(id) }
-    }
-
-    /// A first sync only adds: where iCloud has a key, its value goes over whatever was here, typed or deleted.
-    mutating func watchFirstSync(_ before: SyncMemory, _ outcome: SimulatedOutcome) {
-        guard outcome.end != .stale else { return }
-        for write in outcome.plan.writes where !before.joinedKinds.contains(write.id.kind) && before.entries[write.id] == nil {
-            if let value = write.value { excuse(write.id, .returned(value), "a first sync took iCloud's") }
-        }
+        changedSince[index] = changedSince[index].filter { id, _ in believed(mac.memory, id) != mac.value(id) }
     }
 
     /// Mac `index`'s last change that left `value` there has got out.
     mutating func noteOut(_ index: Int, _ id: SyncID, _ value: SyncValue?) {
-        if let last = actions.lastIndex(where: { $0.mac == index && $0.id == id && !$0.isNothing && $0.value == value }) { actions[last].isOut = true }
+        if let last = actions.lastIndex(where: { $0.mac == index && $0.id == id && !$0.isNothing && $0.value == value }) { actions[last].outAt = actions[last].outAt ?? actions.count }
     }
 
     mutating func noteSent(_ index: Int, _ plan: SyncPlan, _ cloudNow: [SyncID: SyncRecord]) {
@@ -248,9 +260,9 @@ private struct SyncWorld {
         watchCounters(macs[index], since: before, cloud)
     }
 
-    /// One change by the person at Mac `index`, if the file can be read.
-    mutating func randomEdit(_ index: Int, _ mac: inout SimulatedMac) {
-        let id = ids(mac).randomElement(using: &random)!
+    /// One change by the person at Mac `index`, if the file can be read. `likely` are records a change is more telling on.
+    mutating func randomEdit(_ index: Int, _ mac: inout SimulatedMac, likely: [SyncID] = []) {
+        let id = (chance(50) ? likely.randomElement(using: &random) : nil) ?? ids(mac).randomElement(using: &random)!
         guard !mac.unreadable.contains(id.kind) else { return }
         time += 0.001
         let elsewhere = macs.randomElement(using: &random)!.value(id)
@@ -269,7 +281,9 @@ private struct SyncWorld {
         time += 1
         if !accurateClocks, chance(10) { macs[index].clockOffset = Double.random(in: -3000...3000, using: &random) }
         let stopAfter = chance(25) ? Int.random(in: 0..<30, using: &random) : nil
-        let held = listed(macs[index].plan(cloud, now: now).held)
+        let preview = macs[index].plan(cloud, now: now)
+        let planned = preview.writes.map(\.id) + preview.sends.map(\.id)
+        let held = listed(preview.held)
         let approved = Set(held.filter { _ in chance(30) } + (chance(10) ? held : []))
         let editsBeforeApplying = mayInterleave && chance(10)
         let editsBeforeSending = mayInterleave && chance(10)
@@ -280,6 +294,7 @@ private struct SyncWorld {
         var shared = cloud
         let madeBefore = actions.count
         var answers = SyncRandom(state: random.next())
+        let joinedBefore = mac.memory.joinedKinds
         let outcome = simulateSync(
             &mac, cloud: &shared, now: now, approved: approved, stopAfter: stopAfter,
             answer: { _ in
@@ -289,14 +304,15 @@ private struct SyncWorld {
                 default: .saved
                 }
             },
-            takes: { _ in Int.random(in: 0..<100, using: &answers) >= 4 },
+            // A first sync happens once, so its stores refuse more often.
+            takes: { id in Int.random(in: 0..<100, using: &answers) >= (joinedBefore.contains(id.kind) ? 4 : 25) },
             beforeApplying: { mac in
                 // This run has saved what it noticed, so nothing from an earlier stop is still open.
                 self.unsaved[index] = self.unsaved[index].filter { mac.unreadable.contains($0.key.kind) }
                 self.noteTaken(index, mac)
                 if editsBeforeApplying {
                     self.time += 1
-                    self.randomEdit(index, &mac)
+                    self.randomEdit(index, &mac, likely: planned)
                 }
             },
             beforeSending: { mac, cloudNow in
@@ -320,7 +336,6 @@ private struct SyncWorld {
         watchCounters(mac, since: macs[index].memory, cloud)
         watchConflicts(macs[index].memory, outcome.plan)
         noteSent(index, outcome.plan, shared)
-        watchFirstSync(macs[index].memory, outcome)
         macs[index] = mac
         cloud = shared
         observe(index, mac)
@@ -371,6 +386,11 @@ private struct SyncWorld {
         for id in ids(mac) where mac.value(id) != mac.memory.entries[id]?.record.value {
             // What the app wrote and hadn't saved isn't the user's.
             if let note = mac.memory.writing[id], note.entry.record.value == mac.value(id) { continue }
+            // Nor is what a store kept in a first sync. A restored or copied Mac still adds that, as a first sync does.
+            if mac.memory.entries[id] == nil, let note = mac.memory.refused[id], note.replacing == mac.value(id) {
+                if let value = note.replacing { excuse(id, .returned(value), "a restored or copied Mac added a value its store had kept") }
+                continue
+            }
             // Before the first sync it's only added, at no age.
             let isFirstSync = !mac.memory.joinedKinds.contains(id.kind) && mac.memory.entries[id] == nil
             let at = isFirstSync ? -.infinity : mac.unreadable.contains(id.kind) ? .infinity : time
@@ -395,7 +415,12 @@ private struct SyncWorld {
                 excuse(id, .returned(value), "seen after the backup its memory went back to")
             }
         }
+        // Back to before a refused first-sync ID got its entry, this Mac forgets it has synced it since, value kept or not.
+        for id in backup.mac.memory.refused.keys where memoryOnly {
+            if let value = macs[index].memory.entries[id]?.record.value { excuse(id, .returned(value), "seen after the backup its memory went back to") }
+        }
         count(memoryOnly ? "memory restored" : "Mac restored")
+        if memoryOnly { wentBack.insert(index) }
         // What its user did since is undone, or forgotten: a delete leaves nothing in a store to notice again.
         for position in backup.actions..<actions.count where actions[position].mac == index { actions[position].isUndone = true }
         if !memoryOnly {
@@ -405,7 +430,7 @@ private struct SyncWorld {
         // What was changed and not noticed by the time of the backup is unnoticed again. Where only memory went back, so is what
         // has gone unnoticed since, if memory held the same then.
         let current = macs[index].memory
-        let since = changedSince[index].filter { memoryOnly && backup.mac.memory.entries[$0.key]?.record.value == current.entries[$0.key]?.record.value }
+        let since = changedSince[index].filter { memoryOnly && believed(backup.mac.memory, $0.key) == believed(current, $0.key) }
         changedSince[index] = since.merging(backup.changedSince, uniquingKeysWith: min)
         macs[index].memory = backup.mac.memory
         unsaved[index] = [:]
@@ -497,7 +522,6 @@ private struct SyncWorld {
                 watchCounters(macs[index], since: before, cloudBefore)
                 watchConflicts(before, outcome.plan)
                 noteSent(index, outcome.plan, cloud)
-                watchFirstSync(before, outcome)
                 observe(index, macs[index])
                 if outcome.end != .finished || outcome.refused > 0 { fail("a run with nothing in its way didn't finish") }
                 if !outcome.plan.writes.isEmpty || !outcome.plan.sends.isEmpty || !outcome.plan.held.isEmpty || macs[index].memory != before { isQuiet = false }
@@ -584,9 +608,21 @@ private struct SyncWorld {
                         || every[typing...].contains { $0.mac == every[typing].mac && !$0.isNothing && !$0.isUndone && $0.value != value && $0.saw.contains(value) }
                 }
         }
+        /// Typed last where no replacement saw it: only other Macs replaced it since, before that typing got anywhere.
+        let places = self.actions.indices.filter { self.actions[$0].id == id && !self.actions[$0].isNothing }
+        func isTypedUnseen(_ value: SyncValue) -> Bool {
+            guard let typing = actions.lastIndex(where: { $0.value == value && !$0.isUndone }) else { return false }
+            return actions.indices[typing...].allSatisfy { position in
+                let other = actions[position]
+                if other.isUndone || other.value == value || !other.saw.contains(value) { return true }
+                return other.mac != actions[typing].mac && (actions[typing].outAt ?? .max) > places[position]
+            }
+        }
         var wrong: [SyncOutcome] = []
         if let survivor {
-            if isReplaced(survivor) {
+            if isReplaced(survivor) && isTypedUnseen(survivor) {
+                count("excused: typed again where no replacement saw it")
+            } else if isReplaced(survivor) {
                 wrong.append(.returned(survivor))
             } else if replaced.contains(survivor) && isReplacedSinceTyped(survivor) {
                 count("excused: typed twice, and one never replaced where it was typed")
