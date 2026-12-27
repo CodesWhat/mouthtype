@@ -9,7 +9,7 @@ extension FileVocabulary: SyncStore {
     func syncState() -> SyncFileState { SyncFile.read(url) { syncRecords(in: $0) } }
 
     /// Additions alone leave the text already in the file as it was. Anything else rewrites the list, as saving does.
-    func syncApply(_ writes: [SyncWrite]) -> Set<SyncID> {
+    func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID> {
         let original: Data?
         do { original = try Data(contentsOf: url) } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             original = nil
@@ -25,7 +25,7 @@ extension FileVocabulary: SyncStore {
         for write in writes {
             let position = positions[write.id.key]
             if let value = write.value {
-                guard let entry = syncEntry(value, key: write.id.key) else { continue }
+                guard let entry = syncEntry(value, key: write.id.key, restoring: restoring) else { continue }
                 if let position {
                     slots[position] = entry
                     isAppendOnly = false
@@ -39,7 +39,7 @@ extension FileVocabulary: SyncStore {
             expected[write.id.key] = write.value
             accepted.append(write)
         }
-        guard !accepted.isEmpty else { return [] }
+        guard !accepted.isEmpty, !restoring || accepted.count == writes.count else { return [] }
 
         var text = Self.render(slots.compactMap { $0 } + added)
         if isAppendOnly, let original {
@@ -48,8 +48,8 @@ extension FileVocabulary: SyncStore {
             if syncRecords(in: Data(appended.utf8)) == expected { text = appended }
         }
         // Nothing is written unless it holds exactly the entries it should.
-        guard syncRecords(in: Data(text.utf8)) == expected, (try? write(text, isSync: true)) != nil, SyncFile.flush(url) else { return [] }
-        return SyncFile.verified(accepted, in: syncState())
+        guard syncRecords(in: Data(text.utf8)) == expected, (try? write(text, marks: restoring)) != nil else { return [] }
+        return try SyncFile.confirm(accepted, at: url, state: syncState)
     }
 
     /// Nil when the file breaks a rule of the library.
@@ -63,12 +63,12 @@ extension FileVocabulary: SyncStore {
         return records
     }
 
-    /// The entry a value holds. Nil when it doesn't decode, breaks a field limit, or wouldn't read back from the file as the
-    /// same bytes.
-    private func syncEntry(_ value: SyncValue, key: String) -> [String: Any]? {
+    /// The entry a value holds. Nil when it doesn't decode or wouldn't read back from the file as the same bytes, or, unless it's
+    /// being put back, breaks a field limit.
+    private func syncEntry(_ value: SyncValue, key: String, restoring: Bool) -> [String: Any]? {
         guard let entry = (try? JSONSerialization.jsonObject(with: value.bytes)) as? [String: Any],
             let heard = entry["heard"] as? String, let written = entry["written"] as? String, Self.heardKey(heard) == key,
-            Self.validationMessage(heard: heard, written: written) == nil,
+            restoring || Self.validationMessage(heard: heard, written: written) == nil,
             syncRecords(in: Data(Self.render([entry]).utf8)) == [key: value]
         else { return nil }
         return entry

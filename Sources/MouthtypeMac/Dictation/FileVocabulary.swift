@@ -87,8 +87,11 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     /// Writes the example file when there is none. Returns the url to open.
     @discardableResult
     func createIfMissing() throws -> URL {
-        try locked {
-            if !FileManager.default.fileExists(atPath: url.path) {
+        // Opening a file that's there changes nothing, so it doesn't wait for the lock.
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try locked {
+                // Another writer may have made it while this waited.
+                guard !FileManager.default.fileExists(atPath: url.path) else { return }
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 SyncMarker.noteStart(of: url, kind: .spelling)
                 try Self.exampleContents.write(to: url, atomically: true, encoding: .utf8)
@@ -449,7 +452,7 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     }
 
     /// The library lock, around every change.
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+    private func locked<T>(_ body: () throws -> T) throws -> T {
         try LibraryLock.saving(in: url.deletingLastPathComponent(), body)
     }
 
@@ -503,11 +506,11 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         return (String(decoding: data, as: UTF8.self), entries)
     }
 
-    /// Sync's own writes aren't marked as a fresh start: it has dealt with a lost file by then.
-    func write(_ text: String, isSync: Bool = false) throws {
+    /// Sync's own writes aren't marked as a fresh start, except when putting a lost file back.
+    func write(_ text: String, marks: Bool = true) throws {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if !isSync { SyncMarker.noteStart(of: url, kind: .spelling) }
+            if marks { SyncMarker.noteStart(of: url, kind: .spelling) }
             try Data(text.utf8).write(to: url, options: .atomic)
         } catch {
             throw WriteError.failed(error.localizedDescription)

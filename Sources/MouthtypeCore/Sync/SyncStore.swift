@@ -15,17 +15,23 @@ public protocol SyncStore: Sendable {
     var syncKind: SyncKind { get }
     /// A plain read, which doesn't need the lock.
     func syncState() -> SyncFileState
-    /// Makes the writes it can in one atomic replacement of the file, and returns the IDs that read back as asked. A value it
-    /// would refuse or change is left out on its own. Call with the library lock held.
-    func syncApply(_ writes: [SyncWrite]) -> Set<SyncID>
+    /// Makes the writes it can in one atomic replacement of the file, and returns their IDs once they read back as asked. A value
+    /// it would refuse or change is left out on its own. `restoring` puts back what the file held before: the limits on what's
+    /// typed don't apply, it's all of them or none, and a file started this way is marked until it's done. Throws
+    /// `SyncStop.unconfirmed` once the file may have changed. Call with the library lock held.
+    func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID>
+}
+
+extension SyncStore {
+    public func syncApply(_ writes: [SyncWrite]) throws -> Set<SyncID> { try syncApply(writes, restoring: false) }
 }
 
 /// A note beside a library that its file was started from nothing while sync had memory. The file before it was lost, so what
-/// the new one doesn't hold wasn't deleted.
+/// memory holds is put back into the new one.
 public enum SyncMarker {
     static func url(_ kind: SyncKind, in folder: URL) -> URL { folder.appendingPathComponent("sync-started-\(kind.rawValue)") }
 
-    /// Call under the library lock, before an app change writes `file`. It does nothing when the file is there or sync has no
+    /// Call under the library lock, before a change writes `file`. It does nothing when the file is there or sync has no
     /// memory, and a marker that can't be written doesn't stop the save.
     public static func noteStart(of file: URL, kind: SyncKind) {
         let folder = file.deletingLastPathComponent()
@@ -64,8 +70,11 @@ public enum SyncFile {
         return (try? encoder.encode(value)).map(SyncValue.init)
     }
 
-    /// Gets a written file onto the disk, so memory is never saved as having made a write that a power cut then takes back.
-    public static func flush(_ url: URL) -> Bool {
+    /// Gets a file and its folder's entry for it onto the disk, so memory is never saved as having made a write, and a marker never
+    /// goes, when a power cut could then take the write back.
+    public static func flush(_ url: URL) -> Bool { synchronize(url) && synchronize(url.deletingLastPathComponent()) }
+
+    private static func synchronize(_ url: URL) -> Bool {
         let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
@@ -73,9 +82,14 @@ public enum SyncFile {
         return fcntl(descriptor, F_FULLFSYNC) == 0 || fsync(descriptor) == 0
     }
 
-    /// The writes the file now reads back as asked.
-    public static func verified(_ writes: [SyncWrite], in state: SyncFileState) -> Set<SyncID> {
-        guard case .records(let records) = state else { return [] }
-        return Set(writes.filter { records[$0.id.key] == $0.value }.map(\.id))
+    /// Run on a file just replaced. False stands in for a flush that failed. For tests.
+    @TaskLocal static var afterReplacing: (@Sendable (URL) -> Bool)?
+
+    /// Gets a replaced file onto the disk and reads it back. The file has changed by now, so a failure isn't a refusal.
+    public static func confirm(_ writes: [SyncWrite], at url: URL, state: () -> SyncFileState) throws -> Set<SyncID> {
+        guard afterReplacing?(url) != false, flush(url), case .records(let records) = state(),
+            writes.allSatisfy({ records[$0.id.key] == $0.value })
+        else { throw SyncStop.unconfirmed }
+        return Set(writes.map(\.id))
     }
 }

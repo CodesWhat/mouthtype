@@ -16,27 +16,30 @@ extension CustomTransformStore: SyncStore {
         }
     }
 
-    public func syncApply(_ writes: [SyncWrite]) -> Set<SyncID> {
+    public func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID> {
         guard syncState() != .unreadable, var transforms = try? all() else { return [] }
         var accepted: [SyncWrite] = []
         for write in writes {
             let index = transforms.firstIndex { $0.id == write.id.key }
             if let value = write.value {
-                guard let transform = Self.transform(value, id: write.id.key) else { continue }
+                guard let transform = Self.transform(value, id: write.id.key, restoring: restoring) else { continue }
                 if let index { transforms[index] = transform } else { transforms.append(transform) }
             } else if let index {
                 transforms.remove(at: index)
             }
             accepted.append(write)
         }
-        guard !accepted.isEmpty, (try? replace(with: transforms)) != nil, SyncFile.flush(url) else { return [] }
-        return SyncFile.verified(accepted, in: syncState())
+        guard !accepted.isEmpty, !restoring || accepted.count == writes.count,
+            (try? replace(with: transforms, marks: restoring)) != nil
+        else { return [] }
+        return try SyncFile.confirm(accepted, at: url, state: syncState)
     }
 
-    /// Nil when the value doesn't decode, breaks a field limit or a reserved name, or wouldn't be kept exactly.
-    private static func transform(_ value: SyncValue, id: String) -> CustomTransform? {
+    /// Nil when the value doesn't decode or wouldn't be kept exactly, or, unless it's being put back, breaks a field limit or a
+    /// reserved name.
+    private static func transform(_ value: SyncValue, id: String, restoring: Bool) -> CustomTransform? {
         guard let transform = try? JSONDecoder().decode(CustomTransform.self, from: value.bytes), transform.id == id,
-            (try? CustomTransform.make(name: transform.name, instruction: transform.instruction, replacing: id)) == transform,
+            restoring || (try? CustomTransform.make(name: transform.name, instruction: transform.instruction, replacing: id)) == transform,
             SyncFile.encode(transform) == value
         else { return nil }
         return transform

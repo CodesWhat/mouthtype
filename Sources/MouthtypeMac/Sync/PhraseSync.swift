@@ -18,7 +18,7 @@ extension FilePhrases: SyncStore {
     }
 
     /// A phrase that would take the library past its size limit is left out, and deletes go first to make room.
-    func syncApply(_ writes: [SyncWrite]) -> Set<SyncID> {
+    func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID> {
         guard let entries = try? read() else { return [] }
         var slots: [Snippet?] = entries
         var positions = Dictionary(uniqueKeysWithValues: entries.enumerated().map { (Self.triggerKey($1.trigger), $0) })
@@ -50,8 +50,10 @@ extension FilePhrases: SyncStore {
             }
             accepted.append(write)
         }
-        guard !accepted.isEmpty, (try? replace(with: slots.compactMap { $0 })) != nil, SyncFile.flush(url) else { return [] }
-        return SyncFile.verified(accepted, in: syncState())
+        guard !accepted.isEmpty, !restoring || accepted.count == writes.count,
+            (try? replace(with: slots.compactMap { $0 }, marks: restoring)) != nil
+        else { return [] }
+        return try SyncFile.confirm(accepted, at: url, state: syncState)
     }
 
     /// Nil when the value doesn't decode, breaks a field limit, or wouldn't be kept exactly.

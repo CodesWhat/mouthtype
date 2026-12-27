@@ -8,12 +8,15 @@ public enum SyncStop: Error, Equatable, LocalizedError {
     case unreadableMemory
     /// The library lock can't be made, or something kept it, so the app's saves and sync's writes could undo each other.
     case noLock
+    /// A library was replaced but couldn't be flushed or read back.
+    case unconfirmed
 
     public var errorDescription: String? {
         switch self {
         case .newerMemory: "Sync was last used by a newer version of Mouthtype. Update Mouthtype to sync again."
         case .unreadableMemory: "Mouthtype couldn't read what it last synced, so it left your libraries as they are."
         case .noLock: "Mouthtype couldn't lock your library files, so it left them as they are."
+        case .unconfirmed: "Mouthtype couldn't check what it wrote to your libraries, so it will look again next time."
         }
     }
 }
@@ -87,7 +90,7 @@ struct SyncMemoryFile {
         guard descriptor >= 0 else { throw Self.systemError() }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         try file.write(contentsOf: data)
-        guard SyncFile.flush(new), rename(new.path, url.path) == 0 else { throw Self.systemError() }
+        guard SyncFile.flush(new), rename(new.path, url.path) == 0, SyncFile.flush(url) else { throw Self.systemError() }
     }
 
     func delete() throws {

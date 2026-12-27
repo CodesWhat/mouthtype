@@ -136,8 +136,8 @@ public final class CustomTransformStore: @unchecked Sendable {
     }
 
     /// Writes the whole list, for sync, which already holds the library lock.
-    func replace(with transforms: [CustomTransform]) throws {
-        try lock.withLock { try write(transforms, isSync: true) }
+    func replace(with transforms: [CustomTransform], marks: Bool) throws {
+        try lock.withLock { try write(transforms, marks: marks) }
     }
 
     private func read() throws -> [CustomTransform] {
@@ -153,9 +153,9 @@ public final class CustomTransformStore: @unchecked Sendable {
         try JSONDecoder().decode(FileFormat.self, from: data).transforms
     }
 
-    private func write(_ transforms: [CustomTransform], isSync: Bool = false) throws {
+    private func write(_ transforms: [CustomTransform], marks: Bool = true) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !isSync { SyncMarker.noteStart(of: url, kind: .transform) }
+        if marks { SyncMarker.noteStart(of: url, kind: .transform) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(FileFormat(transforms: transforms)).write(to: url, options: .atomic)

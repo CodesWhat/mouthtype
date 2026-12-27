@@ -31,8 +31,8 @@ public actor SyncRunner {
 
     /// Where a run has got to.
     enum Step: Equatable, Sendable {
-        /// The memory that forgot a started-again library is saved and its marker is still there.
-        case forgot
+        /// A lost library holds what memory held again, and its marker is still there.
+        case putBack(SyncKind)
         case savedBeforeWriting
         case wrote(SyncKind)
         case savedAfterWriting, sent, savedAfterSending
@@ -54,8 +54,8 @@ public actor SyncRunner {
     /// Goes up when what a run started from no longer holds, and that run ends at its next step.
     private var generation = 0
 
-    /// `stores` are the libraries in `folder`, one per kind. `canApply` is asked before a run changes them, and says no while
-    /// dictation is in progress or there are unsaved drafts.
+    /// `stores` are the libraries in `folder`, one per kind. `canApply` is asked before a run makes another Mac's changes to them,
+    /// and says no while dictation is in progress or there are unsaved drafts.
     public init(
         folder: URL, stores: [any SyncStore], transport: any SyncTransport, hardwareID: String,
         now: @escaping @Sendable () -> Date = { Date() }, canApply: @escaping @Sendable () async -> Bool = { true }
@@ -72,9 +72,11 @@ public actor SyncRunner {
 
     func wait(forLock limit: Duration) { lockWait = limit }
 
-    /// One sync. A call during a run asks for one more after it and returns nil. `approved` are held deletes to let through.
+    /// One sync. A call during a run asks for one more after it and returns nil, and the last one's report is returned. While off
+    /// it does nothing and returns nil. `approved` are held deletes to let through.
     @discardableResult
     public func sync(approved: Set<SyncID> = []) async throws -> SyncReport? {
+        guard !isOff else { return nil }
         self.approved.formUnion(approved)
         if isRunning {
             isAskedAgain = true
@@ -85,7 +87,7 @@ public actor SyncRunner {
         var report = SyncReport()
         repeat {
             isAskedAgain = false
-            do { try await run(&report) } catch { if !isAskedAgain { throw error } }
+            do { report = try await run() } catch { if !isAskedAgain { throw error } }
         } while isAskedAgain
         return report
     }
@@ -94,8 +96,8 @@ public actor SyncRunner {
     public func notice(approved: Set<SyncID> = []) throws {
         guard !isOff else { return }
         self.approved.formUnion(approved)
-        var memory = try file.load()
-        let local = try readLibraries(&memory)
+        let memory = try file.load()
+        let local = try readLibraries(memory)
         try file.save(memory.noticing(local, now: now(), approved: self.approved))
     }
 
@@ -125,58 +127,66 @@ public actor SyncRunner {
         approved = []
     }
 
-    private func run(_ report: inout SyncReport) async throws {
+    private func run() async throws -> SyncReport {
         let started = generation
+        var report = SyncReport()
         for _ in 0...Self.retryLimit {
-            guard !isOff, generation == started else { return }
-            report.isPutOff = false
-            report.isStale = false
-            report.sendError = nil
-            let remote = try await transport.fetch()
+            guard !isOff, generation == started else { return report }
+            let remote: [SyncID: SyncRecord]
+            do { remote = try await transport.fetch() } catch {
+                guard generation == started else { return report }
+                throw error
+            }
+            guard generation == started else { return report }
             let mayApply = await canApply()
-            guard generation == started else { return }
+            guard generation == started else { return report }
 
             let approved = self.approved
-            var memory = try file.load(remote: remote)
-            let local = try readLibraries(&memory)
+            let memory = try file.load(remote: remote)
+            let local = try readLibraries(memory)
             let plan = SyncMerge.merge(memory: memory, local: local, remote: remote, now: now(), approved: approved)
             report.held = plan.held
             if !plan.writes.isEmpty, !mayApply {
                 try file.save(plan.dropped(local, now: now()))
                 report.isPutOff = true
-                return
+                return report
             }
             try file.save(plan.beforeWriting, beforeSending: true)
             try step(.savedBeforeWriting)
             guard let verified = try apply(plan) else { continue }
             try file.save(plan.afterWriting(verified: verified))
             try step(.savedAfterWriting)
-            report.applied.formUnion(verified)
-            report.refused.formUnion(Set(plan.writes.map(\.id)).subtracting(verified))
+            report.applied = verified
+            report.refused = Set(plan.writes.map(\.id)).subtracting(verified)
             self.approved.subtract(approved)
 
             var accepted: Set<SyncID> = []
+            var sendError: String?
             if !plan.sends.isEmpty {
-                do { accepted = try await transport.send(plan.sends) } catch { report.sendError = error.localizedDescription }
+                do { accepted = try await transport.send(plan.sends) } catch { sendError = error.localizedDescription }
             }
+            // Turned off or reset while sending. Not saving is as safe as a lost reply.
+            guard generation == started else { return report }
+            report.sendError = sendError
             report.unsent = Set(plan.sends.map(\.id)).subtracting(accepted)
             try step(.sent)
-            // Turned off or reset while sending. Not saving is as safe as a lost reply.
-            guard generation == started else { return }
             try file.save(plan.afterSending(accepted: accepted, to: file.load()))
             try step(.savedAfterSending)
-            return
+            return report
         }
         report.isStale = true
+        return report
     }
 
     /// Reads the libraries again under their lock and makes the writes. Nil when something changed since the plan was made,
     /// with the memory for that saved.
     private func apply(_ plan: SyncPlan) throws -> Set<SyncID>? {
         let result = try LibraryLock.required(in: folder, waiting: lockWait) { () throws -> Set<SyncID>? in
-            var unused = plan.beforeWriting
-            let reread = read(forgettingLost: &unused)
-            guard plan.stillApplies(to: reread) else {
+            let found = stores.map { ($0.syncKind, $0.syncState()) }
+            // A library lost or started again since the plan read it ends the plan, even where the records match.
+            let isLostSince = found.contains { plan.read[$0] != .unreadable && isLost($0, $1, in: plan.beforeWriting) }
+            let reread = Dictionary(uniqueKeysWithValues: found.map { ($0, merged($1)) })
+            guard !isLostSince, plan.stillApplies(to: reread) else {
                 try file.save(plan.dropped(reread, now: now()))
                 return nil
             }
@@ -184,7 +194,7 @@ public actor SyncRunner {
             for store in stores {
                 let writes = plan.writes.filter { $0.id.kind == store.syncKind }
                 if writes.isEmpty { continue }
-                verified.formUnion(store.syncApply(writes))
+                verified.formUnion(try store.syncApply(writes))
                 try step(.wrote(store.syncKind))
             }
             return verified
@@ -193,17 +203,19 @@ public actor SyncRunner {
         return result
     }
 
-    /// Reads the libraries under their lock, so a file can't be started from nothing between looking for its marker and
-    /// reading it. A marked kind is forgotten and that's saved before the marker goes, so a stop leaves one or the other.
-    private func readLibraries(_ memory: inout SyncMemory) throws -> SyncLocalState {
+    /// What the libraries hold, under their lock, once a lost one has been given back what memory holds. One that couldn't be
+    /// reads as unreadable. Putting back doesn't ask `canApply`: it only adds what the library already held, and `notice` does it too.
+    private func readLibraries(_ memory: SyncMemory) throws -> SyncLocalState {
         let result = try LibraryLock.required(in: folder, waiting: lockWait) { () throws -> SyncLocalState in
-            let marked = stores.map(\.syncKind).filter { SyncMarker.exists($0, in: folder) }
-            for kind in marked { memory.forget(kind) }
-            let local = read(forgettingLost: &memory)
-            if !marked.isEmpty {
-                try file.save(memory)
-                try step(.forgot)
-                for kind in marked { try SyncMarker.remove(kind, in: folder) }
+            var local: SyncLocalState = [:]
+            for store in stores {
+                let kind = store.syncKind
+                var found = store.syncState()
+                if isLost(kind, found, in: memory) {
+                    try putBack(store, found, from: memory)
+                    found = store.syncState()
+                }
+                local[kind] = isLost(kind, found, in: memory) ? .unreadable : merged(found)
             }
             return local
         }
@@ -211,19 +223,39 @@ public actor SyncRunner {
         return result
     }
 
-    /// What the libraries hold. A lost file is read as empty once memory has forgotten what was in it.
-    private func read(forgettingLost memory: inout SyncMemory) -> SyncLocalState {
-        var local: SyncLocalState = [:]
-        for store in stores {
-            let kind = store.syncKind
-            switch store.syncState() {
-            case .records(let records): local[kind] = .records(records)
-            case .unreadable: local[kind] = .unreadable
-            case .missing:
-                if memory.entries.contains(where: { $0.key.kind == kind && $0.value.record.value != nil }) { memory.forget(kind) }
-                local[kind] = .records([:])
-            }
+    /// A file as the merge sees it. A missing one that memory holds nothing of is an empty library.
+    private func merged(_ state: SyncFileState) -> SyncKindState {
+        switch state {
+        case .records(let records): .records(records)
+        case .unreadable: .unreadable
+        case .missing: .records([:])
         }
-        return local
+    }
+
+    /// Started again from nothing, or gone while memory holds entries of its kind. Either way, what it lacks wasn't deleted.
+    private func isLost(_ kind: SyncKind, _ state: SyncFileState, in memory: SyncMemory) -> Bool {
+        SyncMarker.exists(kind, in: folder)
+            || state == .missing && memory.entries.contains { $0.key.kind == kind && $0.value.record.value != nil }
+    }
+
+    /// Writes back every entry memory holds that a lost library lacks, keeping what the user has saved since. The marker goes once
+    /// they all read back, so a stop anywhere just does this again. Pending deletes, notes and joined kinds stay as they are.
+    private func putBack(_ store: any SyncStore, _ state: SyncFileState, from memory: SyncMemory) throws {
+        let kind = store.syncKind
+        let held: [String: SyncValue]
+        switch state {
+        case .records(let records): held = records
+        case .missing: held = [:]
+        case .unreadable: return
+        }
+        let writes = memory.entries.sorted { $0.key < $1.key }.compactMap { id, entry -> SyncWrite? in
+            guard id.kind == kind, held[id.key] == nil, let value = entry.record.value else { return nil }
+            return SyncWrite(id: id, value: value)
+        }
+        if !writes.isEmpty {
+            guard try !store.syncApply(writes, restoring: true).isEmpty else { return }
+            try step(.putBack(kind))
+        }
+        try SyncMarker.remove(kind, in: folder)
     }
 }

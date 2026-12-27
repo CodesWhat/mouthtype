@@ -121,14 +121,14 @@ final class FilePhrases: Sendable {
     }
 
     /// Writes the whole list, for sync, which already holds the library lock.
-    func replace(with entries: [Snippet]) throws {
+    func replace(with entries: [Snippet], marks: Bool) throws {
         try lastGood.withLock { current in
-            try write(entries, isSync: true)
+            try write(entries, marks: marks)
             current = entries
         }
     }
 
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+    private func locked<T>(_ body: () throws -> T) throws -> T {
         try LibraryLock.saving(in: url.deletingLastPathComponent(), body)
     }
 
@@ -177,11 +177,11 @@ final class FilePhrases: Sendable {
         return data
     }
 
-    private func write(_ entries: [Snippet], isSync: Bool = false) throws {
+    private func write(_ entries: [Snippet], marks: Bool = true) throws {
         let data = try Self.encoded(entries)
         guard data.count <= Self.sizeLimit else { throw Failure.invalid("The phrase library is larger than 1 MB.") }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !isSync { SyncMarker.noteStart(of: url, kind: .phrase) }
+        if marks { SyncMarker.noteStart(of: url, kind: .phrase) }
         try data.write(to: url, options: .atomic)
     }
 }

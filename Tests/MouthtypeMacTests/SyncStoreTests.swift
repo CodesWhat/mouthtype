@@ -44,7 +44,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
     ])
     func aValueReadsBackAsTheSameBytes(_ json: String) throws {
         let store = try store()
-        #expect(store.syncApply([spelling("a", json)]) == [SyncID(.spelling, "a")])
+        #expect(try store.syncApply([spelling("a", json)]) == [SyncID(.spelling, "a")])
         #expect(store.syncState() == .records(["a": value(json)]))
         // The app's own rewrite of the file leaves it alone too.
         try store.save(original: nil, rule: DictionaryRule(heard: "other", written: "Other"))
@@ -53,13 +53,32 @@ private func records(_ store: any SyncStore) -> [String: String] {
     }
 
     /// Whatever a hand-written file holds, what's read from it can be written elsewhere and read as the same bytes.
-    @Test(arguments: ["1.0", "1e2", "-0.0", "-0", "0.1", "1E400", "123456789012345678901234567890", "0.12345678901234567890123", "18446744073709551615", "2.5e-400"])
+    @Test(arguments: ["1.0", "1e2", "-0.0", "-0", "0.1", "123456789012345678901234567890", "0.12345678901234567890123", "18446744073709551615", "2.5e-400"])
     func aHandWrittenNumberSettles(_ number: String) throws {
         let source = try store("[{\"heard\": \"a\", \"written\": \"A\", \"n\": \(number)}]")
-        guard case .records(let read) = source.syncState() else { return }
+        guard case .records(let read) = source.syncState() else {
+            Issue.record("unreadable")
+            return
+        }
         let other = try store()
-        #expect(other.syncApply([SyncWrite(id: SyncID(.spelling, "a"), value: read["a"])]) == [SyncID(.spelling, "a")])
+        #expect(try other.syncApply([SyncWrite(id: SyncID(.spelling, "a"), value: read["a"])]) == [SyncID(.spelling, "a")])
         #expect(other.syncState() == .records(read))
+    }
+
+    @Test func aNumberTooBigToReadMakesTheFileUnreadable() throws {
+        #expect(try store(#"[{"heard":"a","written":"A","n":1E400}]"#).syncState() == .unreadable)
+    }
+
+    /// The exact bytes, so a change in how the system orders or escapes JSON is noticed. Macs that differ there would see each
+    /// other's values as edits.
+    @Test func aValueHasTheseBytes() throws {
+        let store = try store(
+            #"[{"written":"a\/b \"c\" \\ \n\t\u0001\u2028 caf\u00e9 cafe\u0301 \ud83d\ude00","heard":"a","Zed":1.5,"b":null,"a10":1,"a2":0.1,"\u00e9":[1,{"y":true,"x":2}]}]"#
+        )
+        #expect(
+            records(store)["a"]
+                == #"{"a2":0.10000000000000001,"a10":1,"b":null,"é":[1,{"x":2,"y":true}],"heard":"a","starred":false,"written":"a/b \"c\" \\ \n\t\u0001"#
+                + "\u{2028} caf\u{E9} cafe\u{301} \u{1F600}\",\"Zed\":1.5}")
     }
 
     @Test func aMissingStarredIsFilledIn() throws {
@@ -76,7 +95,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let writes = [
             spelling("b", #"{"heard":"b","starred":false,"written":"B"}"#), spelling("c", #"{"heard":"c","starred":true,"written":"C"}"#),
         ]
-        #expect(store.syncApply(writes).count == 2)
+        #expect(try store.syncApply(writes).count == 2)
         let after = try String(contentsOf: store.url, encoding: .utf8)
         #expect(after.hasPrefix("[\n    { \"written\" : \"A\",  \"heard\" : \"a\" },\n  { \"heard\": \"b\""))
         #expect(try store.allRules().map(\.heard) == ["a", "b", "c"])
@@ -89,7 +108,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
             spelling("a", nil), spelling("b c", #"{"heard":"b c","starred":true,"written":"BC"}"#),
             spelling("e", #"{"heard":"e","starred":false,"written":"E"}"#),
         ]
-        #expect(store.syncApply(writes).count == 3)
+        #expect(try store.syncApply(writes).count == 3)
         #expect(try store.allRules().map(\.written) == ["BC", "D", "E"])
     }
 
@@ -106,13 +125,13 @@ private func records(_ store: any SyncStore) -> [String: String] {
             spelling("unsorted", #"{"written":"A","heard":"unsorted","starred":false}"#),
             spelling("good", #"{"heard":"good","starred":false,"written":"A"}"#),
         ]
-        #expect(store.syncApply(writes) == [SyncID(.spelling, "good")])
+        #expect(try store.syncApply(writes) == [SyncID(.spelling, "good")])
         #expect(try store.allRules().map(\.heard) == ["good"])
     }
 
     @Test func nothingToTakeLeavesTheFileAlone() throws {
         let store = try store()
-        #expect(store.syncApply([spelling("junk", "junk")]) == [])
+        #expect(try store.syncApply([spelling("junk", "junk")]) == [])
         #expect(!FileManager.default.fileExists(atPath: store.url.path))
     }
 
@@ -123,7 +142,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
     func aFileThatBreaksARuleIsUnreadableAndKept(_ text: String) throws {
         let store = try store(text)
         #expect(store.syncState() == .unreadable)
-        #expect(store.syncApply([spelling("z", #"{"heard":"z","starred":false,"written":"Z"}"#)]) == [])
+        #expect(try store.syncApply([spelling("z", #"{"heard":"z","starred":false,"written":"Z"}"#)]) == [])
         #expect(try String(contentsOf: store.url, encoding: .utf8) == text)
     }
 
@@ -141,7 +160,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let url = try scratch().appendingPathComponent("dictionary.json")
         try #"[{"heard":"a","written":"A"}]"#.data(using: .utf16)!.write(to: url)
         let store = FileVocabulary(url: url)
-        #expect(store.syncApply([spelling("b", #"{"heard":"b","starred":false,"written":"B"}"#)]).count == 1)
+        #expect(try store.syncApply([spelling("b", #"{"heard":"b","starred":false,"written":"B"}"#)]).count == 1)
         #expect(try store.allRules().map(\.heard) == ["a", "b"])
     }
 
@@ -150,7 +169,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let folder = store.url.deletingLastPathComponent().path
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
-        #expect(store.syncApply([spelling("b", #"{"heard":"b","starred":false,"written":"B"}"#)]) == [])
+        #expect(try store.syncApply([spelling("b", #"{"heard":"b","starred":false,"written":"B"}"#)]) == [])
         #expect(try String(contentsOf: store.url, encoding: .utf8) == "[]\n")
     }
 }
@@ -166,12 +185,19 @@ private func records(_ store: any SyncStore) -> [String: String] {
     func aPhraseReadsBackAsTheSameBytes(_ expansion: String) throws {
         let store = try store()
         let write = phrase("my phrase", expansion)
-        #expect(store.syncApply([write]) == [write.id])
+        #expect(try store.syncApply([write]) == [write.id])
         #expect(store.syncState() == .records(["my phrase": write.value!]))
         #expect(try store.all() == [Snippet(trigger: "my phrase", expansion: expansion)])
         try store.save(original: nil, phrase: Snippet(trigger: "other", expansion: "o"))
         #expect(records(store)["my phrase"].map { Data($0.utf8) } == write.value?.bytes)
         #expect(!String(decoding: write.value!.bytes, as: UTF8.self).contains(#"\/"#))
+    }
+
+    @Test func aValueHasTheseBytes() {
+        let phrase = Snippet(trigger: "t", expansion: "a/b \"c\" \\ \n\t\u{1}\u{2028} caf\u{E9} \u{1F600}")
+        #expect(
+            SyncFile.encode(phrase)?.bytes
+                == Data((#"{"expansion":"a/b \"c\" \\ \n\t\u0001"# + "\u{2028} caf\u{E9} \u{1F600}\",\"trigger\":\"t\"}").utf8))
     }
 
     @Test func anUpdateKeepsItsPlaceAndANewOneGoesLast() throws {
@@ -180,7 +206,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         try store.save(original: nil, phrase: Snippet(trigger: "Two", expansion: "2"))
         try store.save(original: nil, phrase: Snippet(trigger: "three", expansion: "3"))
         let gone = SyncWrite(id: SyncID(.phrase, "one"), value: nil)
-        #expect(store.syncApply([phrase("four", "4"), gone, phrase("two", "II")]).count == 3)
+        #expect(try store.syncApply([phrase("four", "4"), gone, phrase("two", "II")]).count == 3)
         #expect(try store.all().map(\.expansion) == ["II", "3", "4"])
         #expect(store.snippets().map(\.expansion) == ["II", "3", "4"])
     }
@@ -197,23 +223,23 @@ private func records(_ store: any SyncStore) -> [String: String] {
             phrase("wordy", String(repeating: "w", count: 16_001)),
             phrase("good", "x"),
         ]
-        #expect(store.syncApply(writes) == [SyncID(.phrase, "good")])
+        #expect(try store.syncApply(writes) == [SyncID(.phrase, "good")])
         #expect(try store.all() == [Snippet(trigger: "good", expansion: "x")])
     }
 
     @Test func whatWouldPassOneMegabyteIsRefusedAndTheRestGoThrough() throws {
         let store = try store()
         let big = String(repeating: "b", count: 16_000)
-        #expect(store.syncApply((0..<64).map { phrase("big \($0)", big) }).count == 64)
+        #expect(try store.syncApply((0..<64).map { phrase("big \($0)", big) }).count == 64)
         // About 21 KB is left.
         let writes = [phrase("fits", big), phrase("too big", big), phrase("small", "s")]
-        let taken = store.syncApply(writes)
+        let taken = try store.syncApply(writes)
         #expect(taken == [writes[0].id, writes[2].id])
         #expect(try store.all().count == 66)
         #expect(try Data(contentsOf: store.url).count <= 1_048_576)
         // A delete makes room for what's written with it.
         let swap = [phrase("swapped in", big), SyncWrite(id: SyncID(.phrase, "big 0"), value: nil)]
-        #expect(store.syncApply(swap).count == 2)
+        #expect(try store.syncApply(swap).count == 2)
     }
 
     @Test(arguments: [
@@ -222,7 +248,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
     func aFileThatBreaksARuleIsUnreadableAndKept(_ text: String) throws {
         let store = try store(text)
         #expect(store.syncState() == .unreadable)
-        #expect(store.syncApply([phrase("z", "z")]) == [])
+        #expect(try store.syncApply([phrase("z", "z")]) == [])
         #expect(try String(contentsOf: store.url, encoding: .utf8) == text)
     }
 
@@ -233,6 +259,64 @@ private func records(_ store: any SyncStore) -> [String: String] {
         #expect(store.syncState() == .records([:]))
         try Data(("[]" + String(repeating: " ", count: 1_048_576)).utf8).write(to: store.url)
         #expect(store.syncState() == .unreadable)
+    }
+}
+
+/// Putting a lost library back, and a file that can't be checked once it's replaced.
+@Suite struct SyncStoreWriteTests {
+    private struct Case {
+        var store: any SyncStore
+        var url: URL
+        var write: SyncWrite
+        var bad: SyncWrite
+    }
+
+    private func cases() throws -> [Case] {
+        let folder = try scratch()
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("sync-memory.json"))
+        let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
+        let phrases = FilePhrases(url: folder.appendingPathComponent("phrases.json"))
+        let transforms = CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json"))
+        let transform = CustomTransform(id: "t", name: "T", instruction: "x")
+        return [
+            Case(
+                store: words, url: words.url, write: spelling("a", #"{"heard":"a","starred":false,"written":"A"}"#), bad: spelling("z", "junk")),
+            Case(store: phrases, url: phrases.url, write: phrase("b", "B"), bad: SyncWrite(id: SyncID(.phrase, "z"), value: value("junk"))),
+            Case(
+                store: transforms, url: transforms.url, write: SyncWrite(id: SyncID(.transform, "t"), value: SyncFile.encode(transform)),
+                bad: SyncWrite(id: SyncID(.transform, "z"), value: value("junk"))),
+        ]
+    }
+
+    @Test func puttingBackIsAllOrNothingAndMarksAFileItStarts() throws {
+        for item in try cases() {
+            let kind = item.store.syncKind
+            #expect(try item.store.syncApply([item.write, item.bad], restoring: true) == [], "\(kind)")
+            #expect(!FileManager.default.fileExists(atPath: item.url.path), "\(kind)")
+            #expect(try item.store.syncApply([item.write], restoring: true) == [item.write.id], "\(kind)")
+            #expect(SyncMarker.exists(kind, in: item.url.deletingLastPathComponent()), "\(kind)")
+        }
+    }
+
+    enum Damage: CaseIterable {
+        case flushFails, unreadable, holdsSomethingElse
+    }
+
+    @Test(arguments: Damage.allCases)
+    func aReplacedFileThatCantBeCheckedIsntARefusal(_ damage: Damage) throws {
+        for item in try cases() {
+            let kind = item.store.syncKind
+            #expect(throws: SyncStop.unconfirmed, "\(kind)") {
+                try SyncFile.$afterReplacing.withValue({ url in
+                    switch damage {
+                    case .flushFails: return false
+                    case .unreadable: try? Data("junk".utf8).write(to: url)
+                    case .holdsSomethingElse: try? Data((kind == .transform ? #"{"version":1,"transforms":[]}"# : "[]").utf8).write(to: url)
+                    }
+                    return true
+                }) { _ = try item.store.syncApply([item.write]) }
+            }
+        }
     }
 }
 
@@ -311,19 +395,11 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
         let phrases = FilePhrases(url: folder.appendingPathComponent("phrases.json"))
         let transforms = CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json"))
-        #expect(words.syncApply([spelling("a", #"{"heard":"a","starred":false,"written":"A"}"#)]).count == 1)
-        #expect(phrases.syncApply([phrase("b", "B")]).count == 1)
+        #expect(try words.syncApply([spelling("a", #"{"heard":"a","starred":false,"written":"A"}"#)]).count == 1)
+        #expect(try phrases.syncApply([phrase("b", "B")]).count == 1)
         let transform = CustomTransform(id: "t", name: "T", instruction: "x")
-        #expect(transforms.syncApply([SyncWrite(id: SyncID(.transform, "t"), value: SyncFile.encode(transform))]).count == 1)
+        #expect(try transforms.syncApply([SyncWrite(id: SyncID(.transform, "t"), value: SyncFile.encode(transform))]).count == 1)
         #expect(try markers(folder).isEmpty)
-    }
-
-    @Test func aSaveStillWorksWhenTheMarkerCantBeWritten() throws {
-        let folder = try folder()
-        try FileManager.default.createDirectory(at: SyncMarker.url(.spelling, in: folder), withIntermediateDirectories: false)
-        let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
-        try words.save(heard: "a", written: "A")
-        #expect(try words.allRules().count == 1)
     }
 }
 
@@ -414,25 +490,95 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let descriptor = stuck(folder)
         expectReturns("both", unblock: { close(descriptor) }) {
             let clock = ContinuousClock()
-            var didSave = false
-            let waited = clock.measure { LibraryLock.saving(in: folder, waiting: .milliseconds(50)) { didSave = true } }
-            #expect(didSave && waited >= .milliseconds(50))
-            var didSync = false
-            let result: Void? = LibraryLock.required(in: folder, waiting: .milliseconds(50)) { didSync = true }
-            #expect(result == nil && !didSync)
+            var didRun = false
+            let waited = clock.measure {
+                #expect(throws: LibraryLock.Busy.self) { try LibraryLock.saving(in: folder, waiting: .milliseconds(50)) { didRun = true } }
+            }
+            #expect(!didRun && waited >= .milliseconds(50))
+            let result: Void? = LibraryLock.required(in: folder, waiting: .milliseconds(50)) { didRun = true }
+            #expect(result == nil && !didRun)
         }
     }
 
-    @Test func aSaveGoesAheadPastAStuckLock() throws {
+    /// The changes run side by side, so the whole test waits the limit once.
+    @Test func everyChangeIsRefusedPastAStuckLock() throws {
         let folder = try scratch()
+        let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
+        let phrases = FilePhrases(url: folder.appendingPathComponent("phrases.json"))
+        let transforms = CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json"))
+        let a = DictionaryRule(heard: "a", written: "A")
+        let phrase = Snippet(trigger: "a", expansion: "A")
+        try words.save(original: nil, rule: a)
+        try phrases.save(original: nil, phrase: phrase)
+        let saved = try transforms.save(name: "T", instruction: "x")
+        let preview = try words.previewImport(Data("heard,written\nc,C\n".utf8))
+        let removed = FileVocabulary.RemovedEntry(rule: a, index: 0, json: Data(#"{"heard":"z","written":"Z"}"#.utf8))
+        let changes: [(String, @Sendable () throws -> Void)] = [
+            ("save heard", { try words.save(heard: "x", written: "X") }),
+            ("remove heard", { try words.remove(heard: "a") }),
+            ("save rule", { try words.save(original: a, rule: DictionaryRule(heard: "a", written: "B")) }),
+            ("saveWord", { try words.saveWord(original: [a], rules: []) }),
+            ("removeAll", { try words.removeAll([a]) }),
+            ("restore", { try words.restore([removed]) }),
+            ("import", { try words.importSpellings(preview) }),
+            ("restore contents", { try words.restore(contents: nil) }),
+            ("save phrase", { try phrases.save(original: phrase, phrase: Snippet(trigger: "a", expansion: "B")) }),
+            ("remove phrase", { try phrases.remove(phrase) }),
+            ("import phrases", { try phrases.importPhrases([Snippet(trigger: "c", expansion: "C")], expecting: [phrase]) }),
+            ("save transform", { try transforms.save(name: "U", instruction: "x") }),
+            ("remove transform", { try transforms.remove(id: saved.id) }),
+        ]
+        let files = [words.url, phrases.url, transforms.url]
+        let before = try files.map { try Data(contentsOf: $0) }
         let descriptor = stuck(folder)
-        let store = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
-        expectReturns("save", unblock: { close(descriptor) }) {
-            let waited = ContinuousClock().measure { #expect(throws: Never.self) { try store.save(heard: "a", written: "A") } }
+        expectReturns("changes", unblock: { close(descriptor) }) {
+            let waited = ContinuousClock().measure {
+                DispatchQueue.concurrentPerform(iterations: changes.count) { index in
+                    #expect(throws: LibraryLock.Busy.self, "\(changes[index].0)") { try changes[index].1() }
+                }
+            }
             #expect(waited >= LibraryLock.patience)
         }
-        #expect(try store.allRules().count == 1)
+        #expect(try files.map { try Data(contentsOf: $0) } == before)
         #expect(LibraryLock.patience == .seconds(2))
+        #expect(LibraryLock.Busy().errorDescription == "Another program is changing your library. Try again.")
+    }
+
+    /// Opening a file that's there changes nothing, so it doesn't wait.
+    @Test func openingADictionaryThatsThereDoesntWait() throws {
+        let folder = try scratch()
+        let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
+        try words.save(heard: "a", written: "A")
+        let descriptor = stuck(folder)
+        expectReturns("open", unblock: { close(descriptor) }) {
+            let waited = ContinuousClock().measure { #expect(throws: Never.self) { try words.createIfMissing() } }
+            #expect(waited < .seconds(1))
+        }
+    }
+
+    /// Another writer has read the file and not yet replaced it. A save that went ahead now would be undone.
+    @Test func aWriterPausedBetweenItsReadAndItsReplaceLosesNothing() throws {
+        let folder = try scratch()
+        let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
+        try words.save(heard: "a", written: "A")
+        let read = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            _ = LibraryLock.required(in: folder) {
+                let text = String(decoding: (try? Data(contentsOf: words.url)) ?? Data(), as: UTF8.self)
+                read.signal()
+                resume.wait()
+                let added = text.replacingOccurrences(of: "\n]", with: ",\n  { \"heard\": \"b\", \"written\": \"B\" }\n]")
+                try? Data(added.utf8).write(to: words.url, options: .atomic)
+            }
+            done.signal()
+        }
+        read.wait()
+        #expect(throws: LibraryLock.Busy.self) { try words.save(heard: "c", written: "C") }
+        resume.signal()
+        done.wait()
+        #expect(try words.allRules().map(\.heard) == ["a", "b"])
+        try words.save(heard: "c", written: "C")
+        #expect(try words.allRules().map(\.heard) == ["a", "b", "c"])
     }
 
     @Test(arguments: [false, true])
@@ -447,7 +593,7 @@ private func records(_ store: any SyncStore) -> [String: String] {
         if isRequired {
             #expect(LibraryLock.required(in: folder, waiting: .seconds(10), body) != nil)
         } else {
-            LibraryLock.saving(in: folder, waiting: .seconds(10), body)
+            try LibraryLock.saving(in: folder, waiting: .seconds(10), body)
         }
     }
 
@@ -457,9 +603,14 @@ private func records(_ store: any SyncStore) -> [String: String] {
         let words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
         try words.save(heard: "a", written: "A")
         let phrases = FilePhrases(url: folder.appendingPathComponent("phrases.json"))
-        _ = LibraryLock.required(in: folder) {
-            #expect(words.dictionary().count == 1)
-            #expect(phrases.snippets().isEmpty)
+        let descriptor = stuck(folder)
+        expectReturns("reads", unblock: { close(descriptor) }) {
+            let waited = ContinuousClock().measure {
+                #expect(words.dictionary().count == 1)
+                #expect(phrases.snippets().isEmpty)
+                #expect((try? words.allRules().count) == 1)
+            }
+            #expect(waited < .seconds(1))
         }
     }
 

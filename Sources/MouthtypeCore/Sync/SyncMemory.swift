@@ -52,15 +52,6 @@ public struct SyncMemory: Sendable, Equatable, Codable {
         return copy
     }
 
-    /// For a kind whose file was lost. Without what this Mac held of it, the next merge is a first sync that fills it again,
-    /// rather than taking every entry for deleted. The counter stays.
-    public mutating func forget(_ kind: SyncKind) {
-        entries = entries.filter { $0.key.kind != kind }
-        writing = writing.filter { $0.key.kind != kind }
-        refused = refused.filter { $0.key.kind != kind }
-        joinedKinds.remove(kind)
-    }
-
     public static func decode(_ data: Data) -> SyncStored<SyncMemory> {
         do {
             return .usable(try JSONDecoder().decode(SyncMemory.self, from: data))

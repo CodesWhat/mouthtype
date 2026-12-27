@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import MouthtypeCore
 import Testing
@@ -68,6 +69,24 @@ import Testing
         #expect(again.isEmpty)
         #expect(again.alreadySaved == 3)
         #expect(!target.model.transfer.canImport)
+    }
+
+    @Test func anImportWhileAnotherProgramHasTheLibraryChangesNothing() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try fixture.vocabulary.save(heard: "a", written: "A")
+        fixture.preview(try Fixture.file(settings: ["pill.size": "large"], dictionary: [["heard": "b", "written": "B"]]))
+        let size = fixture.model.pillSize
+        let folder = fixture.vocabulary.url.deletingLastPathComponent()
+        let descriptor = open(folder.appendingPathComponent(LibraryLock.fileName).path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR)
+        #expect(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+        fixture.model.transfer.confirmImport()
+        close(descriptor)
+        #expect(fixture.model.transfer.error == "Your settings weren't changed. Another program is changing your library. Try again.")
+        #expect(fixture.model.transfer.result == nil && fixture.model.pillSize == size)
+        #expect(try fixture.vocabulary.allRules().map(\.heard) == ["a"])
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.spellings == 1 && fixture.model.pillSize == .large)
     }
 
     @Test func pillSizeImportsSmallAndStillReadsOlderFiles() throws {

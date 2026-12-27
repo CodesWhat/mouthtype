@@ -16,12 +16,20 @@ private func write(_ key: String, _ value: SyncValue?) -> SyncWrite { SyncWrite(
         let store = store()
         let transform = CustomTransform(id: "a/b", name: "Cafe\u{301} \u{1F600}", instruction: "Say caf\u{E9} / \"once\"\n1.50")
         let value = transformValue(transform)
-        #expect(store.syncApply([write("a/b", value)]) == [SyncID(.transform, "a/b")])
+        #expect(try store.syncApply([write("a/b", value)]) == [SyncID(.transform, "a/b")])
         #expect(store.syncState() == .records(["a/b": value]))
         try store.save(name: "Other", instruction: "x")
         guard case .records(let records) = store.syncState() else { Issue.record("unreadable"); return }
         #expect(records["a/b"] == value)
         #expect(!String(decoding: value.bytes, as: UTF8.self).contains(#"\/"#))
+    }
+
+    @Test func aValueHasTheseBytes() {
+        let transform = CustomTransform(id: "i", name: "N", instruction: "a/b \"c\" \\ \n\t\u{1}\u{2028} caf\u{E9} \u{1F600}")
+        #expect(
+            SyncFile.encode(transform)?.bytes
+                == Data(
+                    (#"{"id":"i","instruction":"a/b \"c\" \\ \n\t\u0001"# + "\u{2028} caf\u{E9} \u{1F600}\",\"name\":\"N\"}").utf8))
     }
 
     @Test func anUpdateKeepsItsPlaceAndANewOneGoesLast() throws {
@@ -30,9 +38,9 @@ private func write(_ key: String, _ value: SyncValue?) -> SyncWrite { SyncWrite(
         let second = try store.save(name: "Second", instruction: "2")
         let changed = CustomTransform(id: first.id, name: "First", instruction: "one")
         let new = CustomTransform(id: "new", name: "Third", instruction: "3")
-        #expect(store.syncApply([write("new", transformValue(new)), write(first.id, transformValue(changed))]).count == 2)
+        #expect(try store.syncApply([write("new", transformValue(new)), write(first.id, transformValue(changed))]).count == 2)
         #expect(try store.all() == [changed, second, new])
-        #expect(store.syncApply([write(second.id, nil)]) == [SyncID(.transform, second.id)])
+        #expect(try store.syncApply([write(second.id, nil)]) == [SyncID(.transform, second.id)])
         #expect(try store.all() == [changed, new])
     }
 
@@ -50,14 +58,14 @@ private func write(_ key: String, _ value: SyncValue?) -> SyncWrite { SyncWrite(
             "junk": SyncValue(Data("junk".utf8)),
         ]
         let writes = bad.map { write($0.key, $0.value) } + [write("good", transformValue(good))]
-        #expect(store.syncApply(writes) == [SyncID(.transform, "good")])
+        #expect(try store.syncApply(writes) == [SyncID(.transform, "good")])
         #expect(try store.all() == [good])
     }
 
     @Test func syncedOnesMayShareANameAndPassTheCap() throws {
         let store = store()
         let many = (0..<25).map { CustomTransform(id: "\($0)", name: "Same", instruction: "i\($0)") }
-        #expect(store.syncApply(many.map { write($0.id, transformValue($0)) }).count == 25)
+        #expect(try store.syncApply(many.map { write($0.id, transformValue($0)) }).count == 25)
         #expect(try store.all().count == 25)
         // What the user adds or edits is still checked.
         #expect(throws: CustomTransform.Problem.tooMany) { try store.save(name: "One more", instruction: "x") }
@@ -78,27 +86,11 @@ private func write(_ key: String, _ value: SyncValue?) -> SyncWrite { SyncWrite(
         ] {
             try Data(broken.utf8).write(to: store.url)
             #expect(store.syncState() == .unreadable, "\(broken)")
-            #expect(store.syncApply([write("new", transformValue(.init(id: "new", name: "N", instruction: "x")))]) == [])
+            #expect(try store.syncApply([write("new", transformValue(.init(id: "new", name: "N", instruction: "x")))]) == [])
             #expect(try Data(contentsOf: store.url) == Data(broken.utf8))
         }
         try FileManager.default.removeItem(at: store.url)
         try FileManager.default.createDirectory(at: store.url, withIntermediateDirectories: false)
         #expect(store.syncState() == .unreadable)
-    }
-
-    @Test func aForgottenKindKeepsTheCounterAndTheOtherKinds() {
-        var mac = SimulatedMac("me", records: [.phrase: [:], .spelling: [:]])
-        mac.type(SyncID(.phrase, "p"), "a", at: 1)
-        mac.memory.joinedKinds = [.phrase, .spelling]
-        mac.type(SyncID(.phrase, "p"), "b", at: 2)
-        mac.type(SyncID(.spelling, "s"), "c", at: 3)
-        let counter = mac.memory.lastCounter
-        mac.memory.writing[SyncID(.phrase, "w")] = SyncIncoming(entry: mac.memory.entries[SyncID(.phrase, "p")]!, replacing: nil)
-        mac.memory.refused = mac.memory.writing
-        mac.memory.forget(.phrase)
-        #expect(Set(mac.memory.entries.keys) == [SyncID(.spelling, "s")])
-        #expect(mac.memory.joinedKinds == [.spelling])
-        #expect(mac.memory.writing.isEmpty && mac.memory.refused.isEmpty)
-        #expect(mac.memory.lastCounter == counter)
     }
 }
