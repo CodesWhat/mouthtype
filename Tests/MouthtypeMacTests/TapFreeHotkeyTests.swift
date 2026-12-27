@@ -48,6 +48,8 @@ final class UntrustedSystem: HotkeySystem {
     private(set) var tapRoles: [TapRole] = []
     private(set) var keyStateReads = 0
     var refusesTaps = false
+    /// Refuses this many more taps, then allows them.
+    var tapRefusalsLeft = 0
     var currentFlags: UInt64 {
         keyStateReads += 1
         return 0
@@ -60,6 +62,10 @@ final class UntrustedSystem: HotkeySystem {
 
     func makeTap(role: TapRole, context: TapContext, runLoop: CFRunLoop, countsInput: Bool) -> (any TapHandle)? {
         guard !refusesTaps else { return nil }
+        guard tapRefusalsLeft == 0 else {
+            tapRefusalsLeft -= 1
+            return nil
+        }
         tapRoles.append(role)
         return UnusedTap()
     }
@@ -343,6 +349,30 @@ final class UntrustedSystem: HotkeySystem {
         #expect(rig.system.tapRoles == [.flags, .keys])
     }
 
+    @Test(arguments: [(RecordingMode.hold, RecordingMode.toggle), (.toggle, .hold)])
+    func changingHoldOrToggleKeepsATakeStartedWhileNothingListened(from: RecordingMode, to: RecordingMode) async throws {
+        let rig = Rig(.shortcut(Self.commandD), mode: from)
+        defer { rig.service.stop() }
+        // Start Dictation from the menu or automation.
+        rig.service.adoptLockedRecording()
+        try rig.service.switchRecordingMode(to)
+        try rig.service.start()
+        // The key still ends the take, so nothing was cancelled ahead of it.
+        rig.press()
+        #expect(await rig.next() == "released")
+    }
+
+    @Test func changingTheMouseButtonKeepsATakeStartedWhileNothingListened() async throws {
+        let mouse = try #require(MouseTrigger.allCases.first { $0 != .none })
+        let rig = Rig(.shortcut(Self.commandD))
+        defer { rig.service.stop() }
+        rig.service.adoptLockedRecording()
+        try rig.service.switchMouseTrigger(mouse)
+        try rig.service.start()
+        rig.press()
+        #expect(await rig.next() == "released")
+    }
+
     @Test func theGrantGoingEndsAHeldTakeAndHoldsTheKey() async throws {
         let rig = Rig(.shortcut(Self.commandD))
         rig.system.isProcessTrusted = true
@@ -486,14 +516,14 @@ final class UntrustedSystem: HotkeySystem {
     }
 
     /// Runs with these saved and puts back what was there. A saved shortcut also keeps the Fn remap out of it.
-    private func saving(_ shortcut: DictationShortcut, voiceEdit: VoiceEditShortcut? = nil, _ body: () -> Void) {
+    private func saving(_ shortcut: DictationShortcut, voiceEdit: VoiceEditShortcut? = nil, _ body: () throws -> Void) rethrows {
         let defaults = UserDefaults.standard
         let keys = [ShortcutSettings.preferenceKey, VoiceEditShortcut.preferenceKey]
         let saved = keys.map { ($0, defaults.object(forKey: $0)) }
         defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
         ShortcutSettings.save(shortcut)
         if let voiceEdit { defaults.set(voiceEdit.rawValue, forKey: VoiceEditShortcut.preferenceKey) }
-        body()
+        try body()
     }
 
     @Test func theGrantComingAndGoingMovesTheOneListenerBetweenHotKeyAndTaps() {
@@ -603,7 +633,7 @@ final class UntrustedSystem: HotkeySystem {
             let rig = Rig()
             defer { rig.services.forEach { $0.stop() } }
             rig.grant(false)
-            #expect(rig.delegate.activateRecordingMode(.toggle) == nil)
+            #expect(rig.delegate.activateRecordingMode(.toggle).error == nil)
             #expect(!rig.delegate.remapCoordinator.isActive)
         }
     }
@@ -643,6 +673,90 @@ final class UntrustedSystem: HotkeySystem {
             rig.system.isProcessTrusted = true
             await pollUntil { service.isRunning }
             #expect(rig.delegate.remapCoordinator.isActive)
+        }
+    }
+
+    /// The grant arrives mid-take, and at the end of it neither the taps nor the hot key can be had.
+    private func losingInput(_ rig: Rig) {
+        rig.grant(false)
+        rig.keys.press()
+        rig.grant(true)
+        rig.keys.refuses = true
+    }
+
+    @Test func aMoveThatLeavesNothingListeningIsTriedAgainAtOnce() {
+        saving(DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            losingInput(rig)
+            // Both tries of the move's flag tap, so the app's own start gets through.
+            rig.system.tapRefusalsLeft = 2
+            rig.keys.release()
+            #expect(rig.services.first?.isRunning == true)
+            #expect(rig.system.tapRoles == [.flags, .keys])
+        }
+    }
+
+    @Test func inputThatStayedDownStartsAtTheNextChangeOfGrant() {
+        saving(DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            losingInput(rig)
+            rig.system.refusesTaps = true
+            rig.keys.release()
+            #expect(rig.services.first?.isRunning == false)
+            rig.system.refusesTaps = false
+            rig.grant(true)
+            #expect(rig.services.first?.isRunning == true)
+        }
+    }
+
+    /// The Settings model over the delegate's real listener, with a take always reported as recording.
+    private func model(over delegate: AppDelegate) -> SettingsModel {
+        SettingsModel(
+            defaults: TestDefaults.make("input-wiring-notice"),
+            onRecordingModeChanged: { [unowned delegate] in delegate.activateRecordingMode($0) },
+            onMouseTriggerChanged: { [unowned delegate] in delegate.activateMouseTrigger($0) },
+            isRecording: { true })
+    }
+
+    /// Without the grant a ⌘D shortcut is held as a hot key, and Right Option leaves nothing listening.
+    @Test(arguments: [(true, false), (false, false), (false, true)])
+    func theCancelledNoticeShowsOnlyForATakeTheChangeCancelled(trusted: Bool, held: Bool) throws {
+        let shortcut =
+            held ? DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D") : DictationShortcut(keyCode: 61, keyName: "Right Option")
+        let mouse = try #require(MouseTrigger.allCases.first { $0 != .none && $0 != MouseTriggerPreference.current() })
+        let mode: RecordingMode = RecordingModePreference.current() == .hold ? .toggle : .hold
+        saving(shortcut) {
+            for changesMode in [true, false] {
+                let rig = Rig()
+                defer { rig.services.forEach { $0.stop() } }
+                rig.grant(trusted)
+                rig.services.first?.adoptLockedRecording()
+                let model = model(over: rig.delegate)
+                if changesMode { model.setRecordingMode(mode) } else { model.setMouseTrigger(mouse) }
+                #expect(model.recordingModeError == nil && model.mouseTriggerError == nil)
+                let notice = changesMode ? model.recordingModeNotice : model.mouseTriggerNotice
+                // A held hot key restarts for a new behavior, but the mouse button is only saved.
+                let cancels = trusted || (held && changesMode)
+                #expect((notice == "The active recording was cancelled.") == cancels, "recording behavior: \(changesMode)")
+            }
+        }
+    }
+
+    /// Start Dictation before the grant, then a change whose start of the taps is refused.
+    @Test func aFailedBehaviorChangeKeepsTheLockOnATakeStillRecording() throws {
+        let mode: RecordingMode = RecordingModePreference.current() == .hold ? .toggle : .hold
+        try saving(DictationShortcut(keyCode: 61, keyName: "Right Option")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            let service = try #require(rig.services.first)
+            service.adoptLockedRecording()
+            rig.system.isProcessTrusted = true
+            rig.system.refusesTaps = true
+            #expect(rig.delegate.activateRecordingMode(mode).error != nil)
+            #expect(service.holdsLockedTake)
         }
     }
 

@@ -47,6 +47,8 @@ final class HotkeyService {
     var onWatchdog: (@MainActor () -> Void)?
     /// The one-second check saw the Accessibility grant gone while the taps were up.
     var onAccessibilityLost: (@MainActor () -> Void)?
+    /// A move from the held hot key to the taps failed both ways, so nothing is listening.
+    var onStopped: (@MainActor () -> Void)?
     /// Every sample either tap delivers, before it reaches the processor. For the probes.
     var sampleObserver: (@MainActor (TapSample) -> Void)?
 
@@ -280,7 +282,11 @@ final class HotkeyService {
         stop()
         do { try start() } catch {
             Log.hotkey.error("taps not started: \(String(describing: error), privacy: .public)")
-            try? startWithoutTaps()
+            do { try startWithoutTaps() } catch {
+                Log.hotkey.error("hotkey off: \(String(describing: error), privacy: .public)")
+                onStopped?()
+                return
+            }
             // Tried again at the next key event or take end.
             tapsDue = true
         }
@@ -329,17 +335,22 @@ final class HotkeyService {
         if wasRunning { try start() }
     }
 
-    func switchRecordingMode(_ mode: RecordingMode, source: HotkeySource? = nil) throws {
+    /// True when the change cancelled a take.
+    @discardableResult
+    func switchRecordingMode(_ mode: RecordingMode, source: HotkeySource? = nil) throws -> Bool {
         let nextSource = source ?? options.source
-        guard mode != options.configuration.recordingMode || nextSource != options.source else { return }
+        guard mode != options.configuration.recordingMode || nextSource != options.source else { return false }
         let previous = options
         let wasRunning = isRunning
-        let interrupted = engine.isRecording
+        // As in `switchSource`: a take adopted while nothing listened carries over.
+        let adopted = !wasRunning && engine.isLocked
+        let interrupted = !adopted && engine.isRecording
         stop()
         options.source = nextSource
         options.configuration.recordingMode = mode
         engine = GestureEngine(configuration: options.configuration)
         mapper = HotkeyInputMapper(source: nextSource)
+        if adopted { adoptLockedRecording() }
         if interrupted { eventSink.yield(.cancelled(reason: .inputLost)) }
         do {
             if wasRunning { try start() }
@@ -350,23 +361,29 @@ final class HotkeyService {
             mapper = HotkeyInputMapper(source: previous.source)
             throw error
         }
+        return interrupted
     }
 
     /// Moves the live taps to another mouse button (or none) without a relaunch. A recording in progress is cancelled,
     /// since the button that would end it is about to mean something else. On failure the previous button stays.
-    func switchMouseTrigger(_ trigger: MouseTrigger) throws {
-        guard trigger != options.mouseTrigger else { return }
+    /// True when the change cancelled a take.
+    @discardableResult
+    func switchMouseTrigger(_ trigger: MouseTrigger) throws -> Bool {
+        guard trigger != options.mouseTrigger else { return false }
         // The mouse button needs a tap, so without one only the choice is kept.
         guard heldShortcut == nil else {
             options.mouseTrigger = trigger
-            return
+            return false
         }
         let previous = options.mouseTrigger
         let wasRunning = thread != nil
-        let interrupted = engine.isRecording
+        // As in `switchSource`: a take adopted while nothing listened carries over.
+        let adopted = !wasRunning && engine.isLocked
+        let interrupted = !adopted && engine.isRecording
         stop()
         options.mouseTrigger = trigger
         engine = GestureEngine(configuration: options.configuration)
+        if adopted { adoptLockedRecording() }
         if interrupted { eventSink.yield(.cancelled(reason: .inputLost)) }
         do {
             if wasRunning { try start() }
@@ -375,7 +392,11 @@ final class HotkeyService {
             options.mouseTrigger = previous
             throw error
         }
+        return interrupted
     }
+
+    /// Whether a hands-free take is on.
+    var holdsLockedTake: Bool { engine.isLocked }
 
     /// Ends a locked recording that something other than the key stopped (the menu, the safety cap), so the next press starts fresh.
     func releaseLock() {

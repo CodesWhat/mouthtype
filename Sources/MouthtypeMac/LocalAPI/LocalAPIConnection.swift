@@ -14,8 +14,9 @@ final class LocalAPIConnection: @unchecked Sendable {
 
     private static let chunkBytes = 64 * 1024
     private let connection: NWConnection
-    private let queue = DispatchQueue(label: "mouthtype.local-api.connection")
+    private let queue: DispatchQueue
     private let heard = OSAllocatedUnfairLock(initialState: false)
+    private let readied = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
     /// The one deadline, set again for each thing that is waited for.
     private let timer: any DispatchSourceTimer
     private var expired: (() -> Void)?
@@ -25,8 +26,9 @@ final class LocalAPIConnection: @unchecked Sendable {
     private var closed = false
     private var waiter: (once: Once<Read>, deadline: Int?)?
 
-    init(_ connection: NWConnection) {
+    init(_ connection: NWConnection, target: DispatchQueue? = nil) {
         self.connection = connection
+        queue = DispatchQueue(label: "mouthtype.local-api.connection", target: target)
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .distantFuture)
         timer.setEventHandler { [weak self] in
@@ -35,6 +37,9 @@ final class LocalAPIConnection: @unchecked Sendable {
             action?()
         }
         timer.resume()
+        connection.stateUpdateHandler = { [readied] state in
+            if case .ready = state { readied.withLock { $0 = .now } }
+        }
         connection.start(queue: queue)
         // Listens at once, so `hasSentSomething` is true as soon as it can be.
         queue.async { self.receive() }
@@ -43,6 +48,9 @@ final class LocalAPIConnection: @unchecked Sendable {
     deinit { timer.cancel() }
 
     var hasSentSomething: Bool { heard.withLock { $0 } }
+    /// When the socket could first be read, nil until then. Silence counts from here: a busy Mac can take longer than
+    /// `Limits.silence` to get this far, with the client's bytes already waiting.
+    var listeningSince: ContinuousClock.Instant? { readied.withLock { $0 } }
 
     /// The next bytes, or how waiting for them ended. A nil timeout waits until the connection does something.
     func read(timeout: Duration?) async -> Read {

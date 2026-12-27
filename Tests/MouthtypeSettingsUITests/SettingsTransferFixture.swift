@@ -56,11 +56,11 @@ private final class OffLoginService: LoginItemService {
             onSkinChanged: { [calls] in calls.skins.append($0) },
             onRecordingModeChanged: { [calls] in
                 calls.recordingModes.append($0)
-                return nil
+                return InputChange()
             },
             onMouseTriggerChanged: { [calls] in
                 calls.mouseTriggers.append($0)
-                return nil
+                return InputChange()
             },
             onDictationLanguageChanged: { [calls] in calls.languages.append($0) },
             microphone: MicrophoneSettingsModel(

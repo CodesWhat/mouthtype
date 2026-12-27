@@ -315,12 +315,14 @@ private func eventually(
 
     private func withServer(
         limits: LocalAPIServer.Limits = LocalAPIServer.Limits(), maximumFileBytes: Int = AudioFileLimits.standard.maximumSourceBytes,
-        _ body: (Running) async throws -> Void
+        connectionTarget: DispatchQueue? = nil, _ body: (Running) async throws -> Void
     ) async throws {
         let fake = Fake()
         let folder = try LocalAPIFolder(in: directory)
         let router = LocalAPIRouter(key: key, enabled: { fake.enabled }, model: { "parakeet-tdt-v3" }, maximumFileBytes: maximumFileBytes)
-        let server = LocalAPIServer(router: router, folder: folder.url, limits: limits) { try await fake.transcribe($0, $1) }
+        let server = LocalAPIServer(router: router, folder: folder.url, limits: limits, connectionTarget: connectionTarget) {
+            try await fake.transcribe($0, $1)
+        }
         let port = try await server.start(port: 0)
         let running = Running(server: server, port: port, folder: folder.url, fake: fake)
         do {
@@ -894,6 +896,29 @@ private func eventually(
             #expect(!first.hasSomethingToRead)
             #expect(!second.hasSomethingToRead)
             #expect(!newest.hasSomethingToRead)
+        }
+    }
+
+    /// A busy Mac can accept a connection and not get round to reading it for longer than `silence`.
+    @Test func aClientNotReadYetIsNotTakenForASilentOne() async throws {
+        let busy = DispatchQueue(label: "local-api-tests.busy")
+        var limits = LocalAPIServer.Limits()
+        limits.strangers = 2
+        limits.silence = .milliseconds(50)
+        try await withServer(limits: limits, connectionTarget: busy) { running in
+            let trickling = try running.client()
+            trickling.send(Data("POST /v1/aud".utf8))
+            await eventually { await running.server.heardConnections == 1 }
+            busy.suspend()
+            // Its request is sent at once, and waits unread.
+            let client = try running.post(form())
+            await eventually { await running.server.arrivedConnections == 2 }
+            try await Task.sleep(for: limits.silence * 2)
+            let newest = try running.client()
+            await eventually { await running.server.arrivedConnections == 3 }
+            busy.resume()
+            #expect(try await client.reply().status == 200)
+            newest.close()
         }
     }
 

@@ -4,13 +4,21 @@ import MouthtypeCore
 import Observation
 import UniformTypeIdentifiers
 
+/// What came of moving the input listener to another recording behavior or mouse button.
+struct InputChange {
+    /// Why it couldn't be done, or nil.
+    var error: String?
+    /// The change cancelled the take that was recording.
+    var cancelledTake = false
+}
+
 @MainActor @Observable final class SettingsModel {
     let defaults: UserDefaults
     private let loginItem: LoginItem
     private let onCleanupChanged: @MainActor () -> Void
     private let onSkinChanged: @MainActor (PillSkinKind) -> Void
-    private let onRecordingModeChanged: @MainActor (RecordingMode) -> String?
-    private let onMouseTriggerChanged: @MainActor (MouseTrigger) -> String?
+    private let onRecordingModeChanged: @MainActor (RecordingMode) -> InputChange
+    private let onMouseTriggerChanged: @MainActor (MouseTrigger) -> InputChange
     private let onDictationLanguageChanged: @MainActor (DictationLanguageSetting) -> Void
     private let isRecording: @MainActor () -> Bool
     private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
@@ -214,8 +222,8 @@ import UniformTypeIdentifiers
         defaults: UserDefaults = .standard, loginItem: LoginItem = LoginItem(),
         onCleanupChanged: @escaping @MainActor () -> Void = {},
         onSkinChanged: @escaping @MainActor (PillSkinKind) -> Void = { _ in },
-        onRecordingModeChanged: @escaping @MainActor (RecordingMode) -> String? = { _ in nil },
-        onMouseTriggerChanged: @escaping @MainActor (MouseTrigger) -> String? = { _ in nil },
+        onRecordingModeChanged: @escaping @MainActor (RecordingMode) -> InputChange = { _ in InputChange() },
+        onMouseTriggerChanged: @escaping @MainActor (MouseTrigger) -> InputChange = { _ in InputChange() },
         onDictationLanguageChanged: @escaping @MainActor (DictationLanguageSetting) -> Void = { _ in },
         isRecording: @escaping @MainActor () -> Bool = { false },
         isDictationBusy: @escaping @MainActor () -> Bool = { false },
@@ -739,27 +747,29 @@ import UniformTypeIdentifiers
     func setRecordingMode(_ value: RecordingMode) {
         let wasRecording = isRecording()
         recordingModeNotice = nil
-        if let error = onRecordingModeChanged(value) {
+        let change = onRecordingModeChanged(value)
+        if let error = change.error {
             recordingModeError = error
             return
         }
         RecordingModePreference.set(value, in: defaults)
         recordingMode = value
         recordingModeError = nil
-        if wasRecording { recordingModeNotice = Self.cancelledNotice }
+        if wasRecording, change.cancelledTake { recordingModeNotice = Self.cancelledNotice }
     }
 
     func setMouseTrigger(_ value: MouseTrigger) {
         let wasRecording = isRecording()
         mouseTriggerNotice = nil
-        if let error = onMouseTriggerChanged(value) {
+        let change = onMouseTriggerChanged(value)
+        if let error = change.error {
             mouseTriggerError = error
             return
         }
         MouseTriggerPreference.set(value, in: defaults)
         mouseTrigger = value
         mouseTriggerError = nil
-        if wasRecording { mouseTriggerNotice = Self.cancelledNotice }
+        if wasRecording, change.cancelledTake { mouseTriggerNotice = Self.cancelledNotice }
     }
 
     func updateAppStyles(_ change: (inout AppCleanupStyles) throws -> Void) {

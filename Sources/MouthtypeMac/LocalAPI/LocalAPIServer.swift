@@ -17,7 +17,8 @@ actor LocalAPIServer {
         /// Connections that haven't shown it, or are being turned away. A full set drops one to take the next, so it
         /// is large: a web page can open a few thousand a second, and a real client needs a moment to send its headers.
         var strangers = 1_024
-        /// How long a connection may send nothing before it's dropped ahead of older ones. A real client sends at once.
+        /// How long a connection may send nothing, once it's being read, before it's dropped ahead of older ones. A real
+        /// client sends at once.
         var silence = Duration.milliseconds(250)
     }
 
@@ -28,7 +29,6 @@ actor LocalAPIServer {
     private struct Client {
         let connection: LocalAPIConnection
         let task: Task<Void, Never>
-        let since = ContinuousClock.now
         var standing = Standing.unproven
     }
 
@@ -40,6 +40,8 @@ actor LocalAPIServer {
     private let transcribe: LocalAPITranscriber
     private let folder: URL
     nonisolated let limits: Limits
+    /// Where every connection's work ends up, so a test can stall it as a busy Mac would. Nil is the system's own.
+    private let connectionTarget: DispatchQueue?
     private var listener: NWListener?
     /// Finishes once the listening socket is closed.
     private var closed: AsyncStream<Void>?
@@ -57,7 +59,11 @@ actor LocalAPIServer {
     /// The end of the transcription queue.
     private var last: Task<Void, Never>?
 
-    init(router: LocalAPIRouter, folder: URL, limits: Limits = Limits(), transcribe: @escaping LocalAPITranscriber) {
+    init(
+        router: LocalAPIRouter, folder: URL, limits: Limits = Limits(), connectionTarget: DispatchQueue? = nil,
+        transcribe: @escaping LocalAPITranscriber
+    ) {
+        self.connectionTarget = connectionTarget
         self.router = router
         self.folder = folder
         self.limits = limits
@@ -66,6 +72,7 @@ actor LocalAPIServer {
     }
 
     var openConnections: Int { clients.count }
+    var arrivedConnections: Int { arrivals }
     var admittedConnections: Int { admitted }
     var queuedNumbers: Int { answered.stored + silent.stored + unproven.stored }
     var heardConnections: Int { clients.values.filter(\.connection.hasSentSomething).count }
@@ -135,7 +142,7 @@ actor LocalAPIServer {
         guard !stopped else { return incoming.cancel() }
         makeRoom()
         sweepLines()
-        let connection = LocalAPIConnection(incoming)
+        let connection = LocalAPIConnection(incoming, target: connectionTarget)
         arrivals += 1
         let id = arrivals
         let task = Task {
@@ -161,7 +168,9 @@ actor LocalAPIServer {
     private func makeRoom() {
         guard clients.count - admitted >= limits.strangers else { return }
         var next = answered.first { clients[$0]?.standing == .turnedAway }
-        if next == nil, let quiet = silent.first(where: isSilent), let since = clients[quiet]?.since, since <= .now - limits.silence {
+        if next == nil, let quiet = silent.first(where: isSilent), let since = clients[quiet]?.connection.listeningSince,
+            since <= .now - limits.silence
+        {
             next = quiet
         }
         guard let next = next ?? unproven.first(where: { clients[$0]?.standing == .unproven }) else { return }
