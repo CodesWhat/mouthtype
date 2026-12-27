@@ -3,12 +3,15 @@ import Foundation
 /// What this Mac's store is believed to hold under one ID.
 public struct SyncEntry: Hashable, Sendable, Codable {
     public var record: SyncRecord
-    /// iCloud is known to have had this version or a later one. Only the hold on mass deletes asks.
+    /// iCloud is known to have had this version or a later one. A delete that isn't shared is still waiting.
     public var isShared: Bool
+    /// iCloud is known to have had some version under this ID. The hold on mass deletes counts these.
+    public var wasShared: Bool
 
-    public init(_ record: SyncRecord, isShared: Bool) {
+    public init(_ record: SyncRecord, isShared: Bool, wasShared: Bool = false) {
         self.record = record
         self.isShared = isShared
+        self.wasShared = wasShared || isShared
     }
 }
 

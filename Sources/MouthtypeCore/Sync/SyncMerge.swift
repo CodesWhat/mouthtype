@@ -18,8 +18,8 @@ public struct SyncSend: Sendable, Equatable {
 
 /// Why a kind was left alone.
 public enum SyncHold: Sendable, Equatable {
-    /// It would delete `SyncMerge.holdThreshold` or more records nobody approved, at least half of what it has. These are
-    /// all the deletes waiting, to approve by ID.
+    /// It would delete `SyncMerge.holdThreshold` or more records, at least half of those it has shared, and not all of them
+    /// are approved. These are all the deletes waiting, to approve by ID.
     case manyDeletes([SyncID])
     /// It can't be read, so there's nothing to approve.
     case unreadable
@@ -28,14 +28,19 @@ public enum SyncHold: Sendable, Equatable {
 /// What one merge decided. Carry it out in this order and stop at the first thing that fails:
 ///
 /// 1. Save `beforeWriting`.
-/// 2. Take the lock the local stores share, read them again and check `stillApplies(to:)`. If it's false, save `dropped`
-///    and start over. Otherwise make `writes`, still under the lock.
-/// 3. Save `afterWriting`.
+/// 2. Take the lock the local stores share, read them again and check `stillApplies(to:)`. This is where a batch is settled:
+///    what goes and what was approved are as of here, and a later change belongs to the next run. If it's false, save
+///    `dropped(_:now:)` of what was just read and start over. Otherwise make `writes`, still under the lock.
+/// 3. Once a write is durable and reads back as exactly the bytes expected, it's verified. Save `afterWriting(verified:)`.
+///    Where a store refused, capped or changed a value, put back what it held and leave that ID out. Never save an ID the
+///    store doesn't hold as written: the next run would take the difference for the user's, and could publish a delete nobody
+///    made. If it can't be put back, save nothing, and pass that kind as unreadable until it has been.
 /// 4. Make `sends`, each only while iCloud still holds its `expected`. A refused one is merged again next time.
-/// 5. Save `afterSending(accepted:)`.
+/// 5. Read the saved memory again and save `afterSending(accepted:to:)` of it.
 ///
 /// Stopping, crashing or losing a reply between any two of these is safe: start over from what was saved. Run one plan at a
-/// time, and don't save the result of `noticing` before step 3 is done, since these saves would replace it.
+/// time, and don't save the result of `noticing` before step 3 is done, since that save would replace it. After step 3 it's
+/// safe at any time.
 ///
 /// One case is left that no order of saves can close. If the app stops between steps 1 and 3, and a record it was writing is
 /// changed before the next run, putting back exactly the old value, deleting it or typing exactly the incoming value can't be
@@ -45,11 +50,6 @@ public struct SyncPlan: Sendable, Equatable {
     public var sends: [SyncSend]
     public var held: [SyncKind: SyncHold]
     public var beforeWriting: SyncMemory
-    public var afterWriting: SyncMemory
-    /// For a plan that no longer applies. Nothing was written, so it keeps no note that would take the same value typed by
-    /// hand for the app's own. A kind that hasn't joined keeps its notes: there they make another value typed by hand an
-    /// edit, and not an entry for iCloud's to replace.
-    public var dropped: SyncMemory
     /// What the merge read.
     var read: SyncLocalState
 
@@ -58,10 +58,42 @@ public struct SyncPlan: Sendable, Equatable {
         Set(writes.map(\.id.kind) + sends.map(\.id.kind)).allSatisfy { local[$0] == read[$0] }
     }
 
-    /// The memory to save once iCloud has answered. `accepted` is the sends it took.
-    public func afterSending(accepted: Set<SyncID>) -> SyncMemory {
-        var memory = afterWriting
-        for send in sends where accepted.contains(send.id) { memory.entries[send.id]?.isShared = true }
+    /// The memory to save for a plan that no longer applies. Nothing was written, so it keeps no note of a write to mistake
+    /// for the user's. In a kind that hasn't joined, what has changed since the merge read it was typed by the user, so it's an
+    /// edit and not a first-sync entry for iCloud's to replace.
+    public func dropped(_ local: SyncLocalState, now: Date) -> SyncMemory {
+        var run = SyncRun(beforeWriting, remote: nil, now: now)
+        for write in writes { run.memory.writing[write.id] = nil }
+        for (kind, state) in local.sorted(by: { $0.key < $1.key }) where !run.memory.joinedKinds.contains(kind) {
+            guard case .records(let records) = state, case .records(let before) = read[kind] else { continue }
+            for (key, value) in records.sorted(by: { $0.key < $1.key }) where before[key] != value {
+                run.change(SyncID(kind, key), to: value, editedAt: run.time)
+            }
+        }
+        return run.memory
+    }
+
+    /// The memory to save after writing. Only the `verified` writes are taken as made, and a kind with one that wasn't stays
+    /// as far from joined as it was.
+    public func afterWriting(verified: Set<SyncID>) -> SyncMemory {
+        var memory = beforeWriting
+        var joining = Set(read.keys.filter { held[$0] == nil })
+        for write in writes {
+            if verified.contains(write.id) { memory.entries[write.id] = memory.writing[write.id]?.entry } else { joining.remove(write.id.kind) }
+            memory.writing[write.id] = nil
+        }
+        memory.joinedKinds.formUnion(joining)
+        return memory
+    }
+
+    /// The memory to save once iCloud has answered, made from the one saved now, which may have noticed more since step 3.
+    /// `accepted` is the sends iCloud took.
+    public func afterSending(accepted: Set<SyncID>, to saved: SyncMemory) -> SyncMemory {
+        var memory = saved
+        for send in sends where accepted.contains(send.id) {
+            memory.entries[send.id]?.wasShared = true
+            if memory.entries[send.id]?.record.version == send.record.version { memory.entries[send.id]?.isShared = true }
+        }
         return memory
     }
 }
@@ -82,8 +114,8 @@ public enum SyncMerge {
     /// was reset or rolled back fills up again.
     ///
     /// Until a kind has joined, iCloud wins a key both have and everything else here is added. A held kind has nothing written
-    /// or sent. `approved` lets those deletes through; keep passing them until a plan finishes. Deletes that arrive are applied
-    /// however many there are.
+    /// or sent. It's let through only when `approved` has every delete waiting; keep passing them until a plan finishes.
+    /// Deletes that arrive are applied however many there are.
     public static func merge(
         memory: SyncMemory, local: SyncLocalState, remote: [SyncID: SyncRecord], now: Date, approved: Set<SyncID> = []
     ) -> SyncPlan {
@@ -120,7 +152,7 @@ public enum SyncMerge {
                             record.edit = mine.edit.joined(with: theirs.edit)
                         }
                         record.version = run.version(after: mine.version.joined(with: theirs.version))
-                        entry = SyncEntry(record, isShared: false)
+                        entry = SyncEntry(record, isShared: false, wasShared: true)
                         sends.append(SyncSend(id: id, record: record, expected: theirs))
                     }
                 }
@@ -135,16 +167,7 @@ public enum SyncMerge {
 
         var beforeWriting = run.memory
         beforeWriting.writing.merge(incoming) { $1 }
-        var afterWriting = beforeWriting
-        for (id, note) in incoming {
-            afterWriting.entries[id] = note.entry
-            afterWriting.writing[id] = nil
-        }
-        afterWriting.joinedKinds.formUnion(local.keys.filter { held[$0] == nil })
-        var dropped = run.memory
-        dropped.writing.merge(incoming.filter { !run.memory.joinedKinds.contains($0.key.kind) }) { $1 }
-        return SyncPlan(
-            writes: writes, sends: sends, held: held, beforeWriting: beforeWriting, afterWriting: afterWriting, dropped: dropped, read: local)
+        return SyncPlan(writes: writes, sends: sends, held: held, beforeWriting: beforeWriting, read: local)
     }
 }
 
@@ -200,10 +223,13 @@ private struct SyncRun {
         return version
     }
 
-    private mutating func change(_ id: SyncID, to value: SyncValue?, editedAt: Int64, after older: SyncVersion?) {
-        let version = version(after: older ?? memory.entries[id]?.record.version ?? SyncVersion())
+    /// A change the user made, after whatever memory had and after `older`.
+    mutating func change(_ id: SyncID, to value: SyncValue?, editedAt: Int64, after older: SyncVersion = SyncVersion()) {
+        let entry = memory.entries[id]
+        let version = version(after: older.joined(with: entry?.record.version ?? SyncVersion()))
         let edit = SyncVersion([memory.macID: memory.lastCounter])
-        memory.entries[id] = SyncEntry(SyncRecord(value, editedAt: editedAt, edit: edit, version: version), isShared: false)
+        let record = SyncRecord(value, editedAt: editedAt, edit: edit, version: version)
+        memory.entries[id] = SyncEntry(record, isShared: false, wasShared: entry?.wasShared == true)
     }
 
     /// Returns the kinds to leave alone.
@@ -214,13 +240,14 @@ private struct SyncRun {
                 held[kind] = .unreadable
                 continue
             }
-            // What a run that stopped early got as far as writing. A third value there was typed by hand.
-            var typed: Set<SyncID> = []
+            // What a run that stopped early got as far as writing. A third value there was typed by hand, perhaps over the
+            // incoming one, so it comes after that too.
+            var typedOver: [SyncID: SyncVersion] = [:]
             for (id, note) in memory.writing where id.kind == kind {
                 if records[id.key] == note.entry.record.value {
                     memory.entries[id] = note.entry
                 } else if records[id.key] != note.replacing {
-                    typed.insert(id)
+                    typedOver[id] = note.entry.record.version
                 }
                 memory.writing[id] = nil
             }
@@ -228,12 +255,12 @@ private struct SyncRun {
             for (key, value) in records.sorted(by: { $0.key < $1.key }) {
                 let id = SyncID(kind, key)
                 if memory.entries[id]?.record.value == value { continue }
-                if memory.entries[id] == nil, !memory.joinedKinds.contains(kind), !typed.contains(id) {
+                if memory.entries[id] == nil, !memory.joinedKinds.contains(kind), typedOver[id] == nil {
                     // First sync: iCloud wins a key it has. Anything else is added, over a delete too.
                     guard let remote, remote[id]?.value == nil else { continue }
-                    change(id, to: value, editedAt: SyncRecord.distantPast, after: remote[id]?.version)
+                    change(id, to: value, editedAt: SyncRecord.distantPast, after: remote[id]?.version ?? SyncVersion())
                 } else {
-                    change(id, to: value, editedAt: time, after: nil)
+                    change(id, to: value, editedAt: time, after: typedOver[id] ?? SyncVersion())
                 }
             }
 
@@ -243,20 +270,23 @@ private struct SyncRun {
             for (id, entry) in memory.entries where id.kind == kind {
                 // A send whose reply was lost still counts as shared.
                 let isShared = entry.isShared || remote?[id]?.version.covers(entry.record.version) == true
+                let wasShared = entry.wasShared || isShared || remote?[id]?.version.counters[memory.macID] != nil
                 memory.entries[id]?.isShared = isShared
+                memory.entries[id]?.wasShared = wasShared
                 if entry.record.value != nil {
                     if records[id.key] == nil { missing.append(id) }
                     // What's new since the last send doesn't count, or adding entries would end a hold.
-                    if isShared || records[id.key] == nil { live += 1 }
+                    if wasShared || records[id.key] == nil { live += 1 }
                 } else if !isShared {
                     unshared.append(id)
                 }
             }
             let deletes = missing + unshared
-            if deletes.count(where: { !approved.contains($0) }) >= SyncMerge.holdThreshold, deletes.count * 2 >= live + unshared.count {
+            let isMany = deletes.count >= SyncMerge.holdThreshold && deletes.count * 2 >= live + unshared.count
+            if isMany, !deletes.allSatisfy(approved.contains) {
                 held[kind] = .manyDeletes(deletes.sorted())
             } else {
-                for id in missing.sorted() { change(id, to: nil, editedAt: time, after: nil) }
+                for id in missing.sorted() { change(id, to: nil, editedAt: time) }
             }
         }
         return held

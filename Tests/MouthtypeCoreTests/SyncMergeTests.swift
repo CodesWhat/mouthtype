@@ -88,7 +88,7 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
         if !test.isFirstSync { mac.memory.joinedKinds = [.phrase] }
 
         let plan = mac.plan(test.cloud.map { [id: $0] } ?? [:], now: now)
-        let after = plan.afterSending(accepted: [id])
+        let after = plan.afterSending(accepted: [id], to: plan.afterWriting(verified: Set(plan.writes.map(\.id))))
 
         var kept = test.cloud
         switch test.expected {
@@ -182,7 +182,7 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
         mac.records = [.spelling: [:]]
         let plan = mac.plan([SyncID(future, "new"): syncRecord("b", at: 2, ["t": 1]), id: syncRecord("z", at: 2, ["t": 9])], now: now)
         #expect(plan.writes.isEmpty && plan.sends.isEmpty && plan.held.isEmpty)
-        #expect(plan.afterWriting.entries == before.entries)
+        #expect(plan.afterWriting(verified: []).entries == before.entries)
     }
 
     // MARK: Failures the first build had
@@ -471,6 +471,184 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
         #expect(cloud.count == 13 && syncLive(cloud, .spelling).isEmpty)
     }
 
+    // MARK: Failures the second review found
+
+    /// The app wrote B's value and stopped before saving. What's typed over it came after it, so deleting that deletes both.
+    /// Stopped before the write it looks the same, so B's value goes then too, unseen.
+    @Test(arguments: [1, 2])
+    func aDeleteStaysAfterAnInterruptedWriteWasTypedOver(steps: Int) {
+        var (a, b, cloud) = pair("old")
+        b.type(id, "blue", at: 200)
+        simulateSync(&b, cloud: &cloud, now: syncTime(201))
+        simulateSync(&a, cloud: &cloud, now: syncTime(202), stopAfter: steps)
+        a.type(id, "green", at: 300)
+        a.type(id, nil, at: 400)
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 500, holds: nil)
+    }
+
+    @Test func aRejectedFirstSyncPlanLeavesNoWriteToMistakeForTheUsers() {
+        var cloud = [id: syncRecord("blue", at: 100, ["B": 1])]
+        var a = SimulatedMac("A", records: [.phrase: ["k": syncValue("red")]])
+        let outcome = simulateSync(&a, cloud: &cloud, now: syncTime(200), beforeApplying: { $0.set(self.id, syncValue("blue")) })
+        #expect(outcome.end == .stale)
+        // B deletes blue, not having seen that A typed it.
+        cloud[id] = syncRecord(nil, at: 300_000, ["B": 2])
+        var macs = [a]
+        expectSettled(&macs, &cloud, at: 400, holds: "blue")
+    }
+
+    /// The kind hasn't joined, so without this the new text would pass for a first-sync entry and iCloud's would replace it.
+    @Test func whatsTypedBeforeARejectedFirstSyncPlanIsAnEdit() {
+        var cloud = [id: syncRecord("blue", at: 100, ["B": 1])]
+        var a = SimulatedMac("A", records: [.phrase: ["k": syncValue("red")]])
+        simulateSync(&a, cloud: &cloud, now: syncTime(200), beforeApplying: { $0.set(self.id, syncValue("green")) })
+        var macs = [a]
+        expectSettled(&macs, &cloud, at: 400, holds: "green")
+    }
+
+    @Test func aSendsReplyKeepsWhatWasNoticedMeanwhile() {
+        var (mac, cloud) = synced(3)
+        mac.set(spelling(0), syncValue("one"))
+        mac.set(spelling(1), syncValue("two"))
+        simulateSync(&mac, cloud: &cloud, now: syncTime(1000), beforeSending: { mac, _ in mac.type(self.spelling(0), "newer", at: 1001) })
+        let entry = mac.memory.entries[spelling(0)]
+        #expect(entry?.record.value == syncValue("newer") && entry?.record.editedAt == 1_001_000 && entry?.isShared == false)
+        #expect(mac.memory.entries[spelling(1)]?.isShared == true)
+    }
+
+    @Test func approvingSomeDeletesDoesntLetTheRestGo() {
+        var (mac, cloud) = synced(20)
+        remove(0..<19, from: &mac)
+        let approved = Set((0..<10).map(spelling))
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000), approved: approved).plan.held == held(0..<19))
+        #expect(syncLive(cloud, .spelling).count == 20)
+    }
+
+    @Test func anEntryPutBackWithNewTextCountsTowardTheTotal() {
+        var (mac, cloud) = synced(21)
+        remove(0..<11, from: &mac)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1000)).plan.held == held(0..<11))
+        mac.set(spelling(0), syncValue("different"))
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1001)).plan.held.isEmpty)
+        #expect(syncLive(cloud, .spelling).count == 11)
+    }
+
+    @Test func anEditAfterALostReplyStillCountsAsShared() {
+        var (mac, cloud) = synced(0)
+        for index in 0..<21 { mac.set(spelling(index), syncValue("added")) }
+        simulateSync(&mac, cloud: &cloud, now: syncTime(1000), answer: { _ in .replyLost })
+        for index in 0..<21 { mac.set(spelling(index), syncValue("edited")) }
+        mac.notice(now: syncTime(1001))
+        remove(0..<10, from: &mac)
+        #expect(simulateSync(&mac, cloud: &cloud, now: syncTime(1002)).plan.held.isEmpty)
+    }
+
+    /// The reply is saved over entries edited since their first send, so the sent versions aren't shared and the IDs are.
+    @Test func aReplyMarksWhatWasEditedSinceAsShared() {
+        var (mac, cloud) = synced(10)
+        for index in 10..<25 { mac.set(spelling(index), syncValue("added")) }
+        simulateSync(
+            &mac, cloud: &cloud, now: syncTime(1000),
+            beforeSending: { mac, _ in
+                for index in 10..<25 { mac.set(spelling(index), syncValue("edited")) }
+                mac.notice(now: syncTime(1001))
+            })
+        remove(0..<10, from: &mac)
+        #expect(mac.memory.noticing(mac.local, now: syncTime(1002)).entries[spelling(0)]?.record.value == nil)
+    }
+
+    /// Both Macs added the same key. iCloud has had the ID, whether or not the settled record gets there.
+    @Test func aSettledConflictCountsAsShared() {
+        var (mac, cloud) = synced(0)
+        mac.type(spelling(0), "mine", at: 300)
+        cloud[spelling(0)] = syncRecord("theirs", at: 400_000, ["t": 100])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(500), answer: { _ in .failed })
+        #expect(mac.memory.entries[spelling(0)]?.wasShared == true)
+    }
+
+    @Test func aWriteAStoreRefusesDoesntBlockTheRest() {
+        var (mac, cloud) = synced(3)
+        cloud[spelling(0)] = syncRecord("refused", at: 300_000, ["t": 100])
+        cloud[spelling(1)] = syncRecord("taken", at: 300_000, ["t": 101])
+        mac.set(spelling(2), syncValue("mine"))
+        simulateSync(&mac, cloud: &cloud, now: syncTime(400), takes: { $0 != self.spelling(0) })
+        #expect(mac.value(spelling(0)) == syncValue("v0") && mac.value(spelling(1)) == syncValue("taken"))
+        #expect(cloud[spelling(2)]?.value == syncValue("mine"))
+        // It's tried again, and what the store kept is never sent as this Mac's.
+        let plan = simulateSync(&mac, cloud: &cloud, now: syncTime(500)).plan
+        #expect(plan.writes.map(\.id) == [spelling(0)] && plan.sends.isEmpty)
+        #expect(mac.value(spelling(0)) == syncValue("refused"))
+    }
+
+    /// Joined with the write refused, what the store kept would look like a new edit and replace iCloud's.
+    @Test func aRefusedFirstSyncWriteLeavesTheKindUnjoined() {
+        var cloud = [id: syncRecord("theirs", at: 100, ["t": 1])]
+        var mac = SimulatedMac("A", records: [.phrase: ["k": syncValue("own")]])
+        simulateSync(&mac, cloud: &cloud, now: syncTime(200), takes: { _ in false })
+        #expect(mac.memory.joinedKinds.isEmpty && mac.memory.writing.isEmpty)
+        mac.notice(now: syncTime(300))
+        var macs = [mac]
+        expectSettled(&macs, &cloud, at: 400, holds: "theirs")
+    }
+
+    // MARK: Known and not fixed
+
+    /// Two records that have each seen the other's value can't be put in order by versions, so the clocks decide, and a value
+    /// deleted since comes back.
+    @Test func aDeletedValueComesBackWhenEachSideHasSeenTheOthers() {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var macs = [SimulatedMac("A", records: [.phrase: ["k": syncValue("x")]]), SimulatedMac("B"), SimulatedMac("C")]
+        #expect(syncUntilSettled(&macs, cloud: &cloud, at: 1))
+        macs[2].type(id, "older", at: 80)
+        macs[0].type(id, "newer", at: 100)
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(101))
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(102))
+        cloud = [:]
+        simulateSync(&macs[2], cloud: &cloud, now: syncTime(201))
+        simulateSync(&macs[0], cloud: &cloud, now: syncTime(300), answer: { _ in .failed })
+        macs[1].type(id, nil, at: 400)
+        simulateSync(&macs[1], cloud: &cloud, now: syncTime(401))
+        #expect(cloud[id]?.value == syncValue("older"))
+        expectSettled(&macs, &cloud, at: 500, holds: "newer")
+    }
+
+    /// A restored Mac's next counter is past the ones it used before the restore, so its delete covers a value it never saw.
+    /// With a new ID, which slice 2 gives it when it can tell, the value stays.
+    @Test(arguments: [false, true])
+    func aRestoredMacsDeleteCoversWhatItNeverSaw(hasNewID: Bool) {
+        var (a, b, cloud) = pair("x")
+        let backup = a
+        a.type(id, "y", at: 200)
+        simulateSync(&a, cloud: &cloud, now: syncTime(201))
+        simulateSync(&b, cloud: &cloud, now: syncTime(202))
+        a = backup
+        if hasNewID { a.memory = a.memory.copied(toMac: "A2") }
+        a.type(id, nil, at: 300)
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 400, holds: hasNewID ? "y" : nil)
+    }
+
+    /// The same from before its first sync: the old value it adds again covers what it made since, and beats it.
+    @Test(arguments: [false, true])
+    func aRestoredMacsFirstSyncEntryCoversWhatItForgot(hasNewID: Bool) {
+        var cloud: [SyncID: SyncRecord] = [:]
+        var a = SimulatedMac("A", records: [.phrase: ["k": syncValue("x")]])
+        var b = SimulatedMac("B")
+        let backup = a
+        simulateSync(&a, cloud: &cloud, now: syncTime(100))
+        simulateSync(&b, cloud: &cloud, now: syncTime(101))
+        a.type(id, "y", at: 200)
+        simulateSync(&a, cloud: &cloud, now: syncTime(201))
+        simulateSync(&b, cloud: &cloud, now: syncTime(202))
+        cloud = [:]
+        a = backup
+        if hasNewID { a.memory = a.memory.copied(toMac: "A2") }
+        simulateSync(&a, cloud: &cloud, now: syncTime(300))
+        var macs = [a, b]
+        expectSettled(&macs, &cloud, at: 400, holds: hasNewID ? "y" : "x")
+    }
+
     // MARK: Off and on, restored and copied Macs
 
     @Test func aMacTurnedOnAgainWithItsMemoryHonorsDeletesBothWays() {
@@ -658,7 +836,7 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
     }
 
     @Test func aRepeatedIDIsUnreadable() {
-        let row = #"{"id":{"kind":"phrase","key":"k"},"value":{"isShared":true,"record":{"editedAt":1,"edit":{"counters":{"A":1}},"version":{"counters":{"A":1}}}}}"#
+        let row = #"{"id":{"kind":"phrase","key":"k"},"value":{"isShared":true,"wasShared":true,"record":{"editedAt":1,"edit":{"counters":{"A":1}},"version":{"counters":{"A":1}}}}}"#
         let once = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"entries":[\#(row)]}"#
         let twice = #"{"format":1,"macID":"A","lastCounter":1,"joinedKinds":[],"writing":[],"entries":[\#(row),\#(row)]}"#
         guard case .usable = SyncMemory.decode(Data(once.utf8)) else {

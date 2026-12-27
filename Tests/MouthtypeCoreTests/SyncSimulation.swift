@@ -70,10 +70,11 @@ struct SimulatedOutcome {
 
 /// One run, following the order `SyncPlan` documents. The fetch comes first and each save is checked against iCloud as it is
 /// then. Every save, record written and record sent is a step, and the app dies once it has taken `stopAfter` of them.
+/// A store that doesn't take a write (`takes` is false) keeps what it had.
 @discardableResult
 func simulateSync(
     _ mac: inout SimulatedMac, cloud: inout [SyncID: SyncRecord], now: Date, approved: Set<SyncID> = [], stopAfter: Int? = nil,
-    answer: (SyncID) -> SimulatedAnswer = { _ in .saved }, beforeApplying: (inout SimulatedMac) -> Void = { _ in },
+    answer: (SyncID) -> SimulatedAnswer = { _ in .saved }, takes: (SyncID) -> Bool = { _ in true }, beforeApplying: (inout SimulatedMac) -> Void = { _ in },
     beforeSending: (inout SimulatedMac, inout [SyncID: SyncRecord]) -> Void = { _, _ in }
 ) -> SimulatedOutcome {
     var steps = 0
@@ -92,16 +93,19 @@ func simulateSync(
     beforeApplying(&mac)
     guard plan.stillApplies(to: mac.local) else {
         guard step() else { return end(.stopped) }
-        mac.memory = plan.dropped
+        mac.memory = plan.dropped(mac.local, now: now.addingTimeInterval(mac.clockOffset))
         return end(.stale)
     }
+    var verified: Set<SyncID> = []
     for write in plan.writes {
         guard step() else { return end(.stopped) }
+        guard takes(write.id) else { continue }
         unsaved.append((write.id, mac.value(write.id), write.value))
         mac.set(write.id, write.value)
+        verified.insert(write.id)
     }
     guard step() else { return end(.stopped) }
-    mac.memory = plan.afterWriting
+    mac.memory = plan.afterWriting(verified: verified)
     unsaved = []
     beforeSending(&mac, &cloud)
     var accepted: Set<SyncID> = []
@@ -116,7 +120,7 @@ func simulateSync(
         if reply == .saved { accepted.insert(send.id) }
     }
     guard step() else { return end(.stopped) }
-    mac.memory = plan.afterSending(accepted: accepted)
+    mac.memory = plan.afterSending(accepted: accepted, to: mac.memory)
     return end(.finished)
 }
 
