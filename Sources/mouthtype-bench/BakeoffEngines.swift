@@ -1,5 +1,6 @@
 import FluidAudio
 import Foundation
+import HuggingFace
 import MouthtypeCore
 
 /// Candidate recognizers for the ASR bake-off. They exist only in the bench: nothing here is in `EngineCatalog`, so the
@@ -8,6 +9,7 @@ import MouthtypeCore
 enum BenchEngines {
     static let extraIDs = [
         ParakeetVariantEngine.ultraID, NemotronUnifiedEngine.engineID, CohereNanoEngine.englishID, CohereNanoEngine.autoID,
+        ParakeetVariantEngine.rawV3ID, FluidSpeechProEngine.engineID,
     ]
 
     static func make(id: String) throws -> any Transcriber {
@@ -16,6 +18,8 @@ enum BenchEngines {
         case NemotronUnifiedEngine.engineID: return NemotronUnifiedEngine()
         case CohereNanoEngine.englishID: return CohereNanoEngine(language: .english)
         case CohereNanoEngine.autoID: return CohereNanoEngine(language: nil)
+        case ParakeetVariantEngine.rawV3ID: return ParakeetVariantEngine(version: .v3, id: id, displayName: "Parakeet v3, model only (no VAD gate)")
+        case FluidSpeechProEngine.engineID: return FluidSpeechProEngine()
         default: return try EngineCatalog.make(id: id)
         }
     }
@@ -24,6 +28,8 @@ enum BenchEngines {
 /// A Parakeet TDT checkpoint FluidAudio loads through `AsrModelVersion`, transcribed like the app's engine does.
 actor ParakeetVariantEngine: MeasuredTranscriber {
     static let ultraID = "parakeet-ultra"
+    /// v3 without the app's VAD gate, so the silence test compares model with model.
+    static let rawV3ID = "parakeet-tdt-v3-raw"
 
     nonisolated let id: String
     nonisolated let displayName: String
@@ -64,7 +70,8 @@ actor ParakeetVariantEngine: MeasuredTranscriber {
         let result = try await manager.transcribe(samples, decoderState: &state, language: nil)
         return Transcription(
             text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
-            engineID: id, modelRevision: "FluidInference/parakeet-ultra-coreml")
+            engineID: id,
+            modelRevision: version == .v3 ? "FluidInference/parakeet-tdt-0.6b-v3-coreml" : "FluidInference/parakeet-ultra-coreml")
     }
 }
 
@@ -180,5 +187,57 @@ actor CohereNanoEngine: MeasuredTranscriber {
         return Transcription(
             text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
             engineID: id, modelRevision: "\(Self.repo.remotePath)@\(Self.revision)")
+    }
+}
+
+/// Fluid Speech Pro (FluidVoice, CC BY 4.0), a post-training of Parakeet v3, loaded from a folder with FluidAudio's
+/// `loadLocal` as a v3 model. Its card targets a FluidAudio fork, but the files follow the v3 contract with one
+/// difference: the joint is named `JointDecision` and has no top-K outputs, so it takes no language hint.
+actor FluidSpeechProEngine: MeasuredTranscriber {
+    static let engineID = "fluid-speech-pro"
+    static let repo = "FluidVoice-Labs/fluid-speech-pro-coreml"
+    /// The `main` commit on 2026-12-27.
+    static let revision = "3b9d38a93d606f84011e5a0a669b7ea146375a22"
+
+    nonisolated let id = "fluid-speech-pro"
+    nonisolated let displayName = "Fluid Speech Pro (int8 encoder)"
+    nonisolated let modelDirectory = URL(fileURLWithPath: "bench-cache/models/fluid-speech-pro-\(revision.prefix(8))", isDirectory: true)
+    private var manager: AsrManager?
+
+    func prepare() async throws { _ = try await prepareMeasured() }
+
+    func prepareMeasured() async throws -> PrepareTimings {
+        if manager != nil { return PrepareTimings(downloadSeconds: 0, loadSeconds: 0, downloaded: false) }
+        let clock = ContinuousClock()
+        // FluidAudio looks for the v3 joint by name, so the folder gets a copy under that name.
+        let joint = modelDirectory.appendingPathComponent("JointDecisionv3.mlmodelc")
+        let alreadyPresent = FileManager.default.fileExists(atPath: joint.path)
+        let downloadTime = try await clock.measure {
+            guard !alreadyPresent, let repoID = HuggingFace.Repo.ID(rawValue: Self.repo) else { return }
+            let client = HubClient(cache: HubCache(cacheDirectory: URL(fileURLWithPath: "bench-cache/hub", isDirectory: true)))
+            // Data files only: the repo also carries example source, which stays where it is.
+            _ = try await client.downloadSnapshot(
+                of: repoID, to: modelDirectory, revision: Self.revision,
+                matching: ["*.mil", "*.bin", "*.json", "README.md", "LICENSE", "NOTICE"])
+            try FileManager.default.copyItem(at: modelDirectory.appendingPathComponent("JointDecision.mlmodelc"), to: joint)
+        }
+        let next = AsrManager(config: .default)
+        let loadTime = try await clock.measure {
+            try await next.loadModels(AsrModels.loadLocal(from: modelDirectory, version: .v3))
+            var state = TdtDecoderState.make(decoderLayers: await next.decoderLayerCount)
+            _ = try await next.transcribe([Float](repeating: 0, count: 16_000), decoderState: &state, language: nil)
+        }
+        manager = next
+        return PrepareTimings(downloadSeconds: alreadyPresent ? 0 : downloadTime.seconds, loadSeconds: loadTime.seconds, downloaded: !alreadyPresent)
+    }
+
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        guard let manager else { throw EngineError.notPrepared(id: id) }
+        let start = ContinuousClock.now
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(samples, decoderState: &state, language: nil)
+        return Transcription(
+            text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
+            engineID: id, modelRevision: "\(Self.repo)@\(Self.revision)")
     }
 }
