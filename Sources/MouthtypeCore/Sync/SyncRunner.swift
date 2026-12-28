@@ -119,23 +119,24 @@ public actor SyncRunner {
         var report = SyncReport()
         while isAskedAgain {
             isAskedAgain = false
-            do {
-                // A notice that came during a run is taken in before the next one goes to iCloud, so a fetch that fails there
-                // too can't leave the edit to be timed by a later one.
-                try await takeNotice()
-                report = try await run()
-            } catch { if !isAskedAgain { throw error } }
+            do { report = try await run() } catch { if !isAskedAgain { throw error } }
         }
         return report
     }
 
     private func takeNotice() async throws {
         guard isNoticeDue else { return }
-        isNoticeDue = false
         let started = generation
-        var memory = try file.load()
-        if let local = try await read(&memory, since: started) {
-            try file.save(memory.noticing(local, now: now(), approved: approved))
+        // Cleared first, so one that comes while this one reads is still due after it.
+        isNoticeDue = false
+        do {
+            var memory = try file.load()
+            if let local = try await read(&memory, since: started) {
+                try file.save(memory.noticing(local, now: now(), approved: approved))
+            }
+        } catch {
+            isNoticeDue = true
+            throw error
         }
     }
 
@@ -166,6 +167,10 @@ public actor SyncRunner {
         let started = generation
         var report = SyncReport()
         for _ in 0...Self.retryLimit {
+            guard !isOff, generation == started else { return report }
+            // A notice that's due is taken in before every trip to iCloud, retries too, so a fetch that waits or fails can't leave
+            // the edit to be timed after what happened elsewhere meanwhile.
+            try await takeNotice()
             guard !isOff, generation == started else { return report }
             let remote: [SyncID: SyncRecord]
             do { remote = try await transport.fetch() } catch {

@@ -169,6 +169,15 @@ private struct Hooked: SyncArea {
     }
 }
 
+extension OSAllocatedUnfairLock where State == Int {
+    fileprivate func next() -> Int {
+        withLock {
+            $0 += 1
+            return $0
+        }
+    }
+}
+
 private func syncAll(_ macs: Mac...) async throws {
     for _ in 0..<2 {
         for mac in macs { try await mac.sync() }
@@ -429,15 +438,12 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         a.fixture.changeEverything()
         try await syncAll(a, b)
         let records = await cloud.records, memory = a.memory, fetched = a.values(), other = b.values()
-        // The older app can't read some of what the newer one saved, and shows its default.
-        a.defaults.set("hologram", forKey: PillSkinPreference.key)
+        // It stops before it reads a preference, so what the newer one saved is all still there afterwards.
         a.open(version: "0.9.9")
         await #expect(throws: SyncStop.newerMemory(SyncMemory.currentFormat)) { try await a.sync() }
         await #expect(throws: SyncStop.newerMemory(SyncMemory.currentFormat)) { try await a.runner.notice() }
         #expect(a.memory == memory)
         #expect(await cloud.records == records)
-        // The newer app wrote this one, and it reads again.
-        a.defaults.set(PillSkinPreference.current(b.defaults).rawValue, forKey: PillSkinPreference.key)
         a.open(version: "1.0.0")
         try await expectSettled(a, b)
         #expect(a.values() == fetched && b.values() == other)
@@ -511,6 +517,76 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
     }
 
     @Test(arguments: Ending.allCases)
+    private func aRunEndedDuringAQueuedNoticeGoesNoFurther(_ ending: Ending) async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.setFillers(false)
+        let memory = a.memory, fetches = await cloud.fetches, sends = await cloud.sends
+        let runner = a.runner!
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        await cloud.during(fetch: {
+            guard calls.next() == 1 else { return }
+            try await runner.notice()
+            throw Cloud.Offline()
+        })
+        a.hooks.on(.beforeRead) {
+            if ending == .turnOff { await a.runner.turnOff() } else { try await a.runner.reset() }
+        }
+        try await a.sync()
+        #expect(await cloud.fetches == fetches + 1)
+        #expect(await cloud.sends == sends)
+        #expect(a.memory == (ending == .reset ? nil : memory))
+    }
+
+    @Test func aNoticeThatCouldntBeReadIsTakenInNextTime() async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.setFillers(false)
+        a.isFlushing = false
+        await #expect(throws: SyncStop.unconfirmed) { try await a.runner.notice() }
+        a.isFlushing = true
+        await cloud.set(isDown: true)
+        await #expect(throws: Cloud.Offline.self) { try await a.sync() }
+        #expect(a.memory?.entries[id("cleanup.removeFillers")]?.record.value == SyncValue(Data("false".utf8)))
+    }
+
+    /// The edit is noticed before the retry goes to iCloud, so what another Mac does while it's there is later.
+    @Test func aChangeNoticedDuringAWriteIsOlderThanOneMadeDuringTheRetry() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try await syncAll(a, b)
+        a.model.setFillers(false)
+        let runner = a.runner!
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        await cloud.during(fetch: {
+            switch calls.next() {
+            case 1: try await runner.notice()
+            case 2:
+                await b.model.setLevel(.off)
+                try await b.sync()
+            default: break
+            }
+        })
+        a.hooks.on(.beforeWrite) { a.model.setLevel(.medium) }
+        try await a.sync()
+        try await syncAll(a, b)
+        #expect(CleanupSettings.load(a.defaults).level == .off && CleanupSettings.load(b.defaults).level == .off)
+    }
+
+    /// Nothing has been written, and the note of what was about to be says which value the user went back from.
+    @Test func goingBackToTheDefaultAfterAStopBeforeAFirstSyncWritesBeatsICloud() async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.model.setLevel(.medium)
+        try await a.sync()
+        b.model.setLevel(.off)
+        await b.runner.onStep { if $0 == .savedBeforeWriting { throw Stopped() } }
+        await #expect(throws: Stopped.self) { try await b.sync() }
+        await b.runner.onStep { _ in }
+        b.model.setLevel(.light)
+        try await syncAll(b, a)
+        #expect(CleanupSettings.load(a.defaults).level == .light && CleanupSettings.load(b.defaults).level == .light)
+    }
+
+    @Test(arguments: Ending.allCases)
     private func aNoticeDueIsDroppedWhenTheRunIsEnded(_ ending: Ending) async throws {
         let a = try mac("a")
         try await a.sync()
@@ -566,6 +642,7 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
     @Test(arguments: [
         ("send.byVoicePhrases", "[\"a,b\"]", "send.byVoice", "true"),
         ("send.shortcut", "\"hyperReturn\"", "send.apps", "[\"test.send\"]"),
+        ("send.shortcut", "\"hyperReturn\"", "send.byVoice", "true"),
     ])
     func aSettingDoesntTurnOnWithoutTheOneItNeeds(_ needed: String, _ unfit: String, _ name: String, _ json: String) async throws {
         let a = try mac("a")
@@ -589,6 +666,38 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         }
         try await a.sync()
         #expect(a.value("send.byVoice") == .bool(false) && a.value("send.apps") == .array([]))
+    }
+
+    @Test func takingAppsOffTheSendListNeedsNoShortcut() async throws {
+        let a = try mac("a")
+        a.model.addSendAfterInsert(bundleID: "test.one")
+        a.model.addSendAfterInsert(bundleID: "test.two")
+        try await a.sync()
+        var records = await cloud.records
+        await cloud.put(newer("\"hyperReturn\"", than: records[id("send.shortcut")]), at: id("send.shortcut"))
+        await cloud.put(newer("[\"test.two\",\"test.zed\"]", than: records[id("send.apps")]), at: id("send.apps"))
+        #expect(try await a.sync().refused == [id("send.shortcut"), id("send.apps")])
+        #expect(a.value("send.apps") == .array([.string("test.one"), .string("test.two")]))
+        records = await cloud.records
+        await cloud.put(newer("[\"test.two\"]", than: records[id("send.apps")]), at: id("send.apps"))
+        #expect(try await a.sync().refused == [id("send.shortcut")])
+        #expect(a.value("send.apps") == .array([.string("test.two")]))
+    }
+
+    /// The only change the plan holds is held back, so nothing is done. A later one that goes through is worked out as usual.
+    @Test func aChangeThatIsHeldBackTouchesNothing() async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.keepInstructions(StyleInstructionsEditor.global, "x ", saved: "x")
+        let refreshes = a.model.refreshCount
+        await cloud.put(newer("\"hyperReturn\""), at: id("send.shortcut"))
+        await cloud.put(newer("true"), at: id("send.byVoice"))
+        try await a.sync()
+        #expect(a.model.refreshCount == refreshes && !a.model.instructionDrafts.isEmpty)
+        await cloud.put(newer("false"), at: id("cleanup.removeFillers"))
+        try await a.sync()
+        #expect(!CleanupSettings.load(a.defaults).fillers && a.model.instructionDrafts.isEmpty)
+        #expect(a.value("send.byVoice") == .bool(false))
     }
 
     @Test func nothingToChangeTouchesNothing() async throws {
@@ -754,6 +863,18 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         try await syncAll(b, a)
         #expect(!CleanupSettings.load(a.defaults).numbers && !CleanupSettings.load(b.defaults).fillers)
         #expect(b.memory?.writing.isEmpty == true)
+    }
+
+    /// In a first sync the reread goes into memory, so it has to be on the disk as much as a first read does.
+    @Test func aRereadThatCantBeFlushedIsntNoted() async throws {
+        let a = try mac("a")
+        a.model.setFillers(false)
+        a.hooks.on(.beforeWrite) {
+            a.model.setLevel(.medium)
+            a.isFlushing = false
+        }
+        await #expect(throws: SyncStop.unconfirmed) { try await a.sync() }
+        #expect(a.memory?.entries[id("cleanup.level")] == nil)
     }
 
     @Test func aChangeBetweenThePlanAndTheWriteIsKept() async throws {

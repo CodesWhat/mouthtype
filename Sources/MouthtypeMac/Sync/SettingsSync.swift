@@ -12,8 +12,8 @@ import MouthtypeCore
     private static let alwaysRecorded: Set<String> = ["language.autoDetect"]
     /// Synced as kinds of their own.
     private static let separate: Set<String> = ["style.appRules", "style.contexts"]
-    /// A setting that isn't turned on when the one it needs came with it and didn't take.
-    private static let needs = ["send.byVoice": "send.byVoicePhrases", "send.apps": "send.shortcut"]
+    /// A setting that isn't turned on, or added to, when one it needs came with it and didn't take.
+    private static let needs = ["send.byVoice": ["send.byVoicePhrases", "send.shortcut"], "send.apps": ["send.shortcut"]]
 
     static var settings: [PortableSetting] { PortableSettings.all.filter { !separate.contains($0.name) } }
 
@@ -68,7 +68,11 @@ import MouthtypeCore
         var read: Set<String> = []
         if case .records(let records) = plan.read[.setting] { read = Set(records.keys) }
         let local: SyncLocalState = [.setting: .records(records(plan.beforeWriting, alsoReporting: read))]
-        guard plan.stillApplies(to: local), plan.writes.isEmpty || canApply else { return .stale(local) }
+        guard plan.stillApplies(to: local), plan.writes.isEmpty || canApply else {
+            // What was reread goes into memory, so it has to be on the disk first.
+            guard flush() else { throw SyncStop.unconfirmed }
+            return .stale(local)
+        }
         if plan.writes.isEmpty { return .wrote([]) }
         apply(plan.writes)
         // Read back, so what a setter refused is left out and tried again next run.
@@ -113,24 +117,35 @@ import MouthtypeCore
             file.settings[setting.name] = decoded
         }
         let changes = SettingsTransferEngine.plan(file, for: model).changes
-        if changes.isEmpty { return }
-        // The setters compare with what the model holds, so it has to match what is saved.
-        model.dropUnchangedDrafts()
-        model.refresh()
         var isShortcutRefused = false
+        var isModelReady = false
         for change in changes {
             guard let setting = PortableSettings.named(change.name), !(isShortcutRefused && change.name.hasPrefix("shortcut.")),
-                !isMissingWhatItNeeds(change.name, from: writes)
+                !isMissingWhatItNeeds(change, from: writes)
             else { continue }
+            // The setters compare with what the model holds, so it has to match what is saved.
+            if !isModelReady {
+                model.dropUnchangedDrafts()
+                model.refresh()
+                isModelReady = true
+            }
             if setting.apply(change.value, model) != nil, change.name == PortableSettings.dictationShortcutName { isShortcutRefused = true }
         }
     }
 
-    private func isMissingWhatItNeeds(_ name: String, from writes: [SyncWrite]) -> Bool {
-        guard let needed = Self.needs[name], let setting = Self.settings.first(where: { $0.name == needed }),
-            let incoming = writes.first(where: { $0.id.key == needed }), Self.value(setting, in: model.defaults) != incoming.value
-        else { return false }
-        return writes.first { $0.id.key == name }?.value != unset[name]
+    /// Turning a setting off, or only taking from its list, needs nothing.
+    private func isMissingWhatItNeeds(_ change: SettingsImportPlan.Change, from writes: [SyncWrite]) -> Bool {
+        switch (change.currentValue, change.value) {
+        case (_, .bool(false)): return false
+        case (.array(let saved), .array(let incoming)) where incoming.allSatisfy(saved.contains): return false
+        default: break
+        }
+        return (Self.needs[change.name] ?? []).contains { needed in
+            guard let setting = Self.settings.first(where: { $0.name == needed }),
+                let incoming = writes.first(where: { $0.id.key == needed })
+            else { return false }
+            return Self.value(setting, in: model.defaults) != incoming.value
+        }
     }
 
     /// Whether `version` comes after `other`: by the numbers, and then a release after its own prereleases. A build with no

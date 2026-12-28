@@ -1231,6 +1231,32 @@ extension SyncRunnerTests {
         expectSame(a, b, words: ["w": "from b, later"])
     }
 
+    /// The edit is noticed before the retry goes to iCloud, so what another Mac does while it's there is later.
+    @Test func aChangeNoticedDuringAWriteIsOlderThanOneMadeDuringTheRetry() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try await syncAll(a, b)
+        try a.word("other", "to send")
+        let calls = Calls(initialState: 0), writes = Calls(initialState: 0)
+        await cloud.during(fetch: {
+            switch calls.next() {
+            case 1: try await a.runner.notice()
+            case 2:
+                try b.word("w", "from b, later")
+                try await b.sync()
+            default: break
+            }
+        })
+        await a.runner.onStep { step in
+            guard step == .savedBeforeWriting, writes.next() == 1 else { return }
+            try a.word("w", "from a")
+        }
+        try await a.sync()
+        await cloud.during()
+        try await syncAll(a, b)
+        expectSame(a, b, words: ["w": "from b, later", "other": "to send"])
+    }
+
     /// A store told the plan's records leaves a different file alone, bytes and all.
     @Test(arguments: Library.allCases)
     private func aFileReplacedJustBeforeItsWriteKeepsItsBytes(_ library: Library) throws {
