@@ -32,7 +32,7 @@ struct StatsHostPage: View {
                     }
                 }
                 TypingCalibrationCard(model: model.calibration)
-                    .padding(.top, page(at: date) == nil ? StatsPage.groupGap : StatsPage.calibrationGap)
+                    .padding(.top, StatsPage.groupGap)
                 if let page = page(at: date) {
                     page.footer
                 } else {
@@ -55,9 +55,8 @@ struct StatsHostPage: View {
 /// The Stats page from one `StatsSnapshot`: the time saved, four totals, today's tape, three columns, high scores and the latest
 /// trophies, the typing speed and the whole shelf. Nothing is shortened: text wraps and the page scrolls.
 struct StatsPage: View {
-    nonisolated static let groupGap: CGFloat = 28
+    nonisolated static let groupGap: CGFloat = 40
     nonisolated static let columnGap: CGFloat = 40
-    nonisolated static let calibrationGap: CGFloat = 64
 
     let snapshot: StatsSnapshot
     var now: Date = Date()
@@ -74,7 +73,7 @@ struct StatsPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             overview
-            if let calibration { TypingCalibrationCard(model: calibration).padding(.top, Self.calibrationGap) }
+            if let calibration { TypingCalibrationCard(model: calibration).padding(.top, Self.groupGap) }
             footer
         }
     }
@@ -106,7 +105,7 @@ struct StatsPage: View {
                 .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
                 .help("Everything here is worked out on this Mac from your own log. Nothing is shared or sent anywhere, and takes from password fields are never counted.")
-            if let achievements { AchievementShelfCard(model: achievements, today: today).padding(.top, 72) }
+            if let achievements { AchievementShelfCard(model: achievements, today: today).padding(.top, Self.groupGap) }
         }
     }
 }

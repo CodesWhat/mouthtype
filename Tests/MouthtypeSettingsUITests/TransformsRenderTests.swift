@@ -62,7 +62,7 @@ import MouthtypeCore
         try SettingsRender.save(bitmap, name: "transforms-custom-\(dark ? "dark" : "light")")
         custom.select(custom.items[0])
         let size = NSSize(width: 520, height: 400)
-        let sheet = try SettingsRender.render(CustomTransformSheet(editor: custom) {}, dark: dark, size: size)
+        let sheet = try SettingsRender.render(CustomTransformSheet(editor: custom, undo: DeleteUndo()) {}, dark: dark, size: size)
         #expect(sheet.pixelsWide >= Int(size.width))
         try SettingsRender.save(sheet, name: "transforms-custom-sheet-\(dark ? "dark" : "light")")
     }
@@ -75,7 +75,7 @@ import MouthtypeCore
         editor.select(Self.sample[1])
         editor.expansion += "\n{date}"
         let size = NSSize(width: 520, height: 470)
-        let bitmap = try SettingsRender.render(PhraseFormSheet(editor: editor) {}, dark: dark, size: size)
+        let bitmap = try SettingsRender.render(PhraseFormSheet(editor: editor, undo: DeleteUndo()) {}, dark: dark, size: size)
         #expect(bitmap.pixelsWide >= Int(size.width))
         try SettingsRender.save(bitmap, name: "transforms-sheet-\(dark ? "dark" : "light")")
     }

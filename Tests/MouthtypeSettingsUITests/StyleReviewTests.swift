@@ -343,27 +343,23 @@ import Testing
         ) { _ in Color.clear.frame(width: 300, height: 32) }
     }
 
-    @Test func theInstructionsButtonStaysDrawnWhileInstructionsAreSet() throws {
+    @Test func theRowMenuStaysVisibleAndMarksSavedInstructions() throws {
         let size = NSSize(width: 700, height: 53)
-        func inked(set: Bool) throws -> (instructions: Bool, remove: Bool) {
-            let bitmap = try SettingsRender.render(row("a.com", instructionsSet: set), dark: false, size: size)
+        func menuInk(set: Bool) throws -> Int {
+            let bitmap = SettingsRender.srgb(try SettingsRender.render(row("a.com", instructionsSet: set), dark: false, size: size))
             let scale = CGFloat(bitmap.pixelsWide) / size.width
-            func drawn(_ x: ClosedRange<CGFloat>) -> Bool {
-                var shades: Set<Int> = []
-                for px in Int(x.lowerBound * scale)..<Int(x.upperBound * scale) {
-                    for py in Int(14 * scale)..<Int(39 * scale) {
-                        if let colour = bitmap.colorAt(x: px, y: py) { shades.insert(Int((colour.redComponent * 40).rounded())) }
-                    }
+            var ink = 0
+            // The menu is the only control after the clear popup placeholder.
+            for x in Int(635 * scale)..<Int(690 * scale) {
+                for y in Int(8 * scale)..<Int(45 * scale) {
+                    if let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.5, color.greenComponent < 0.9 { ink += 1 }
                 }
-                return shades.count > 1
             }
-            // The two 30 pt buttons end 14 pt from the right edge, 6 pt apart.
-            return (drawn(625...645), drawn(660...682))
+            return ink
         }
-        let unset = try inked(set: false)
-        #expect(!unset.instructions && !unset.remove)
-        let set = try inked(set: true)
-        #expect(set.instructions && !set.remove)
+        let plain = try menuInk(set: false)
+        #expect(plain > 0, "The menu is visible before hover")
+        #expect(try menuInk(set: true) > plain, "Saved instructions add a dot")
     }
 
     @Test func aLongNameWrapsInsteadOfBeingCutOff() {

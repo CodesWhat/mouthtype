@@ -301,8 +301,8 @@ import MouthtypeCore
             "Microphone", "Shortcut", "Recording behavior", "Cleanup", "Quiet other audio", "Live words",
             "Recording sounds", "Launch at login", "Updates", "Remove fillers", "Spoken commands and lists", "Format numbers", "Learn from my corrections",
             "Lowercase sentence starts", "Drop the final period", "Edit dictionary file…", "Pill style", "Pill size",
-            "Text font", "Choose Font…", "Override individual fonts", "Keep recordings for",
-            "Recording size limit", "Download…", "Check for Updates…", "Set Up Mouthtype…", "Transcribe a file…",
+            "Text font", "Choose font…", "Override individual fonts", "Keep recordings for",
+            "Recording size limit", "Download…", "Check for updates…", "Set up Mouthtype…", "Transcribe a file…",
         ]
         for title in titles { #expect(source.contains("\"\(title)\""), "missing \(title)") }
     }

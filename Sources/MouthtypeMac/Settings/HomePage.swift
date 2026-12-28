@@ -542,7 +542,7 @@ private struct HomeEmptyList: View {
     }
 }
 
-private struct HomeHeading: View {
+struct HomeHeading: View {
     let title: HomeTitle
 
     var body: some View {
@@ -559,14 +559,15 @@ private struct HomeHeading: View {
         text(title.verb)
         if !title.key.isEmpty {
             Text(title.key).font(DesignFont.mono(19)).foregroundStyle(DesignPalette.ink).fixedSize()
-                .padding(.horizontal, 11).padding(.vertical, 2)
+                .padding(.horizontal, 10).padding(.vertical, 4)
                 .background {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.hair).offset(y: 1)
-                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.key)
+                        RoundedRectangle(cornerRadius: 5).fill(DesignPalette.ink3).offset(y: 3)
+                        RoundedRectangle(cornerRadius: 5).fill(DesignPalette.key)
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DesignPalette.hair, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DesignPalette.ink3, lineWidth: 1))
+                .padding(.bottom, 3)
         }
         if !title.rest.isEmpty { text(title.rest) }
     }
@@ -786,21 +787,19 @@ private struct HomeListSegment: ViewModifier {
     }
 }
 
-/// One take: time and app, the transcript, then Play or Stop, Recover and Copy. Copy always shows. Play and Recover show on
-/// hover and while anything in the row has keyboard focus, and keep their place when they don't, so the text never moves.
+/// One take: time and app, the transcript, Copy and an action menu. An active recording also has a Stop button.
 struct HomeTakeRow: View {
     static let whenWidth: CGFloat = 72
-    static let actionsWidth: CGFloat = 170
+    static let actionsWidth: CGFloat = 94
 
-    enum Action: Hashable { case play, recover, copy }
+    enum Action: Hashable { case stop, recover, copy, menu }
 
     let take: HomeTake
     var model: HomeLogModel
     var separated = false
     var showRerun: () -> Void = {}
-    /// Tests set these to stand in for the pointer and keyboard focus.
+    /// Tests set this to stand in for the pointer.
     var forcedHover: Bool?
-    var forcedFocus: Action?
     /// Reports where the transcript sits in the row.
     var textFrame: ((CGRect) -> Void)?
     @State private var hovering = false
@@ -809,10 +808,6 @@ struct HomeTakeRow: View {
     private var playing: Bool { model.playingID == take.id }
     private var copied: Bool { model.lastCopiedID == take.id }
     private var confirmingDelete: Bool { model.confirmingDeleteID == take.id }
-
-    static func revealsActions(hovering: Bool, focused: Action?, playing: Bool) -> Bool { hovering || focused != nil || playing }
-
-    var revealed: Bool { Self.revealsActions(hovering: forcedHover ?? hovering, focused: forcedFocus ?? focused, playing: playing) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -871,21 +866,31 @@ struct HomeTakeRow: View {
     private var takeActions: some View {
         HStack(spacing: 2) {
             if take.recoverable != nil {
-                Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }
-                    .buttonStyle(HomeQuietButtonStyle(shown: revealed))
-                    .focused($focused, equals: .play)
-                    .disabled(!model.playbackEnabled)
-                    .help(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityLabel(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityIdentifier("home-play-" + take.id)
-                Button("Recover") { model.recover(take) }
-                    .buttonStyle(HomeQuietButtonStyle(shown: revealed || take.text == nil))
-                    .focused($focused, equals: .recover)
-                    .disabled(!model.recoverEnabled)
-                    .help("Recover this take from its saved audio")
-                    .accessibilityLabel("Recover this take from its saved audio")
-                    .accessibilityIdentifier("home-recover-" + take.id)
+                Button {
+                    model.togglePlayback(take)
+                } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(WordsIconButtonStyle(shown: playing))
+                .focusable(playing)
+                .focused($focused, equals: .stop)
+                .disabled(!playing)
+                .allowsHitTesting(playing)
+                .accessibilityHidden(!playing)
+                .accessibilityLabel("Stop this recording")
+                .accessibilityIdentifier("home-stop-" + take.id)
+                if take.text == nil {
+                    Button("Recover") { model.recover(take) }
+                        .buttonStyle(HomeQuietButtonStyle())
+                        .focused($focused, equals: .recover)
+                        .disabled(!model.recoverEnabled)
+                        .help("Recover this take from its saved audio")
+                        .accessibilityIdentifier("home-recover-" + take.id)
+                }
             }
+            WordsRowMenu(label: "Actions for this take") { menuActions }
+                .focused($focused, equals: .menu)
+                .accessibilityIdentifier("home-actions-" + take.id)
             if take.text != nil {
                 Button {
                     model.copy(take)
@@ -898,8 +903,6 @@ struct HomeTakeRow: View {
                 .help(copied ? "Copied" : "Copy this take")
                 .accessibilityLabel(copied ? "Copied" : "Copy this take")
                 .accessibilityIdentifier("home-copy-" + take.id)
-            } else {
-                Color.clear.frame(width: 30, height: 1).accessibilityHidden(true)
             }
         }
         .fixedSize()

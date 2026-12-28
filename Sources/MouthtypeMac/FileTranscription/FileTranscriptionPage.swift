@@ -211,7 +211,7 @@ struct FileTranscriptionView: View {
         VStack(alignment: .leading, spacing: listed ? 10 : 16) {
             // The list needs the height the summary takes.
             DesignPageHeader(
-                title: "Transcribe a file.",
+                title: "Transcribe a file",
                 summary: listed ? nil : Self.summary,
                 titleSize: 26)
             fileCard
@@ -225,18 +225,18 @@ struct FileTranscriptionView: View {
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
                 if queue.readyItems.count > 1 {
-                    Button("Save All\u{2026}", action: saveAll).buttonStyle(.designSecondary)
+                    Button("Save all\u{2026}", action: saveAll).buttonStyle(.designSecondary)
                         .accessibilityLabel("Save all transcripts").accessibilityIdentifier("file-save-all")
                 }
                 if listed || queue.isBusy {
-                    Button("Add Files\u{2026}", action: choose).buttonStyle(.designSecondary)
+                    Button("Add files\u{2026}", action: choose).buttonStyle(.designSecondary)
                         .accessibilityLabel("Add audio or video files").accessibilityIdentifier("file-add")
                 }
                 Spacer(minLength: 8)
                 // Short where the buttons leave no room for the whole line, so it never adds height.
                 ViewThatFits(in: .horizontal) {
-                    Text("On your Mac \u{00B7} Nothing is pasted automatically").designEyebrow().fixedSize()
-                    Text("On your Mac").designEyebrow().fixedSize()
+                    Text("On your Mac \u{00B7} Nothing is pasted automatically").font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize()
+                    Text("On your Mac").font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize()
                 }
             }
         }
@@ -303,17 +303,17 @@ struct FileTranscriptionView: View {
                     .disabled(item.model.state == .cancelling).accessibilityLabel("Cancel transcription").accessibilityIdentifier("file-cancel")
             } else {
                 if item.canRetry {
-                    Button("Try Again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-retry")
+                    Button("Try again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-retry")
                 }
                 if queue.canRunAgain(item) {
-                    Button("Run Again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-run-again")
+                    Button("Run again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-run-again")
                 }
                 if !listed, queue.canResume {
                     Button("Resume", action: queue.resume).buttonStyle(.designPrimary)
                         .accessibilityLabel("Resume transcribing").accessibilityIdentifier("file-resume")
                 }
                 if !listed, !queue.isBusy {
-                    Button("Choose Another\u{2026}", action: choose).buttonStyle(.designSecondary)
+                    Button("Choose another\u{2026}", action: choose).buttonStyle(.designSecondary)
                         .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
                 }
                 // The list has a remove button on each row. A single waiting file has no row.
@@ -323,7 +323,7 @@ struct FileTranscriptionView: View {
                 }
             }
         } else {
-            Button("Choose Files\u{2026}", action: choose).buttonStyle(.designPrimary)
+            Button("Choose files\u{2026}", action: choose).buttonStyle(.designPrimary)
                 .accessibilityLabel("Choose audio or video files").accessibilityIdentifier("file-choose")
         }
     }

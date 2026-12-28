@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.
+- Home keeps Copy visible and puts other take actions in a three-dot menu. Style and custom transforms also have row menus.
+- The Home shortcut looks like a key. Setup’s progress line ends at the current step. Stats groups have consistent spacing, and import windows put the filename below the title.
+- Buttons use sentence case inside windows. The Glass countdown is easier to see on light backgrounds. Hi-Fi marks errors in red above the display, and failed edits are easier to distinguish from prompts to select text.
+
 - The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
 - `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
 - `mouthtype --help` says which commands need automation on and how to turn it on.

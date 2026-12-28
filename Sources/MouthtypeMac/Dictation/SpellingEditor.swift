@@ -195,25 +195,57 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
-    func delete() {
-        guard !isDirty, !loadFailed, !original.isEmpty else { return }
+    /// The sheet's Delete. It takes out the saved word and drops any draft typed over it, so the sheet asks first when there is one.
+    /// Returns how to put the word back, or nil when nothing was deleted.
+    @discardableResult
+    func delete() -> DeletedItem? {
+        guard !loadFailed, let name = original.first?.written else { return nil }
         do {
-            try store.removeAll(original)
+            let removed = try store.removeAll(original)
             setDraft([], editing: false)
             reload()
             onLibraryChanged()
-        } catch { self.error = error.localizedDescription }
+            return deleted(name, removed)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
     }
 
     /// The trash on a word's row. The sheet stays shut, so a failure shows on the page.
-    func delete(_ word: SpellingWord) {
-        guard !isDirty, !loadFailed else { return }
+    @discardableResult
+    func delete(_ word: SpellingWord) -> DeletedItem? {
+        guard !isDirty, !loadFailed else { return nil }
         do {
-            try store.removeAll(word.rules)
+            let removed = try store.removeAll(word.rules)
             error = nil
             reload()
             onLibraryChanged()
-        } catch { self.error = error.localizedDescription }
+            return deleted(word.written, removed)
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func deleted(_ name: String, _ removed: [FileVocabulary.RemovedEntry]) -> DeletedItem {
+        // The page may have saved other words by the time of the Undo, so the restore doesn't insist the file is as the delete left
+        // it. It still refuses a heard phrase that has been taken since.
+        let entries = removed.map {
+            var entry = $0
+            entry.contentsAfter = nil
+            return entry
+        }
+        return DeletedItem(name: name) { [self] in
+            do {
+                try store.restore(entries)
+                reload()
+                onLibraryChanged()
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     /// The star beside a word: favour it while recognising. Saves straight away, so it waits for a clean page.
