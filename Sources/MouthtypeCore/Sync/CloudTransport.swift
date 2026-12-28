@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Record names aren't encrypted, so a name is a keyed hash of the ID, with the key in an encrypted item of its own. That key
 /// also tells the data this Mac joined from any that took its place. No records are kept on disk, only which account this Mac
-/// syncs with, whether it has been in the zone and the key, so every launch reads everything.
+/// syncs with and the key of the data it joined, so every launch reads everything.
 public actor CloudTransport: SyncTransport {
     static let stateFileName = "sync-cloud.json"
     /// The item that holds the name key. It's never a record.
@@ -18,9 +18,11 @@ public actor CloudTransport: SyncTransport {
     private struct State: Codable, Equatable {
         /// A hash of the account's ID.
         var account: String
-        /// This Mac has seen or made the zone, so finding none means it was deleted.
+        /// This Mac has read the data's name key, so finding no zone, or an empty one, means the data was deleted. False only
+        /// part way through an encryption reset.
         var joined: Bool
-        /// The name key of the data it joined, so finding another means that was deleted and started again.
+        /// The name key of the data it joined, so finding another means that was deleted and started again. Nil only while a
+        /// Mac that never joined is resetting.
         var key: Data?
     }
 
@@ -118,19 +120,20 @@ public actor CloudTransport: SyncTransport {
                 var changes: [String: CloudItem?] = [:]
                 while true {
                     let page = try await store.changes(since: token)
-                    // With a key to check, it hasn't joined until the key is the same.
-                    if state?.key == nil { try join(account, &state) }
                     for name in page.removed { changes.updateValue(nil, forKey: name) }
                     for item in page.changed { changes[item.name] = item }
                     token = page.token
                     if !page.moreComing { break }
                 }
-                // A switch part way through would mix two accounts' records.
-                guard try await accountHash() == account else { throw CloudError.accountChanged }
+                // A switch part way through would mix two accounts' records, and nothing read is saved before this.
+                try await confirm(account)
                 guard let token else { throw CloudError.unreadable }
-                guard let next = try apply(changes, token: token, known: state?.key) else {
+                let applied: Cache?
+                // Another key is other data.
+                do { applied = try apply(changes, token: token, known: state?.key) } catch CloudError.deletedElsewhere { try stop(account, &state) }
+                guard let next = applied else {
                     // To a joined Mac this is another's new zone, still without its key, and filling it would bring everything back.
-                    if state?.joined == true, state?.key != nil { throw CloudError.deletedElsewhere }
+                    if state?.joined == true { throw CloudError.deletedElsewhere }
                     // The first Mac here makes the names item, with the key it already knows if there is one. One that loses the
                     // race reads the winner's. Once only, so another Mac that keeps starting the zone over can't hold this one here.
                     if named { throw CloudError.conflict }
@@ -144,25 +147,27 @@ public actor CloudTransport: SyncTransport {
                 return Dictionary(uniqueKeysWithValues: next.records.values.map { ($0.id, $0.record) })
             } catch let error as CloudError where error == .zoneMissing || error == .zoneDeletedByUser {
                 // Deleted from another Mac or in iCloud settings, and this one mustn't bring it all back. One that hasn't joined
-                // has only now had sync turned on.
-                if error == .zoneDeletedByUser { try stopIfKeyHeld(account, &state) }
+                // has only now had sync turned on, or is resetting. Nothing is made or saved on another account's answer.
+                try await confirm(account)
+                // Deleted in settings is the user's own doing, so a reset that holds a key stops too.
+                if error == .zoneDeletedByUser, state?.key != nil { try stop(account, &state) }
                 if state?.joined == true { throw CloudError.deletedElsewhere }
-                // A key here is from a reset, which joins only once it has read the key back. Either way it's made once.
                 if remade { throw error }
                 remade = true
                 cache = nil
                 try await store.makeZone()
-                if state?.key == nil { try join(account, &state) }
             } catch CloudError.encryptionReset where !reset {
                 reset = true
                 cache = nil
                 // Not joined until the key has been read back, or a stop before then would look like another Mac's delete.
+                try await confirm(account)
                 let leaving = State(account: account, joined: false, key: state?.key)
                 try saveState(leaving)
                 state = leaving
                 // The user can have deleted it in iCloud settings since the read.
                 do { try await store.deleteZone() } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {
-                    try stopIfKeyHeld(account, &state)
+                    try await confirm(account)
+                    if state?.key != nil { try stop(account, &state) }
                 }
                 try await store.makeZone()
             } catch CloudError.expiredToken where !reread {
@@ -325,10 +330,13 @@ public actor CloudTransport: SyncTransport {
         return state
     }
 
-    /// For when the user has deleted the data in iCloud settings. A Mac holding its key had joined it, part way through a reset
-    /// or not, so it's saved as joined and stays stopped after a relaunch too.
-    private func stopIfKeyHeld(_ account: String, _ state: inout State?) throws {
-        guard state?.key != nil else { return }
+    private func confirm(_ account: String) async throws {
+        guard try await accountHash() == account else { throw CloudError.accountChanged }
+    }
+
+    /// For a Mac holding a key when the data under it has gone, part way through a reset or not. It's saved as joined, so it
+    /// stays stopped whatever it finds next. Call once the account is confirmed.
+    private func stop(_ account: String, _ state: inout State?) throws -> Never {
         try join(account, &state)
         throw CloudError.deletedElsewhere
     }

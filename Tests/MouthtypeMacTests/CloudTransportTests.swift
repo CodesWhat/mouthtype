@@ -601,26 +601,103 @@ private func wait(until condition: () async -> Bool) async throws {
         await #expect(throws: CloudError.deletedElsewhere) { try await transport.fetch() }
     }
 
-    /// A stop between joining and reading the key.
-    @Test func aMacWithNoKeyYetTakesTheZones() async throws {
+    @Test func aMacStoppedPartWayThroughItsFirstReadStartsOver() async throws {
         let a = Device(server), b = Device(server)
         _ = try await a.transport.fetch()
         await server.fail(.changes, .error(.offline), after: 1)
         await server.set(pageSize: 1)
         _ = try await a.transport.send(many(2))
         await #expect(throws: CloudError.offline) { try await b.transport.fetch() }
-        #expect(b.state?.contains("\"joined\":true") == true)
-        #expect(b.state?.contains("\"key\"") == false)
+        #expect(b.state == nil)
         #expect(try await b.transport.fetch().count == 2)
         #expect(b.state?.contains("\"key\"") == true)
     }
 
-    @Test func aZoneThatGoesAsSoonAsItsMadeCountsAsDeleted() async throws {
+    @Test func aZoneThatGoesAsSoonAsItsMadeIsNotMadeTwice() async throws {
         let a = Device(server)
         await server.fail(.changes, .error(.zoneMissing))
         await server.fail(.changes, .error(.zoneMissing))
-        await #expect(throws: CloudError.deletedElsewhere) { try await a.transport.fetch() }
+        await #expect(throws: CloudError.zoneMissing) { try await a.transport.fetch() }
         #expect(await server.count(.makeZone) == 1)
+        #expect(a.state == nil)
+    }
+
+    /// Stopped after makeZone, or after a names save it never heard about.
+    @Test(arguments: [FakeCloudServer.Call.changes, .save])
+    func aFirstMacStoppedBeforeItReadTheKeyCarriesOn(call: FakeCloudServer.Call) async throws {
+        let a = Device(server)
+        await server.fail(call, call == .save ? .lostReply : .error(.offline), after: call == .changes ? 1 : 0)
+        await #expect(throws: CloudError.offline) { try await a.transport.fetch() }
+        #expect(await server.hasZone())
+        #expect(a.state == nil)
+        let relaunched = CloudTransport(store: a.store, folder: a.folder)
+        #expect(try await relaunched.fetch().isEmpty)
+        #expect(a.state?.contains("\"joined\":true") == true)
+        #expect(a.state?.contains("\"key\"") == true)
+        #expect(try await relaunched.send(many(1)).count == 1)
+    }
+
+    /// The account is switched as each of these calls arrives, which still goes to the account it started on.
+    @Test(arguments: [FakeCloudServer.Call.account, .changes], [false, true])
+    func aSwitchEarlyInAFetchSavesAndMakesNothing(during call: FakeCloudServer.Call, joined: Bool) async throws {
+        let a = Device(server), other = Device(server, account: "other")
+        if joined { _ = try await a.transport.fetch() }
+        let state = a.state
+        for otherHasZone in [false, true] {
+            if otherHasZone { _ = try await other.transport.fetch() }
+            let store = a.store
+            await server.onCall { if $0 == call { store.signIn("other") } }
+            await server.clearLog()
+            await #expect(throws: CloudError.accountChanged) { try await a.transport.fetch() }
+            await server.onCall(nil)
+            #expect(a.state == state)
+            #expect(await server.count(.makeZone) == 0)
+            #expect(await server.count(.save) == 0)
+            #expect(await server.hasZone("other") == otherHasZone)
+            a.store.signIn("me")
+        }
+        #expect(try await a.transport.fetch().isEmpty)
+    }
+
+    /// As the read finds the reset, or as the delete that answers it finds the data already deleted in settings.
+    @Test(arguments: [FakeCloudServer.Call.changes, .deleteZone])
+    func aSwitchDuringAResetDeletesNothingElsewhere(during call: FakeCloudServer.Call) async throws {
+        let a = Device(server), other = Device(server, account: "other")
+        _ = try await a.transport.fetch()
+        _ = try await other.transport.fetch()
+        _ = try await other.transport.send(many(2))
+        await server.resetEncryption()
+        let state = a.state, items = await server.items("other")
+        let server = server, store = a.store
+        await server.onCall {
+            guard $0 == call else { return }
+            if call == .deleteZone { await server.deleteFromSettings() }
+            store.signIn("other")
+        }
+        await #expect(throws: CloudError.accountChanged) { try await a.transport.fetch() }
+        #expect(await server.items("other") == items)
+        if call == .changes {
+            #expect(await server.count(.deleteZone) == 0)
+            #expect(a.state == state)
+        } else {
+            // Saved before the switch as part way through, and left like that.
+            #expect(a.state?.contains("\"joined\":false") == true)
+        }
+    }
+
+    @Test func aResetThatFindsOtherDataStaysStoppedWhenThatGoesToo() async throws {
+        let a = Device(server), b = Device(server)
+        _ = try await a.transport.fetch()
+        await server.resetEncryption()
+        await server.fail(.deleteZone, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await a.transport.fetch() }
+        #expect(a.state?.contains("\"joined\":false") == true)
+        // Another Mac, with no key of this data's, starts new data.
+        _ = try await b.transport.fetch()
+        await #expect(throws: CloudError.deletedElsewhere) { try await a.transport.fetch() }
+        #expect(a.state?.contains("\"joined\":true") == true)
+        try await b.transport.deleteAll()
+        try await expectStopped(a, a.transport)
     }
 
     @Test(.timeLimit(.minutes(1))) func aZoneStillMissingAfterAResetMadeItIsLeftForTheNextRun() async throws {
