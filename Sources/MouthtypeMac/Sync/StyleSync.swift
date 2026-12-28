@@ -82,7 +82,7 @@ enum StyleSync {
             hasOnly(
                 StyleContexts.preferenceKey, in: defaults,
                 check: { document in
-                    guard isObject(document, with: ["version", "contexts"]), document["version"] as? Int == 1,
+                    guard isObject(document, with: ["version", "contexts"]), isOne(document["version"]),
                         let contexts = document["contexts"] as? [String: Any]
                     else { return false }
                     var configs: [StyleContextID: StyleContextConfig] = [:]
@@ -109,6 +109,11 @@ enum StyleSync {
         guard let stored = defaults.object(forKey: key) else { return true }
         guard let data = stored as? Data, let document = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
         return check(document)
+    }
+
+    /// The number 1. `as? Int` takes `true` for it too, which the app's own loading doesn't.
+    private static func isOne(_ value: Any?) -> Bool {
+        (value as? NSNumber).map { CFGetTypeID($0) != CFBooleanGetTypeID() && $0 == 1 } == true
     }
 
     private static func isObject(_ object: [String: Any], with keys: Set<String>) -> Bool { keys.isSuperset(of: object.keys) }
@@ -218,14 +223,15 @@ enum StyleSync {
         return result
     }
 
-    /// A built-in app's ID that another context lists too is taken out of the built-in's list, as dictation already resolves it.
-    /// A restore that arrives can leave one, and so can a stop before this was saved.
-    static func keepingOutListedElsewhere(in styles: AppCleanupStyles) -> AppCleanupStyles {
+    /// A restore that arrived can bring back an ID that another context lists here. Taking it out again is this Mac's own edit,
+    /// so it's made after the writes have read back, and the next run sends it.
+    static func keepingOutListedElsewhere(after writes: [SyncWrite], in styles: AppCleanupStyles) -> AppCleanupStyles {
         var result = styles
-        for id in StyleContextID.allCases {
-            for app in styles.contexts.members(id) where app.isBuiltIn && app.kind == .app {
-                result.contexts.keepOutListedElsewhere(app, from: id)
-            }
+        for write in writes where write.id.kind == .contextMember && write.value == nil && write.id.key.hasPrefix("removed:") {
+            guard let (id, mark) = removal(String(write.id.key.dropFirst("removed:".count))),
+                let app = StyleContexts.builtIns(id).first(where: { $0.keys.map { "key:" + $0 }.contains(mark) })
+            else { continue }
+            result.contexts.keepOutListedElsewhere(app, from: id)
         }
         return result
     }
