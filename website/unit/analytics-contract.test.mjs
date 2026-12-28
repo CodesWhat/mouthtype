@@ -336,3 +336,42 @@ test("installVitalsFlush sends buffered CLS and INP once across visibilitychange
   win.dispatchEvent(new Event("pagehide"));
   assert.equal(later.length, 0, "cleanup removes the listeners");
 });
+
+const sentOnLoad = (search) => {
+  const options = createPostHogOptions({}, search);
+  return [
+    envelope("$pageview"),
+    envelope("$pageleave"),
+    envelope("cta activated", { cta_id: "download" }),
+    envelope("$web_vitals", { $web_vitals_FCP_value: 100 }),
+  ].map((event) => options.before_send(event).properties);
+};
+
+test("our test visit marks page views and clicks with the fixed label only", () => {
+  for (const search of [
+    "?utm_source=codeswhat-test",
+    "?utm_medium=email&utm_source=codeswhat-test&gclid=click-id",
+  ]) {
+    for (const properties of sentOnLoad(search)) {
+      assert.equal(properties.utm_source, "codeswhat-test", search);
+      assert.equal("utm_medium" in properties, false);
+      assert.equal("gclid" in properties, false);
+    }
+  }
+});
+
+test("no other query value marks a visit or gets forwarded", () => {
+  for (const search of [
+    "",
+    "?utm_source=newsletter",
+    "?utm_source=CodesWhat-Test",
+    "?utm_source=codeswhat-test-2",
+    "?utm_source=codeswhat-test&utm_source=newsletter",
+    "?utm_campaign=codeswhat-test",
+  ]) {
+    // The envelope carries its own utm_source, which must not survive either.
+    for (const properties of sentOnLoad(search)) {
+      assert.equal("utm_source" in properties, false, search);
+    }
+  }
+});

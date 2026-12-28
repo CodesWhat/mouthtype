@@ -70,7 +70,7 @@ for (const [path, heading] of pages) {
 
 test("start describes the current release features", async ({ page }) => {
   await page.goto("/start/");
-  await expect(page.locator("main")).toContainText("0.13.8");
+  await expect(page.locator("main")).toContainText("0.14.0");
   await expect(page.locator("#install")).toContainText("Download");
   await expect(page.locator("#permissions")).toContainText("Microphone");
   await expect(page.locator("#permissions")).toContainText("Accessibility");
@@ -168,7 +168,7 @@ test("comparison pages cite official sources and keep the tradeoffs visible", as
   await page.goto("/compare/wispr-flow/");
   await expect(page.locator("main")).toContainText("cloud");
   await expect(page.locator("main")).toContainText("Windows");
-  await expect(page.locator("main")).toContainText("stable release");
+  await expect(page.locator("main")).toContainText("young app");
   await expect(
     page.locator('main a[href^="https://docs.wisprflow.ai/"]'),
   ).not.toHaveCount(0);
@@ -305,3 +305,20 @@ test("support links add no third-party images or scripts", async ({ page }) => {
     expect(await page.locator("script[src^='http'], img[src^='http']").count(), path).toBe(0);
   }
 });
+
+for (const path of footerPaths) {
+  test(`${path} footer says what analytics records and fits a phone and a desktop`, async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      const note = page.locator("footer .analytics-note");
+      await expect(note).toBeVisible();
+      await expect(note).toContainText("This site uses cookieless PostHog analytics");
+      await expect(note).toContainText("Do Not Track or Global Privacy Control");
+      await expect(note).toContainText("PostHog hashes your IP address");
+      const box = await note.boundingBox();
+      expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
+    }
+  });
+}
