@@ -217,8 +217,9 @@ public final class MCPServer {
         case .success(let value):
             text = value
             failed = false
-        case .failure:
-            text = tool == .spelling ? "Could not add spelling. Check for a duplicate or invalid entry." : "Could not complete the requested operation."
+        case .failure(let error):
+            let general = tool == .spelling ? "Could not add spelling. Check for a duplicate or invalid entry." : "Could not complete the requested operation."
+            text = error is LibraryLock.Busy ? error.localizedDescription : general
             failed = true
         }
         return Self.message(id, "result", ["content": [["type": "text", "text": text]], "isError": failed])
