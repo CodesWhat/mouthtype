@@ -639,6 +639,26 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         #expect(TextFontPreference.current(a.defaults) == .systema && TextFontOverrides.load(a.defaults).families.isEmpty)
     }
 
+    /// Import keeps a padded text font, so one can be saved here. It's sent once, and the other Mac leaves it.
+    @Test func aPaddedTextFontSavedHereIsSentOnce() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try await syncAll(a, b)
+        a.defaults.set("custom", forKey: TextFontPreference.key)
+        a.defaults.set("Menlo ", forKey: TextFontPreference.familyKey)
+        a.model.refresh()
+        try await a.sync()
+        let records = await cloud.records, sends = await cloud.sends
+        #expect(records[id("text.font")]?.value != nil)
+        for _ in 0..<2 {
+            #expect(try await b.sync().refused == [id("text.font")])
+            #expect(try await a.sync() == SyncReport())
+        }
+        #expect(await cloud.records == records)
+        #expect(await cloud.sends == sends)
+        #expect(TextFontPreference.current(a.defaults) == .custom("Menlo "))
+        #expect(TextFontPreference.current(b.defaults) == .systema)
+    }
+
     @Test(arguments: [
         ("send.byVoicePhrases", "[\"a,b\"]", "send.byVoice", "true"),
         ("send.shortcut", "\"hyperReturn\"", "send.apps", "[\"test.send\"]"),

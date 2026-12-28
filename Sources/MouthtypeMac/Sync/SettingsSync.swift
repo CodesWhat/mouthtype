@@ -171,8 +171,24 @@ import MouthtypeCore
             fields["keyName"] = .string(ShortcutKeyNames.name(for: code))
             decoded = .object(fields)
         }
-        guard let valid = setting.validate(decoded), Self.syncValue(valid, for: setting) == value else { return nil }
+        guard let valid = setting.validate(decoded), Self.syncValue(valid, for: setting) == value, !Self.isPaddedFont(valid, setting)
+        else { return nil }
         return decoded
+    }
+
+    /// A font family with spaces around it. Import takes one, but saving a part's font trims it, so sync leaves both alone.
+    private static func isPaddedFont(_ value: SettingsValue, _ setting: PortableSetting) -> Bool {
+        guard case .object(let fields) = value else { return false }
+        let families: [SettingsValue] =
+            switch setting.name {
+            case "text.font": fields["family"].map { [$0] } ?? []
+            case "text.roleFonts": Array(fields.values)
+            default: []
+            }
+        return families.contains {
+            guard case .string(let family) = $0 else { return false }
+            return family != family.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     private static func value(_ setting: PortableSetting, in defaults: UserDefaults) -> SyncValue? {
