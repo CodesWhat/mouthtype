@@ -86,7 +86,7 @@ struct SettingsCatalog {
         }
     }
 
-    /// Entries holding every word of `query`, those whose name holds them all first.
+    /// Entries holding every word of `query`: those whose name holds them all first, then those whose name holds some.
     func search(_ query: String) -> [SettingEntry] {
         func fold(_ text: String) -> String {
             text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
@@ -95,6 +95,7 @@ struct SettingsCatalog {
         let words = fold(query).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         var named: [SettingEntry] = []
+        var partlyNamed: [SettingEntry] = []
         var described: [SettingEntry] = []
         for entry in entries {
             let title = fold(entry.title)
@@ -103,9 +104,10 @@ struct SettingsCatalog {
                 continue
             }
             let all = fold([entry.title, entry.detail, entry.section, entry.page?.title ?? "", entry.keywords].joined(separator: " "))
-            if words.allSatisfy(all.contains) { described.append(entry) }
+            guard words.allSatisfy(all.contains) else { continue }
+            if words.contains(where: title.contains) { partlyNamed.append(entry) } else { described.append(entry) }
         }
-        return named + described
+        return named + partlyNamed + described
     }
 
     @MainActor private static func entry(_ id: SettingID, model: SettingsModel, actions: SettingsActions) -> SettingEntry? {

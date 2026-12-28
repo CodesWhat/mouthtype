@@ -83,7 +83,7 @@ import Testing
 
     @Test func onlyTerminalRowsGetTheUnconfirmedNote() {
         for bundleID in PasteTargetPolicy.unconfirmedSendBundleIDs {
-            #expect(SendAfterInsertSection.note(for: bundleID) == "Waits for the terminal to read the clipboard before sending.")
+            #expect(SendAfterInsertSection.note(for: bundleID) == "Sends once the terminal takes the paste.")
         }
         #expect(SendAfterInsertSection.note(for: "com.apple.finder") == nil)
         #expect(SendAfterInsertSection.note(for: "test.chatty") == nil)

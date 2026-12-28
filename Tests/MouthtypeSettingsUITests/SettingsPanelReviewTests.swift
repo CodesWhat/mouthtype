@@ -108,6 +108,7 @@ import Testing
         let (_, window) = SettingsRender.host(SettingsModalView(model: model), dark: false, size: NSSize(width: 960, height: 640))
         defer { withExtendedLifetime(window) {} }
         #expect(await awaitCondition { model.historyImport.importedCount == 1 })
+        // The note under the recording limits mentions imported takes too, and the row named for them still comes first.
         #expect(SettingsCatalog(model: model, actions: SettingsActions()).search("remove imported").first?.id == .importedHistory)
     }
 
