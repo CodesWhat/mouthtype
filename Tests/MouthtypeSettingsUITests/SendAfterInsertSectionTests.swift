@@ -139,25 +139,84 @@ import Testing
         }
     }
 
-    @Test func theSpokenPhraseDraftGoesWithTheSection() async throws {
-        let name = TestDefaults.name("SendAfterInsertSectionTests")
-        let defaults = try #require(TestDefaults.suite(name))
-        let model = SettingsModel(defaults: defaults)
-        model.setSpokenSendEnabled(true)
-        let host = NSHostingView(rootView: AnyView(SendAfterInsertSection(model: model)))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        model.spokenSendDraft = "ship it"
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(model.spokenSendDraft == "ship it")
-        host.rootView = AnyView(EmptyView())
-        for _ in 0..<400 where model.spokenSendDraft != nil {
+    /// The section in a window that's never shown, over a model with spoken send on.
+    @MainActor private final class Hosted {
+        let defaults: UserDefaults
+        let model: SettingsModel
+        let host: NSHostingView<AnyView>
+        let window: SettingsNSWindow
+
+        init() throws {
+            _ = NSApplication.shared
+            defaults = try #require(TestDefaults.suite(TestDefaults.name("SendAfterInsertSectionTests")))
+            model = SettingsModel(defaults: defaults)
+            model.setSpokenSendEnabled(true)
+            host = NSHostingView(rootView: AnyView(SendAfterInsertSection(model: model).panelRows(model)))
+            window = SettingsNSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 720, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(model.spokenSendDraft == nil)
+
+        var saved: [String] { SendAfterInsertSettings(defaults: defaults).spokenSendPhrases }
+
+        func settle(until done: () -> Bool = { false }) async throws {
+            for _ in 0..<400 where !done() {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        /// Types over the phrases field, which keeps the focus.
+        func type(_ text: String) async throws {
+            func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
+            func phrases() -> NSTextField? { fields(host).first { $0.isEditable } }
+            try await settle { phrases() != nil }
+            let field = try #require(phrases())
+            #expect(window.makeFirstResponder(field))
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try await settle { model.spokenSendDraft == text }
+            #expect(model.spokenSendDraft == text)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func leavingTheSectionSavesTheSpokenPhraseDraft(focused: Bool) async throws {
+        let section = try Hosted()
+        defer { section.window.close() }
+        if focused { try await section.type("ship it") } else { section.model.spokenSendDraft = "ship it" }
+        try await section.settle()
+        section.host.rootView = AnyView(EmptyView())
+        try await section.settle { section.model.spokenSendDraft == nil }
+        #expect(section.model.spokenSendDraft == nil)
+        #expect(section.saved == ["ship it"] && section.model.spokenSendPhrases == ["ship it"])
+    }
+
+    @Test func theUsersSwitchSavesTheDraftAsItTurnsSpokenSendOff() async throws {
+        let section = try Hosted()
+        defer { section.window.close() }
+        try await section.type("ship it")
+        section.model.switchSpokenSend(false)
+        try await section.settle()
+        #expect(!section.model.spokenSendEnabled && section.model.spokenSendDraft == nil)
+        #expect(section.saved == ["ship it"])
+    }
+
+    /// An import or sync turns it off and brings phrases, and no old draft shows over them when it's on again.
+    @Test func anImportThatTurnsSpokenSendOffDropsTheDraft() async throws {
+        let section = try Hosted()
+        defer { section.window.close() }
+        try await section.type("ship it")
+        section.model.setSpokenSendEnabled(false)
+        try await section.settle()
+        #expect(section.model.spokenSendDraft == nil)
+        #expect(section.saved == SendAfterInsertSettings.defaultSpokenSendPhrases)
+        section.model.setSpokenSendPhrases("over and out")
+        section.model.setSpokenSendEnabled(true)
+        try await section.settle()
+        #expect(section.model.spokenSendDraft == nil)
+        #expect(section.saved == ["over and out"])
     }
 }

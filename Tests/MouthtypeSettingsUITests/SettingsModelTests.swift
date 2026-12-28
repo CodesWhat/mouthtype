@@ -41,7 +41,7 @@ import Testing
         #expect(withRow > height(), "the Speed row only shows with a summary")
     }
 
-    @Test func refreshReloadsTheAutoDetectList() throws {
+    @Test func refreshReloadsTheAutoDetectListAndTellsOnlyOfAnEngineChange() throws {
         let fixture = try SettingsTransferFixture()
         defer { fixture.tearDown() }
         let model = fixture.model
@@ -49,10 +49,40 @@ import Testing
         DictationLanguageSetting.setAutoDetectLanguages([.french], in: fixture.defaults)
         let told = fixture.calls.languages.count
         model.refresh()
-        #expect(model.autoDetectLanguages == [.french] && fixture.calls.languages.count == told + 1)
+        #expect(model.autoDetectLanguages == [.french] && !model.usesWhisper)
+        #expect(fixture.calls.languages.count == told, "the engine stays, so nothing is told")
+        DictationLanguageSetting.setAutoDetectLanguages([.french, .japanese], in: fixture.defaults)
+        model.refresh()
+        #expect(model.autoDetectLanguages == [.french, .japanese] && model.usesWhisper)
+        #expect(fixture.calls.languages.count == told + 1)
         // Picking the old list again is a change.
         model.setAutoDetectLanguages([.english])
         #expect(DictationLanguageSetting.savedAutoDetectLanguages(fixture.defaults) == [.english])
+    }
+
+    /// The editor is open and no sheet is up yet, as between the click and the sheet showing.
+    @Test(arguments: [false, true])
+    func aPageThatGoesBeforeItsSheetIsUpEndsEditing(custom: Bool) async throws {
+        let folder = TestScratch.folder("page-without-sheet")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let phrases = PhraseEditor(store: FilePhrases(url: folder.appendingPathComponent("phrases.json")))
+        let transforms = CustomTransformEditor(store: CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json")))
+        let page = PhraseEditorView(editor: phrases, customTransforms: transforms, startTab: custom ? .yours : .phrases)
+        let host = NSHostingView(rootView: AnyView(page))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        if custom { transforms.newTransform() } else { phrases.newPhrase() }
+        #expect(custom ? transforms.isEditing : phrases.isEditing)
+        host.rootView = AnyView(EmptyView())
+        for _ in 0..<400 where transforms.isEditing || phrases.isEditing {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!transforms.isEditing && !phrases.isEditing)
     }
 
     @Test func anOpenOrUnsavedLibraryEditorCountsAsEditing() throws {

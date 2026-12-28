@@ -14,6 +14,7 @@ actor Cloud: SyncTransport {
     var fetches = 0
     var sends = 0
     var isDown = false
+    private var losesReply = false
     var duringFetch: (@Sendable () async throws -> Void)?
     var duringSend: (@Sendable () async throws -> Void)?
 
@@ -22,6 +23,8 @@ actor Cloud: SyncTransport {
     func during(send: @escaping @Sendable () async throws -> Void) { duringSend = send }
 
     func set(isDown: Bool) { self.isDown = isDown }
+    /// The next send is saved, and the sender doesn't hear of it.
+    func loseReply() { losesReply = true }
     func put(_ record: SyncRecord, at id: SyncID) { records[id] = record }
 
     func fetch() async throws -> [SyncID: SyncRecord] {
@@ -38,6 +41,10 @@ actor Cloud: SyncTransport {
         for send in sends where records[send.id] == send.expected {
             records[send.id] = send.record
             accepted.insert(send.id)
+        }
+        if losesReply {
+            losesReply = false
+            throw Offline()
         }
         return accepted
     }
@@ -1026,6 +1033,22 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         #expect(await cloud.records[id("cleanup.removeFillers")] != nil)
     }
 
+    @Test func anEditIsDatedFromBeforeItsReadWaited() async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.setFillers(false)
+        let clock = clock
+        let heldUntil = OSAllocatedUnfairLock<Date?>(initialState: nil)
+        a.hooks.on(.afterRead) {
+            let later = clock.now()
+            heldUntil.withLock { $0 = later }
+        }
+        try await a.runner.notice()
+        let later = try #require(heldUntil.withLock { $0 })
+        let editedAt = try #require(a.memory?.entries[id("cleanup.removeFillers")]?.record.editedAt)
+        #expect(editedAt < Int64(later.timeIntervalSince1970 * 1000))
+    }
+
     /// Starts a notice during A's wait on iCloud and holds its read until well after the wait, so a run that didn't wait for
     /// it would be saved over.
     @Test(arguments: [false, true], [false, true])
@@ -1038,24 +1061,38 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         a.model.setFillers(true)
         let runner = a.runner!
         let calls = OSAllocatedUnfairLock(initialState: 0), isRead = OSAllocatedUnfairLock(initialState: false)
+        let checks = OSAllocatedUnfairLock(initialState: 0)
         let notice = OSAllocatedUnfairLock<Task<Void, any Error>?>(initialState: nil)
+        let cloud = cloud
         let typed: @Sendable () async throws -> Void = { @MainActor in
             guard calls.next() == 1 else { return }
             a.model.setFillers(false)
             a.model.setLevel(.medium)
             a.hooks.on(.afterRead) {
                 isRead.withLock { $0 = true }
+                // The next read comes before the follow-up fetch, and would take the edits in again if they'd been saved over.
+                a.hooks.on(.beforeRead) {
+                    checks.withLock { $0 += 1 }
+                    for (name, value) in [("cleanup.removeFillers", "false"), ("cleanup.level", "\"medium\"")] {
+                        #expect(a.memory?.entries[id(name)]?.record.value == SyncValue(Data(value.utf8)), "\(name)")
+                    }
+                    // A lost send was saved by iCloud all the same.
+                    if duringSend, isLost { #expect(await cloud.records[id("cleanup.removeFillers")]?.value == SyncValue(Data("true".utf8))) }
+                }
                 try await Task.sleep(for: .milliseconds(500))
             }
             let started = Task { try await runner.notice() }
             notice.withLock { $0 = started }
             for _ in 0..<200 where !isRead.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
             #expect(isRead.withLock { $0 }, "the notice wasn't taken in during the wait")
-            if isLost { throw Cloud.Offline() }
+            if isLost {
+                if duringSend { await cloud.loseReply() } else { throw Cloud.Offline() }
+            }
         }
         if duringSend { await cloud.during(send: typed) } else { await cloud.during(fetch: typed) }
         try await a.sync()
         try await notice.withLock { $0 }?.value
+        #expect(checks.withLock { $0 } == 1)
         let records = await cloud.records
         for (name, value) in [("cleanup.removeFillers", "false"), ("cleanup.level", "\"medium\""), ("cleanup.formatNumbers", "false")] {
             #expect(records[id(name)]?.value == SyncValue(Data(value.utf8)), "\(name)")

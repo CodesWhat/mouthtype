@@ -7,6 +7,7 @@ struct CustomTransformsList: View {
     @Bindable var editor: CustomTransformEditor
     @Binding var sheetOpen: Bool
     @State private var deleting: CustomTransform?
+    @State private var sheetUp = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -39,8 +40,14 @@ struct CustomTransformsList: View {
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             CustomTransformSheet(editor: editor) { sheetOpen = false }
-                .onDisappear { editor.endEditing() }
+                .onAppear { sheetUp = true }
+                .onDisappear {
+                    sheetUp = false
+                    editor.endEditing()
+                }
         }
+        // A list that goes before its sheet is up gets no `onDisappear` from the sheet.
+        .onDisappear { if !sheetUp { editor.endEditing() } }
         .confirmationDialog(
             "Delete this transform?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible, presenting: deleting

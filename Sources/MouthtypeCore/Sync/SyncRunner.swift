@@ -141,8 +141,11 @@ public actor SyncRunner {
         isNoticeDue = false
         do {
             var memory = try file.load()
+            // Taken before the read, which can wait for the library lock while another Mac makes a later edit. Not taken in
+            // `notice()`, or a retry would date a newer edit with an old time.
+            let readAt = now()
             if let local = try await read(&memory, since: started) {
-                try file.save(memory.noticing(local, now: now(), approved: approved))
+                try file.save(memory.noticing(local, now: readAt, approved: approved))
             }
         } catch {
             isNoticeDue = true

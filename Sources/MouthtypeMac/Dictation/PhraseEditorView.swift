@@ -30,6 +30,8 @@ struct PhraseEditorView: View {
     var startTab = Tab.phrases
     @State private var picked: Tab?
     @State private var sheetOpen = false
+    /// True while the phrase sheet is on screen, which `sheetOpen` says before it is.
+    @State private var sheetUp = false
     @State private var customSheetOpen = false
     @State private var deleting: Snippet?
 
@@ -54,9 +56,15 @@ struct PhraseEditorView: View {
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             PhraseFormSheet(editor: editor) { sheetOpen = false }
+                .onAppear { sheetUp = true }
                 // `onDismiss` doesn't run when the page goes from under the sheet.
-                .onDisappear { editor.endEditing() }
+                .onDisappear {
+                    sheetUp = false
+                    editor.endEditing()
+                }
         }
+        // Nor does the sheet's own, if the page goes before it's up.
+        .onDisappear { if !sheetUp { editor.endEditing() } }
         .confirmationDialog(
             "Delete this phrase?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible, presenting: deleting

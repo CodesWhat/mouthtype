@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Mac, spoken send phrases you've typed are saved when you leave the page or turn spoken send off.
 - On Mac, importing a settings file that shows your trophies no longer marks them all as seen.
 - On Mac, if your word list is busy when you undo a spelling suggestion, you get the full time to try again.
 - On Mac, a learned correction that couldn't be saved because your word list was busy can be offered again without an hour's wait.

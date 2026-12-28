@@ -724,11 +724,12 @@ struct InputChange {
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
         let savedList = DictationLanguageSetting.candidates(defaults: defaults)
-        if savedLanguage != dictationLanguage || savedList != autoDetectLanguages {
-            dictationLanguage = savedLanguage
-            autoDetectLanguages = savedList
-            onDictationLanguageChanged(savedLanguage)
-        }
+        // The list matters to the engine only where it decides whether Whisper is needed, so other list changes tell nobody.
+        let engineChanged = savedLanguage.usesWhisper(candidates: savedList) != dictationLanguage.usesWhisper(candidates: autoDetectLanguages)
+        let languageChanged = savedLanguage != dictationLanguage
+        dictationLanguage = savedLanguage
+        autoDetectLanguages = savedList
+        if languageChanged || engineChanged { onDictationLanguageChanged(savedLanguage) }
         fontOverrides = TextFontOverrides.load(defaults)
         FontRegistry.ensureRegistered()
         fontFamilies = FontFamilyCache.families()
@@ -1111,7 +1112,22 @@ struct InputChange {
         spokenToneEnabled = enabled
     }
 
+    /// The switch in Settings. Turning it off saves what was typed, as leaving the field does.
+    func switchSpokenSend(_ enabled: Bool) {
+        if !enabled { commitSpokenSendDraft() }
+        setSpokenSendEnabled(enabled)
+    }
+
+    /// Saves what's typed in the spoken send phrases field, if anything is.
+    func commitSpokenSendDraft() {
+        guard let draft = spokenSendDraft else { return }
+        setSpokenSendPhrases(draft)
+        spokenSendDraft = nil
+    }
+
+    /// What an import or sync calls. Turning it off drops what was typed, or that would show over a value that arrives meanwhile.
     func setSpokenSendEnabled(_ enabled: Bool) {
+        if !enabled { spokenSendDraft = nil }
         SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
         spokenSendEnabled = enabled
     }
