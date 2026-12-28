@@ -117,9 +117,15 @@ public final class EngineHost {
     /// Whether the engine a take in `language` reads with is loaded now. One released after sitting idle isn't, even when
     /// the Whisper engine that could stand in for it is, because `transcriber(for:)` loads the take's own engine again.
     func hasLoadedEngine(for language: DictationLanguageRequest) -> Bool {
+        readingEngineID(for: language) != nil
+    }
+
+    /// The loaded engine a take in `language` would be read by right now: its own, or the Whisper engine standing in for
+    /// it. Nil when neither is loaded.
+    func readingEngineID(for language: DictationLanguageRequest) -> String? {
         let id = language.speechEngineID
-        if prepared[id] != nil { return true }
-        return !released.contains(id) && prepared[WhisperEngine.turboID] != nil
+        if prepared[id] != nil { return id }
+        return !released.contains(id) && prepared[WhisperEngine.turboID] != nil ? WhisperEngine.turboID : nil
     }
 
     /// Whether the selection is still loading engine `id`, the one a take reads with.

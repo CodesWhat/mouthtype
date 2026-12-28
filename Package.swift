@@ -11,14 +11,14 @@ let package = Package(
         .executable(name: "mouthtype-fn-guard", targets: ["mouthtype-fn-guard"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio", from: "0.17.7"),
-        .package(url: "https://github.com/argmaxinc/WhisperKit", from: "1.1.1"),
+        .package(url: "https://github.com/FluidInference/FluidAudio", from: "0.18.8"),
+        .package(url: "https://github.com/argmaxinc/WhisperKit", from: "1.2.0"),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", from: "3.32.3", traits: []),
         .package(url: "https://github.com/huggingface/swift-huggingface", from: "1.0.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.3.5"),
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
     ],
     targets: [
         .target(
@@ -52,13 +52,19 @@ let package = Package(
                 "MouthtypeCore",
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "MLXLLM", package: "mlx-swift-lm"),
+                .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+                .product(name: "HuggingFace", package: "swift-huggingface"),
+                .product(name: "Tokenizers", package: "swift-transformers"),
             ],
             exclude: ["Fixtures/normalization-cases.json"],
             resources: [.copy("Fixtures/cleanup-cases.json"), .copy("Fixtures/smart-cases.json")]
         ),
+        // Shared by the test targets and part of no product.
+        .target(name: "MouthtypeTestSupport", path: "Tests/TestSupport"),
         .testTarget(
             name: "MouthtypeCoreTests",
-            dependencies: ["MouthtypeCore", "mouthtype-bench"],
+            dependencies: ["MouthtypeCore", "mouthtype-bench", "MouthtypeTestSupport"],
             exclude: ["Fixtures"]
         ),
         .testTarget(
@@ -67,12 +73,12 @@ let package = Package(
         ),
         .testTarget(
             name: "MouthtypeMacTests",
-            dependencies: ["MouthtypeMac"],
+            dependencies: ["MouthtypeMac", "MouthtypeTestSupport"],
             exclude: ["Fixtures"]
         ),
         .testTarget(
             name: "MouthtypeSettingsUITests",
-            dependencies: ["MouthtypeMac"]
+            dependencies: ["MouthtypeMac", "MouthtypeTestSupport"]
         ),
     ]
 )

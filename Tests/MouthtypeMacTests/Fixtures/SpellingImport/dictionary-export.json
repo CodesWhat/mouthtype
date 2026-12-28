@@ -1,0 +1,7 @@
+[
+  { "type": "term", "original": "Blorptastic", "caseSensitive": false, "isEnabled": true },
+  { "type": "correction", "original": "zib zab", "replacement": "ZibZab", "caseSensitive": false, "isEnabled": true, "isRegex": false },
+  { "type": "term", "original": "Sleeping", "caseSensitive": false, "isEnabled": false },
+  { "type": "correction", "original": "qu+x", "replacement": "Qux", "caseSensitive": false, "isEnabled": true, "isRegex": true },
+  { "type": "correction", "original": "off and regex", "replacement": "x", "caseSensitive": false, "isEnabled": false, "isRegex": true }
+]

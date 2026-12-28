@@ -169,10 +169,28 @@ private final class PreviewCount { var value = 16_000 }
                 snapshots += 1
                 return PreviewAudio(samples: [], capturedSampleCount: 0)
             }, recognize: { _ in "" }, update: { _ in inferences += 1 })
-        await until { snapshots >= 600 }
+        // One attempt every 2 s for as long as a take can run.
+        let attempts = Int(DictationController.Limits.standard.stopAfter / 2)
+        #expect(attempts == 1_800)
+        await until { snapshots >= attempts }
         await settle()
-        #expect(snapshots == 600)
+        #expect(snapshots == attempts)
         #expect(inferences == 0)
+        await settle()
+        #expect(snapshots == attempts)
+        preview.stop()
+    }
+
+    @Test func aPreviewEndsWithItsTakesOwnLimit() async {
+        let preview = LivePreviewSession(pause: {})
+        var snapshots = 0
+        preview.start(
+            lasting: 20 * 60,
+            source: { _ in
+                snapshots += 1
+                return PreviewAudio(samples: [], capturedSampleCount: 0)
+            }, recognize: { _ in "" }, update: { _ in })
+        await until { snapshots >= 600 }
         await settle()
         #expect(snapshots == 600)
         preview.stop()

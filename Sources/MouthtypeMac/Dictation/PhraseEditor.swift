@@ -3,7 +3,7 @@ import MouthtypeCore
 import Observation
 
 @MainActor @Observable final class PhraseEditor {
-    private let store: FilePhrases
+    let store: FilePhrases
     private(set) var items: [Snippet] = []
     private(set) var original: Snippet?
     var trigger = ""
@@ -79,6 +79,15 @@ import Observation
         do {
             try store.remove(original)
             setDraft(nil)
+            reload()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// The trash on a phrase's row, which leaves the draft alone.
+    func delete(_ phrase: Snippet) {
+        guard !isDirty, !loadFailed else { return }
+        do {
+            try store.remove(phrase)
             reload()
         } catch { self.error = error.localizedDescription }
     }

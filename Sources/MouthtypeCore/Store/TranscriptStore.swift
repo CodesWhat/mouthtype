@@ -246,6 +246,28 @@ public final class TranscriptStore: Sendable {
             // An Auto take with several candidate languages has no resolved language, so recovery needs the list itself.
             try db.execute(sql: "ALTER TABLE dictation ADD COLUMN language_candidates TEXT")
         }
+        migrator.registerMigration("v8-take-rerun") { db in
+            try db.execute(
+                sql: """
+                    ALTER TABLE dictation ADD COLUMN rerun_text TEXT;
+                    CREATE TRIGGER dictation_clear_rerun AFTER UPDATE OF final_text, is_secure ON dictation
+                    WHEN new.rerun_text IS NOT NULL
+                        AND (new.final_text IS NOT old.final_text OR new.final_text IS NULL OR new.is_secure = 1)
+                    BEGIN
+                        UPDATE dictation SET rerun_text = NULL WHERE id = new.id;
+                    END;
+                    """)
+        }
+        migrator.registerMigration("v9-imported-history") { db in
+            // Which app a take was imported from. NULL for every take dictated here.
+            try db.execute(sql: "ALTER TABLE dictation ADD COLUMN imported_from TEXT")
+            // Takes dictated here, newest first, so a large import newer than them isn't walked to reach one.
+            try db.execute(sql: "CREATE INDEX dictation_dictated ON dictation(started_at) WHERE imported_from IS NULL")
+        }
+        migrator.registerMigration("v10-translated-takes") { db in
+            // The language final_text was translated into. NULL when it wasn't, and for every take saved before this.
+            try db.execute(sql: "ALTER TABLE dictation ADD COLUMN translated_to TEXT")
+        }
         return migrator
     }
 
@@ -314,7 +336,7 @@ public final class TranscriptStore: Sendable {
                 ("asr_confidence", t.confidence.map { Double($0) }), ("language", record.language),
                 ("word_timings_json", timings), ("boost_terms_applied_json", boost),
                 ("asr_done_ms", record.asrDoneMs), ("speech_onset_ms", record.speechOnsetMs),
-                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.wordCount(record.rawText)),
+                ("raw_text", record.keepsText ? record.rawText : nil), ("words_raw", TextMetrics.spokenWordCount(record.rawText)),
             ])
     }
 
@@ -324,10 +346,18 @@ public final class TranscriptStore: Sendable {
 
     private static func insertionColumns(_ record: InsertionRecord) -> [(String, (any DatabaseValueConvertible)?)] {
         let cleanup = record.cleanup
+        // Stats times these words against the audio, so a translated take counts what was said.
+        var wordsFinal = TextMetrics.spokenWordCount(record.finalText)
+        if record.translatedTo != nil, !record.finalText.isEmpty, let spoken = record.detText {
+            let count = TextMetrics.spokenWordCount(spoken)
+            if count > 0 { wordsFinal = count }
+        }
         var columns: [(String, (any DatabaseValueConvertible)?)] = [
             ("status", DictationStatus.inserted),
             ("final_text", record.keepsText ? record.finalText : nil), ("det_text", record.keepsText ? record.detText : nil),
-            ("words_final", TextMetrics.wordCount(record.finalText)), ("chars_final", record.finalText.count),
+            ("words_final", wordsFinal), ("chars_final", record.finalText.count),
+            // Written with final_text, so it only ever describes the text kept there.
+            ("translated_to", record.keepsText && !record.finalText.isEmpty ? record.translatedTo : nil),
             ("cleaner_id", cleanup?.cleanerID), ("cleaner_rev", cleanup?.cleanerRev),
             ("cleanup_level", cleanup?.level), ("style", cleanup?.style), ("cleanup_ms", cleanup?.ms),
             ("cleanup_outcome", cleanup?.outcome), ("prompt_sha", cleanup?.promptSha),
@@ -492,9 +522,10 @@ public final class TranscriptStore: Sendable {
         try db.execute(
             sql: """
                 UPDATE dictation SET raw_text = NULL, det_text = NULL, final_text = NULL, word_timings_json = NULL, boost_terms_applied_json = NULL,
-                    words_raw = NULL, words_final = 0, chars_final = 0, is_secure = 1
+                    words_raw = NULL, words_final = 0, chars_final = 0, translated_to = NULL, is_secure = 1
                 WHERE id = ?
                 """, arguments: [id])
+        if db.changesCount == 0 { throw TranscriptStoreError.unknownDictation(id) }
         try db.execute(sql: "DELETE FROM edit_op WHERE dictation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM correction WHERE dictation_id = ?", arguments: [id])
     }
@@ -584,15 +615,16 @@ public final class TranscriptStore: Sendable {
         }
     }
 
-    /// The newest ended attempt's start, including activity after launch. Uses the existing chronological index.
+    static let latestTerminalSQL = """
+        SELECT started_at FROM dictation INDEXED BY dictation_dictated
+        WHERE status IN (?, ?, ?, ?, ?) AND imported_from IS NULL ORDER BY started_at DESC LIMIT 1
+        """
+
+    /// The newest ended attempt's start, including activity after launch. Walks the takes dictated here, newest first.
     public func latestTerminalStartedAt() throws -> Date? {
         try pool.read { db in
             try Double.fetchOne(
-                db,
-                sql: """
-                    SELECT started_at FROM dictation INDEXED BY dictation_started_at
-                    WHERE status IN (?, ?, ?, ?, ?) ORDER BY started_at DESC LIMIT 1
-                    """,
+                db, sql: Self.latestTerminalSQL,
                 arguments: [
                     DictationStatus.inserted, DictationStatus.cancelled, DictationStatus.tooShort,
                     DictationStatus.empty, DictationStatus.failed,
@@ -630,17 +662,23 @@ public final class TranscriptStore: Sendable {
     /// The newest takes with usable text, secure-field rows excluded, filtered in SQL so the limit is the row count.
     /// With `includingAudioOnly` and no search, a completed take whose text was pruned but whose audio is still kept is
     /// listed too, so its recording stays reachable. A search only matches rows that still have text.
-    public func recentTakes(limit: Int, query: String = "", includingAudioOnly: Bool = false) throws -> [TakeRecord] {
+    public func recentTakes(
+        limit: Int, query: String = "", includingAudioOnly: Bool = false, includingImported: Bool = true
+    ) throws -> [TakeRecord] {
+        let fetch = { (db: Database) in
+            try Self.fetchRecentTakes(
+                db, limit: limit, query: query, includingAudioOnly: includingAudioOnly, includingImported: includingImported)
+        }
         do {
-            return try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+            return try pool.read(fetch)
         } catch  where Self.isCorrupt(error) && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             try repairSearchIndex()
-            return try pool.read { db in try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly) }
+            return try pool.read(fetch)
         }
     }
 
     private static func fetchRecentTakes(
-        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false
+        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false, includingImported: Bool = true
     ) throws -> [TakeRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var search = ""
@@ -652,9 +690,25 @@ public final class TranscriptStore: Sendable {
                 arguments += [DictationStatus.inserted]
             }
         } else {
-            guard let pattern = FTS5Pattern(matchingAllPrefixesIn: trimmed) else { return [] }
-            search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
-            arguments += [pattern.rawPattern]
+            // The index splits words at spaces and punctuation, so it can't find a word inside Chinese, Japanese or Thai.
+            // Those words are looked for in the text itself, and every other word stays with the index, which folds case
+            // and accents beyond ASCII.
+            let terms = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            let unspaced = terms.filter { $0.contains(where: TextScript.isSpaceless) }
+            let indexed = terms.filter { !$0.contains(where: TextScript.isSpaceless) }.joined(separator: " ")
+            if let pattern = FTS5Pattern(matchingAllPrefixesIn: indexed) {
+                search = " AND rowid IN (SELECT rowid FROM take_search WHERE take_search MATCH ?)"
+                arguments += [pattern.rawPattern]
+            } else if unspaced.isEmpty {
+                return []
+            }
+            for term in unspaced {
+                search += """
+                     AND (instr(lower(final_text), lower(?)) > 0 OR instr(lower(raw_text), lower(?)) > 0
+                        OR instr(lower(app_name), lower(?)) > 0)
+                    """
+                arguments += [term, term, term]
+            }
         }
         arguments += [limit]
         return try TakeRecord.fetchAll(
@@ -662,6 +716,7 @@ public final class TranscriptStore: Sendable {
             sql: """
                 SELECT \(TakeRecord.columns) FROM dictation
                 WHERE \(usable) AND COALESCE(is_secure, 0) = 0
+                \(includingImported ? "" : " AND imported_from IS NULL")
                 \(search)
                 ORDER BY started_at DESC, id DESC LIMIT ?
                 """, arguments: arguments)
@@ -680,11 +735,12 @@ public final class TranscriptStore: Sendable {
         return TakesObservation(cancellable)
     }
 
-    /// Walks the chronological index newest first and stops at the first usable row, so the cost doesn't grow with history.
-    /// Left to itself the planner picks the status index and sorts every inserted row.
+    /// Walks the takes dictated here newest first and stops at the first usable one, so imported history costs it
+    /// nothing. It does pass every newer take that can't be used, such as one with no text left. Left to itself the
+    /// planner picks the status index and sorts every inserted row.
     static let lastTranscriptSQL = """
-        SELECT id, started_at, final_text FROM dictation INDEXED BY dictation_started_at
-        WHERE status = ? AND final_text IS NOT NULL AND TRIM(final_text) != ''
+        SELECT id, started_at, final_text FROM dictation INDEXED BY dictation_dictated
+        WHERE status = ? AND imported_from IS NULL AND final_text IS NOT NULL AND TRIM(final_text) != ''
             AND COALESCE(is_secure, 0) = 0
         ORDER BY started_at DESC LIMIT 1
         """
@@ -756,13 +812,7 @@ public final class TranscriptStore: Sendable {
                     db, sql: "SELECT COALESCE(SUM(words_final), 0) FROM dictation WHERE local_day = ?", arguments: [today]
                 ) ?? 0
 
-            let recent = try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT words_final, COALESCE(voiced_ms, audio_ms) AS duration_ms FROM dictation
-                    WHERE words_final > 0 AND audio_ms < \(Self.wpmMaxAudioMs)
-                    ORDER BY started_at DESC LIMIT \(Self.wpmSampleSize)
-                    """)
+            let recent = try Row.fetchAll(db, sql: Self.recentPaceSQL)
             let words = recent.reduce(0) { $0 + ($1["words_final"] as Int) }
             let durationMs = recent.reduce(0) { $0 + ($1["duration_ms"] as Int? ?? 0) }
             let wpm = durationMs > 0 ? Double(words) / (Double(durationMs) / 60_000) : 0
@@ -784,6 +834,12 @@ public final class TranscriptStore: Sendable {
 
     static let wpmSampleSize = 100
     static let wpmMaxAudioMs = 400_000
+    /// The newest takes that have a pace to measure, for recent words per minute.
+    static let recentPaceSQL = """
+        SELECT words_final, COALESCE(voiced_ms, audio_ms) AS duration_ms FROM dictation INDEXED BY dictation_dictated
+        WHERE imported_from IS NULL AND words_final > 0 AND audio_ms < \(wpmMaxAudioMs)
+        ORDER BY started_at DESC LIMIT \(wpmSampleSize)
+        """
 
     // MARK: Internals
 

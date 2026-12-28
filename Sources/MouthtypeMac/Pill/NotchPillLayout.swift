@@ -61,17 +61,37 @@ enum NotchPillLayout {
     static let bottomRadius: CGFloat = 16
     /// Where wing content starts, in from the wing's outer edge, clear of the bottom corner.
     static let wingInset: CGFloat = 14
-    static let controlDiameter: CGFloat = 18
+    static let controlDiameter: CGFloat = 20
     static let controlInset: CGFloat = 10
-    static let lampDiameter: CGFloat = 6
+    static let lampDiameter: CGFloat = 8
     static let lampGap: CGFloat = 6
-    static let timerWidth: CGFloat = 36
-    static let timerHeight: CGFloat = 14
-    static let barWidth: CGFloat = 2
-    static let barPitch: CGFloat = 4
-    static let maxBarHeight: CGFloat = 14
+    static let timerWidth: CGFloat = 46
+    static let timerHeight: CGFloat = 18
+    static let barWidth: CGFloat = 3
+    static let barPitch: CGFloat = 5
+    static let maxBarHeight: CGFloat = 18
     /// Wide enough for the widest body: the largest notch seen plus the locked wings, and a message at its cap.
     static let panelSize = CGSize(width: 560, height: 200)
+
+    static let headlineSize: CGFloat = 15
+    static let detailSize: CGFloat = 13
+    /// An error's warning sign, and the width it takes beside the headline.
+    static let markSize: CGFloat = 14
+    static let markRoom: CGFloat = 24
+    /// A one-line message's height under the notch row.
+    static let messageLineRoom: CGFloat = 30
+    static let dotRadius: CGFloat = 3.5
+    static let dotSpacing: CGFloat = 12
+    /// "Paused" sits this far left of the right wing's middle once the stop disc takes the end of it.
+    static let pausedShift: CGFloat = 8
+
+    /// The message metrics: Small's, with the notch's own one-line height.
+    static var messageMetrics: ClassicPillLayout.Metrics {
+        var m = ClassicPillLayout.Metrics.small
+        m.height = messageLineRoom
+        m.messagePadding = 16
+        return m
+    }
 
     enum Mode: Equatable {
         case hold, locked, processing
@@ -165,8 +185,7 @@ enum NotchPillLayout {
     /// The bars' room in the right wing: all of it when held, and what the stop disc leaves when locked.
     static func barsRegion(rightWing: CGRect, locked: Bool) -> CGRect {
         guard locked else { return rightWing.insetBy(dx: wingInset, dy: 0) }
-        let stopMinX = rightWing.maxX - controlInset - controlDiameter
-        return CGRect(x: rightWing.minX + wingInset - 4, y: rightWing.minY, width: stopMinX - lampGap - (rightWing.minX + wingInset - 4), height: rightWing.height)
+        return CGRect(x: rightWing.minX, y: rightWing.minY, width: rightWing.width - controlInset - controlDiameter - 16, height: rightWing.height)
     }
 
     /// Width of the bars alone, first edge to last.

@@ -109,19 +109,19 @@ struct Typography: Sendable {
         var weight: NSFont.Weight
     }
 
-    private static func spec(_ role: TextRole, systema: Bool) -> Spec {
+    private static func spec(_ role: TextRole) -> Spec {
         switch role {
-        case .header: Spec(size: systema ? 15 : 12, weight: .semibold)
+        case .header: Spec(size: 16, weight: .semibold)
         case .body: Spec(size: 13, weight: .regular)
         case .button: Spec(size: 12, weight: .semibold)
         case .numeric: Spec(size: 11, weight: .medium)
-        case .pillMessage: Spec(size: systema ? 14 : 12, weight: .medium)
-        case .pillDetail: Spec(size: systema ? 11 : 11, weight: .regular)
+        case .pillMessage: Spec(size: 13, weight: .semibold)
+        case .pillDetail: Spec(size: 11.5, weight: .regular)
         }
     }
 
-    /// `scale` multiplies the role's point size, for the large pill.
-    func font(_ role: TextRole, scale: CGFloat = 1) -> NSFont {
+    /// `size` replaces the role's point size, for a place with its own measurements; `scale` multiplies it.
+    func font(_ role: TextRole, size: CGFloat? = nil, scale: CGFloat = 1) -> NSFont {
         let baseChoice = effectiveChoice
         let effective: TextFontChoice
         if overrides.enabled, let family = overrides.families[FontGroup(role: role)], isInstalled(family) {
@@ -129,11 +129,8 @@ struct Typography: Sendable {
         } else {
             effective = baseChoice
         }
-        var spec = Self.spec(role, systema: baseChoice == .systema)
-        // The large pill's message face is the Systema design scaled, 28 pt, whatever face is in use; scaling a fallback's
-        // smaller standard size would leave it at 24 pt in a pill drawn for 28.
-        if scale > 1, role == .pillMessage { spec.size = Self.spec(role, systema: true).size }
-        spec.size *= scale
+        var spec = Self.spec(role)
+        spec.size = (size ?? spec.size) * scale
         let base: NSFont
         switch effective {
         case .systema: base = Self.systema(role, spec)
@@ -150,9 +147,8 @@ struct Typography: Sendable {
         FontRegistry.ensureRegistered()
         let name: String
         switch role {
-        case .header, .pillMessage: name = FontRegistry.serifName
         case .numeric: name = FontRegistry.monoName
-        case .button: name = "InstrumentSans-SemiBold"
+        case .header, .pillMessage, .button: name = "InstrumentSans-SemiBold"
         case .body, .pillDetail: name = "InstrumentSans-Regular"
         }
         return NSFont(name: name, size: spec.size) ?? .systemFont(ofSize: spec.size, weight: spec.weight)

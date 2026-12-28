@@ -84,6 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Toolchain
         id: toolchain
@@ -142,6 +143,23 @@ jobs:
 
       - name: Build (warnings as errors)
         run: swift build -Xswiftc -warnings-as-errors
+
+      - name: Compare speech word error rates when speech dependencies change
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          pins() { jq -S '[.pins[] | select(.identity == "fluidaudio" or .identity == "whisperkit")]' ; }
+          before="$(git show HEAD^1:Package.resolved | pins)"
+          after="$(pins < Package.resolved)"
+          if [[ "$before" == "$after" ]]; then exit 0; fi
+          base="$(mktemp -d "$RUNNER_TEMP/speech-base.XXXXXX")"
+          git archive HEAD^1 | tar -x -C "$base"
+          # Both builds need the same per-clip language hints, including on the first upgrade.
+          if ! grep -q fixtureLanguages "$base/Sources/mouthtype-bench/Worker.swift"; then
+            cp Sources/mouthtype-bench/Worker.swift "$base/Sources/mouthtype-bench/"
+          fi
+          swift build --package-path "$base" --disable-automatic-resolution --product mouthtype-bench
+          python3 -I scripts/speech-wer.py "$base/.build/debug/mouthtype-bench" .build/debug/mouthtype-bench
 
   # Builds the release bundle (ad-hoc signed, there is no Developer ID on the runner) and launches it in the pill demo, so a
   # bundle that will not assemble, verify or start fails here and not after the tag. Same gating as build and test.

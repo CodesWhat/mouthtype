@@ -103,11 +103,11 @@ struct CleanTextCommand: AsyncParsableCommand {
 
     private func runSmart(level: CleanupLevel) async throws {
         let id = cleaner ?? CleanerCatalog.smartCleanupID
-        guard let spec = CleanerCatalog.mlxSpec(id: id), let cleaner = try CleanerCatalog.make(id: id) as? MLXCleaner else {
+        guard let cleaner = try BenchCleaners.make(id: id) as? any LocalBenchCleaner else {
             throw ValidationError("--cleaner must name a local MLX cleaner.")
         }
         guard cleaner.isDownloaded else {
-            throw ValidationError("\(spec.displayName) is not on disk. Download it before this offline comparison.")
+            throw ValidationError("\(cleaner.displayName) is not on disk. Download it before this offline comparison.")
         }
         try await cleaner.load()
         _ = try? await cleaner.clean("warm up the model before timing it", context: CleanupContext())

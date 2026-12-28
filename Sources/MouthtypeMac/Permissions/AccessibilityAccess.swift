@@ -68,6 +68,8 @@ final class AccessibilityAccess {
         let granted = probe()
         if granted != isGranted {
             isGranted = granted
+            // Polling stopped at the grant, so it starts again to see it come back.
+            if !granted { poll() }
             onChange?(granted)
         }
         return granted
@@ -75,7 +77,8 @@ final class AccessibilityAccess {
 
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
-    static func statusText(granted: Bool) -> String {
-        granted ? "Accessibility: allowed" : "Accessibility: needed"
+    static func statusText(granted: Bool, copyOnly: Bool = false) -> String {
+        if copyOnly { return "Copies your words · Accessibility adds pasting" }
+        return granted ? "Accessibility: allowed" : "Accessibility: needed"
     }
 }

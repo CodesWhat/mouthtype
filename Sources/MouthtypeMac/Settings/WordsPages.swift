@@ -1,29 +1,22 @@
 import SwiftUI
 
-/// The Dictionary page: serif header, then suggestions, the saved words, and New word as a sheet. It scrolls as one page.
+/// The Dictionary page, or why there is none. `SpellingEditorView` is the whole page: title row, suggestions and words.
 struct SavedSpellingsPage: View {
     var model: SettingsModel
 
     var body: some View {
         if let editor = model.spellings, let suggestions = model.spellingSuggestions {
-            DesignPage(
-                title: "Your names, spelled right.",
-                summary: "Teach Mouthtype the words it keeps mishearing. Save a spelling once and it sticks."
-            ) {
-                SpellingEditorView(editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced() } })
-            }
+            SpellingEditorView(
+                editor: editor, suggestions: suggestions, revealAdvanced: { if model.resolveDraft(.leaving) { model.revealAdvanced(.boostWords) } })
         } else {
-            DesignPage(title: "Your names, spelled right.") {
-                DesignSection(eyebrow: "Saved spellings") {
-                    Text("Saved spellings are unavailable.").font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                }
+            DesignPage(title: SettingsPage.dictionary.headline, titleIdentifier: "dictionary-title") {
+                WordsEmptyNote(text: "Saved spellings are unavailable.", identifier: "spelling-unavailable")
             }
         }
     }
 }
 
-/// The Transforms page body. The page header and scrolling come from `DesignPage` in `SettingsPageHosts`.
+/// The Transforms page, or why there is none. `PhraseEditorView` is the whole page: title row, tabs and lists.
 struct PhrasesPage: View {
     var model: SettingsModel
     var cleaner: (any CleanupModelManaging)?
@@ -32,7 +25,9 @@ struct PhrasesPage: View {
         if let editor = model.phrases {
             PhraseEditorView(editor: editor, transformModel: cleaner as? CleanupSelection, settings: model, customTransforms: model.customTransforms)
         } else {
-            Text("Phrases are unavailable.").font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
+            DesignPage(title: SettingsPage.transforms.headline, titleIdentifier: "transforms-title") {
+                WordsEmptyNote(text: "Phrases are unavailable.", identifier: "phrase-unavailable")
+            }
         }
     }
 }

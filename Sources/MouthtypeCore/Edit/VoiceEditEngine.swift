@@ -44,7 +44,7 @@ public actor VoiceEditEngine {
     }
 
     public func run(_ request: VoiceEditRequest) async -> VoiceEditResult {
-        guard !request.selection.allSatisfy(\.isWhitespace) else { return .refused(.emptySelection) }
+        guard request.isDraft || !request.selection.allSatisfy(\.isWhitespace) else { return .refused(.emptySelection) }
         guard !request.instruction.allSatisfy(\.isWhitespace) else { return .refused(.emptyInstruction) }
         if Task.isCancelled { return .cancelled }
         guard await model.isAvailable(waitingUpTo: readinessWait) else {
@@ -73,7 +73,9 @@ public actor VoiceEditEngine {
         }
         switch await work.value {
         case let .success(output):
-            switch VoiceEditGuard.judge(selection: request.selection, instruction: request.instruction, output: output) {
+            switch VoiceEditGuard.judge(
+                selection: request.selection, instruction: request.instruction, output: output, isDraft: request.isDraft
+            ) {
             case let .accepted(replacement): return .preview(replacement: replacement, instruction: request.instruction)
             case let .refused(reason): return .refused(reason)
             }

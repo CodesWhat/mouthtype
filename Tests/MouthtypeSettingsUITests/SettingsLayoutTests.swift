@@ -1,16 +1,17 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct SettingsLayoutTests {
-    private func makeModel(_ body: (UserDefaults) -> Void = { _ in }) throws -> (SettingsModel, () -> Void) {
-        let name = "SettingsLayout-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+    private func makeModel(_ body: (UserDefaults) -> Void = { _ in }) throws -> SettingsModel {
+        let name = TestDefaults.name("SettingsLayout")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         body(defaults)
-        return (SettingsModel(defaults: defaults), { defaults.removePersistentDomain(forName: name) })
+        return SettingsModel(defaults: defaults)
     }
 
     private func actions() -> SettingsActions {
@@ -23,22 +24,22 @@ import MouthtypeCore
 
     // MARK: Window
 
-    @Test func windowIs900By620WithMinimum860By600() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
-        let controller = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
+    @Test func windowIs1350By850WithMinimum900By620() throws {
+        let model = try makeModel()
+        let controller = SettingsWindow(
+            model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons,
+            visibleFrame: { _ in NSRect(x: 0, y: 0, width: 1920, height: 1050) })
         let window = try #require(controller.window)
-        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 900, height: 620))
-        #expect(window.contentMinSize == NSSize(width: 860, height: 600))
+        #expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 1350, height: 850))
+        #expect(window.contentMinSize == NSSize(width: 900, height: 620))
         #expect(window.styleMask.contains(.fullSizeContentView) && window.styleMask.contains(.resizable))
         #expect(window.titlebarAppearsTransparent && window.titleVisibility == .hidden)
         #expect(window.title == "Mouthtype Settings" && !window.isVisible)
-        #expect(SettingsTheme.sidebarWidth == 212)
+        #expect(SettingsTheme.sidebarWidth == 216)
     }
 
     @Test func sidebarIsGlassUnlessReduceTransparencyIsOn() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         let glass = SettingsWindow(model: model, actions: actions(), reduceTransparency: { false }, favicons: SettingsRender.favicons)
         #expect(glass.window?.contentView is NSGlassEffectView)
         #expect(glass.window?.backgroundColor == .clear)
@@ -54,13 +55,12 @@ import MouthtypeCore
         #expect(SettingsModalPage.visible(advanced: false).map(\.title) == ["General", "Microphone", "Mac", "Health"])
         #expect(SettingsModalPage.visible(advanced: true).map(\.title) == ["General", "Microphone", "Mac", "Health", "Advanced"])
         #expect(SettingsPage.allCases.map(\.symbol) == ["house", "chart.bar", "book.closed", "wand.and.stars", "textformat", "capsule"])
-        #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart.text.square", "slider.horizontal.3"])
+        #expect(SettingsModalPage.allCases.map(\.symbol) == ["gearshape", "mic", "laptopcomputer", "heart", "slider.horizontal.3"])
     }
 
     @Test func advancedSwitchPersistsAndAddsThePage() throws {
-        let name = "SettingsAdvanced-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsAdvanced")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         #expect(!model.advancedOptions)
         model.openSettings(.advanced)
@@ -76,8 +76,7 @@ import MouthtypeCore
     }
 
     @Test func nestedEditorsAttachToTheTopmostSheet() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         let controller = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
         let window = try #require(controller.window)
         #expect(controller.topmostWindow === window)
@@ -177,18 +176,16 @@ import MouthtypeCore
 
     // MARK: Layout
 
-    @Test func generalFitsTheModalWithoutScrolling() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+    /// The redrawn General page is taller than the panel, so it scrolls, but never sideways.
+    @Test func generalScrollsDownOnlyInsideTheModal() throws {
+        let model = try makeModel()
         for dark in [false, true] {
             model.modalPage = .general
             let (view, _) = SettingsRender.hostModal(model: model, actions: actions(), dark: dark)
             let scroll = try #require(descendants(of: view).compactMap { $0 as? NSScrollView }.first)
             let document = try #require(scroll.documentView)
-            print("MEASURED General dark=\(dark) content=\(document.frame.height) visible=\(scroll.contentView.bounds.height)")
-            #expect(
-                document.frame.height <= scroll.contentView.bounds.height + 1,
-                "General needs \(document.frame.height) pt but only \(scroll.contentView.bounds.height) pt is visible")
+            #expect(document.frame.width <= scroll.contentView.bounds.width + 1)
+            #expect(textsAreUntruncated(in: view).isEmpty, "\(textsAreUntruncated(in: view))")
         }
     }
 
@@ -224,9 +221,8 @@ import MouthtypeCore
 
     @Test func longMicrophoneNameKeepsMicrophonePageInsideTheModal() throws {
         let size = SettingsModalView.size
-        let name = "SettingsLayoutLong-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsLayoutLong")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         let model = longMicModel(defaults)
         model.modalPage = .microphone
@@ -254,8 +250,7 @@ import MouthtypeCore
     }
 
     @Test func updatesAndToneRowsStayReadableAtMinimumWidth() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.page = .style
         let (page, _) = SettingsRender.host(model: model, actions: actions(), dark: false, size: SettingsTheme.minimumSize)
         #expect(textsAreUntruncated(in: page).isEmpty, "Style: \(textsAreUntruncated(in: page))")
@@ -280,8 +275,7 @@ import MouthtypeCore
     }
 
     @Test func halfTypedWebsiteDomainSurvivesRebuildingTheView() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.websiteDomain = "slack"
         let first = SettingsWindow(model: model, actions: actions(), reduceTransparency: { true }, favicons: SettingsRender.favicons)
         let second = SettingsWindow(model: model, actions: actions(), reduceTransparency: { false }, favicons: SettingsRender.favicons)
@@ -306,7 +300,7 @@ import MouthtypeCore
         let titles = [
             "Microphone", "Shortcut", "Recording behavior", "Cleanup", "Quiet other audio", "Live words",
             "Recording sounds", "Launch at login", "Updates", "Remove fillers", "Spoken commands and lists", "Format numbers", "Learn from my corrections",
-            "Lowercase sentence starts", "Drop the final full stop", "Edit dictionary file…", "Pill style", "Pill size",
+            "Lowercase sentence starts", "Drop the final period", "Edit dictionary file…", "Pill style", "Pill size",
             "Text font", "Choose Font…", "Override individual fonts", "Keep completed recordings",
             "Completed audio size limit", "Download…", "Check for Updates…", "Set Up Mouthtype…", "Transcribe a file…",
         ]

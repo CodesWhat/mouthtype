@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -69,7 +70,7 @@ import Testing
         GlassPillEnvironment(materialAvailable: { available }, reduceTransparency: { reduceTransparency }, backdrop: { _ in backdrop })
     }
 
-    private func view(_ env: GlassPillEnvironment, scale: PillScale = .standard) -> GlassPillView {
+    private func view(_ env: GlassPillEnvironment, scale: PillScale = .small) -> GlassPillView {
         _ = NSApplication.shared
         return GlassPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize(for: scale)), size: scale, environment: env)
     }
@@ -100,7 +101,7 @@ import Testing
     }
 
     @Test func keepsClassicGeometryAndTheSolidStopControl() {
-        let classic = ClassicPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .standard)
+        let classic = ClassicPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .small)
         let glass = view(environment())
         for skin in [classic as any PillSkinView, glass] {
             skin.appear(reduceMotion: true)
@@ -110,12 +111,12 @@ import Testing
         #expect(Set(glass.controlFrames.keys) == [.cancel, .stop])
     }
 
-    @Test func largeIsTwiceStandard() {
-        let standard = view(environment())
-        let large = view(environment(), scale: .large)
-        for skin in [standard, large] { skin.appear(reduceMotion: true); skin.showRecording(locked: true) }
-        for control in [PillControl.cancel, .stop] {
-            #expect(large.controlFrames[control]!.width == standard.controlFrames[control]!.width * 2)
+    @Test func theControlsFollowTheSize() {
+        for (scale, side) in [(PillScale.small, CGFloat(18)), (.standard, 28), (.large, 38)] {
+            let skin = view(environment(), scale: scale)
+            skin.appear(reduceMotion: true)
+            skin.showRecording(locked: true)
+            #expect(skin.controlFrames.values.allSatisfy { $0.width == side })
         }
     }
 
@@ -211,14 +212,12 @@ private final class SamplerProbe: @unchecked Sendable {
         probe.gate.signal()
     }
 
-    private func suite() -> (UserDefaults, String) {
-        let name = "GlassBackdropCacheTests-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: name)!, name)
+    private func suite() -> UserDefaults {
+        TestDefaults.make("GlassBackdropCacheTests")
     }
 
     @Test func anUnrelatedDefaultsWriteDoesNotCountAsALookChange() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite()
         let cache = cache(SamplerProbe())
         cache.startObserving(defaults: defaults)
         defaults.set("x", forKey: "somethingElse")
@@ -226,22 +225,20 @@ private final class SamplerProbe: @unchecked Sendable {
     }
 
     @Test func aChangedLookCountsOnceThenSettles() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite()
         let cache = cache(SamplerProbe())
         cache.startObserving(defaults: defaults)
         PillSkinPreference.set(.glass, in: defaults)
         PillSizePreference.set(.large, in: defaults)
         // The writes above already reached the observer, so stage the look the last prewarm covered as stale.
-        cache.lastLook = .init(skin: .classic, size: .standard)
+        cache.lastLook = .init(skin: .classic, size: .small)
         #expect(cache.defaultsDidChange() == true)
         #expect(cache.lastLook == .init(skin: .glass, size: .large))
         #expect(cache.defaultsDidChange() == false)
     }
 
     @Test func theLookIsRecordedWhenObservingStarts() {
-        let (defaults, name) = suite()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = suite()
         PillSkinPreference.set(.matrix, in: defaults)
         let cache = cache(SamplerProbe())
         cache.startObserving(defaults: defaults)
@@ -259,7 +256,7 @@ private final class SamplerProbe: @unchecked Sendable {
             }
         )
         _ = NSApplication.shared
-        let glass = GlassPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .standard, environment: environment)
+        let glass = GlassPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .small, environment: environment)
         glass.appear(reduceMotion: true)
         #expect(glass.decision == .glass(.smoked))
         #expect(glass.showsMaterial)
@@ -270,7 +267,7 @@ private final class SamplerProbe: @unchecked Sendable {
 @MainActor
 @Suite struct GlassSampleRegionTests {
     @Test func theRegionIsTheHeldBodyNotThePanel() {
-        for scale in [PillScale.standard, .large] {
+        for scale in [PillScale.small, .standard, .large] {
             let panel = PillGeometry.panelSize(for: scale)
             let region = GlassPillView.heldBodyRegion(bounds: panel, size: scale, backing: 2)
             let metrics = ClassicPillLayout.Metrics(scale)
@@ -289,7 +286,7 @@ private final class SamplerProbe: @unchecked Sendable {
         let environment = GlassPillEnvironment(
             materialAvailable: { true }, reduceTransparency: { false }, backdrop: { _ in .init(luminance: 0.1, spread: 0.02) }
         )
-        return GlassPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .standard, environment: environment)
+        return GlassPillView(frame: NSRect(origin: .zero, size: PillGeometry.panelSize), size: .small, environment: environment)
     }
 
     private func transform(_ animation: CAAnimation?) -> CATransform3D? {

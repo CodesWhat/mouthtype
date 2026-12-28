@@ -103,10 +103,11 @@ import MouthtypeCore
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("scripts/mouthtype").path
 
-    private func run(_ arguments: [String]) async throws -> (status: Int32, out: String, err: String) {
+    private func run(_ arguments: [String], app: URL? = nil) async throws -> (status: Int32, out: String, err: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [Self.script] + arguments
+        if let app { process.environment = ["MOUTHTYPE_APP": app.path] }
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err
@@ -115,7 +116,7 @@ import MouthtypeCore
     }
 
     @Test(arguments: [
-        [], ["bogus"], ["Start"], ["start", "now"], ["stop", "extra"], ["copy-last", "x"],
+        [], ["mcp", "extra"], ["transcribe"], ["bogus"], ["Start"], ["start", "now"], ["stop", "extra"], ["copy-last", "x"],
         ["open", "nowhere"], ["open", "transcribeFile"], ["open", "savedSpellings"], ["open", "General"], ["open", "settings", "extra"], ["open", "page=general"],
         ["--help", "start"], ["-x"], [""],
     ])
@@ -126,12 +127,43 @@ import MouthtypeCore
         #expect(result.err.hasPrefix("usage: mouthtype"))
     }
 
+    @Test func transcriptionRequiresACapableAppAndForwardsTheExactArguments() async throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("Test \(UUID()).app")
+        defer { try? FileManager.default.removeItem(at: app) }
+        let binary = app.appendingPathComponent("Contents/MacOS/Mouthtype")
+        try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/bash\nprintf '%s\\n' \"$@\"\nexit 7\n".write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        let arguments = ["transcribe", "two words & *.wav", "--format", "json", "--speakers"]
+        let old = try await run(arguments, app: app)
+        #expect(old.status == 69)
+        #expect(old.out.isEmpty)
+        let oldMCP = try await run(["mcp"], app: app)
+        #expect(oldMCP.status == 69)
+        let oldServe = try await run(["serve"], app: app)
+        #expect(oldServe.status == 69)
+        #expect(oldServe.out.isEmpty)
+        let info = try PropertyListEncoder().encode(["MouthtypeFileCLI": true, "MouthtypeMCP": true, "MouthtypeServe": true])
+        try info.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let mcp = try await run(["mcp"], app: app)
+        #expect(mcp.status == 7)
+        #expect(mcp.out == "mcp\n")
+        let serve = try await run(["serve", "--port", "9000"], app: app)
+        #expect(serve.status == 7)
+        #expect(serve.out == "serve\n--port\n9000\n")
+        let result = try await run(arguments, app: app)
+        #expect(result.status == 7)
+        #expect(result.out == arguments.joined(separator: "\n") + "\n")
+        #expect(result.err.isEmpty)
+    }
+
     @Test(arguments: ["--help", "-h"])
     func helpPrintsUsageToStdoutAndSucceeds(flag: String) async throws {
         let result = try await run([flag])
         #expect(result.status == 0)
         #expect(result.err.isEmpty)
         #expect(result.out.hasPrefix("usage: mouthtype"))
+        #expect(result.out.contains("mouthtype serve [--port 8787]"))
         for verb in AutomationCommand.verbs { #expect(result.out.contains(verb)) }
         for page in AutomationPage.allCases { #expect(result.out.contains(page.rawValue)) }
     }

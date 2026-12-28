@@ -3,24 +3,49 @@ import MouthtypeCore
 
 // The seams the controller and pipeline run against, so the sequencing is tested with fakes.
 
+/// Keeps the display from idle sleep while audio is being recorded: a hands-free take has no key held and no input, and
+/// a sleeping display ends it.
+@MainActor
+protocol RecordingActivityHolding: AnyObject {
+    func begin() -> NSObjectProtocol
+    func end(_ activity: NSObjectProtocol)
+}
+
+@MainActor
+final class ProcessRecordingActivity: RecordingActivityHolding {
+    func begin() -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: .idleDisplaySleepDisabled, reason: "Recording a dictation")
+    }
+
+    func end(_ activity: NSObjectProtocol) { ProcessInfo.processInfo.endActivity(activity) }
+}
+
 @MainActor
 protocol DictationCapturing: AnyObject {
     func start(keyDownAtNanos: UInt64) async throws
     func stop() async throws -> CapturedAudio
     /// Like `stop`, but a capture cut short by the input going away is returned instead of thrown.
     func stopSalvaging() async throws -> CapturedAudio
-    /// What the recording in progress has captured from sample `offset` on.
-    func partialSamples(from offset: Int) async -> [Float]
+    /// `stopSalvaging` for a caller that blocks the main actor next: the stop doesn't wait for the main actor, so the
+    /// microphone isn't held open meanwhile.
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error>
+    /// What the recording in progress has captured from sample `offset` on, at most `maxCount` samples of it.
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
+    func setPaused(_ paused: Bool)
     func cancel() async
     /// Fired on the main actor when the input is lost mid-recording.
     var onInterrupted: (@MainActor () -> Void)? { get set }
 }
 
 extension DictationCapturing {
+    func setPaused(_ paused: Bool) {}
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio { PreviewAudio(samples: [], capturedSampleCount: 0) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
-    func partialSamples(from offset: Int) async -> [Float] { [] }
+    /// For fakes: this one does wait for the main actor. A real capture gives its own.
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error> { Task { try await stopSalvaging() } }
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
+    func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
     var onInterrupted: (@MainActor () -> Void)? {
         get { nil }
         set {}
@@ -47,6 +72,9 @@ protocol DictationEngine: AnyObject, Sendable {
     func ensurePrepared(for language: DictationLanguageRequest) async throws
     /// Whether the engine a take in `language` reads with is loaded, so it can be transcribed even while a newer selection loads.
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool
+    /// The engine that would read a take in `language` right now, which may be Whisper standing in for Parakeet. Nil when
+    /// that isn't known yet.
+    func readingEngineID(for language: DictationLanguageRequest) -> String?
     /// Whether the load in progress is the selection loading the engine a take in `language` reads with, so a take can
     /// wait for it instead of starting a second load.
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool
@@ -68,6 +96,7 @@ extension DictationEngine {
     func ensurePrepared(for language: DictationLanguageRequest) async throws {}
     func hasPreparedEngine(for language: DictationLanguageRequest) -> Bool { readiness == .ready }
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool { readiness == .loading }
+    func readingEngineID(for language: DictationLanguageRequest) -> String? { nil }
 }
 
 /// Every write is async so a real store keeps its blocking database calls off the main actor.
@@ -87,6 +116,8 @@ protocol DictationStoring: Sendable {
     func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws
     /// Records a secure-field take's outcome and scrubs it in one transaction.
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws
+    /// Marks a row still under way as a password field's and drops any text it holds.
+    func markSecure(_ id: String) async throws
 }
 
 extension DictationStoring {
@@ -94,6 +125,7 @@ extension DictationStoring {
         try await finish(id, status: status, errorMessage: errorMessage)
     }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {}
+    func markSecure(_ id: String) async throws {}
 }
 
 protocol DictationArchiving: Sendable {
@@ -116,12 +148,25 @@ extension DictationArchiving {
     func remove(id: String) {}
 }
 
+/// What a focus read of the lock screen's own password field counts for.
+enum LockScreenRule: Sendable {
+    /// No answer if the screen is away around the read.
+    case whenAway
+    /// No answer: the lock itself ended the recording, whatever the system says yet. The take's later reads keep this.
+    case away
+    /// A password field like any other, and the take is discarded: it started on the lock screen and its start field wasn't
+    /// confirmed as ordinary text.
+    case counts
+}
+
 @MainActor
 protocol DictationInserting: AnyObject {
     func snapshotApplication() -> FocusSnapshot
     func snapshotFocus() -> FocusSnapshot
     /// Only the app and focused element: what a key-up records to compare against when the text is ready.
     func snapshotIdentity() -> FocusSnapshot
+    /// Whether some app holds Secure Input, as a password field does.
+    var isSecureInputEnabled: Bool { get }
     /// The detailed read behind `snapshotFocus()` for the app `base` names, as a blocking closure to run off the main actor
     /// within `budget`. Nil when it can't be read that way; the caller then reads `snapshotFocus()` itself.
     func detailedFocusReader(for base: FocusSnapshot, budget: TimeInterval) -> (@Sendable () -> FocusSnapshot?)?
@@ -131,6 +176,14 @@ protocol DictationInserting: AnyObject {
     /// The focused field when it is positively a secure (password) field and the screen is back to be read. A failed read, or
     /// Secure Input alone, is not that. Nil when the screen is away, since the field can't be told apart from the lock screen.
     func secureDestination() -> FocusSnapshot?
+    /// `snapshotIdentity()` and `secureDestination()` for a take with its own `LockScreenRule`.
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot?
+    /// Whether a start read is positively an ordinary text field, and not one on the lock screen.
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool
+    /// Whether a start read is of the lock screen's password field with the screen away. `awaySince` is a lock or sleep seen
+    /// since the press.
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool
     /// Like `deliver(_:startFocus:)`, holding the text back for a Copy card when delivery's own first read of the focus
     /// differs from `releaseFocus`, what had focus when the key came up.
     func deliver(_ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?) async -> DeliveryResult
@@ -141,7 +194,7 @@ protocol DictationInserting: AnyObject {
     /// stops there and the text waits on a Copy card.
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
@@ -174,7 +227,7 @@ extension DictationInserting {
         if let releaseFocus, releaseFocus.hasChanged(to: snapshotFocus()) {
             remember(text)
             return DeliveryResult(
-                method: .none, outcome: .failed("Focus changed before the text was typed"), focusMoved: true, target: nil, finalText: text)
+                method: .none, outcome: .failed(DeliveryResult.focusChangedReason), focusMoved: true, target: nil, finalText: text)
         }
         return await deliver(text, startFocus: startFocus)
     }
@@ -183,11 +236,15 @@ extension DictationInserting {
     }
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     func secureDestination() -> FocusSnapshot? { nil }
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot { snapshotIdentity() }
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? { secureDestination() }
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool { read.isConfirmedNormalField }
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool { false }
     func websiteHostReader(for snapshot: FocusSnapshot) -> (@Sendable () -> String?)? { nil }
     func observeVerification(_ handler: @escaping @MainActor (PasteVerification) -> Void) {}
     func cancelVerification() {}
@@ -217,21 +274,15 @@ protocol DictationPill: AnyObject {
     func showMessage(_ message: PillMessage, duration: TimeInterval)
     /// A message over a take still processing; a click on it cancels the take, like the processing pill.
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval)
-    /// The line shown under a delivery card, held until `hideCardMessage`.
-    func showCardMessage(_ message: PillMessage)
-    /// Takes the pill down only if it is still showing the card's line.
-    func hideCardMessage()
-    /// True while the pill is showing a card's line.
-    var cardHeld: Bool { get }
     func hide()
+    /// A message that leaves by itself is up, which a card arriving leaves to run out.
+    var hasTimedMessage: Bool { get }
 }
 
 extension DictationPill {
+    var hasTimedMessage: Bool { false }
     func showPreview(_ text: String) {}
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) { showMessage(message, duration: duration) }
-    func showCardMessage(_ message: PillMessage) {}
-    func hideCardMessage() {}
-    var cardHeld: Bool { false }
     func showMessage(_ text: String, duration: TimeInterval) {
         showMessage(PillMessage(text), duration: duration)
     }
@@ -325,13 +376,24 @@ final class MicCapture: DictationCapturing {
     }
     func stop() async throws -> CapturedAudio { try await stop(salvaging: false) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop(salvaging: true) }
-    func partialSamples(from offset: Int) async -> [Float] {
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error> {
+        guard let held else { return Task { throw CaptureError.notRecording } }
+        // The claim is read here. The stop itself runs on the capture's actor and never needs the main actor.
+        let capture = capture
+        let stop = Task.detached(priority: Task.currentPriority) { try await capture.stop(held, salvaging: true) }
+        return Task { try settle(held, await stop.result) }
+    }
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
         guard let held else { return [] }
-        return await capture.partialSamples(from: offset, lease: held)
+        return await capture.partialSamples(from: offset, maxCount: maxCount, lease: held)
     }
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio {
         guard let held else { return PreviewAudio(samples: [], capturedSampleCount: 0) }
         return await capture.previewSnapshot(maxSamples: maxSamples, lease: held)
+    }
+    func setPaused(_ paused: Bool) {
+        guard let held else { return }
+        capture.setPaused(paused, lease: held)
     }
     func cancel() async {
         guard let held else { return }
@@ -341,16 +403,21 @@ final class MicCapture: DictationCapturing {
 
     private func stop(salvaging: Bool) async throws -> CapturedAudio {
         guard let held else { throw CaptureError.notRecording }
+        let result: Result<CapturedAudio, any Error>
         do {
-            let audio = try await capture.stop(held, salvaging: salvaging)
-            release(held)
-            return audio
+            result = .success(try await capture.stop(held, salvaging: salvaging))
         } catch {
-            // The same for a stop that beats its own start to the capture.
-            if case CaptureError.notRecording = error, starting { throw error }
-            release(held)
-            throw error
+            result = .failure(error)
         }
+        return try settle(held, result)
+    }
+
+    /// Frees the claim once the capture has answered `lease`'s stop.
+    private func settle(_ lease: CaptureLease, _ stop: Result<CapturedAudio, any Error>) throws -> CapturedAudio {
+        // The same for a stop that beats its own start to the capture.
+        if case let .failure(error) = stop, case CaptureError.notRecording = error, starting { throw error }
+        release(lease)
+        return try stop.get()
     }
 
     var onInterrupted: (@MainActor () -> Void)?
@@ -413,6 +480,10 @@ final class HostEngine: DictationEngine {
         host.hasLoadedEngine(for: language)
     }
 
+    func readingEngineID(for language: DictationLanguageRequest) -> String? {
+        host.readingEngineID(for: language)
+    }
+
     func selectionIsLoadingEngine(for language: DictationLanguageRequest) -> Bool {
         host.isSelecting(language.speechEngineID)
     }
@@ -463,6 +534,7 @@ struct TranscriptStoreWriter: DictationStoring {
         try store.finishSecure(id, status: status, errorMessage: errorMessage)
     }
     func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws { try store.finishSecureTake(id, record) }
+    func markSecure(_ id: String) async throws { try store.scrubSecureTake(id) }
 }
 
 extension AudioArchive: DictationArchiving {

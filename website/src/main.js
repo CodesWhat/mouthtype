@@ -29,8 +29,8 @@ document.querySelectorAll('input[name="skin"]').forEach((input) => {
     preview.src = classic
       ? "/assets/classic-recording.png"
       : "/assets/hifi-recording.png";
-    preview.width = classic ? 416 : 584;
-    preview.height = classic ? 112 : 128;
+    preview.width = classic ? 556 : 1020;
+    preview.height = classic ? 112 : 192;
     preview.alt = `Mouthtype ${name} recording pill`;
     description.setAttribute(
       "aria-label",

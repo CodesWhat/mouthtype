@@ -1,4 +1,4 @@
-import { test, expect, INGESTION_ORIGIN } from "./fixtures.js";
+import { test, expect, INGESTION_ORIGIN, textContrast } from "./fixtures.js";
 import {
   DAILY_WRITING_MINUTES,
   ELITE_TYPIST_WPM,
@@ -17,7 +17,7 @@ import {
   speedup,
 } from "../src/wpm-math.js";
 
-const ORANGE = "rgb(239, 139, 67)";
+const ORANGE = "rgb(168, 80, 15)";
 
 // Math.random() of 0 always picks the first sentence, so runs are repeatable.
 async function open(page, { random = 0, clock = true } = {}) {
@@ -424,4 +424,45 @@ test("fits a phone screen", async ({ page }) => {
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflowPros).toBeLessThanOrEqual(0);
+});
+
+test("the wrong letters and the try-again note are readable on white and on panel gray", async ({ page }) => {
+  const target = await open(page);
+  await startTyping(page);
+  await page.getByLabel("Type the sentence above").click();
+  await page.keyboard.type(target[0] === "x" ? "z" : "x");
+  const wrong = page.locator("#wpm-sentence i[data-bad]");
+  await expect(wrong).toHaveCSS("text-decoration-line", "underline");
+  const [letter] = await wrong.evaluate(textContrast);
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await speakFor(page, 500);
+  const [note] = await page.locator("#wpm-speak-note").evaluate(textContrast);
+  expect(letter.ratio).toBeGreaterThanOrEqual(4.5);
+  expect(note.ratio).toBeGreaterThanOrEqual(4.5);
+  // Both on the panel color too, which is the other surface the variable is meant for.
+  for (const selector of ["#wpm-speak-note", "#speed .wpm-lab"]) {
+    await page.locator(selector).evaluate((node) => (node.style.background = "var(--panel)"));
+  }
+  const [onPanel] = await page.locator("#wpm-speak-note").evaluate(textContrast);
+  expect(onPanel.ratio).toBeGreaterThanOrEqual(4.5);
+});
+
+test("all text in every speed test state meets contrast", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const target = await open(page);
+  const card = page.locator("#speed");
+  const low = async (state) =>
+    (await card.evaluate(textContrast))
+      .filter(({ ratio, needed }) => ratio < needed)
+      .map((result) => ({ state, ...result }));
+  const failures = await low("start");
+  await typeIn(page, target, target.length * 200, { typo: true });
+  failures.push(...(await low("speak")));
+  await speakFor(page, 500);
+  failures.push(...(await low("try again")));
+  await speakFor(page, countWords(target) * 400);
+  failures.push(...(await low("result")));
+  await page.getByRole("button", { name: /Think you're fast/ }).click();
+  failures.push(...(await low("pros")));
+  expect(failures).toEqual([]);
 });

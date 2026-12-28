@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { measureFocusRing } from "./focus-ring.mjs";
 
 const GUIDE = "/dictating/";
 
@@ -110,3 +111,110 @@ test("search opens, finds a page and closes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
+
+for (const [colorScheme, route] of [
+  ["light", "/dictionary/"],
+  ["dark", "/automation/url-scheme-and-cli/"],
+]) {
+  test.describe(`${colorScheme} code highlighting`, () => {
+    test.use({ colorScheme });
+
+    test("the code text meets WCAG AA contrast", async ({ page }) => {
+      await page.goto(route);
+      await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${colorScheme}\\b`));
+      const ratios = await page.locator("figure.shiki code span[style]").evaluateAll((spans) => {
+        function luminance(color) {
+          const rgb = color
+            .match(/\d+(?:\.\d+)?/g)
+            .slice(0, 3)
+            .map(Number);
+          const linear = rgb.map((channel) => {
+            const value = channel / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        }
+
+        return spans
+          .filter((span) => span.textContent.trim())
+          .map((span) => {
+            const foreground = luminance(getComputedStyle(span).color);
+            const background = luminance(getComputedStyle(span.closest("figure")).backgroundColor);
+            return (
+              (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+            );
+          });
+      });
+      expect(ratios.length).toBeGreaterThan(0);
+      expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+}
+
+// WCAG 1.4.11 asks 3:1 of a focus indicator. Measured from painted pixels, whatever draws it.
+for (const colorScheme of ["light", "dark"]) {
+  test.describe(`${colorScheme} focus rings`, () => {
+    test.use({ colorScheme });
+
+    async function check(page, controls) {
+      const rings = {};
+      for (const [name, locator] of Object.entries(controls)) {
+        rings[name] = await measureFocusRing(page, locator.first());
+      }
+      const weak = Object.entries(rings).filter(
+        ([, ring]) => !ring.focusVisible || ring.ratio < 3 || ring.sides < 0.9,
+      );
+      expect(weak).toEqual([]);
+    }
+
+    test("reach 3:1 on desktop controls", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto("/automation/url-scheme-and-cli/", { waitUntil: "networkidle" });
+      const sidebar = page.locator("#nd-sidebar");
+      const article = page.locator("#nd-page");
+      await check(page, {
+        "search button": sidebar.locator("[data-search-full]"),
+        "theme toggle": sidebar.getByRole("button", { name: /Switch to .* theme/ }),
+        "collapse sidebar": sidebar.getByRole("button", { name: "Collapse Sidebar" }),
+        "sidebar link": sidebar.getByRole("link", { name: "Download" }),
+        "current sidebar link": sidebar.locator('a[data-active="true"]'),
+        "sidebar folder": sidebar.getByRole("button", { name: "Privacy and data" }),
+        "table of contents link": page.locator('#nd-toc a[href^="#"]'),
+        "code copy button": article.getByRole("button", { name: "Copy Text" }),
+        "code block": article.locator("figure [tabindex='0']"),
+        "previous card": article.locator(':scope > div:last-child a:has-text("Automation")'),
+        "next card": article.locator(':scope > div:last-child a:has-text("Editor hints")'),
+      });
+      await page.goto("/dictating/", { waitUntil: "networkidle" });
+      await check(page, { "link in body text": page.locator(".prose p a") });
+    });
+
+    test("reach 3:1 in the narrow window contents list", async ({ page }) => {
+      await page.setViewportSize({ width: 900, height: 800 });
+      await page.goto("/automation/url-scheme-and-cli/", { waitUntil: "networkidle" });
+      await page.locator("#nd-tocnav button, header button[aria-expanded]").last().press("Enter");
+      await check(page, {
+        "contents link": page.locator('[data-toc-popover-content] a[href^="#"]'),
+      });
+    });
+
+    test("reach 3:1 on the phone menu", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 780 });
+      await page.goto("/dictating/", { waitUntil: "networkidle" });
+      const open = page.getByRole("button", { name: "Open Sidebar" });
+      await check(page, {
+        "menu button": open,
+        "search icon": page.locator("#nd-subnav").getByRole("button", { name: "Open Search" }),
+      });
+      // By keyboard: after a mouse click WebKit and Firefox stop matching :focus-visible.
+      await open.first().press("Enter");
+      const drawer = page.locator("#nd-sidebar-mobile");
+      await expect(drawer).toHaveAttribute("data-state", "open");
+      await check(page, {
+        "close button": drawer.getByRole("button", { name: "Close Sidebar" }),
+        "drawer link": drawer.getByRole("link", { name: "Download" }),
+        "drawer folder": drawer.getByRole("button", { name: "Privacy and data" }),
+      });
+    });
+  });
+}

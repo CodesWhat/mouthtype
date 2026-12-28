@@ -30,6 +30,27 @@ private actor InferenceProbe {
 private enum InferenceFailure: Error { case failed }
 
 @Suite struct ParakeetInferenceGateTests {
+    /// The engine runs a file's rescoring inside the gate, where it has to still know it is a file.
+    @Test func theFileFlagSurvivesTheGateEvenWhenTheJobHadToQueue() async throws {
+        let access = ParakeetInferenceGate()
+        let direct = try await VocabularyBooster.$rescoringFile.withValue(true) {
+            try await access.withFinal { VocabularyBooster.rescoringFile }
+        }
+        #expect(direct)
+        let latch = InferenceLatch()
+        let holder = Task { try await access.withFinal { await latch.wait() } }
+        while await latch.arrivals == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        let queued = Task {
+            try await VocabularyBooster.$rescoringFile.withValue(true) {
+                try await access.withFinal { VocabularyBooster.rescoringFile }
+            }
+        }
+        while await access.queuedFinalCount == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        await latch.release()
+        #expect(try await queued.value)
+        try await holder.value
+    }
+
     private func until(_ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
         for _ in 0..<4_000 {
             if await condition() { return }

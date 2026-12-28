@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 @testable import MouthtypeMac
@@ -12,8 +13,8 @@ import Testing
     }
 
     private func isolatedDefaults() throws -> (UserDefaults, String) {
-        let name = "TypingCalibrationModelTests-\(UUID().uuidString)"
-        return (try #require(UserDefaults(suiteName: name)), name)
+        let name = TestDefaults.name("TypingCalibrationModelTests")
+        return (try #require(TestDefaults.suite(name)), name)
     }
 
     private func makeModel(
@@ -43,7 +44,6 @@ import Testing
 
     @Test func acceptingStoresOnlyTheSpeedAndSurvivesRelaunch() throws {
         let (defaults, name) = try isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
         let clock = Clock()
         var notified = 0
         let model = makeModel(defaults, clock: clock, accepted: { notified += 1 })
@@ -53,7 +53,7 @@ import Testing
         model.accept()
         #expect(model.baseline == 60 && notified == 1)
         #expect(Set((defaults.persistentDomain(forName: name) ?? [:]).keys) == [TypingBaselinePreference.key])
-        let relaunched = makeModel(try #require(UserDefaults(suiteName: name)), clock: clock)
+        let relaunched = makeModel(try #require(TestDefaults.suite(name)), clock: clock)
         #expect(relaunched.baseline == 60 && relaunched.isCustomBaseline)
         relaunched.reset()
         #expect(relaunched.baseline == 40 && !relaunched.isCustomBaseline)
@@ -61,7 +61,6 @@ import Testing
 
     @Test func retryAndCancelLeaveTheBaselineAlone() throws {
         let (defaults, name) = try isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
         let clock = Clock()
         let model = makeModel(defaults, clock: clock)
         run(model, clock: clock, characters: 300, seconds: 60)
@@ -78,8 +77,7 @@ import Testing
     }
 
     @Test func acceptedSpeedChangesMinutesSavedInTheSnapshot() async throws {
-        let (defaults, name) = try isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, _) = try isolatedDefaults()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-typing-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("mouthtype.sqlite"))
@@ -102,8 +100,7 @@ import Testing
     }
 
     @Test func pastedPassageOffersNoResultAndNothingToAccept() throws {
-        let (defaults, name) = try isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, _) = try isolatedDefaults()
         let clock = Clock()
         let model = makeModel(defaults, clock: clock)
         model.start()
@@ -119,8 +116,7 @@ import Testing
     }
 
     @Test func closingClearsTypedTextAndFinishedRunsButKeepsTheBaseline() throws {
-        let (defaults, name) = try isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, _) = try isolatedDefaults()
         let clock = Clock()
         let model = makeModel(defaults, clock: clock)
         model.open()
@@ -140,8 +136,7 @@ import Testing
     }
 
     @Test func tickingPastTheMinuteFinishesTheRun() throws {
-        let (defaults, name) = try isolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (defaults, _) = try isolatedDefaults()
         let clock = Clock()
         let model = makeModel(defaults, clock: clock)
         model.start()

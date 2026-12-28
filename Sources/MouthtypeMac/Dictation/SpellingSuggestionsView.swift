@@ -2,7 +2,7 @@ import MouthtypeCore
 import SwiftUI
 
 /// Suggestions at the top of the Dictionary page: one card of rows, then a collapsed Maybe row for the weaker guesses.
-/// One short note when there is nothing to offer.
+/// One short note when there is nothing to offer and no words yet; with words and nothing to say, the section takes no room.
 struct SpellingSuggestionsSection: View {
     var model: SpellingSuggestionsModel
     var editor: SpellingEditor
@@ -11,34 +11,39 @@ struct SpellingSuggestionsSection: View {
     @State private var showMaybe = false
 
     var body: some View {
+        if !model.suggestions.isEmpty || editor.items.isEmpty || model.undo != nil || model.error != nil {
+            content.padding(.bottom, 22)
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
-            DesignEyebrow(model.suggestions.isEmpty ? "Suggestions" : "Suggestions · heard a lot lately")
-            DesignCard {
-                if model.suggestions.isEmpty {
-                    Text("No suggestions yet. Mouthtype looks at your recent takes for names it keeps mishearing.")
-                        .font(DesignFont.sans(DesignFont.body)).foregroundStyle(DesignPalette.ink2)
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        .accessibilityIdentifier("spelling-suggestions-empty")
-                } else {
+            if !model.suggestions.isEmpty {
+                Text("Suggestions, heard a lot lately").font(DesignFont.sans(14.5, .semibold)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                DesignList {
                     ForEach(model.confident) { row($0, expanded: expandFirst && $0.id == model.confident.first?.id) }
                     if !model.maybe.isEmpty {
                         maybeToggle
                         if showMaybe { ForEach(model.maybe) { row($0, expanded: false) } }
                     }
                 }
+            } else if editor.items.isEmpty {
+                Text("No suggestions yet. Mouthtype looks at your recent takes for names it keeps mishearing.")
+                    .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("spelling-suggestions-empty")
             }
             if let undo = model.undo {
                 HStack(spacing: 8) {
-                    Label(undo.message, systemImage: "checkmark.circle").font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
+                    Label(undo.message, systemImage: "checkmark.circle").font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Undo") { model.undoLast() }.buttonStyle(.designSecondary).disabled(editor.isDirty || editor.loadFailed)
                         .accessibilityLabel("Undo: \(undo.message)").accessibilityIdentifier("spelling-suggestion-undo")
-                }.padding(.horizontal, 4)
+                }
             }
             if let error = model.error {
-                Label(error, systemImage: "exclamationmark.circle").font(DesignFont.sans(DesignFont.detail)).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+                WordsErrorLine(text: error)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,8 +62,8 @@ struct SpellingSuggestionsSection: View {
                 Text("Maybe · \(count) weaker guess\(count == 1 ? "" : "es")").fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .font(DesignFont.sans(DesignFont.detail, .medium)).foregroundStyle(DesignPalette.ink2)
-            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading).contentShape(Rectangle())
+            .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Maybe, \(count) weaker guess\(count == 1 ? "" : "es")")
@@ -99,15 +104,18 @@ struct SpellingSuggestionRow: View {
             }
             if expanded {
                 VStack(alignment: .leading, spacing: 4) {
+                    if suggestion.kind != .removeHazard {
+                        Text(Self.reason(suggestion)).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                    }
                     ForEach(Array(suggestion.evidence.prefix(5).enumerated()), id: \.offset) { _, item in
                         Text(Self.highlighted(item.fragment, terms: suggestion.heardForms + [suggestion.written]))
-                            .font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink)
+                            .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                }.padding(.leading, 4).padding(.bottom, 4)
+                }.padding(.bottom, 4)
             }
         }
-        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 6).frame(minHeight: 42)
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 53)
         .accessibilityElement(children: .contain)
     }
 
@@ -115,23 +123,17 @@ struct SpellingSuggestionRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if suggestion.kind == .removeHazard {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.title(suggestion)).font(DesignFont.sans(DesignFont.body, .semibold)).foregroundStyle(DesignPalette.ink)
+                    Text(Self.title(suggestion)).font(DesignFont.sans(14.5, .semibold)).foregroundStyle(DesignPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(Self.reason(suggestion)).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
+                    Text(Self.reason(suggestion)).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                HeardFlow(spacing: 6) {
-                    Text(suggestion.written).font(DesignFont.sans(DesignFont.body, .semibold)).foregroundStyle(DesignPalette.ink)
+                HeardFlow(spacing: 8) {
+                    Text(suggestion.written).font(DesignFont.sans(14.5, .semibold)).foregroundStyle(DesignPalette.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("for").font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
-                    ForEach(suggestion.heardForms, id: \.self) { form in
-                        Text(form).font(DesignFont.mono(11)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(DesignPalette.sel))
-                    }
-                    Text("· " + Self.reason(suggestion).replacingOccurrences(of: "Heard ", with: "")).font(DesignFont.sans(DesignFont.detail))
-                        .foregroundStyle(DesignPalette.ink2)
+                    Text("for").font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                    ForEach(suggestion.heardForms, id: \.self) { HeardChip(text: $0) }
                 }
             }
         }
@@ -140,31 +142,25 @@ struct SpellingSuggestionRow: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
             if !suggestion.evidence.isEmpty {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    Text(expanded ? "Hide examples" : "Examples").font(DesignFont.sans(DesignFont.detail, .medium))
-                        .foregroundStyle(DesignPalette.ink2).padding(.horizontal, 10).frame(minHeight: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "Hide examples for \(Self.title(suggestion))" : "Show examples for \(Self.title(suggestion))")
+                Button(expanded ? "Hide examples" : "Examples") { expanded.toggle() }
+                    .buttonStyle(HomeQuietButtonStyle()).fixedSize()
+                    .accessibilityLabel(expanded ? "Hide examples for \(Self.title(suggestion))" : "Show examples for \(Self.title(suggestion))")
             }
             if suggestion.kind == .removeHazard {
-                Button("Remove") { model.remove(suggestion) }.buttonStyle(.designSecondary).disabled(busy)
+                Button("Remove") { model.remove(suggestion) }.buttonStyle(.designSecondaryLarge).disabled(busy).fixedSize()
                     .accessibilityLabel("Remove: \(Self.title(suggestion))")
             } else {
-                Button("Add") { model.add(suggestion) }.buttonStyle(.designPrimary).disabled(busy)
+                Button("Add") { model.add(suggestion) }.buttonStyle(.designSecondaryLarge).disabled(busy).fixedSize()
                     .accessibilityLabel("Add: \(Self.title(suggestion))")
             }
             Button {
                 model.dismiss(suggestion)
             } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DesignPalette.ink3)
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                Image(systemName: "xmark")
             }
-            .buttonStyle(.plain).accessibilityLabel("Dismiss: \(Self.title(suggestion))")
+            .buttonStyle(WordsIconButtonStyle()).accessibilityLabel("Dismiss: \(Self.title(suggestion))")
         }
     }
 

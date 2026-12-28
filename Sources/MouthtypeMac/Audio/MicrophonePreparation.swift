@@ -5,10 +5,12 @@ import Observation
     private(set) var isPrepared = false
     private(set) var isPreparing = false
     private(set) var error: String?
+    /// The last settled answer: a prepare or start in flight leaves it alone, and only a failure or an invalidation takes it back.
+    private(set) var isUsable = false
     private var revision: UInt64 = 0
     private var starts: UInt64 = 0
 
-    func invalidate() { revision &+= 1; isPrepared = false; error = nil }
+    func invalidate() { revision &+= 1; isPrepared = false; isUsable = false; error = nil }
 
     func start(_ operation: @MainActor () async throws -> Void) async throws {
         starts &+= 1
@@ -17,10 +19,11 @@ import Observation
         error = nil
         do {
             try await operation()
-            if revision == current, starts == started { isPrepared = true; error = nil }
+            if revision == current, starts == started { isPrepared = true; isUsable = true; error = nil }
         } catch {
             if revision == current, starts == started {
                 isPrepared = false
+                isUsable = false
                 self.error = error.localizedDescription
             }
             throw error
@@ -42,17 +45,20 @@ import Observation
                 guard starts == started else { return isPrepared }
                 if revision == current {
                     isPrepared = prepared
+                    isUsable = prepared
                     error = prepared ? nil : "Microphone preparation did not finish. Try preparing your input again."
                     return prepared
                 }
             } catch {
                 guard starts == started else { return isPrepared }
                 if revision == current {
+                    isUsable = false
                     self.error = error.localizedDescription
                     throw error
                 }
             }
         }
+        isUsable = false
         error = "Microphone choice changed. Prepare your input again."
         return false
     }

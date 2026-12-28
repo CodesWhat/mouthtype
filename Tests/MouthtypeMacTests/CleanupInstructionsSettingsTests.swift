@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -6,10 +7,7 @@ import MouthtypeCore
 @MainActor
 @Suite struct CleanupInstructionsSettingsTests {
     private func defaults() -> UserDefaults {
-        let suite = "mouthtype.instructions.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
+        TestDefaults.make("mouthtype.instructions.tests")
     }
 
     private func model(_ defaults: UserDefaults? = nil) -> SettingsModel {

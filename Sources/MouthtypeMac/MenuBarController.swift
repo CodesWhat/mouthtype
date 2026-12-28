@@ -28,6 +28,7 @@ extension MenuSection {
 @MainActor final class DailyMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     private var sections: [(section: any MenuSection, startsGroup: Bool, isFooter: Bool)] = []
+    private let startItem = NSMenuItem(title: "Start Dictation", action: nil, keyEquivalent: "")
     private let stopItem = NSMenuItem(title: "Stop Dictation", action: nil, keyEquivalent: "")
     private let cancelItem = NSMenuItem(title: "Cancel Dictation", action: nil, keyEquivalent: "")
     private let aboutItem = NSMenuItem(title: "About Mouthtype", action: nil, keyEquivalent: "")
@@ -35,6 +36,9 @@ extension MenuSection {
     /// A custom action rather than `terminate:`, since macOS 26 gives standard-action items a system icon and this menu is plain text.
     private let quitItem = NSMenuItem(title: "Quit", action: nil, keyEquivalent: "q")
     private var handsFree = false
+    var onStartDictation: (@MainActor () -> Void)? {
+        didSet { rebuild() }
+    }
     var onStopDictation: (@MainActor () -> Void)?
     var onCancelDictation: (@MainActor () -> Void)?
     var onRefresh: (@MainActor () -> Void)?
@@ -44,7 +48,7 @@ extension MenuSection {
         super.init()
         menu.delegate = self
         menu.autoenablesItems = false
-        for (item, action) in [(stopItem, #selector(stop)), (cancelItem, #selector(cancel)), (aboutItem, #selector(about)), (quitItem, #selector(quit))] {
+        for (item, action) in [(startItem, #selector(start)), (stopItem, #selector(stop)), (cancelItem, #selector(cancel)), (aboutItem, #selector(about)), (quitItem, #selector(quit))] {
             item.target = self
             item.action = action
         }
@@ -95,7 +99,11 @@ extension MenuSection {
     private func rebuild() {
         menu.removeAllItems()
         var groups: [[NSMenuItem]] = []
-        if handsFree { groups.append([stopItem, cancelItem]) }
+        if handsFree {
+            groups.append([stopItem, cancelItem])
+        } else if onStartDictation != nil {
+            groups.append([startItem])
+        }
         for entry in sections where !entry.isFooter {
             let visible = entry.section.items.filter { !$0.isHidden && !$0.isSeparatorItem }
             guard !visible.isEmpty else { continue }
@@ -109,6 +117,7 @@ extension MenuSection {
         }
     }
 
+    @objc private func start() { onStartDictation?() }
     @objc private func stop() { onStopDictation?() }
     @objc private func cancel() { onCancelDictation?() }
     @objc private func quit() { NSApp.terminate(nil) }
@@ -125,6 +134,10 @@ extension MenuSection {
 @MainActor public final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
     private let daily = DailyMenu()
+    var onStartDictation: (@MainActor () -> Void)? {
+        get { daily.onStartDictation }
+        set { daily.onStartDictation = newValue }
+    }
     var onStopDictation: (@MainActor () -> Void)? {
         get { daily.onStopDictation }
         set { daily.onStopDictation = newValue }

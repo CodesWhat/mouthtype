@@ -8,7 +8,7 @@ ARG UID=1000
 RUN dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nocaps install \
       kwin-wayland xdg-desktop-portal xdg-desktop-portal-kde \
       plasma-workspace layer-shell-qt \
-      pipewire pipewire-pulseaudio wireplumber \
+      pipewire pipewire-utils pipewire-pulseaudio wireplumber \
       at-spi2-core dbus-daemon dbus-tools \
       python3 python3-jeepney python3-gobject gtk3 \
       mesa-dri-drivers mesa-libEGL mesa-libgbm \

@@ -21,6 +21,27 @@ extension TranscriptStore {
         AND ((CAST(started_at AS INTEGER) + utc_offset_s) % 86400 + 86400) % 86400 < 14400
         """
 
+    /// For each level, the first local day with a take whose `value` reached it, among the takes `filter` keeps. One scan.
+    static func achievementFirstDaysSQL(levels: [Int], value: String, filter: String = "1") -> String {
+        let columns = levels.map { "MIN(CASE WHEN \(value) >= \($0) THEN local_day END)" }.joined(separator: ", ")
+        return "SELECT \(columns) \(achievementBase) AND \(filter)"
+    }
+
+    static var achievementLongestSQL: String {
+        achievementFirstDaysSQL(levels: AchievementCatalog.longestWordLevels, value: "words_final")
+    }
+
+    /// The same takes `StatsEngine` rates.
+    static var achievementWPMSQL: String {
+        let duration = achievementDuration
+        return achievementFirstDaysSQL(
+            levels: AchievementCatalog.wpmLevels, value: "words_final * 60000.0 / \(duration)",
+            filter: """
+                words_final >= \(StatsEngine.minWPMWords) AND \(duration) >= \(StatsEngine.minWPMDurationMs)
+                AND words_final * 60000.0 / \(duration) <= \(StatsEngine.maxPlausibleWPM)
+                """)
+    }
+
     static func fetchAchievementExtras(_ db: Database, calibrated: Bool) throws -> AchievementExtras {
         let duration = achievementDuration
         let base = achievementBase
@@ -47,10 +68,17 @@ extension TranscriptStore {
             sql: achievementAppsSQL)
         extras.distinctApps = apps.count
         if apps.count >= 3 { extras.thirdAppDay = apps[2]["first_day"] }
+        for level in AchievementCatalog.appLevels where apps.count >= level {
+            extras.levelDays["apps:\(level)"] = apps[level - 1]["first_day"]
+        }
 
         if let row = try Row.fetchOne(db, sql: achievementHandsFreeSQL) {
             extras.handsFreeCount = row["n"]
             extras.handsFreeFirstDay = row["first_day"]
+        }
+        for level in AchievementCatalog.handsFreeLevels where extras.handsFreeCount >= level {
+            extras.levelDays["hands:\(level)"] = try String.fetchOne(
+                db, sql: "SELECT local_day \(base) AND mode = 'hands_free' ORDER BY started_at LIMIT 1 OFFSET \(level - 1)")
         }
 
         let snippets = """
@@ -62,17 +90,29 @@ extension TranscriptStore {
             extras.snippetTenthDay = try String.fetchOne(
                 db, sql: "SELECT d.local_day \(snippets) ORDER BY d.started_at, e.id LIMIT 1 OFFSET 9")
         }
+        for level in AchievementCatalog.snippetLevels where extras.snippetCount >= level {
+            extras.levelDays["snippets:\(level)"] = try String.fetchOne(
+                db, sql: "SELECT d.local_day \(snippets) ORDER BY d.started_at, e.id LIMIT 1 OFFSET \(level - 1)")
+        }
 
-        if let row = try Row.fetchOne(
-            db,
-            sql: """
-                SELECT COUNT(*) AS n, MIN(d.local_day) AS first_day
-                FROM correction c JOIN dictation d ON d.id = c.dictation_id
-                WHERE c.kind = 'remember' AND c.accepted = 1 AND COALESCE(d.is_secure, 0) = 0
-                """)
-        {
+        let remembered = """
+            FROM correction c JOIN dictation d ON d.id = c.dictation_id
+            WHERE c.kind = 'remember' AND c.accepted = 1 AND COALESCE(d.is_secure, 0) = 0
+            """
+        if let row = try Row.fetchOne(db, sql: "SELECT COUNT(*) AS n, MIN(d.local_day) AS first_day \(remembered)") {
             extras.rememberedCount = row["n"]
             extras.firstRememberedDay = row["first_day"]
+        }
+        for level in AchievementCatalog.spellingLevels where extras.rememberedCount >= level {
+            extras.levelDays["spellings:\(level)"] = try String.fetchOne(
+                db, sql: "SELECT d.local_day \(remembered) ORDER BY d.started_at, c.id LIMIT 1 OFFSET \(level - 1)")
+        }
+
+        for (trophy, levels, sql) in [
+            ("longest", AchievementCatalog.longestWordLevels, achievementLongestSQL), ("wpm", AchievementCatalog.wpmLevels, achievementWPMSQL),
+        ] {
+            guard let row = try Row.fetchOne(db, sql: sql) else { continue }
+            for (index, level) in levels.enumerated() { extras.levelDays["\(trophy):\(level)"] = row[index] }
         }
 
         // The stored offset gives the local time of day, so the hour follows the zone the take was made in.

@@ -1,18 +1,18 @@
 import AppKit
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite struct LanguageMenuSectionTests {
-    private func makeDefaults() -> (UserDefaults, () -> Void) {
-        let name = "LanguageMenuSectionTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func makeDefaults() -> UserDefaults {
+        let name = TestDefaults.name("LanguageMenuSectionTests")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func listsAutoDetectAndCandidatesAndChecksTheSavedSetting() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         let section = LanguageMenuSection(
             current: { DictationLanguageSetting.load(defaults) },
             candidates: { [.german, .english] },
@@ -28,8 +28,7 @@ import Testing
     }
 
     @Test func anExplicitChoiceOutsideTheCandidatesStillAppearsChecked() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         DictationLanguageSetting.set(.explicit(.japanese), in: defaults)
         let section = LanguageMenuSection(
             current: { DictationLanguageSetting.load(defaults) }, candidates: { [.english] },
@@ -39,8 +38,7 @@ import Testing
     }
 
     @Test func choosingAnItemCallsTheSameSetterAsSettings() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         let model = SettingsModel(defaults: defaults)
         let section = LanguageMenuSection(
             current: { DictationLanguageSetting.load(defaults) }, candidates: { [.english, .german] },
@@ -54,9 +52,8 @@ import Testing
     }
 
     @Test func itemsAreDisabledWhileBusyAndMoreLanguagesOpensSettings() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
-        var busy = true
+        let defaults = makeDefaults()
+        let busy = true
         var opened = 0
         var picked = 0
         let section = LanguageMenuSection(
@@ -78,8 +75,7 @@ import Testing
     }
 
     @Test func itemsAreEnabledWhenIdleAndMoreLanguagesOpensSettings() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         var opened = 0
         let section = LanguageMenuSection(
             current: { DictationLanguageSetting.load(defaults) }, candidates: { [.english, .german] },
@@ -93,14 +89,13 @@ import Testing
     }
 
     @Test func aTakeStartingAfterTheMenuWasBuiltDisablesItOnTheNextUpdate() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
-        var busy = false
+        let defaults = makeDefaults()
+        let busy = Captured(false)
         let section = LanguageMenuSection(
             current: { DictationLanguageSetting.load(defaults) }, candidates: { [.english] },
-            select: { _ in }, isBusy: { busy }, openSettings: {})
+            select: { _ in }, isBusy: { busy.value }, openSettings: {})
         let menu = try #require(section.items.first?.submenu)
-        busy = true
+        busy.value = true
         menu.delegate?.menuNeedsUpdate?(menu)
         #expect(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { !$0.isEnabled })
     }

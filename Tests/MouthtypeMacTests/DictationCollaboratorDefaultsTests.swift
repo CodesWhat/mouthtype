@@ -61,6 +61,7 @@ private struct BareArchive: DictationArchiving {
 
 @MainActor
 private final class BareInserter: DictationInserting {
+    let isSecureInputEnabled = false
     var focus = FocusSnapshot(pid: 7, bundleID: "com.apple.Notes", appName: "Notes", role: "AXTextArea")
     var result = DeliveryResult(method: .paste, outcome: .unknown, focusMoved: false, target: nil, finalText: "delivered")
     private(set) var delivered: [String] = []
@@ -215,7 +216,7 @@ private final class BarePill: DictationPill {
         let take = LastTranscriptTake(id: "t", startedAt: Date(timeIntervalSince1970: 0), text: "hi")
         let viaTake = await inserter.deliver("a", startFocus: nil, releaseFocus: moved, take: take)
         #expect(viaTake.outcome == .failed("Focus changed before the text was typed"))
-        let viaHold = await inserter.deliver("b", startFocus: nil, releaseFocus: inserter.focus, take: take, hold: { true })
+        let viaHold = await inserter.deliver("b", startFocus: nil, releaseFocus: inserter.focus, take: take, sawSecureInput: false, hold: { true })
         #expect(viaHold.finalText == "delivered")
         #expect(inserter.delivered == ["b"])
         #expect(inserter.remembered == ["a"])
@@ -245,10 +246,7 @@ private final class BarePill: DictationPill {
 
     @Test func pillDefaults() {
         let pill = BarePill()
-        #expect(!pill.cardHeld)
         pill.showPreview("x")
-        pill.showCardMessage(PillMessage("card"))
-        pill.hideCardMessage()
         pill.showMessage("plain text", duration: 2)
         pill.showCancellableMessage(PillMessage("cancel me", isError: true), duration: 3)
         #expect(pill.messages.count == 2)

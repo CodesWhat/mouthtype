@@ -46,7 +46,7 @@ try {
       .paper p { margin: 0 0 22px; font: 48px/1 Serif; }
       .paper i { display: block; height: 1px; margin-top: 13px; background: #d7dce4; }
       .paper i:last-child { width: 70%; }
-      .pill { position: absolute; right: 48px; top: 376px; width: 330px; height: auto; transform: rotate(-3deg); }
+      .pill { position: absolute; right: 48px; top: 376px; width: 445px; height: auto; transform: rotate(-3deg); }
       footer { position: absolute; left: 66px; right: 66px; bottom: 43px; padding-top: 22px; border-top: 1px solid #cbd0d8; display: flex; justify-content: space-between; font: 13px Mono; letter-spacing: 1px; }
       .status { display: flex; gap: 10px; align-items: center; } .status b { width: 8px; height: 8px; border-radius: 50%; background: #ef8b43; }
     </style></head><body>

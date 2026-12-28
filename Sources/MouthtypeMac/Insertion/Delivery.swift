@@ -27,6 +27,7 @@ struct DeliveryResult: Sendable {
 
     /// Why a delivery was held back because the screen was locked or asleep.
     static let screenAwayReason = "Screen locked or asleep"
+    static let focusChangedReason = "Focus changed before the text was typed"
 
     var method: Method
     var outcome: Outcome
@@ -49,13 +50,24 @@ struct DeliveryResult: Sendable {
     /// A secure discard whose card must not carry the text: the take was meant for, or ended up at, a password field, so
     /// no transcript and no Copy reach the user. Only meaningful with `.secureDiscard`.
     var withholdsTranscript: Bool = false
+    /// Left on the clipboard because Mouthtype has no Accessibility access, so the card asks for Command-V.
+    var needsAccessibility: Bool = false
     /// The clipboard held only a file promise (a copied Photos picture, a Mail attachment), which can't be put back
     /// once borrowed, so the transcript stays on the clipboard after the paste.
     var transcriptStaysOnClipboard: Bool = false
+    /// What the field was given when a paste with formatting made it differ from `finalText`: the words without their
+    /// Markdown symbols. Nil otherwise.
+    var fieldText: String? = nil
+    /// The paste had a numbered list. A field that draws real lists holds no "1. ", so it can't be compared for edits.
+    var fieldMayDropNumbers: Bool = false
     /// When typing stopped early, the text that was never typed: what the Copy card offers. Nil otherwise.
     var untypedText: String? = nil
     /// Typing stopped partway because the screen locked or the Mac slept. Only meaningful with a typed `.partialPaste`.
     var stoppedByScreenAway: Bool = false
+
+    /// Text reached a field, or may have: a paste or typing, whether confirmed, unconfirmed or partial. Held, refused,
+    /// clipboard-only and discarded results put nothing in one.
+    var wentIn: Bool { method == .paste || method == .typed }
 
     /// The store's `insert_method` vocabulary.
     var storeMethod: String {

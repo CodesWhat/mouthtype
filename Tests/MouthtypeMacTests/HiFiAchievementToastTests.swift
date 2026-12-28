@@ -11,22 +11,25 @@ import MouthtypeCore
         return scheduler.poll(AchievementToastContext(now: Date(), windowIsKey: true))!
     }
 
-    @Test func everyCatalogTrophyComposesOrFallsBackWholeNeverCutShort() throws {
-        let assets = try #require(HiFiCardAssets.shared)
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func everyCatalogTrophyComposesOrFallsBackWholeNeverCutShort(scale: PillScale) throws {
+        let assets = try #require(HiFiCardAssets.shared(scale))
         var composed = 0
         for definition in AchievementCatalog.all {
             let toast = toast(definition)
             if let face = HiFiAchievementToast.compose(toast: toast, assets: assets, readout: .default, fraction: 1) {
                 composed += 1
                 #expect(face.image.width == face.frames.width && face.image.height == face.frames.height)
+                #expect(face.frames.width == assets.metrics.width)
             }
         }
         // The pixel faces cover the whole catalog today; a new trophy that they cannot draw would fall back to Classic.
         #expect(composed == AchievementCatalog.all.count)
     }
 
-    @Test func collapsedAndBackfillToastsCompose() throws {
-        let assets = try #require(HiFiCardAssets.shared)
+    @Test(arguments: [PillScale.small, .standard, .large])
+    func collapsedAndBackfillToastsCompose(scale: PillScale) throws {
+        let assets = try #require(HiFiCardAssets.shared(scale))
         var scheduler = AchievementToastScheduler(backfillCount: 12)
         let first = scheduler.poll(AchievementToastContext(now: Date(), windowIsKey: true, statsOpen: true))
         let backfill = try #require(first)

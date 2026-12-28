@@ -19,11 +19,17 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 VENV = ROOT / 'build/dmg-venv'
 VOLUME_NAME = 'Mouthtype'
-WINDOW = (660, 400)
+# The committed background, drawn by scripts/dmg/background.js, which shares these numbers: 1x and 2x in one TIFF.
+BACKGROUND = ROOT / 'scripts/dmg/background.tiff'
+PICTURE = (660, 400)
 ICON_SIZE = 128
-spec = importlib.util.spec_from_file_location('dmg_background', ROOT / 'scripts/dmg/background.py')
-background = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(background)
+# Icon centres in the picture. The arrow sits between them.
+APP_X, APPS_X, ICON_Y = 170, 490, 232
+# WindowBounds is the window's whole frame, title bar included (dmgbuild counts y from the bottom, as AppKit does), so the
+# window is taller than the picture by the macOS 26 title bar. Without it the bottom of the picture is cut off.
+TITLE_BAR = 32
+# Where Finder puts the image's own hidden files for someone who shows them: below the picture, out of sight.
+HIDDEN = {'.background.tiff': (APP_X, 700), '.VolumeIcon.icns': (APPS_X, 700)}
 spec = importlib.util.spec_from_file_location('sign_identity', ROOT / 'scripts/sign-identity.py')
 sign_identity = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sign_identity)
@@ -61,8 +67,6 @@ def build_dmg(app, output, identity=None, timestamp=True):
     if output.exists():
         output.unlink()
     with tempfile.TemporaryDirectory(prefix='mouthtype-dmg-') as temporary:
-        background.sys.argv = ['background.py', temporary]
-        background.main()
         settings = {
             'format': 'UDZO',
             'compression_level': 9,
@@ -70,8 +74,8 @@ def build_dmg(app, output, identity=None, timestamp=True):
             'files': [str(app)],
             'symlinks': {'Applications': '/Applications'},
             'icon': str(render_volume_icon(app, temporary)),
-            'background': str(Path(temporary) / 'background.tiff'),
-            'window_rect': ((200, 160), WINDOW),
+            'background': str(BACKGROUND),
+            'window_rect': ((200, 160), (PICTURE[0], PICTURE[1] + TITLE_BAR)),
             'default_view': 'icon-view',
             'show_toolbar': False,
             'show_sidebar': False,
@@ -81,8 +85,7 @@ def build_dmg(app, output, identity=None, timestamp=True):
             'icon_size': ICON_SIZE,
             'text_size': 13,
             'arrange_by': None,
-            'icon_locations': {app.name: (background.APP_X, background.ICON_Y),
-                               'Applications': (background.APPS_X, background.ICON_Y)},
+            'icon_locations': {app.name: (APP_X, ICON_Y), 'Applications': (APPS_X, ICON_Y), **HIDDEN},
         }
         dmgbuild.build_dmg(str(output), VOLUME_NAME, settings=settings)
     if identity:

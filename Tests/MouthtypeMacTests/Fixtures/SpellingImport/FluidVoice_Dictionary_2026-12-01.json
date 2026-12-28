@@ -1,0 +1,7 @@
+{
+  "customWords": ["Blorptastic", { "text": "Quillowby", "weight": 10 }],
+  "replacements": [
+    { "from": ["zib zab", "zip zap"], "to": "ZibZab", "caseSensitive": true },
+    { "from": ["marrow fen"], "to": "Marrowfen" }
+  ]
+}

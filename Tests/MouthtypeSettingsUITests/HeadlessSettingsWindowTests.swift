@@ -1,25 +1,25 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct HeadlessSettingsWindowTests {
-    private func makeWindow(refresh: @escaping () -> Void = {}) throws -> (SettingsWindow, UserDefaults, () -> Void) {
+    private func makeWindow(refresh: @escaping () -> Void = {}) throws -> (SettingsWindow, UserDefaults) {
         _ = NSApplication.shared
-        let name = "HeadlessSettingsWindow-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let name = TestDefaults.name("HeadlessSettingsWindow")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         model.page = .style
         let controller = SettingsWindow(
             model: model, actions: SettingsActions(refreshDiagnostics: refresh),
             reduceTransparency: { true }, fullKeyboardAccess: { true }, favicons: SettingsRender.favicons)
         controller.window?.contentView?.layoutSubtreeIfNeeded()
-        return (controller, defaults, { defaults.removePersistentDomain(forName: name) })
+        return (controller, defaults)
     }
 
     @Test func settingsWindowHandlesCommandW() throws {
-        let (controller, _, cleanup) = try makeWindow()
-        defer { cleanup() }
+        let (controller, _) = try makeWindow()
         let window = try #require(controller.window)
         let event = try #require(
             NSEvent.keyEvent(
@@ -30,8 +30,8 @@ import Testing
     }
 
     @Test func pageChangesLeaveTheTextFieldEditorAndSelectionAlone() throws {
-        let (controller, _, cleanup) = try makeWindow()
-        defer { controller.close(); cleanup() }
+        let (controller, _) = try makeWindow()
+        defer { controller.close() }
         let window = try #require(controller.window)
         let content = try #require(window.contentView)
         let field = NSTextField(string: "slack.com")
@@ -52,8 +52,8 @@ import Testing
 
     @Test func becomingKeyRefreshesSettingsWithoutOpeningAWindow() throws {
         var refreshes = 0
-        let (controller, defaults, cleanup) = try makeWindow(refresh: { refreshes += 1 })
-        defer { controller.close(); cleanup() }
+        let (controller, defaults) = try makeWindow(refresh: { refreshes += 1 })
+        defer { controller.close() }
         let window = try #require(controller.window)
         DictationLanguageSetting.set(.explicit(.german), in: defaults)
         controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))

@@ -110,6 +110,12 @@ enum StyleRows {
         return keys.map { row([$0], split: keys.count > 1 ? $0 : nil) }
     }
 
+    /// The context whose tab holds the row with this ID, an own rule outside every list being under Other. Nil when no tab does.
+    static func context(holding rowID: String, in styles: AppCleanupStyles, installed: (String) -> Bool) -> StyleContextID? {
+        if let id = listed.first(where: { rows(for: $0, in: styles, installed: installed).contains { $0.id == rowID } }) { return id }
+        return ownRules(in: styles).contains { $0.id == rowID } ? .other : nil
+    }
+
     static func rows(for id: StyleContextID, in styles: AppCleanupStyles, installed: (String) -> Bool = isInstalled) -> [Row] {
         guard id.hasList else { return [] }
         let contexts = styles.contexts

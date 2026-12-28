@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import SwiftUI
 import MouthtypeCore
 import Testing
@@ -7,9 +8,8 @@ import Testing
 
 @MainActor @Suite(.serialized) struct MicrophoneRenderTests {
     @Test func functionalInputControlRendersSelectedMissingAndDamagedStates() throws {
-        let suite = "microphone-render-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-render")
+        let defaults = try #require(TestDefaults.suite(suite))
         let device = MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
         for state in ["default", "selected", "missing", "damaged"] {
             defaults.removePersistentDomain(forName: suite)
@@ -19,7 +19,7 @@ import Testing
             if state == "damaged" { defaults.set(Data("bad".utf8), forKey: PreferredMicrophone.defaultsKey) }
             let model = MicrophoneSettingsModel(defaults: defaults, devices: { state == "missing" ? [] : [device] }, defaultInput: { 42 })
             let view = NSHostingView(
-                rootView: MicrophoneSettingsSection(model: model).padding()
+                rootView: MicrophoneSettingsSection(model: model).panelRows(SettingsModel(defaults: defaults, microphone: model)).padding()
                     .frame(width: 590, height: 180).background(Color(nsColor: .textBackgroundColor)))
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 590, height: 180),
@@ -40,14 +40,37 @@ import Testing
         }
     }
 
+    @Test func bluetoothReadyRowRendersOnTheMicrophonePage() throws {
+        FontRegistry.registerBundledFonts()
+        let suite = TestDefaults.name("microphone-render-ready")
+        let defaults = try #require(TestDefaults.suite(suite))
+        let headset = MicrophoneDevice(uid: "headset", name: "Wireless Headset", input: .init(sampleRate: 16_000, channels: 1, id: 41))
+        let builtIn = MicrophoneDevice(uid: "mac", name: "MacBook Pro Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
+        let microphone = MicrophoneSettingsModel(
+            defaults: defaults, devices: { [headset, builtIn] }, defaultInput: { 41 }, transport: { $0 == 41 ? "bluetooth" : "built-in" })
+        microphone.testTake = SetupTestTake(capture: RenderCapture(), engine: RenderEngine(), readLevel: { -40 })
+        microphone.setReady(.oneMinute)
+        #expect(microphone.showsReadyRow)
+        let model = SettingsModel(defaults: defaults, microphone: microphone)
+        model.modalPage = .microphone
+        for dark in [false, true] {
+            let bitmap = try SettingsRender.renderModal(model: model, actions: SettingsActions(), dark: dark)
+            #expect(bitmap.pixelsWide >= Int(SettingsModalView.size.width))
+            try SettingsRender.save(bitmap, name: "modal-microphone-ready-\(dark ? "dark" : "light")")
+        }
+    }
+
     @Test func testMicrophoneRowShowsOnlyWithATestTake() throws {
         FontRegistry.registerBundledFonts()
-        let suite = "microphone-render-test-row-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-render-test-row")
+        let defaults = try #require(TestDefaults.suite(suite))
         let device = MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 42))
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [device] }, defaultInput: { 42 })
-        func height() -> CGFloat { NSHostingView(rootView: MicrophoneSettingsSection(model: model).frame(width: 590)).fittingSize.height }
+        let settings = SettingsModel(defaults: defaults, microphone: model)
+        func height() -> CGFloat {
+            let section = MicrophoneSettingsSection(model: model).panelRows(settings)
+            return NSHostingView(rootView: section.frame(width: 590)).fittingSize.height
+        }
         let without = height()
         model.testTake = SetupTestTake(capture: RenderCapture(), engine: RenderEngine(), readLevel: { -40 })
         #expect(height() > without, "the Test microphone row is added when a test take is wired")

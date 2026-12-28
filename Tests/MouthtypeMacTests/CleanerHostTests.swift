@@ -186,6 +186,16 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         return (host, model, level)
     }
 
+    @Test(arguments: [true, false])
+    func theInstalledCleanerIsNamedWithoutLoadingIt(downloaded: Bool) async {
+        let model = FakeSmartModel(downloaded: downloaded)
+        let level = Level()
+        let host = CleanerHost(model: model, level: { level.value })
+        let info = await host.installedCleaner(for: .light)
+        #expect((info?.id == model.id) == downloaded && (info == nil) != downloaded)
+        #expect(model.loads == 0)
+    }
+
     @Test func cancellingReadinessStopsWaitingOnASuspendedLoad() async {
         let gate = DownloadGate()
         let model = FakeSmartModel(downloaded: true)

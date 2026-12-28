@@ -171,4 +171,14 @@ private func isWellFormed(_ runs: [VocabularyBooster.Run], _ old: [String], _ ne
         #expect(VocabularyBooster.alignBanded(old, 0..<old.count, new, 0..<new.count) == nil)
         #expect(VocabularyBooster.align(old, new) == referenceAlign(old, new))
     }
+
+    /// Two hours of speech with a saved word replaced a couple of hundred times. The full table would need gigabytes.
+    @Test(.timeLimit(.minutes(1))) func aLongTranscriptWithManyReplacementsKeepsEveryOtherWordsTime() {
+        let spoken = (0..<20_000).map { $0 % 100 == 50 ? "mariah" : "word\($0 % 40)" }
+        let written = spoken.map { $0 == "mariah" ? "Maria" : $0 }
+        let words = spoken.enumerated().map { WordTiming(word: $0.element, start: Double($0.offset), end: Double($0.offset) + 0.5, confidence: 1) }
+        let realigned = VocabularyBooster.realign(words, to: written.joined(separator: " "))
+        #expect(realigned.map(\.word) == written)
+        #expect(realigned.map(\.start) == words.map(\.start))
+    }
 }

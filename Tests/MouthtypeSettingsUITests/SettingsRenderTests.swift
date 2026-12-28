@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import MouthtypeTestSupport
 import Testing
 import SwiftUI
 import MouthtypeCore
@@ -7,9 +8,8 @@ import MouthtypeCore
 
 @MainActor @Suite(.serialized) struct SettingsRenderTests {
     @Test func windowStartsOffscreenAndRendersEachPane() throws {
-        let name = "SettingsRenderTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsRenderTests")
+        let defaults = TestDefaults.suite(name)!
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         let state = diagnostics()
@@ -21,7 +21,7 @@ import MouthtypeCore
             for page in SettingsPage.allCases {
                 model.page = page
                 let bitmap = try SettingsRender.render(model: model, actions: actions, dark: appearance == "dark")
-                #expect(bitmap.pixelsWide >= 900 && bitmap.pixelsHigh >= 620)
+                #expect(bitmap.pixelsWide >= 1350 && bitmap.pixelsHigh >= 850)
                 try SettingsRender.save(bitmap, name: "settings-\(page.rawValue)-\(appearance)")
             }
             model.setAdvancedOptions(true)
@@ -37,9 +37,8 @@ import MouthtypeCore
     }
 
     @Test func minimumWindowRendersAppRulesAndLargePill() throws {
-        let name = "SettingsMinimumTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsMinimumTests")
+        let defaults = TestDefaults.suite(name)!
         var styles = AppCleanupStyles()
         try styles.set(bundleID: "com.apple.MobileSMS", appName: "Messages", style: StylePreset.casual.options)
         try styles.set(bundleID: "com.tinyspeck.slackmacgap", appName: "Slack", style: StylePreset.formal.options)
@@ -61,7 +60,7 @@ import MouthtypeCore
             let bitmap = try SettingsRender.render(
                 model: model, actions: actions, dark: false,
                 size: SettingsTheme.minimumSize)
-            #expect(bitmap.pixelsWide >= 860 && bitmap.pixelsHigh >= 600)
+            #expect(bitmap.pixelsWide >= 900 && bitmap.pixelsHigh >= 620)
             try SettingsRender.save(bitmap, name: "settings-\(page.rawValue)-minimum")
         }
         #expect(controller.window?.isVisible == false)

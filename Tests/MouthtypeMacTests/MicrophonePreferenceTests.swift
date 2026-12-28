@@ -1,5 +1,6 @@
 import CoreAudio
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -22,9 +23,8 @@ import Testing
     }
 
     @Test func savedChoiceRoundTripsAndSystemDefaultExplicitlyClearsIt() throws {
-        let suite = "microphone-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-test")
+        let defaults = try #require(TestDefaults.suite(suite))
         #expect(try PreferredMicrophone.load(defaults) == nil)
         let saved = PreferredMicrophone(uid: usb.uid, name: usb.name)
         try PreferredMicrophone.save(saved, in: defaults)
@@ -34,18 +34,16 @@ import Testing
     }
 
     @Test func damagedPreferenceDoesNotSilentlyChooseAnotherMicrophone() throws {
-        let suite = "microphone-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-test")
+        let defaults = try #require(TestDefaults.suite(suite))
         defaults.set(Data("invalid".utf8), forKey: PreferredMicrophone.defaultsKey)
         #expect(throws: (any Error).self) { try PreferredMicrophone.load(defaults) }
         #expect(defaults.data(forKey: PreferredMicrophone.defaultsKey) == Data("invalid".utf8))
     }
 
     @Test func emptyIdentityCannotBeSavedAsADevice() throws {
-        let suite = "microphone-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-test")
+        let defaults = try #require(TestDefaults.suite(suite))
         #expect(throws: (any Error).self) { try PreferredMicrophone.save(PreferredMicrophone(uid: "", name: "Unknown"), in: defaults) }
         #expect(defaults.object(forKey: PreferredMicrophone.defaultsKey) == nil)
     }

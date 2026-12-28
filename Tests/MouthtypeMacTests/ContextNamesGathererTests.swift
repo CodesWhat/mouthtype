@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -41,7 +42,7 @@ private final class Calls: @unchecked Sendable {
     }
 
     @Test func settingDefaultsOn() {
-        let defaults = UserDefaults(suiteName: "context-names-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("context-names")
         #expect(ContextNamesSetting.isEnabled(defaults))
         ContextNamesSetting.set(false, in: defaults)
         #expect(!ContextNamesSetting.isEnabled(defaults))
@@ -50,7 +51,7 @@ private final class Calls: @unchecked Sendable {
     }
 
     @Test func explicitOffSurvivesTheNewDefault() {
-        let defaults = UserDefaults(suiteName: "context-names-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("context-names")
         defaults.set(false, forKey: "useContextNames")
         #expect(!ContextNamesSetting.isEnabled(defaults))
     }

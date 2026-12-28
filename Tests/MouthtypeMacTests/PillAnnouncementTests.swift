@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -22,7 +23,7 @@ private final class NullClipboard: ClipboardWriting {
 @Suite struct PillAnnouncementTests {
     private func makePill(_ announcer: RecordingAnnouncer) -> PillController {
         _ = NSApplication.shared
-        let defaults = UserDefaults(suiteName: "pill-announcement-test-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("pill-announcement-test")
         let pill = PillController(level: { .silence }, defaults: defaults)
         pill.announcer = announcer
         return pill
@@ -48,7 +49,6 @@ private final class NullClipboard: ClipboardWriting {
         let announcer = RecordingAnnouncer()
         let pill = makePill(announcer)
         pill.showMessage(PillMessage("Copied"))
-        pill.showCardMessage(PillMessage("Paste failed", isError: true))
         #expect(announcer.spoken.isEmpty)
         pill.hide()
     }

@@ -30,7 +30,7 @@ struct SpellingPair: Equatable, Sendable {
 struct DeliveryCard: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case secure, nowhere, pasteFailed, cancelled, recovered, rememberSpelling, forgetSpelling
-        case recoverOffer, micDisconnected, limitWarning, silentMic
+        case recoverOffer, micDisconnected, limitWarning, silentMic, needsAccessibility
 
         /// A question about the dictionary rather than a report on a delivery.
         var isOffer: Bool { self == .rememberSpelling || self == .forgetSpelling }
@@ -39,7 +39,7 @@ struct DeliveryCard: Equatable, Sendable {
         var isQuestion: Bool { isOffer || self == .recoverOffer }
 
         /// A card that asks or reports something good rather than a failure, so it wears the quiet ink, not the error red.
-        var isQuiet: Bool { isOffer || self == .recoverOffer || self == .recovered }
+        var isQuiet: Bool { isOffer || self == .recoverOffer || self == .recovered || self == .needsAccessibility }
     }
 
     /// How long Undo stays offered after a cancel.
@@ -57,14 +57,33 @@ struct DeliveryCard: Equatable, Sendable {
     var actions: [CardAction]
     /// Seconds the card stays up on its own, shown as a countdown; nil for a card that waits to be dismissed.
     var countdown: TimeInterval?
+    /// A second line VoiceOver hears that the card doesn't draw.
+    var spokenDetail: String? = nil
 
-    /// What the pill says under this card, so it adds to the header instead of repeating it: the header's detail line
-    /// when it has one, else that the transcript is safe, else nothing.
+    /// Whether the presenter takes the card down when its countdown runs out. The cancel card's countdown belongs to Undo.
+    var closesByItself: Bool { countdown != nil && kind != .cancelled }
+
+    /// How the card reads: a failure, good news, or a question. A cancel is the user's own doing, not a failure.
+    var tone: CardReadout.Tone {
+        kind.isQuestion ? .question : kind.isQuiet || kind == .cancelled ? .quiet : .alert
+    }
+
+    /// The transcript the card draws. The Accessibility card only says where the text is; Copy still copies it.
+    var shownTranscript: String? { kind == .needsAccessibility ? nil : transcript }
+
+    /// Command-V as the card writes it, and as it is read aloud.
+    static let pasteShortcut = "\u{2318}V"
+    static func spoken(_ text: String) -> String { text.replacingOccurrences(of: pasteShortcut, with: "Command V") }
+
+    /// The line VoiceOver hears after the header, so it adds to the header instead of repeating it: the header's detail
+    /// line when it has one, else that the transcript is safe, else nothing. The bar stays quiet under a card.
     var pillMessage: PillMessage? {
         let lines = header.split(separator: "\n", omittingEmptySubsequences: true)
         let text: String
         if lines.count > 1 {
             text = String(lines[1])
+        } else if let spokenDetail {
+            text = spokenDetail
         } else if transcript != nil {
             text = Self.textIsSafe
         } else {
@@ -94,6 +113,15 @@ struct DeliveryCard: Equatable, Sendable {
         DeliveryCard(kind: .nowhere, header: "Nothing to paste into", transcript: text, actions: [.copy], countdown: nil)
     }
 
+    /// The text is on the clipboard because Mouthtype can't press Command-V without Accessibility access.
+    /// `copyOnly` leaves out the ask, for a user who chose to go on without it.
+    static func needsAccessibility(_ text: String, copyOnly: Bool = false) -> DeliveryCard {
+        let ask = copyOnly ? "" : "\nAllow Accessibility and Mouthtype pastes for you."
+        return DeliveryCard(
+            kind: .needsAccessibility, header: "Copied. Press \(pasteShortcut) to paste" + ask,
+            transcript: text, actions: [.copy], countdown: offerWindow)
+    }
+
     static func pasteFailed(_ text: String) -> DeliveryCard {
         DeliveryCard(kind: .pasteFailed, header: "Paste failed", transcript: text, actions: [.copy], countdown: nil)
     }
@@ -108,6 +136,12 @@ struct DeliveryCard: Equatable, Sendable {
             actions: [.copy], countdown: nil)
     }
 
+    /// A translation that couldn't be made. The untranslated text was not pasted; it is here to copy.
+    static func notTranslated(_ text: String, _ error: TakeTranslationError) -> DeliveryCard {
+        DeliveryCard(
+            kind: .pasteFailed, header: "\(error.reason)\n\(error.advice)", transcript: text, actions: [.copy], countdown: nil)
+    }
+
     /// Every part of a split paste went in, but the last one couldn't be confirmed. Nothing is left to copy.
     static let pastedUnconfirmed = DeliveryCard(
         kind: .pasteFailed, header: "Pasted\nCouldn't confirm the last part", transcript: nil, actions: [], countdown: offerWindow)
@@ -115,8 +149,8 @@ struct DeliveryCard: Equatable, Sendable {
     /// The read-back found the field unchanged after a paste. It reuses the failure kind: same colour, same Copy.
     static func notLanded(_ text: String) -> DeliveryCard {
         DeliveryCard(
-            kind: .pasteFailed, header: "Paste didn't land\nThe field didn't change", transcript: text,
-            actions: [.copy], countdown: nil
+            kind: .pasteFailed, header: "Paste didn't land", transcript: text,
+            actions: [.copy], countdown: nil, spokenDetail: "The field didn't change"
         )
     }
 
@@ -199,7 +233,7 @@ struct DeliveryCard: Equatable, Sendable {
     }
 
     /// The card a delivery outcome calls for, nil when the text went where it was meant to.
-    static func forDelivery(_ result: DeliveryResult, transcript: String) -> DeliveryCard? {
+    static func forDelivery(_ result: DeliveryResult, transcript: String, copyOnly: Bool = false) -> DeliveryCard? {
         let text = result.finalText.isEmpty ? transcript : result.finalText
         switch (result.method, result.outcome) {
         case (_, .secureDiscard) where result.withholdsTranscript && !result.secureInputBlocked: return .secureDiscarded
@@ -216,8 +250,9 @@ struct DeliveryCard: Equatable, Sendable {
         case (_, .failed(DeliveryResult.screenAwayReason)):
             // Held by the screen: nothing sent copies the clean transcript, not the field-formatted text. An empty rest means every part went in, a partial rest offers only what never did.
             return result.untypedText == "" ? pastedUnconfirmed : screenAway(result.untypedText ?? transcript, partial: result.untypedText != nil)
-        case (_, .failed): return .pasteFailed(text)
-        case (.clipboardOnly, _): return .nowhere(text)
+        case (_, .failed(let reason)):
+            return TakeTranslationError.allCases.first { $0.reason == reason }.map { .notTranslated(text, $0) } ?? .pasteFailed(text)
+        case (.clipboardOnly, _): return result.needsAccessibility ? .needsAccessibility(text, copyOnly: copyOnly) : .nowhere(text)
         default: return nil
         }
     }
@@ -228,4 +263,6 @@ struct CardViewState: Equatable, Sendable {
     var card: DeliveryCard
     /// Copy was clicked and the card is about to leave.
     var copied = false
+    /// Which showing of a card this is, so an identical card that replaces itself starts over.
+    var presentation = 0
 }

@@ -11,6 +11,9 @@ struct HomeTake: Identifiable, Equatable {
     var recoverable: RecoverableDictation?
     /// What the speech engine heard, before cleanup. Nil when it's missing or the same as `text`.
     var rawText: String?
+    var rerunText: String?
+    /// The app an imported take came from, as stored.
+    var importedFrom: String?
 }
 
 /// The data behind the Home page: recent takes from the transcript store, newest first, plus the saved audio
@@ -31,11 +34,14 @@ struct HomeTake: Identifiable, Equatable {
             savedGeneration += 1
             reloadTask?.cancel()
             cancelSavedScan()
-            isResolved = false
-            records = []
-            textTakes = []
-            recordings = []
-            takes = []
+            // Clearing a search keeps what is on screen until the full list answers.
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                answeredQuery = nil
+                records = []
+                textTakes = []
+                recordings = []
+                takes = []
+            }
             if isActive { observe() }
         }
     }
@@ -64,8 +70,10 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// How many takes the page shows. Grows by `limit` per `loadOlder()`, back to `limit` when the window closes.
     @ObservationIgnored private(set) var visibleLimit = HomeLogModel.limit
-    /// Whether the current query has had an answer, an empty one or an error included. The no-match text waits for it.
-    @ObservationIgnored private var isResolved = false
+    /// The trimmed query whose answer, an empty one or an error included, is on screen. Nil until one arrives.
+    private var answeredQuery: String?
+    /// Set by the first answer of all.
+    private var hasLoaded = false
     /// Bumped when the visible limit changes or a delete lands, so a read that started before can't apply its older rows.
     @ObservationIgnored private var fetchEpoch = 0
     /// Takes with a delete in flight. They refuse Play and Recover until it settles.
@@ -165,6 +173,7 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var playingID: String?
     private(set) var playbackError: String?
     private(set) var deleteError: String?
+    private(set) var isDeletingSelection = false
     private(set) var clearError: String?
     private(set) var isClearing = false
     private(set) var exportError: String?
@@ -397,7 +406,8 @@ struct HomeTake: Identifiable, Equatable {
     private func apply(_ records: [TakeRecord]?, failure: String?) {
         self.records = records ?? []
         textTakes = records.map(Self.takes(from:)) ?? []
-        isResolved = true
+        answeredQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        hasLoaded = true
         error = failure
         rebuild()
         refreshRecoverability()
@@ -428,7 +438,8 @@ struct HomeTake: Identifiable, Equatable {
                 HomeTake(
                     id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
                     text: hasText(record) ? record.finalText : nil, appName: record.appName,
-                    rawText: rawText(of: record))
+                    rawText: rawText(of: record), rerunText: hasText(record) ? record.rerunText : nil,
+                    importedFrom: record.importedFrom)
             }
     }
 
@@ -496,20 +507,70 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
-    /// What the page says when there are no takes to list.
+    /// Whether the empty list is one nothing has been added to yet, or one still loading for the first time.
+    var showsFirstTimeOutline: Bool {
+        error == nil && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (answeredQuery == "" || !hasLoaded)
+    }
+
+    /// What the page says when there are no takes to list. Empty while the first load is out.
     var emptyMessage: String {
         if let error { return error }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "No takes yet. Hold your shortcut and talk, and they land here." }
-        if !isResolved { return "Searching…" }
-        return "No takes match \"\(trimmed)\"."
+        if !trimmed.isEmpty { return answeredQuery == trimmed ? Self.noMatch(trimmed) : "Searching…" }
+        switch answeredQuery {
+        case "": return "No takes yet. Use your shortcut and talk, and they land here."
+        // A search just cleared, its answer still up.
+        case let old?: return Self.noMatch(old)
+        case nil: return hasLoaded ? "Searching…" : ""
+        }
     }
+
+    private static func noMatch(_ query: String) -> String { "No takes match \u{201C}\(query)\u{201D}." }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
     func copyRaw(_ take: HomeTake) {
         guard let raw = take.rawText else { return }
         copyText(raw)
         markCopied(take.id)
+    }
+
+    @ObservationIgnored var rerunAudio: (@MainActor (RecoverableDictation, TakeRerunOptions) async throws -> String)?
+    private(set) var rerunningID: String?
+
+    func copyRerun(_ take: HomeTake) {
+        guard let text = takes.first(where: { $0.id == take.id })?.rerunText, text == take.rerunText else { return }
+        copyText(text)
+    }
+
+    enum RerunError: LocalizedError {
+        case noAudio, busy, changed, empty
+
+        var errorDescription: String? {
+            switch self {
+            case .noAudio: "This take has no saved audio."
+            case .busy: "Finish the current task before running this take again."
+            case .changed: "The original transcript is no longer available."
+            case .empty: "No speech was found. Your previous text is unchanged."
+            }
+        }
+    }
+
+    func rerun(_ id: String, options: TakeRerunOptions) async throws {
+        guard let store, let take = takes.first(where: { $0.id == id }), let original = take.text else { throw RerunError.changed }
+        guard let audio = take.recoverable, audio.isCompleted else { throw RerunError.noAudio }
+        guard let rerunAudio, rerunningID == nil, canRecover(), !isClearing, !deletingIDs.contains(id), !isInserting(id) else { throw RerunError.busy }
+        rerunningID = id
+        defer { rerunningID = nil }
+        stopPlayback()
+        let text = try await rerunAudio(audio, options)
+        try Task.checkCancellation()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw RerunError.empty }
+        guard self.store === store, !isClearing, !deletingIDs.contains(id),
+            takes.contains(where: { $0.id == id && $0.text == original && $0.recoverable == audio })
+        else { throw RerunError.changed }
+        let saved = try await OffPool.run { try store.saveRerun(id: id, original: original, text: text) }
+        guard saved else { throw RerunError.changed }
+        await loadText()
     }
 
     func recover(_ take: HomeTake) {
@@ -540,6 +601,7 @@ struct HomeTake: Identifiable, Equatable {
 
     /// First click arms the confirm, a second click on the same take within three seconds deletes it.
     func requestDelete(_ take: HomeTake) {
+        guard !isDeletingSelection, !isClearing else { return }
         let id = take.id
         if confirmingDeleteID == id {
             cancelConfirm()
@@ -562,10 +624,36 @@ struct HomeTake: Identifiable, Equatable {
         confirmingDeleteID = nil
     }
 
+    func deleteSelected(_ ids: Set<String>) async -> Set<String> {
+        guard !isDeletingSelection, !isClearing else { return [] }
+        let selected = takes.map(\.id).filter { ids.contains($0) }
+        guard !selected.isEmpty else { return [] }
+        cancelConfirm()
+        isDeletingSelection = true
+        defer { isDeletingSelection = false }
+        var removed: Set<String> = []
+        var firstError: String?
+        for id in selected {
+            if await delete(id) {
+                removed.insert(id)
+            } else if firstError == nil {
+                firstError = deleteError ?? "Try again when Mouthtype is ready."
+            }
+        }
+        if let firstError {
+            let remaining = selected.count - removed.count
+            deleteError =
+                remaining == 1
+                ? "1 selected take wasn’t deleted. \(firstError)"
+                : "\(remaining) selected takes weren’t deleted. \(firstError)"
+        }
+        return removed
+    }
+
     /// Hard delete: the row, its text, its audio. Returns whether it went. Refused while that take is being recovered.
     @discardableResult
     func delete(_ id: String) async -> Bool {
-        guard let store else { return false }
+        guard let store, !isClearing else { return false }
         deleteError = nil
         guard !isRecovering(id) else {
             deleteError = "This take is being recovered. Try again when it finishes."
@@ -607,7 +695,7 @@ struct HomeTake: Identifiable, Equatable {
     func clearHistory() async -> Bool {
         guard let store, !isClearing else { return false }
         clearError = nil
-        guard canClear() else {
+        guard !isDeletingSelection, deletingIDs.isEmpty, canClear() else {
             clearError = "Mouthtype is busy. Try again when the current dictation finishes."
             return false
         }

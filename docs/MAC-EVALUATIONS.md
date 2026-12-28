@@ -42,3 +42,12 @@ Run the portable noise regressions with `python3 -m unittest discover -s Tests/B
 
 > [!WARNING]
 > These synthetic evaluations don't establish human, Bluetooth, sleep/clamshell, microphone-loss, quiet/restore or cross-app delivery acceptance. Record those with a coordinated native test separately.
+
+
+## Speech dependency changes
+
+When a pull request changes the FluidAudio or WhisperKit pin, the Swift build compares the base and proposed engines on the same Mac. It builds the base with the same benchmark worker so both versions receive the language from each fixture ID. The paired runs use the same generated audio and the app's model preparation path. A cold run can download the models.
+
+Run `python3 -I scripts/speech-wer.py BASE_BENCH NEW_BENCH` with the two paths to `mouthtype-bench`. Keep each executable beside its SwiftPM resource bundles. Both workers need the `--fixture-languages` flag.
+
+The boost comparison measures Parakeet before boosting, with target names, with names plus distractors, and with three distractor list sizes on plain speech. The multilingual comparison measures Parakeet v3 and Whisper Turbo across all fixture languages. Each score pools word edits over the reference word count. Missing multilingual fixtures or a higher word error rate in any comparison fail the check. Synthetic voices make this a regression test. They do not predict accuracy on real recordings.

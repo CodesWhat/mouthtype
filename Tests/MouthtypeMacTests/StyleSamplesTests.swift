@@ -46,6 +46,11 @@ import MouthtypeCore
         }
     }
 
+    @Test func theWorkSampleStartsLowercaseWhenVeryCasual() {
+        let rendered = StyleSamples.render(StyleSamples.lines(for: .work), tone: .veryCasual)
+        #expect(StyleSamples.plainText(rendered).hasPrefix("quick update"))
+    }
+
     @Test func everyContextHasASampleThatChangesWithTone() {
         for id in StyleContextID.allCases {
             let lines = StyleSamples.lines(for: id)

@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -35,9 +36,8 @@ import MouthtypeCore
     }
 
     @Test func microphoneListAndWebsiteRulesRenderInSettings() throws {
-        let suite = "functional-render-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("functional-render")
+        let defaults = try #require(TestDefaults.suite(suite))
         let devices = [
             MicrophoneDevice(uid: "desk", name: "Desk microphone", input: .init(sampleRate: 48_000, channels: 1, id: 1)),
             MicrophoneDevice(uid: "builtin", name: "Built-in microphone", input: .init(sampleRate: 48_000, channels: 1, id: 2)),

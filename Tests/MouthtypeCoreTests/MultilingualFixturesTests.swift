@@ -10,6 +10,13 @@ import Testing
         try MultilingualFixtures.load(directory: Self.directory)
     }
 
+    @Test func workerUsesTheFixtureLanguageAndRejectsUnknownPrefixes() throws {
+        #expect(try EngineWorker.fixtureRequest("de-short-1") == .explicit(.german))
+        #expect(try EngineWorker.fixtureRequest("uk-1") == .explicit(.ukrainian))
+        #expect(throws: (any Error).self) { try EngineWorker.fixtureRequest("unknown-1") }
+        #expect(throws: (any Error).self) { try EngineWorker.fixtureRequest("en") }
+    }
+
     @Test func coversTheDesignLanguages() throws {
         let languages = Set(try load().keys)
         #expect(languages.isSuperset(of: ["en", "de", "es", "fr", "it", "pt", "nl", "pl", "ru", "uk"]))

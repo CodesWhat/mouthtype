@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeCore
@@ -7,12 +8,12 @@ import Testing
 
 @MainActor @Suite struct SettingsModelTests {
     @Test func revealAdvancedTurnsTheSwitchOnAndOpensTheAdvancedPage() throws {
-        let name = "SettingsModelReveal-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsModelReveal")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         #expect(!model.advancedOptions)
-        model.revealAdvanced()
+        model.revealAdvanced(.boostWords)
+        #expect(model.settingsRevealed == .boostWords, "the hint lands on its row")
         #expect(model.advancedOptions)
         #expect(model.settingsOpen)
         #expect(model.modalPage == .advanced)
@@ -21,9 +22,8 @@ import Testing
 
     @Test func healthShowsTheSpeedRowFromASeededSummary() throws {
         FontRegistry.registerBundledFonts()
-        let name = "SettingsModelSpeed-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsModelSpeed")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         let diagnostics = SettingsDiagnostics()
         #expect(diagnostics.latencyReadout == nil)
@@ -33,7 +33,8 @@ import Testing
         #expect(diagnostics.latencyReadout == "Speed (last 8 takes): speech 0.21 s · insert 0.03 s")
         func height() -> CGFloat {
             let view = SettingsDiagnosticsView(state: diagnostics, model: model, actions: SettingsActions())
-            return NSHostingView(rootView: view.frame(width: 600)).fittingSize.height
+            let rows = view.panelRows(model, actions: SettingsActions(diagnostics: diagnostics))
+            return NSHostingView(rootView: rows.frame(width: 600)).fittingSize.height
         }
         let withRow = height()
         diagnostics.latency = nil

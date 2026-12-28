@@ -145,8 +145,8 @@ public struct SpokenSend: Sendable, Equatable {
         return kept
     }
 
-    private static let dangling: Set<Character> = [",", ";", ":", "-", "\u{2013}", "\u{2014}"]
-    private static let sentenceEnds: Set<Character> = [".", "!", "?"]
+    private static let dangling: Set<Character> = [",", ";", ":", "-", "\u{2013}", "\u{2014}", "،", "؛", "，", "、", "；", "："]
+    private static let sentenceEnds: Set<Character> = [".", "!", "?", "؟", "。", "？", "！"]
 
     /// Where the cut starts in `head`, the text before the phrase: the whitespace and dangling punctuation closing it go
     /// with the phrase, and all of it when nothing was dictated.

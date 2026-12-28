@@ -1,6 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import GRDB
+import MouthtypeTestSupport
+import Synchronization
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -33,17 +36,32 @@ private final class FakeCapture: DictationCapturing {
     var onInterrupted: (@MainActor () -> Void)?
     var duringStart: (@MainActor () async -> Void)?
     var duringStop: (@MainActor () async -> Void)?
+    var duringCancel: (@MainActor () async -> Void)?
     /// How many samples of the recording in progress `partialSamples` can hand over.
     var available = 0
+    private var paused = false
+    private var injectedSamples: [Float]?
+    private(set) var pauseChanges: [Bool] = []
+
+    func addSamples(_ samples: [Float]) {
+        guard !paused else { return }
+        if injectedSamples == nil { injectedSamples = [] }
+        injectedSamples?.append(contentsOf: samples)
+    }
+
+    func setPaused(_ paused: Bool) {
+        self.paused = paused
+        pauseChanges.append(paused)
+    }
 
     init(log: CallLog, audio: CapturedAudio) {
         self.log = log
         self.audio = audio
     }
 
-    func partialSamples(from offset: Int) async -> [Float] {
+    func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
         guard offset < available else { return [] }
-        return [Float](repeating: 0.1, count: available - offset)
+        return [Float](repeating: 0.1, count: min(maxCount, available - offset))
     }
 
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio {
@@ -55,6 +73,8 @@ private final class FakeCapture: DictationCapturing {
 
     func start(keyDownAtNanos: UInt64) async throws {
         log.add("capture.start")
+        paused = false
+        injectedSamples = nil
         self.keyDownAtNanos = keyDownAtNanos
         await duringStart?()
         if let startError { throw startError }
@@ -64,10 +84,18 @@ private final class FakeCapture: DictationCapturing {
         log.add("capture.stop")
         await duringStop?()
         if let stopError { throw stopError }
-        return audios.isEmpty ? audio : audios.removeFirst()
+        var result = audios.isEmpty ? audio : audios.removeFirst()
+        if let injectedSamples {
+            result.samples = injectedSamples
+            result.audioMs = Double(injectedSamples.count) / result.sampleRate * 1_000
+        }
+        return result
     }
 
-    func cancel() async { log.add("capture.cancel") }
+    func cancel() async {
+        log.add("capture.cancel")
+        await duringCancel?()
+    }
 }
 
 @MainActor
@@ -84,6 +112,9 @@ private final class FakeEngine: DictationEngine {
         processingSeconds: 0.2, engineID: "fake"
     )
     var previewCalls = 0
+    /// The answer to `readingEngineID`; nil is an engine that doesn't know yet.
+    var readingID: String?
+    func readingEngineID(for language: DictationLanguageRequest) -> String? { readingID }
     /// What each take told the engine to bias recognition toward, in order.
     var biases: [VocabularyBias?] = []
     func setVocabularyBias(_ bias: VocabularyBias?) async { biases.append(bias) }
@@ -110,6 +141,7 @@ private final class FakeEngine: DictationEngine {
         return "Provisional words that must not be inserted."
     }
     var samplesSeen: [Int] = []
+    var recognizeSamples: (([Float]) -> String)?
     /// The text of the next transcriptions, in order, before `result`.
     var texts: [String] = []
     /// How many of the next transcriptions wait for `releaseHeld` before they return.
@@ -134,6 +166,9 @@ private final class FakeEngine: DictationEngine {
             }
         }
         if let error { throw error }
+        if let recognizeSamples {
+            return Transcription(text: recognizeSamples(samples), words: [], processingSeconds: 0.2, engineID: "fake")
+        }
         guard !texts.isEmpty else { return result }
         var next = result
         next.text = texts.removeFirst()
@@ -227,6 +262,7 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func recordInsertVerdict(_ id: String, outcome: String, pasteReceiptMs: Int?) async throws {
         try run("recordInsertVerdict") { storedVerdicts.append((outcome, pasteReceiptMs)) }
     }
+    func markSecure(_ id: String) async throws { try run("markSecure") {} }
     func recordLock(_ id: String, mode: DictationMode, trigger: DictationTrigger) async throws {
         try run("recordLock") { handsFreeLock = (mode, trigger) }
         await duringLock?()
@@ -241,6 +277,10 @@ private final class FakeStore: DictationStoring, @unchecked Sendable {
     func finishSecure(_ id: String, status: DictationStatus, errorMessage: String?) async throws {
         try run("finishSecure") { storedSecureFinishes.append(status) }
     }
+    private(set) var scrubbed: [String] = []
+    func finishSecureTake(_ id: String, _ record: InsertionRecord) async throws {
+        try run("finishSecureTake") { scrubbed.append(id) }
+    }
 }
 
 private struct FakeArchive: DictationArchiving {
@@ -254,6 +294,7 @@ private struct FakeArchive: DictationArchiving {
 
     func appendPartial(samples: [Float], id: String) throws { log.add("archive.partial:\(samples.count)") }
     func discardPartial(id: String) { log.add("archive.discardPartial") }
+    func remove(id: String) { log.add("archive.remove") }
 }
 
 private final class RetryArchive: DictationArchiving, @unchecked Sendable {
@@ -301,19 +342,48 @@ private final class FakeInserter: DictationInserting {
         self.log = log
     }
 
+    /// When set, the focus reads and delivery are a real inserter's, over a fake desktop.
+    var desktop: TextInserter?
+    func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot {
+        desktop?.snapshotIdentity(lockScreen: lockScreen) ?? snapshotIdentity()
+    }
+    func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? {
+        desktop.map { $0.secureDestination(lockScreen: lockScreen) } ?? secureDestination()
+    }
+    func isConfirmedOrdinary(_ read: FocusSnapshot) -> Bool { desktop?.isConfirmedOrdinary(read) ?? read.isConfirmedNormalField }
+    func isLockScreenStart(_ read: FocusSnapshot, awaySince: Bool) -> Bool {
+        desktop?.isLockScreenStart(read, awaySince: awaySince) ?? false
+    }
+
     func snapshotApplication() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotApplication() }
         log.add("inserter.application")
         return FocusSnapshot(pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName)
     }
 
     /// The key-up read: the app and element, with no role or window title.
     func snapshotIdentity() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotIdentity() }
         log.add("inserter.identity")
-        return FocusSnapshot(
-            pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element)
+        defer { duringSnapshotIdentity?() }
+        var read = FocusSnapshot(
+            pid: focus.pid, bundleID: focus.bundleID, appName: focus.appName, isSecure: identitySecure, element: focus.element,
+            secureUnread: identityUnread)
+        if identityLookupFails {
+            read.element = nil
+            read.lookupFailed = true
+        }
+        return read
     }
     /// Whether the key-up read found a password field.
     var identitySecure = false
+    /// Whether the key-up read couldn't tell.
+    var identityUnread = false
+    /// Whether the key-up element lookup errored.
+    var identityLookupFails = false
+    var isSecureInputEnabled = false
+    /// Runs inside the key-up read.
+    var duringSnapshotIdentity: (@MainActor () -> Void)?
 
     /// When set, the detailed start read runs off the main actor and blocks on this until the test signals it, as a stalled
     /// Accessibility read would.
@@ -355,6 +425,7 @@ private final class FakeInserter: DictationInserting {
     /// Runs inside the detailed focus read, to stand in for something that changes while it stalls.
     var duringSnapshotFocus: (@MainActor () -> Void)?
     func snapshotFocus() -> FocusSnapshot {
+        if let desktop { return desktop.snapshotFocus() }
         log.add("inserter.snapshot")
         duringSnapshotFocus?()
         return focus
@@ -372,14 +443,24 @@ private final class FakeInserter: DictationInserting {
     var afterDeliver: (@MainActor () -> Void)?
     /// What the focus is when a held take asks whether it is back at a password field.
     var secureNow: FocusSnapshot?
-    func secureDestination() -> FocusSnapshot? { secureNow }
+    func secureDestination() -> FocusSnapshot? {
+        if let desktop { return desktop.secureDestination() }
+        return secureNow
+    }
+    /// Whether each delivery was told Secure Input had been on.
+    private(set) var secureInputSeen: [Bool] = []
     /// The hold check the controller handed the last delivery.
     private(set) var holdCheck: (@MainActor () -> Bool)?
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        hold: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult {
         holdCheck = hold
+        secureInputSeen.append(sawSecureInput)
+        if let desktop {
+            return await desktop.deliver(
+                text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, sawSecureInput: sawSecureInput, hold: hold)
+        }
         return await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
     /// Holds `deliver` until the test opens it, so a take can still be in flight when a new recording starts.
@@ -479,16 +560,22 @@ private final class FakePill: DictationPill {
     var notices: [String] = []
     var previews: [String] = []
     func showPreview(_ text: String) { previews.append(text) }
+    /// A real pill that is shown what this one is, for tests of what's on screen while a take ends.
+    var mirror: PillController?
+    var hasTimedMessage: Bool { mirror?.hasTimedMessage ?? false }
 
     init(log: CallLog) {
         self.log = log
     }
 
     func showRecording() {
-        cardMessage = nil
         log.add("pill.recording")
+        mirror?.showRecording()
     }
-    func showHandsFree() { log.add("pill.handsFree") }
+    func showHandsFree() {
+        log.add("pill.handsFree")
+        mirror?.showHandsFree()
+    }
     func showHandsFreeNotice(_ text: String, duration: TimeInterval) {
         notices.append(text)
         log.add("pill.notice:\(text)")
@@ -496,9 +583,9 @@ private final class FakePill: DictationPill {
     var onShowProcessing: (@MainActor () -> Void)?
     var processingCancellable: [Bool] = []
     func showProcessing(cancellable: Bool) {
-        cardMessage = nil
         processingCancellable.append(cancellable)
         log.add("pill.processing")
+        mirror?.showProcessing(cancellable: cancellable)
         onShowProcessing?()
     }
     private(set) var cancellableMessages: [PillMessage] = []
@@ -507,25 +594,14 @@ private final class FakePill: DictationPill {
         showMessage(message, duration: duration)
     }
     func showMessage(_ message: PillMessage, duration: TimeInterval) {
-        cardMessage = nil
         messages.append(message)
         log.add("pill.message:\(message.headline)")
+        mirror?.showMessage(message, duration: duration)
     }
     func hide() {
-        cardMessage = nil
         log.add("pill.hide")
+        mirror?.hide()
     }
-    var cardMessage: PillMessage?
-    func showCardMessage(_ message: PillMessage) {
-        cardMessage = message
-        log.add("pill.card:\(message.detail ?? message.headline)")
-    }
-    var cardHides = 0
-    func hideCardMessage() {
-        cardMessage = nil
-        cardHides += 1
-    }
-    var cardHeld: Bool { cardMessage != nil }
 }
 
 @MainActor
@@ -593,19 +669,21 @@ final class FakeClock: DictationClock, @unchecked Sendable {
     static let wall = Date(timeIntervalSince1970: 1_791_806_400)
     private let lock = NSLock()
     private var host: UInt64
+    private let hostFollowsSleepClock: Bool
     private var elapsed: TimeInterval = 0
     private var nextSleeper = 0
     private var sleepers: [Int: (deadline: TimeInterval, continuation: CheckedContinuation<Void, Error>)] = [:]
     private var cancelledSleepers: Set<Int> = []
 
-    /// Host time here is nanoseconds; every read moves 100 ms on.
-    init(start: UInt64) {
+    /// By default a host time read advances 100 ms. Duration tests can advance both clocks together explicitly.
+    init(start: UInt64, hostFollowsSleepClock: Bool = false) {
         host = start
+        self.hostFollowsSleepClock = hostFollowsSleepClock
     }
 
     func nowNanos() -> UInt64 {
         lock.withLock {
-            host += 100_000_000
+            if !hostFollowsSleepClock { host += 100_000_000 }
             return host
         }
     }
@@ -643,6 +721,7 @@ final class FakeClock: DictationClock, @unchecked Sendable {
     func advance(by seconds: TimeInterval) {
         let due = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
             elapsed += seconds
+            if hostFollowsSleepClock { host += UInt64(seconds * 1_000_000_000) }
             let ready = sleepers.filter { $0.value.deadline <= elapsed }.sorted { $0.value.deadline < $1.value.deadline }
             ready.forEach { sleepers[$0.key] = nil }
             return ready.map(\.value.continuation)
@@ -684,6 +763,20 @@ private final class FakeAudioQuiet: RecordingAudioQuieting {
     func end() { log.add("audio.restore") }
 }
 
+@MainActor
+private final class FakeActivity: RecordingActivityHolding {
+    private(set) var held = 0
+    private(set) var peak = 0
+    private(set) var taken = 0
+    func begin() -> NSObjectProtocol {
+        held += 1
+        taken += 1
+        peak = max(peak, held)
+        return NSObject()
+    }
+    func end(_ activity: NSObjectProtocol) { held -= 1 }
+}
+
 private final class CaptureLanguageChoice: @unchecked Sendable {
     // Every read and write uses the lock, including the pipeline's Sendable callback.
     private let lock = NSLock()
@@ -701,6 +794,82 @@ final class FakeScreenState: ScreenStateReading {
     func displayIsAsleep() -> Bool { asleep }
 }
 
+/// What Accessibility shows: one focused field in one process. Elements are application refs for made-up pids.
+private final class FakeDesktop: AccessibilityBackend, @unchecked Sendable {
+    private static let app: (pid: pid_t, bundleID: String?, name: String?) = (500, "com.apple.Notes", "Notes")
+    private static let appPath = "/System/Applications/Notes.app/Contents/MacOS/Notes"
+    var frontmostApplication: (pid: pid_t, bundleID: String?, name: String?)? = app
+    var isSecureInputEnabled = false
+    private var field: pid_t = 501
+    private var secure = false
+    var path = appPath
+    var ownerUnreadable = false
+    /// Accessibility answers that nothing has focus.
+    private var noField = false
+    /// Runs once, inside the next focused-element lookup.
+    var onFocusLookup: (@MainActor () -> Void)?
+
+    func showOrdinaryField() {
+        (frontmostApplication, field, secure, path, noField) = (Self.app, 501, false, Self.appPath, false)
+    }
+    func showNoField() {
+        showOrdinaryField()
+        noField = true
+    }
+    func showPasswordField() {
+        (frontmostApplication, field, secure, path, noField) = (Self.app, 502, true, Self.appPath, false)
+    }
+    func showLockScreen() {
+        frontmostApplication = (88, "com.apple.loginwindow", "loginwindow")
+        (field, secure, path, noField) = (88, true, AccessibilityFocusReader.lockScreenExecutable, false)
+    }
+
+    private func pidOf(_ element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        AXUIElementGetPid(element, &pid)
+        return pid
+    }
+    func systemWide() -> AXUIElement { AXUIElementCreateApplication(1) }
+    func application(pid: pid_t) -> AXUIElement { AXUIElementCreateApplication(pid) }
+    func setTimeout(_ element: AXUIElement, _ seconds: Float) {}
+    func copyAttribute(_ element: AXUIElement, _ attribute: String) -> (AXError, CFTypeRef?) {
+        if attribute == kAXFocusedUIElementAttribute {
+            if let hook = onFocusLookup {
+                onFocusLookup = nil
+                MainActor.assumeIsolated { hook() }
+            }
+            return noField ? (.noValue, nil) : (.success, AXUIElementCreateApplication(field))
+        }
+        guard pidOf(element) == field else { return (.noValue, nil) }
+        if attribute == kAXRoleAttribute { return (.success, "AXTextField" as CFString) }
+        if attribute == kAXSubroleAttribute, secure { return (.success, kAXSecureTextFieldSubrole as CFString) }
+        return (.noValue, nil)
+    }
+    func copyParameterized(_ element: AXUIElement, _ attribute: String, _ parameter: CFTypeRef) -> (AXError, CFTypeRef?) {
+        (.noValue, nil)
+    }
+    func pid(of element: AXUIElement) -> (AXError, pid_t) {
+        ownerUnreadable && pidOf(element) == field ? (.cannotComplete, 0) : (.success, pidOf(element))
+    }
+    func isSettable(_ element: AXUIElement, _ attribute: String) -> (AXError, Bool) { (.success, false) }
+    func executablePath(of pid: pid_t) -> String? { pid == field ? path : nil }
+}
+
+/// Puts a real inserter over a fake desktop behind the rig's focus reads and delivery.
+@MainActor
+private func attachDesktop(to rig: Rig) -> FakeDesktop {
+    let desktop = FakeDesktop()
+    // The restricted pid matches nothing here, so a take that got as far as pasting would touch no clipboard.
+    let inserter = TextInserter(
+        syntheticStamp: 1, inputGeneration: { 0 }, restrictedToPID: -1, focus: AccessibilityFocusReader(backend: desktop),
+        isTrusted: { true })
+    let state = rig.screenState
+    inserter.screenAway = { state.locked == true }
+    inserter.liveScreenAway = { state.locked == true }
+    rig.inserter.desktop = inserter
+    return desktop
+}
+
 @MainActor
 private struct Rig {
     let log = CallLog()
@@ -711,6 +880,7 @@ private struct Rig {
     let pill: FakePill
     let sounds: FakeSounds
     let audioQuiet: FakeAudioQuiet
+    let activity = FakeActivity()
     let cards: FakeCards
     let controller: DictationController
     let clock: FakeClock
@@ -718,6 +888,8 @@ private struct Rig {
     let handsFreeChanges = Counter()
     let soundSettingsOpened = Counter()
     let preparedTargets = PreparedTargets()
+    let translator: FakeTranslator
+    let missingTranslationSources = MissingTranslationSources()
     let workspaceCenter = NotificationCenter()
     let screenState = FakeScreenState()
     let distributedCenter = NotificationCenter()
@@ -739,8 +911,11 @@ private struct Rig {
         smart: (any SmartCleaning)? = nil, languageRequest: @escaping @Sendable () -> DictationLanguageRequest = { .english },
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
         spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
-        boostSavedWords: Bool = false
+        boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator(),
+        microphone: MicCapture? = nil
     ) {
+        self.translator = translator
+        let missingSources = missingTranslationSources
         capture = FakeCapture(log: log, audio: audio)
         engine = FakeEngine(log: log)
         store = FakeStore(log: log)
@@ -749,7 +924,7 @@ private struct Rig {
         sounds = FakeSounds(log: log)
         audioQuiet = FakeAudioQuiet(log: log)
         cards = FakeCards(log: log)
-        let clock = FakeClock(start: keyUp)
+        let clock = FakeClock(start: keyUp, hostFollowsSleepClock: hostFollowsSleepClock)
         self.clock = clock
         var pipeline = DictationPipeline(
             store: storeWriter ?? (withStore ? store : nil), archive: archive ?? FakeArchive(log: log, writesPartials: partials), engine: engine, clock: clock
@@ -769,8 +944,8 @@ private struct Rig {
         let screenObserver = ScreenInterruptionObserver(
             workspaceCenter: workspaceCenter, distributedCenter: distributedCenter, state: screenState)
         controller = DictationController(
-            capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
-            cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil,
+            capture: microphone ?? capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: sounds, clock: clock,
+            cards: cards, limits: limits, audioQuiet: quietAudio ? audioQuiet : nil, activity: activity,
             preview: LivePreviewSession(pause: { try await clock.sleep(forSeconds: 2) }), previewEnabled: { previewEnabled },
             openSoundSettings: { opened.count += 1 },
             prepareSendTarget: { focus in
@@ -790,7 +965,8 @@ private struct Rig {
             },
             spokenSend: { spokenSend },
             spokenTone: { spokenTone },
-            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage
+            screenInterruptions: screenObserver, keyboardLanguage: keyboardLanguage, translator: translator,
+            missingTranslationSources: missingSources
         )
         let counter = Counter()
         finishedAttempts = counter
@@ -823,6 +999,198 @@ private struct Rig {
         await controller.handle(.pressed(at: keyDown))
         await controller.handle(.released(at: keyUp))
         await controller.waitForProcessing()
+    }
+}
+
+/// What the app hands the settings window for a settings file import.
+@MainActor
+@Suite(.serialized) struct SettingsImportWiringTests {
+    private func restoring(_ key: String, _ body: () throws -> Void) rethrows {
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        try body()
+    }
+
+    @Test func theImportBlockerReadsTheRunningDictationAndTheShortcutEditor() async {
+        let delegate = AppDelegate.forTesting()
+        let model = delegate.settingsWindow.model
+        #expect(model.importBlocker() == nil)
+
+        let rig = Rig()
+        delegate.dictation = rig.controller
+        #expect(model.importBlocker() == nil)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(model.importBlocker() == "Finish or cancel the current dictation first.")
+        delegate.dictation = nil
+
+        delegate.shortcutSheet = ShortcutRecorderSheet(saved: nil, apply: { _ in nil }, onClose: {})
+        #expect(model.importBlocker() == "Finish changing the shortcut first.")
+        delegate.shortcutSheet = nil
+        #expect(model.importBlocker() == nil)
+    }
+
+    @Test func theImportBlockerSaysTheAppIsClosing() {
+        let delegate = AppDelegate.forTesting()
+        let model = delegate.settingsWindow.model
+        delegate.preserveForQuit = { true }
+        delegate.replyToTermination = { _, _ in }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        #expect(model.importBlocker() == "Mouthtype is closing.")
+    }
+
+    @Test func anImportedShortcutIsSavedAndThenInputIsAskedToResume() {
+        restoring(ShortcutSettings.preferenceKey) {
+            let delegate = AppDelegate.forTesting()
+            var resumed: [DictationShortcut?] = []
+            delegate.resumeAfterImportedShortcut = { resumed.append(ShortcutSettings.load()) }
+            let model = delegate.settingsWindow.model
+            let shortcut = DictationShortcut(keyCode: 96, modifiers: 0, keyName: "F5")
+
+            #expect(model.applyImportedShortcut(shortcut) == nil)
+            #expect(ShortcutSettings.load() == shortcut)
+            // The listener is resumed once, after the save.
+            #expect(resumed == [shortcut])
+
+            delegate.shortcutSheet = ShortcutRecorderSheet(saved: nil, apply: { _ in nil }, onClose: {})
+            #expect(model.applyImportedShortcut(nil) == "Finish changing the shortcut first.")
+            #expect(ShortcutSettings.load() == shortcut)
+            #expect(resumed.count == 1)
+        }
+    }
+
+    @Test func importedSpeakersReachTheFileQueueUnlessItIsRunning() async throws {
+        let delegate = AppDelegate.forTesting()
+        let defaults = TestDefaults.make("SettingsImportWiring")
+        let gate = HeldDecoder()
+        delegate.fileTranscriptionQueue = FileTranscriptionQueue(
+            makeJob: { AudioFileTranscription(decoder: gate, engine: UnusedEngine()) }, defaults: defaults, copy: { _ in })
+        let model = delegate.settingsWindow.model
+
+        #expect(model.applyImportedSpeakers(true) == nil)
+        #expect(delegate.fileTranscriptionQueue.identifySpeakers)
+        #expect(defaults.bool(forKey: FileTranscriptionQueue.identifySpeakersKey))
+
+        delegate.fileTranscriptionQueue.add([URL(fileURLWithPath: "/audio.wav")])
+        #expect(delegate.fileTranscriptionQueue.isBusy)
+        #expect(model.applyImportedSpeakers(false) == "Finish the file transcription first.")
+        #expect(delegate.fileTranscriptionQueue.identifySpeakers)
+        delegate.fileTranscriptionQueue.cancel()
+    }
+}
+
+/// Never reached: the decode before it is still running.
+private struct UnusedEngine: Transcriber {
+    let id = "unused", displayName = "Unused"
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription { throw CancellationError() }
+}
+
+/// A decode that lasts until it's cancelled.
+private struct HeldDecoder: AudioFileDecoding {
+    func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {
+        try await Task.sleep(for: .seconds(60))
+        throw CancellationError()
+    }
+}
+
+/// The app's own flags, the history import model and the controller together: a take doesn't start while history is being
+/// written, and Import and Remove don't start while a take is in flight.
+@MainActor
+@Suite(.serialized) struct HistoryImportGateTests {
+    private func makeImporter(in directory: URL, delegate: AppDelegate) async throws -> (HistoryImportModel, URL) {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let database = directory.appendingPathComponent("history.sqlite")
+        delegate.settingsStore = try TranscriptStore(url: database)
+        let importer = delegate.settingsWindow.model.historyImport
+        let file = directory.appendingPathComponent("history.csv")
+        try Data(
+            "Original Transcript,Enhanced Transcript,Timestamp\ninvented words,,2025-06-01T10:00:00Z\n".utf8
+        ).write(to: file)
+        importer.preview(fileURL: file, source: .voiceInk)
+        await importer.task?.value
+        #expect(importer.canImport)
+        return (importer, database)
+    }
+
+    private func temporaryDirectory() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("import-gate-\(UUID().uuidString)")
+    }
+
+    @Test(arguments: ["success", "failure", "cancel"])
+    func aTakeWaitsForAnImportAndStartsAfterIt(_ ending: String) async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let delegate = AppDelegate.forTesting()
+        let (importer, database) = try await makeImporter(in: directory, delegate: delegate)
+        if ending == "failure" {
+            try await DatabaseQueue(path: database.path).write {
+                try $0.execute(sql: "CREATE TRIGGER stop BEFORE INSERT ON dictation BEGIN SELECT RAISE(ABORT, 'no'); END")
+            }
+        }
+        let rig = Rig()
+        // The check the app's `canStartRecording` makes.
+        rig.controller.canStartRecording = { !delegate.isWritingHistory }
+
+        importer.confirmImport()
+        let writing = importer.task
+        if ending == "cancel" { importer.cancel() }
+        #expect(delegate.isWritingHistory)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(!rig.log.contains("capture.start"))
+        #expect(rig.pill.messages.map(\.headline) == [DictationController.busyMessage.headline])
+
+        await writing?.value
+        #expect(!delegate.isWritingHistory)
+        switch ending {
+        case "success": #expect(importer.phase == .done(added: 1))
+        case "failure": #expect(importer.error?.hasPrefix("Nothing was imported.") == true)
+        default: #expect(!importer.showing)
+        }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+
+        if ending == "success" {
+            var held: [Bool] = []
+            let forward = importer.writingChanged
+            importer.writingChanged = {
+                forward($0)
+                held.append(delegate.isWritingHistory)
+            }
+            await importer.removeImported()
+            #expect(held == [true, false])
+        }
+    }
+
+    @Test func importAndRemoveWaitForARecordingAndItsDelivery() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let delegate = AppDelegate.forTesting()
+        let (importer, _) = try await makeImporter(in: directory, delegate: delegate)
+        let rig = Rig()
+        delegate.dictation = rig.controller
+        #expect(importer.writeBlockReason == nil)
+        let busy = "Finish or cancel the current dictation first."
+
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.controller.phase == .recording && importer.writeBlockReason == busy)
+        importer.confirmImport()
+        #expect(importer.phase == .preview && !importer.isWriting)
+
+        rig.engine.holds = 1
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        #expect(rig.controller.phase == .processing && importer.writeBlockReason == busy)
+        importer.confirmImport()
+        await importer.removeImported()
+        #expect(importer.phase == .preview && importer.removeError == busy)
+        #expect(try delegate.settingsStore?.importedTakeCount() == 0)
+
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(importer.writeBlockReason == nil)
+        importer.confirmImport()
+        await importer.task?.value
+        #expect(importer.phase == .done(added: 1))
     }
 }
 
@@ -1528,38 +1896,27 @@ private struct Rig {
         #expect(rig.cards.presented == [.secure(cleaned)])
     }
 
-    @Test func thePillStaysUnderADeliveryCardAndShowsItsDetail() async {
+    @Test func theBarGoesQuietUnderADeliveryCard() async {
         let rig = Rig()
         rig.engine.result.text = messy
         rig.inserter.result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "")
         await rig.dictate()
-        #expect(rig.pill.cardMessage == PillMessage(DeliveryCard.textIsSafe, isError: true))
-        #expect(!rig.log.contains("pill.hide"))
+        #expect(lastPill(rig) == "pill.hide")
+        #expect(rig.pill.messages.isEmpty)
     }
 
-    @Test func dismissingTheCardTakesTheCardMessageDown() async {
+    @Test func everyCardWithALineToSayTakesTheBarDownWithoutSayingIt() {
         let rig = Rig()
-        rig.engine.result.text = messy
-        rig.inserter.result = DeliveryResult(method: .none, outcome: .secureDiscard, focusMoved: false, target: nil, finalText: "")
-        await rig.dictate()
-        rig.cards.dismiss()
-        #expect(rig.pill.cardMessage == nil)
-        #expect(rig.pill.cardHides == 2)
-    }
-
-    @Test func aReplacementCardUpdatesTheCardMessage() async {
-        let rig = Rig()
-        rig.cards.present(.secure("hello"))
-        #expect(rig.pill.cardMessage?.headline == DeliveryCard.textIsSafe)
-        rig.cards.present(.notLanded("hello"))
-        #expect(rig.pill.cardMessage == PillMessage("The field didn't change", isError: true))
-        rig.cards.present(.cancelled())
-        #expect(rig.pill.cardMessage == nil)
+        for card in [DeliveryCard.secure("hello"), .notLanded("hello"), .needsAccessibility("hello")] {
+            rig.cards.present(card)
+            #expect(card.pillMessage != nil && lastPill(rig) == "pill.hide")
+        }
+        #expect(rig.pill.messages.isEmpty)
     }
 
     private func lastPill(_ rig: Rig) -> String? { rig.log.all.last(where: { $0.hasPrefix("pill.") }) }
 
-    @Test func aJobEndingWithNoCardPutsAnEarlierCardsLineBack() async {
+    @Test func aJobEndingWithNoCardTakesThePillDownUnderAnEarlierCard() async {
         let rig = Rig()
         rig.engine.holds = 1
         rig.engine.texts = [""]
@@ -1569,8 +1926,7 @@ private struct Rig {
         rig.cards.present(.secure("earlier"))
         rig.engine.releaseHeld()
         await rig.controller.waitForProcessing()
-        #expect(rig.pill.cardMessage?.headline == DeliveryCard.textIsSafe)
-        #expect(!rig.log.contains("pill.hide"))
+        #expect(lastPill(rig) == "pill.hide")
     }
 
     @Test func aQueuedJobShowsProcessingOverAnEarlierCardsLine() async {
@@ -1581,7 +1937,7 @@ private struct Rig {
         await rig.controller.handle(.released(at: keyUp))
         await rig.engine.waitForHeld()
         rig.cards.present(.secure("earlier"))
-        #expect(rig.pill.cardMessage != nil)
+        #expect(lastPill(rig) == "pill.processing")
         await rig.controller.handle(.pressed(at: keyUp + 1))
         await rig.controller.handle(.released(at: keyUp + 2))
         #expect(lastPill(rig) == "pill.processing")
@@ -1621,24 +1977,55 @@ private struct Rig {
         await rig.controller.waitForProcessing()
         #expect(rig.controller.phase == .idle)
         #expect(rig.cards.presented == [.secure("First one."), .secure("Second one.")])
-        #expect(rig.pill.cardMessage == PillMessage(DeliveryCard.textIsSafe, isError: true))
-        #expect(lastPill(rig) == "pill.card:\(DeliveryCard.textIsSafe)")
+        #expect(lastPill(rig) == "pill.hide")
     }
 
-    @Test func aCardWithNoDetailLeavesThePillHidden() async {
+    @Test func aCardWithNoDetailLeavesThePillAlone() async {
         let rig = Rig()
         rig.cards.present(.cancelled())
-        #expect(rig.pill.cardMessage == nil)
-        #expect(rig.pill.cardHides == 1)
-        #expect(!rig.log.all.contains { $0.hasPrefix("pill.card:") })
+        #expect(lastPill(rig) == nil)
+    }
+
+    @Test func aCardArrivingLeavesATimedMessageToRunOut() async {
+        let rig = Rig()
+        let pill = makePillController(skin: .classic)
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        rig.pill.mirror = pill
+        rig.pill.showMessage(PillMessage("Transcription failed", isError: true), duration: 30)
+        for card in [DeliveryCard.secure("words"), .pastedUnconfirmed] { rig.cards.present(card) }
+        #expect(lastPill(rig) == "pill.message:Transcription failed")
+        #expect(pill.state == .message(PillMessage("Transcription failed", isError: true)))
+    }
+
+    @Test(arguments: [PillSkinKind.matrix, .minimal])
+    func aFoldedCardKeepsAnotherTakesMessageInItsRow(kind: PillSkinKind) async {
+        let rig = Rig()
+        let pill = makePillController(skin: kind)
+        defer { pill.shrinkCard(); pill.hide(); pill.panel.orderOut(nil) }
+        rig.pill.mirror = pill
+        rig.pill.showMessage(PillMessage("Transcription failed", isError: true), duration: 30)
+        let view = DeliveryCardView(frame: .zero)
+        #expect(pill.growCard(view: view, face: CGSize(width: 224, height: 100), readout: CardReadout(label: "SAFE", tone: .alert)))
+        rig.cards.present(.secure("words"))
+        #expect(lastPill(rig) != "pill.hide")
+        #expect(pill.state == .message(PillMessage("Transcription failed", isError: true)))
+    }
+
+    @Test func aCardStillReplacesTheClickToCancelLine() async {
+        let rig = Rig()
+        let pill = makePillController(skin: .classic)
+        defer { pill.hide(); pill.panel.orderOut(nil) }
+        rig.pill.mirror = pill
+        pill.showCancellableMessage(PillMessage("Loading model"), duration: 30)
+        rig.cards.present(.secure("words"))
+        #expect(lastPill(rig) == "pill.hide")
     }
 
     @Test func aCardRaisedDuringARecordingDoesNotTakeTheRecordingPill() async {
         let rig = Rig()
         await rig.controller.handle(.pressed(at: keyDown))
         rig.cards.present(.limitWarning(stopsAfter: 1200))
-        #expect(rig.pill.cardMessage == nil)
-        #expect(!rig.log.all.contains { $0.hasPrefix("pill.card:") })
+        #expect(lastPill(rig) == "pill.recording")
     }
 }
 
@@ -1715,6 +2102,35 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(corrections.starts == 1)
         #expect(corrections.pastes.count == 1 && corrections.pastes.first?.text == " Hello world." && corrections.pastes.first?.pid == 42)
         #expect(corrections.pastes.first?.id.isEmpty == false)
+    }
+
+    /// After a formatted paste the field holds the words without their symbols, so that is what is watched for edits.
+    @Test func aFormattedPasteIsWatchedAsTheFieldHoldsIt() async {
+        let rig = Rig()
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: "**Hello** world.",
+            fieldText: "Hello world.")
+        await rig.dictate()
+        #expect(corrections.pastes.map(\.text) == ["Hello world."])
+    }
+
+    /// A field that drew a numbered list holds no numbers, so it isn't watched. A bulleted one is.
+    @Test func aPasteWithANumberedListIsNotWatched() async {
+        let rig = Rig()
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: "1. jon\n2. sam",
+            fieldText: "1. jon\n2. sam", fieldMayDropNumbers: true)
+        await rig.dictate()
+        #expect(corrections.pastes.isEmpty && corrections.starts == 1)
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 42), finalText: "- jon\n- sam",
+            fieldText: "• jon\n• sam")
+        await rig.dictate()
+        #expect(corrections.pastes.map(\.text) == ["• jon\n• sam"])
     }
 
     @Test func nothingIsWatchedWhenTheTextDidNotLandInAField() async {
@@ -2124,14 +2540,14 @@ private final class FakeCorrections: CorrectionObserving {
     }
 
     @Test func aPausedTakeWhoseEngineNeverFinishesLoadingEndsWithTryAgainAtTheDeadline() async {
-        let rig = Rig(historyPaused: true)
+        let rig = Rig(historyPaused: true, hostFollowsSleepClock: true)
         rig.controller.engineLoadWait = 0.2
         await rig.controller.handle(.pressed(at: keyDown))
         rig.engine.readiness = .loading
         rig.engine.preparedOverride = false
         await rig.controller.handle(.released(at: keyUp))
         await rig.until { rig.clock.sleeperCount == 1 }
-        // The deadline runs on the host clock, which moves 100 ms on every read.
+        // Advance the host deadline and its sleep together, independently of recording clock reads.
         for _ in 0..<10 where rig.controller.phase == .processing {
             rig.clock.advance(by: 0.1)
             for _ in 0..<20 { await Task.yield() }
@@ -2187,13 +2603,13 @@ private final class FakeCorrections: CorrectionObserving {
     }
 
     @Test func aTakeStillWaitingPastTheCapIsKeptAsASavedRecording() async {
-        let rig = Rig()
+        let rig = Rig(hostFollowsSleepClock: true)
         rig.controller.engineLoadWait = 0.2
         rig.engine.readiness = .loading
         await rig.controller.handle(.pressed(at: keyDown))
         await rig.controller.handle(.released(at: keyUp))
         await rig.until { rig.clock.sleeperCount == 1 }
-        // The deadline runs on the host clock, which moves 100 ms on every read.
+        // Advance the host deadline and its sleep together, independently of recording clock reads.
         for _ in 0..<10 where rig.controller.phase == .processing {
             rig.clock.advance(by: 0.1)
             for _ in 0..<20 { await Task.yield() }
@@ -2665,7 +3081,8 @@ private final class FakeCorrections: CorrectionObserving {
         rig.inserter.focus.isSecure = true
         rig.engine.error = Boom()
         await rig.dictate()
-        #expect(rig.pill.messages == [Self.audioKeptMessage])
+        // Its audio is gone, so the pill doesn't say it was saved.
+        #expect(rig.pill.messages == [PillMessage("Transcription failed", detail: "Try again", isError: true)])
     }
 
     @Test func aQueuedFailureWithArchivedAudioPointsAtSavedRecordings() async {
@@ -2743,7 +3160,8 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.store.verdicts.map(\.outcome) == ["not landed"] && rig.cards.presented == [.notLanded(" Hello world.")] }
         #expect(rig.store.verdicts.map(\.outcome) == ["not landed"])
         #expect(rig.cards.presented == [.notLanded(" Hello world.")])
-        #expect(rig.cards.presented.first?.header == "Paste didn't land\nThe field didn't change")
+        #expect(rig.cards.presented.first?.header == "Paste didn't land")
+        #expect(rig.cards.presented.first?.pillMessage == PillMessage("The field didn't change", isError: true))
         #expect(rig.cards.presented.first?.actions == [.copy])
         #expect(corrections.notLanded == [corrections.pastes.first?.id])
     }
@@ -3055,8 +3473,8 @@ private final class FakeCorrections: CorrectionObserving {
                 #expect(rig.log.contains("pill.hide"))
                 continue
             }
-            // The pill stays under the card with its detail line instead of hiding.
-            #expect(rig.pill.cardMessage == card.pillMessage && !rig.log.contains("pill.hide"))
+            // The bar goes quiet under the card instead of saying its line again.
+            #expect(rig.log.contains("pill.hide"))
             #expect(card.header == header && card.actions == [.copy] && card.countdown == nil)
             #expect(card.transcript == (finalText.isEmpty ? "Hello world." : finalText))
         }
@@ -3418,6 +3836,60 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.store.finishes.isEmpty)
     }
 
+    /// A held hot key, without Accessibility, wired to the controller as the app wires it. Its release never arrives.
+    private func holdingAHotKey(_ rig: Rig) throws -> (HotkeyService, FakeHotKeys, FakeHotKeys, Task<Void, Never>) {
+        let keys = FakeHotKeys(), escape = FakeHotKeys()
+        let shortcut = DictationShortcut(keyCode: 2, modifiers: CGEventFlags.maskCommand.rawValue, keyName: "D")
+        let service = HotkeyService(
+            options: .init(source: .shortcut(shortcut)), otherKeysHeld: { _ in false }, system: UntrustedSystem(), keys: keys,
+            escapeKeys: escape, now: { keyDown })
+        try service.start()
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = { service.releaseLock() }
+        return (service, keys, escape, Task { @MainActor in await rig.controller.consume(service.events) })
+    }
+
+    @Test func aLostMicrophoneLetsGoOfEscapeAtOnce() async throws {
+        let rig = Rig()
+        let (service, keys, escape, consumer) = try holdingAHotKey(rig)
+        defer { service.stop(); consumer.cancel() }
+        keys.press()
+        await rig.until { rig.controller.phase == .recording && rig.log.contains("capture.start") }
+        await rig.settle()
+        #expect(!escape.shortcuts.isEmpty)
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(escape.shortcuts.isEmpty)
+    }
+
+    @Test func aTakeAtItsLimitLetsGoOfEscape() async throws {
+        let rig = Rig(
+            limits: DictationController.Limits(warningAfter: 8, stopAfter: 12, partialFlushEvery: 2),
+            hostFollowsSleepClock: true)
+        let (service, keys, escape, consumer) = try holdingAHotKey(rig)
+        defer { service.stop(); consumer.cancel() }
+        keys.press()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 8)
+        await rig.until { rig.cards.presented.contains(.limitWarning(stopsAfter: 12)) }
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 4)
+        await rig.until { rig.controller.phase != .recording }
+        #expect(escape.shortcuts.isEmpty)
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test func aPressThatNeverBecomesATakeLetsGoOfEscape() async throws {
+        let rig = Rig()
+        rig.controller.canStartRecording = { false }
+        let (service, keys, escape, consumer) = try holdingAHotKey(rig)
+        defer { service.stop(); consumer.cancel() }
+        keys.press()
+        await rig.until { !rig.pill.messages.isEmpty }
+        await rig.settle()
+        #expect(escape.shortcuts.isEmpty)
+    }
+
     @Test func anAutomationStartTellsTheHotkeySideButAKeyLockDoesNot() async {
         let rig = Rig()
         let told = Rig.Counter()
@@ -3494,19 +3966,165 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("sound.lock"))
     }
 
-    @Test func aLockedRecordingWarnsAtNineteenMinutesAndStopsAtTwenty() async {
+    @Test func pausingKeepsOneTranscriptWithOnlyTheAudioBeforeAndAfterThePause() async {
+        let rig = Rig()
+        let before = (0..<16_000).map { 0.25 * sin(Float($0) * 0.2) }
+        let skipped = (0..<16_000).map { 0.75 * sin(Float($0) * 0.2) }
+        let after = (0..<16_000).map { 0.5 * sin(Float($0) * 0.2) }
+        rig.engine.recognizeSamples = { samples in
+            let matchesBefore = samples.prefix(16_000).elementsEqual(before)
+            let matchesAfter = samples.suffix(16_000).elementsEqual(after)
+            let hasSkippedAudio = samples.contains { abs($0) > 0.5 }
+            #expect(matchesBefore && matchesAfter && !hasSkippedAudio)
+            return matchesBefore && matchesAfter && !hasSkippedAudio ? "Bring apples and oranges." : "Unexpected audio."
+        }
+
+        await rig.lockIn()
+        rig.capture.addSamples(before)
+        rig.controller.togglePause()
+        #expect(rig.controller.isPaused)
+        #expect(rig.controller.phase == .recording && rig.controller.isHandsFree)
+        rig.capture.addSamples(skipped)
+        rig.controller.handle(control: .pause)
+        #expect(!rig.controller.isPaused)
+        rig.capture.addSamples(after)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        #expect(rig.capture.pauseChanges == [true, false])
+        #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
+        #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
+        #expect(rig.engine.samplesSeen == [32_000])
+        #expect(rig.inserter.delivered == ["Bring apples and oranges."])
+    }
+
+    @Test(arguments: ["esc", "cancel", "discard", "lostMicrophone"])
+    func aPausedTakeKeepsItsPausedLookWhileItEnds(how: String) async throws {
+        _ = NSApplication.shared
+        let name = TestDefaults.name("paused-end")
+        let defaults = try #require(TestDefaults.suite(name))
+        PillSkinPreference.set(.matrix, in: defaults)
+        let shown = PillController(level: { .silence }, defaults: defaults)
+        defer { shown.hide(); shown.panel.orderOut(nil) }
+        let rig = Rig()
+        rig.pill.mirror = shown
+        rig.controller.onPauseChanged = { shown.setRecordingPaused($0) }
+        var looks: [String] = []
+        rig.capture.duringStop = {
+            let skin = shown.skin as? SquirclePillView
+            shown.updateChrome(now: CACurrentMediaTime() + 60.5)
+            let clock = skin?.isLocked == true ? skin?.clockString ?? "" : skin?.pausedText ?? ""
+            looks.append("\(skin?.isPaused == true) \(clock) \(shown.host.pauseButton.isHidden)")
+        }
+        rig.capture.duringCancel = rig.capture.duringStop
+
+        if how == "cancel" {
+            await rig.lockIn()
+        } else {
+            await rig.controller.handle(.pressed(at: keyDown))
+        }
+        rig.controller.togglePause()
+        // A locked pill shows where the clock stopped, which a loaded machine can leave past zero.
+        shown.updateChrome(now: CACurrentMediaTime())
+        let stopped = (shown.skin as? SquirclePillView)?.clockString ?? ""
+        switch how {
+        case "esc": await rig.controller.handle(.cancelled(reason: .escape))
+        case "cancel": await rig.controller.cancelHandsFree()
+        case "discard": await rig.controller.handle(.discarded(reason: .tooShort))
+        default:
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        #expect(looks == [how == "cancel" ? "true \(stopped) true" : "true Paused true"])
+
+        rig.capture.duringStop = nil
+        rig.capture.duringCancel = nil
+        await rig.controller.handle(.pressed(at: keyDown))
+        let skin = try #require(shown.skin as? SquirclePillView)
+        #expect(!skin.isPaused && skin.recString == "REC")
+        await rig.controller.handle(.cancelled(reason: .escape))
+    }
+
+    @Test func aPauseRestoresOtherAudioAndAResumeQuietsItAgain() async {
+        let rig = Rig(quietAudio: true)
+        func audio() -> [String] { rig.log.all.filter { $0.hasPrefix("audio.") } }
+        await rig.lockIn()
+        #expect(audio() == ["audio.quiet"])
+        rig.controller.togglePause()
+        #expect(audio() == ["audio.quiet", "audio.restore"])
+        rig.controller.togglePause()
+        #expect(audio() == ["audio.quiet", "audio.restore", "audio.quiet"])
+        rig.controller.togglePause()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(audio().last == "audio.restore")
+        #expect(audio().filter { $0 == "audio.quiet" }.count == 2)
+    }
+
+    @Test func aPauseDuringTheStartCueKeepsOtherAudioUntilTheTakeResumes() async {
+        let rig = Rig(quietAudio: true)
+        rig.sounds.startCueDuration = 0.2
+        rig.sounds.isStartCuePlaying = true
+        await rig.lockIn()
+        rig.controller.togglePause()
+        rig.sounds.isStartCuePlaying = false
+        rig.clock.advance(by: 1)
+        await rig.settle()
+        #expect(!rig.log.contains("audio.quiet"))
+        rig.controller.togglePause()
+        #expect(rig.log.all.filter { $0 == "audio.quiet" }.count == 1)
+    }
+
+    @Test func repeatedPausesPreserveTheActiveRecordingBudget() async {
+        let rig = Rig(
+            limits: DictationController.Limits(warningAfter: 8, stopAfter: 12, partialFlushEvery: 2),
+            hostFollowsSleepClock: true
+        )
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 3)
+        rig.controller.togglePause()
+        rig.clock.advance(by: 60 * 60)
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 5)
+        await rig.until { rig.cards.presented.contains(.limitWarning(stopsAfter: 12)) }
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 1)
+        rig.controller.togglePause()
+        rig.clock.advance(by: 60 * 60)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 2)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording)
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.controller.phase == .idle && !rig.controller.isPaused)
+        #expect(rig.engine.samplesSeen.count == 1)
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func aLockedRecordingWarnsAtFiftyNineMinutesAndStopsAtSixty() async {
         let rig = Rig()
         await rig.lockIn()
         await rig.until { rig.clock.sleeperCount == 1 }
         #expect(rig.clock.sleeperCount == 1)
 
-        rig.clock.advance(by: 19 * 60 - 1)
+        rig.clock.advance(by: 59 * 60 - 1)
         await rig.settle()
         #expect(rig.pill.notices.isEmpty && rig.controller.phase == .recording)
 
         rig.clock.advance(by: 1)
-        await rig.until { rig.cards.presented == [.limitWarning(stopsAfter: 20 * 60)] }
-        #expect(rig.cards.presented == [.limitWarning(stopsAfter: 20 * 60)])
+        await rig.until { rig.cards.presented == [.limitWarning(stopsAfter: 60 * 60)] }
+        #expect(rig.cards.presented == [.limitWarning(stopsAfter: 60 * 60)])
         #expect(rig.controller.phase == .recording && rig.controller.isHandsFree)
 
         rig.clock.advance(by: 59)
@@ -3519,6 +4137,53 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.inserter.delivered == ["Hello world."])
         #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
         #expect(rig.lockEnded.count == 1)
+    }
+
+    /// The limit follows the engine that would read the take when it starts, and stays put through a pause, even if a
+    /// different engine would read it by then.
+    @Test(arguments: [
+        (DictationLanguageRequest.english, "parakeet-tdt-v3" as String?, 60),
+        (.explicit(.japanese), WhisperEngine.turboID, 20),
+        (.auto(candidates: [.english, .japanese]), WhisperEngine.turboID, 20),
+        (.auto(candidates: [.english, .german]), "parakeet-tdt-v3", 60),
+        // Whisper standing in for a Parakeet that isn't loaded.
+        (.english, WhisperEngine.turboID, 20),
+        // Nothing prepared: the engine the language asks for.
+        (.english, nil, 60),
+        (.explicit(.japanese), nil, 20),
+        (.auto(candidates: [.english, .japanese]), nil, 20),
+    ])
+    func theLimitFollowsTheEngineThatReadsTheTake(request: DictationLanguageRequest, reading: String?, minutes: Int) async {
+        let rig = Rig(languageRequest: { request }, hostFollowsSleepClock: true)
+        rig.engine.readingID = reading
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 4 * 60)
+        rig.controller.togglePause()
+        rig.engine.readingID = minutes == 20 ? EngineHost.defaultEngineID : WhisperEngine.turboID
+        rig.clock.advance(by: 2 * 60 * 60)
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.isPaused)
+
+        rig.controller.togglePause()
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: Double((minutes - 5) * 60 - 1))
+        await rig.settle()
+        #expect(rig.cards.presented.isEmpty && rig.controller.phase == .recording)
+
+        rig.clock.advance(by: 1)
+        await rig.until { !rig.cards.presented.isEmpty }
+        #expect(rig.cards.presented == [.limitWarning(stopsAfter: Double(minutes * 60))])
+        #expect(rig.cards.presented.first?.header == "One minute left\nRecording stops at \(minutes) minutes")
+
+        await rig.until { rig.clock.sleeperCount == 1 }
+        rig.clock.advance(by: 59)
+        await rig.settle()
+        #expect(rig.controller.phase == .recording)
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func stoppingEarlyCancelsTheCapTimer() async {
@@ -3652,6 +4317,8 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented == [.limitWarning(stopsAfter: 5)])
         #expect(rig.cards.presented.first?.header == "One minute left\nRecording stops at 5 seconds")
         #expect(rig.controller.phase == .recording)
+        // The second wait is registered off the main actor; moving the clock first would push its deadline past the test.
+        await rig.until { rig.clock.sleeperCount == 1 }
 
         rig.clock.advance(by: 1.9)
         await rig.settle()
@@ -3667,10 +4334,10 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.log.all.suffix(from: rig.log.index(of: "card.present:limitWarning")!).contains("card.dismiss"))
     }
 
-    @Test func theStandardLimitIsNineteenAndTwentyMinutes() {
-        #expect(DictationController.Limits.standard.warningAfter == 19 * 60)
-        #expect(DictationController.Limits.standard.stopAfter == 20 * 60)
-        #expect(DeliveryCard.limitWarning(stopsAfter: 20 * 60).header == "One minute left\nRecording stops at 20 minutes")
+    @Test func theStandardLimitIsFiftyNineAndSixtyMinutes() {
+        #expect(DictationController.Limits.standard.warningAfter == 59 * 60)
+        #expect(DictationController.Limits.standard.stopAfter == 60 * 60)
+        #expect(DeliveryCard.limitWarning(stopsAfter: 60 * 60).header == "One minute left\nRecording stops at 60 minutes")
     }
 
     @Test func aReleaseBeforeTheWarningCancelsTheTimer() async {
@@ -3682,7 +4349,172 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.cards.presented.isEmpty && rig.clock.sleeperCount == 0)
     }
 
+    // MARK: Keeping the display awake
+
+    @Test(arguments: ["release", "stop", "cancel", "limit", "micLost", "screenLocked", "screensDidSleep", "willSleep", "quit", "discard"])
+    func oneActivityIsHeldWhileRecordingAndNoneAfter(exit: String) async {
+        let rig = Rig(limits: shortLimits)
+        if exit == "release" || exit == "discard" {
+            await rig.controller.handle(.pressed(at: keyDown))
+        } else {
+            await rig.lockIn()
+        }
+        #expect(rig.activity.held == 1)
+        switch exit {
+        case "release": await rig.controller.handle(.released(at: keyUp))
+        case "stop": rig.controller.stopHandsFree()
+        case "cancel": await rig.controller.cancelHandsFree()
+        case "limit":
+            await rig.until { rig.clock.sleeperCount >= 1 }
+            rig.clock.advance(by: 3)
+            await rig.until { rig.clock.sleeperCount >= 1 }
+            rig.clock.advance(by: 2)
+        case "micLost": rig.capture.interrupt()
+        case "quit": _ = await rig.controller.prepareForTermination()
+        case "discard": await rig.controller.handle(.discarded(reason: .tooShort))
+        case "screenLocked": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "screensDidSleep": rig.workspaceCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        default: rig.workspaceCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+        }
+        if exit == "limit" {
+            await rig.until { rig.controller.phase != .recording }
+            await rig.controller.waitForProcessing()
+            await Self.passTheReturnWindow(rig)
+        }
+        await rig.until { rig.activity.held == 0 && rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0)
+        #expect(rig.activity.peak == 1)
+    }
+
+    @Test func pausingLetsTheDisplaySleepAndResumingHoldsItAgain() async {
+        let rig = Rig()
+        await rig.lockIn()
+        rig.controller.togglePause()
+        #expect(rig.activity.held == 0)
+        rig.controller.togglePause()
+        #expect(rig.activity.held == 1)
+        rig.controller.togglePause()
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 2)
+    }
+
+    /// Nobody has touched the Mac for an hour, so the display would sleep over the transcription and hold the text.
+    @Test(arguments: ["delivered", "held", "failed", "cancelled", "quit"])
+    func aLimitStopStaysAwakeUntilItsTakeEnds(ending: String) async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        #expect(rig.activity.held == 1)
+        switch ending {
+        case "held": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "failed": rig.engine.error = Boom()
+        case "cancelled": rig.controller.cancelProcessing()
+        case "quit":
+            #expect(await rig.controller.prepareForTermination())
+            #expect(rig.activity.held == 0)
+        default: break
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        // A Return may still be on its way, so the display is kept a little longer. A quit has nothing to wait for.
+        #expect(rig.activity.held == (ending == "quit" ? 0 : 1))
+        await Self.passTheReturnWindow(rig)
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
+        // What a quit that was allowed does with the job dies with the process, so only the others are checked.
+        if ending != "quit" { #expect(rig.inserter.delivered.isEmpty == (ending != "delivered")) }
+    }
+
+    @Test func aTakeStartedWhileALimitStopIsTranscribingSharesItsActivity() async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        await rig.lockIn()
+        #expect(rig.activity.held == 1)
+        // The first take ends while the second is still recording.
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.held == 1 && rig.controller.phase == .recording)
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        await Self.passTheReturnWindow(rig)
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1 && rig.activity.taken == 1)
+    }
+
+    @Test func aTakeStoppedWhileALimitStopIsStillTranscribingLeavesItAwake() async {
+        let rig = Rig(limits: shortLimits)
+        rig.engine.holds = 1
+        await rig.lockIn()
+        await Self.reachTheLimit(rig)
+        await rig.engine.waitForHeld()
+        await rig.lockIn()
+        rig.controller.stopHandsFree()
+        #expect(rig.activity.held == 1)
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        await Self.passTheReturnWindow(rig)
+        #expect(rig.activity.held == 0 && rig.activity.peak == 1)
+    }
+
+    @Test(arguments: ["lock", "micLost", "quit"])
+    func nothingStaysHeldWhenATakeEndsWhileCaptureIsStillStarting(event: String) async {
+        let rig = Rig()
+        var quitting: Task<Bool, Never>?
+        rig.capture.duringStart = {
+            switch event {
+            case "lock": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            case "micLost": rig.capture.interrupt()
+            default: quitting = Task { await rig.controller.prepareForTermination() }
+            }
+            for _ in 0..<5 { await Task.yield() }
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        _ = await quitting?.value
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(rig.activity.taken == 1 && rig.activity.held == 0 && rig.activity.peak == 1)
+    }
+
+    private static func passTheReturnWindow(_ rig: Rig) async {
+        guard rig.activity.held > 0 else { return }
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.activity.held == 0 }
+    }
+
+    private static func reachTheLimit(_ rig: Rig) async {
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 3)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.controller.phase != .recording }
+    }
+
+    @Test func aFailedStartHoldsNothing() async {
+        let rig = Rig()
+        rig.capture.startError = Boom()
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(rig.activity.held == 0 && rig.activity.taken == 0)
+    }
+
     // MARK: Saving a recording as it goes
+
+    @Test func aLongUnsavedTailIsCopiedThirtySecondsAtATime() async {
+        let rig = Rig(limits: shortLimits, partials: true)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.until { rig.clock.sleeperCount >= 2 }
+        rig.capture.available = 16_000 * 75
+        rig.clock.advance(by: 2)
+        await rig.until { rig.log.contains("archive.partial:240000") && rig.clock.sleeperCount >= 2 }
+        #expect(rig.log.all.filter { $0.hasPrefix("archive.partial") } == ["archive.partial:480000", "archive.partial:480000", "archive.partial:240000"])
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+    }
 
     @Test func aRecordingInProgressIsSavedInPiecesAndTheCopyGoesWhenItEnds() async {
         let rig = Rig(limits: shortLimits, partials: true)
@@ -3836,6 +4668,15 @@ private final class SlowCapture: DictationCapturing {
         rig.controller.presentPasteLastCard(for: result, transcript: "Hello world.", takeID: "kept")
         #expect(rig.cards.presented.last?.transcript == "Hello world.")
         #expect(rig.cards.owner == "kept")
+    }
+
+    @Test func theCopiedCardFollowsTheChoiceToGoOnWithoutAccessibility() {
+        let rig = Rig()
+        let result = DeliveryResult(
+            method: .clipboardOnly, outcome: .unknown, focusMoved: false, target: nil, finalText: "Hi.", needsAccessibility: true)
+        rig.controller.copyOnly = { true }
+        rig.controller.presentPasteLastCard(for: result, transcript: "Hi.", takeID: "a")
+        #expect(rig.cards.presented.last == .needsAccessibility("Hi.", copyOnly: true))
     }
 
     @Test func pasteLastOffersTheScreenAwayCardForAHeldResult() async throws {
@@ -4005,7 +4846,7 @@ private final class SlowCapture: DictationCapturing {
 
     @Test(arguments: [true, false], [true, false])
     func aLostMicrophoneRecoversTheSavedPartialWhenFinalizationFails(throwsOnStop: Bool, insert: Bool) async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-interruption-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-interruption")
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let rig = Rig(archive: archive)
@@ -4041,7 +4882,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func failedPartialRecoveryKeepsTheOriginalFile() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-interruption-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-interruption")
         defer { try? FileManager.default.removeItem(at: dir) }
         let archive = AudioArchive(supportDirectory: dir)
         let rig = Rig(archive: archive)
@@ -4080,7 +4921,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationPreservesTheWholeActiveTakeBeforeTheFirstPartialFlush() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4103,7 +4944,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func aTakeCutOffByQuitIsOfferedByTheNextLaunchScanAndThenEnded() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-relaunch-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-quit-relaunch")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4150,7 +4991,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationAllowsQuitAfterStopFailsWithoutDeletingAnUnreadablePartial() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-lost-input-\(UUID().uuidString)")
+        let directory = TestScratch.folder("mouthtype-quit-lost-input")
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = AudioArchive(supportDirectory: directory)
         let rig = Rig(archive: archive)
@@ -4171,7 +5012,7 @@ private final class SlowCapture: DictationCapturing {
 
     @Test(arguments: [false, true])
     func terminationWithUnavailableHistoryStillArchivesTheActualAudio(missingStore: Bool) async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-quit-no-history-\(UUID().uuidString)")
+        let directory = TestScratch.folder("mouthtype-quit-no-history")
         defer { try? FileManager.default.removeItem(at: directory) }
         let archive = AudioArchive(supportDirectory: directory)
         let rig = Rig(withStore: !missingStore, archive: archive)
@@ -4211,7 +5052,7 @@ private final class SlowCapture: DictationCapturing {
     }
 
     @Test func terminationPreservesAnActiveTakeAndQueuedCapturesWithoutWaitingForTheEarlierModel() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-queued-quit-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-queued-quit")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let archive = AudioArchive(supportDirectory: dir)
@@ -4901,6 +5742,231 @@ private final class SlowCapture: DictationCapturing {
         }
     }
 
+    // MARK: The lock screen's password field
+
+    private func desktop(_ rig: Rig) -> FakeDesktop { attachDesktop(to: rig) }
+
+    /// Posting the notification releases a recording at once, so whatever the release should read is set first.
+    private func lock(_ rig: Rig, _ desktop: FakeDesktop, then change: () -> Void = {}) {
+        desktop.showLockScreen()
+        change()
+        rig.screenState.locked = true
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+    }
+
+    private func finishLockedTake(_ rig: Rig) async {
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+    }
+
+    @Test(arguments: ["release", "release ahead of the session's flag", "during delivery"])
+    func theLockScreensFieldKeepsTheTake(at moment: String) async throws {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        switch moment {
+        case "release":
+            await rig.controller.handle(.pressed(at: keyDown))
+            lock(rig, desktop)
+        case "release ahead of the session's flag":
+            // The notification is here and the session still says unlocked, which the observer takes for a missed unlock.
+            await rig.controller.handle(.pressed(at: keyDown))
+            desktop.showLockScreen()
+            rig.screenState.locked = false
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        default:
+            rig.engine.holds = 1
+            await rig.controller.handle(.pressed(at: keyDown))
+            let release = Task { await rig.controller.handle(.released(at: keyDown + 2_000_000_000)) }
+            await rig.engine.waitForHeld()
+            desktop.onFocusLookup = { lock(rig, desktop) }
+            rig.engine.releaseHeld()
+            await release.value
+        }
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+        #expect(rig.log.contains("archive.write") && !rig.log.contains("archive.remove"))
+        let card = try #require(rig.cards.presented.last)
+        #expect(card.kind == .pasteFailed && card.transcript == "Hello world." && card.actions == [.copy])
+        #expect(card.header == DeliveryCard.screenAway("Hello world.").header)
+    }
+
+    /// Accepted: nothing read the password field, so the lock can't tell this take from one that stayed in the ordinary
+    /// field, and losing every take held by a lock would be worse.
+    @Test func aPasswordFieldReachedUnseenBeforeTheLockDoesNotDiscard() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        desktop.showPasswordField()
+        lock(rig, desktop)
+        await finishLockedTake(rig)
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    /// Such a take may be the login password. No later read of the lock screen rescues it, whether the start read saw the
+    /// field or not.
+    @Test(arguments: [
+        "held to the release", "unlocked before release", "start read missed the field", "start read found no field",
+        "launched while locked", "lock learned during the start read",
+    ])
+    func aTakeStartedOnTheLockScreenIsDiscarded(how: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        switch how {
+        case "launched while locked":
+            // No notification: only the session says so.
+            desktop.showLockScreen()
+            rig.screenState.locked = true
+        case "lock learned during the start read":
+            desktop.showLockScreen()
+            desktop.onFocusLookup = { rig.screenState.locked = true }
+        default:
+            lock(rig, desktop)
+        }
+        // The read can name an ordinary field while the lock screen is up. One that ends on the lock screen's field still counts it.
+        let missed = how.hasPrefix("start read")
+        if how == "start read missed the field" { desktop.showOrdinaryField() }
+        if how == "start read found no field" { desktop.showNoField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        if missed { desktop.showLockScreen() }
+        if how != "held to the release" && !missed {
+            desktop.showOrdinaryField()
+            rig.screenState.locked = false
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        }
+        await rig.controller.handle(.released(at: keyDown + 2_000_000_000))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.count == 1)
+        #expect(rig.log.contains("archive.remove"))
+        #expect(rig.inserter.remembered.isEmpty && rig.inserter.delivered.isEmpty)
+    }
+
+    @Test(arguments: ["flag caught up", "flag lagging"])
+    func aLockDuringTheStartReadKeepsTheTake(session: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        rig.screenState.locked = false
+        desktop.onFocusLookup = {
+            if session == "flag caught up" {
+                lock(rig, desktop)
+            } else {
+                desktop.showLockScreen()
+                rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            }
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty && !rig.log.contains("archive.remove"))
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    @Test func aTakeThatStaysInAnOrdinaryFieldBehindTheLockIsKept() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        lock(rig, desktop)
+        desktop.showOrdinaryField()
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty && !rig.log.contains("archive.remove"))
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    @Test func aLockedPressInAConfirmedOrdinaryFieldIsNotDiscarded() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        desktop.showOrdinaryField()
+        rig.screenState.locked = true
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.screenState.locked = false
+        await rig.controller.handle(.released(at: keyUp))
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty && !rig.log.contains("archive.remove"))
+        #expect(rig.store.insertion != nil)
+    }
+
+    @Test func anEarlierTakeIsKeptWhenTheLockLandsAheadOfTheSessionsFlag() async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        rig.screenState.locked = false
+        rig.engine.holds = 1
+        defer { rig.engine.releaseHeld() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        desktop.showLockScreen()
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.engine.releaseHeld()
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.isEmpty)
+        #expect(rig.store.insertion?.finalText == "Hello world.")
+    }
+
+    @Test(arguments: ["cancel then Undo", "lost microphone then Insert"], ["lock screen field", "no field read"])
+    func aCardRunningATakeStartedOnTheLockScreenDiscardsIt(path: String, start: String) async throws {
+        let dir = TestScratch.folder("mouthtype-lock-card")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        let desktop = desktop(rig)
+        lock(rig, desktop)
+        if start == "no field read" { desktop.showNoField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        if path == "cancel then Undo" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        desktop.showOrdinaryField()
+        rig.screenState.locked = false
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        if path == "cancel then Undo" {
+            await rig.controller.undoCancel()
+        } else {
+            await rig.controller.insertInterrupted()
+        }
+        await finishLockedTake(rig)
+
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.isSecure == true && row.rawText == nil && row.finalText == nil)
+        #expect(row.insertOutcome == "secure discard")
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        #expect(rig.inserter.remembered.isEmpty && rig.inserter.delivered.isEmpty)
+    }
+
+    @Test(arguments: ["own password field", "owner unreadable", "same bundle ID elsewhere", "started in a password field"])
+    func anyOtherPasswordFieldAtALockStillDiscardsTheTake(field: String) async {
+        let rig = Rig()
+        let desktop = desktop(rig)
+        if field == "started in a password field" { desktop.showPasswordField() }
+        await rig.controller.handle(.pressed(at: keyDown))
+        lock(rig, desktop) {
+            switch field {
+            case "own password field": desktop.showPasswordField()
+            case "owner unreadable": desktop.ownerUnreadable = true
+            case "same bundle ID elsewhere": desktop.path = "/Applications/loginwindow.app/Contents/MacOS/loginwindow"
+            default: break
+            }
+        }
+        await finishLockedTake(rig)
+
+        #expect(rig.store.scrubbed.count == 1)
+        #expect(rig.store.insertion == nil)
+        #expect(rig.log.contains("archive.remove"))
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+    }
+
     @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])
     func anActiveRecordingIsKeptButNeverDelivered(name: String) async throws {
         let rig = Rig()
@@ -4928,6 +5994,29 @@ private final class SlowCapture: DictationCapturing {
         #expect(!rig.controller.isHandsFree)
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test(arguments: ["willSleep", "screensDidSleep", "screenIsLocked"])
+    func aPausedTakeIsSavedWithoutPastingAndTheNextTakeStartsUnpaused(name: String) async {
+        let rig = Rig()
+        await rig.lockIn()
+        rig.controller.togglePause()
+        #expect(rig.controller.isPaused)
+        Self.post(name, on: rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(!rig.controller.isPaused && !rig.controller.isHandsFree)
+        #expect(rig.log.contains("archive.write"))
+        #expect(rig.inserter.delivered.isEmpty && rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        rig.workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await rig.lockIn()
+        #expect(rig.controller.isHandsFree && !rig.controller.isPaused)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Hello world."])
     }
 
     @Test func nothingHappensWithoutARecording() async {
@@ -5334,6 +6423,354 @@ private final class SlowCapture: DictationCapturing {
     }
 }
 
+/// The audio of a take meant for a password field leaves the disk once the take can't be delivered. Every other take keeps
+/// its audio on the same paths.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct SecureTakeAudioTests {
+    private func arrange(_ rig: Rig, _ kind: String) {
+        switch kind {
+        case "started in a password field": rig.inserter.focus.isSecure = true
+        case "released in a password field": rig.inserter.identitySecure = true
+        case "started on the lock screen":
+            rig.screenState.locked = true
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        case "secure unknown":
+            rig.inserter.focus.secureUnread = true
+            rig.inserter.identityUnread = true
+        default: break
+        }
+    }
+
+    @Test(
+        arguments: [
+            "transcription fails", "cancelled while processing", "microphone lost", "microphone lost, card discarded",
+            "microphone lost, Insert fails", "cancelled, Undo fails", "quit while recording", "quit while transcribing",
+            "crash while transcribing",
+        ],
+        ["started in a password field", "released in a password field", "started on the lock screen", "ordinary", "secure unknown"])
+    func endingATakeThatIsNeverDelivered(ending: String, kind: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        defer { rig.engine.releaseHeld() }
+        arrange(rig, kind)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+
+        switch ending {
+        case "transcription fails":
+            rig.engine.error = Boom()
+            await rig.controller.handle(.released(at: keyUp))
+        case "cancelled while processing":
+            rig.engine.holds = 1
+            await rig.controller.handle(.released(at: keyUp))
+            await rig.until { rig.log.contains("engine.transcribe") }
+            rig.controller.cancelProcessing()
+            rig.engine.releaseHeld()
+        case "microphone lost", "microphone lost, card discarded", "microphone lost, Insert fails":
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+            if ending == "microphone lost, card discarded" { await rig.controller.discardInterrupted() }
+            if ending == "microphone lost, Insert fails" {
+                rig.engine.error = Boom()
+                await rig.controller.insertInterrupted()
+            }
+        case "cancelled, Undo fails":
+            await rig.controller.handle(.cancelled(reason: .escape))
+            rig.engine.error = Boom()
+            await rig.controller.undoCancel()
+        case "quit while recording":
+            #expect(await rig.controller.prepareForTermination())
+        default:
+            rig.engine.holds = 1
+            await rig.controller.handle(.released(at: keyUp))
+            await rig.until { rig.log.contains("engine.transcribe") }
+            #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == true)
+            if ending == "quit while transcribing" { #expect(await rig.controller.prepareForTermination()) }
+        }
+        var offered: String?
+        if ending == "crash while transcribing" {
+            let relaunch = FakeClock.wall.addingTimeInterval(60)
+            offered = try DictationRecovery.scan(store: store, archive: archive, now: relaunch, launchedAt: relaunch).newest?.id
+        } else {
+            if ending != "quit while transcribing" { await rig.controller.waitForProcessing() }
+        }
+
+        // Only a read at the release can put the release field in a password field.
+        let released = ["transcription fails", "cancelled while processing", "quit while transcribing", "crash while transcribing"]
+        let secure =
+            kind == "started in a password field" || kind == "started on the lock screen"
+            || (kind == "released in a password field" && released.contains(ending))
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !secure)
+        #expect(!FileManager.default.fileExists(atPath: archive.partialURL(for: id).path))
+        if secure {
+            #expect(try store.dictation(id: id)?.isSecure == true)
+            #expect(try DictationRecovery.saved(store: store, archive: archive, launchedAt: .distantFuture).isEmpty)
+        }
+        if ending == "crash while transcribing" { #expect(offered == (secure ? nil : id)) }
+    }
+
+    /// The session alone says whether a press could have been a login password. The fake field has no element, as in an app
+    /// that exposes none, so nothing confirms it as ordinary.
+    @Test(arguments: [
+        "display asleep, woken by release", "display asleep at release", "stale lock flag", "stale lock flag, display asleep",
+        "session locked",
+    ])
+    func aPressIsJudgedByWhatTheSessionSays(screen: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        let locked = screen == "session locked"
+        rig.screenState.locked = locked
+        // A lock notification whose unlock was missed.
+        if screen.hasPrefix("stale lock flag") {
+            rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        }
+        rig.screenState.asleep = screen.contains("display asleep") || locked
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        if screen != "display asleep at release" { rig.screenState.asleep = false }
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try store.dictation(id: id))
+        #expect((row.isSecure == true) == locked)
+        #expect((row.finalText == nil) == locked)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !locked)
+    }
+
+    /// A take released in a password field has its recognized text in the row by now, which goes with the audio.
+    @Test(arguments: ["released in a password field", "ordinary"])
+    func cancellingAfterRecognitionKeepsNothingOfAPasswordTake(kind: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let rig = Rig(
+            archive: archive, storeWriter: TranscriptStoreWriter(store: store), listedElectron: true, readinessGate: gate)
+        arrange(rig, kind)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { (try? store.dictation(id: id))?.rawText != nil }
+        rig.controller.cancelProcessing()
+        gate.signal()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try store.dictation(id: id))
+        let secure = kind != "ordinary"
+        #expect(row.status == .cancelled)
+        #expect((row.rawText == nil) == secure)
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !secure)
+    }
+
+    /// A rig over a real history and archive in a scratch folder.
+    private struct Stored {
+        let rig: Rig
+        let store: TranscriptStore
+        let archive: AudioArchive
+        let dir: URL
+
+        /// The id of the take now recording.
+        func press() async throws -> String {
+            await rig.controller.handle(.pressed(at: keyDown))
+            return try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        }
+        func hasAudio(_ id: String) -> Bool { FileManager.default.fileExists(atPath: archive.url(for: id).path) }
+    }
+
+    private func stored() throws -> Stored {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        return Stored(rig: rig, store: store, archive: archive, dir: dir)
+    }
+
+    /// A Touch ID or Watch unlock can reach the press before the session says so, in an app that exposes no field.
+    @Test(arguments: ["unlocked during the start read", "still locked"])
+    func aPressAheadOfTheSessionsUnlockIsAskedAboutAgain(session: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        desktop.showNoField()
+        rig.screenState.locked = true
+        let unlocked = session == "unlocked during the start read"
+        if unlocked { desktop.onFocusLookup = { rig.screenState.locked = false } }
+        rig.engine.holds = 1
+        let id = try await take.press()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        // The reads were the fake desktop's. Delivery is the fake inserter's, so the take has somewhere to land.
+        rig.inserter.desktop = nil
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try take.store.dictation(id: id))
+        #expect((row.isSecure == true) != unlocked)
+        #expect(row.finalText == (unlocked ? "Hello world." : nil))
+        #expect(take.hasAudio(id) == unlocked)
+    }
+
+    /// The lock flag at the press was stale. A real lock then lands, and the take ends before its notification is handled.
+    @Test(arguments: ["no field", "ordinary field"])
+    func aTakePressedOnAStaleLockFlagIsNotDiscardedByALaterLock(field: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        if field == "no field" { desktop.showNoField() }
+        rig.screenState.locked = true
+        desktop.onFocusLookup = { rig.screenState.locked = false }
+        rig.engine.holds = 1
+        let id = try await take.press()
+        desktop.showLockScreen()
+        rig.screenState.locked = true
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let row = try #require(try take.store.dictation(id: id))
+        #expect(row.isSecure != true && row.rawText != nil)
+        #expect(take.hasAudio(id))
+    }
+
+    /// Only a take that went into a field, or may have, keeps anything of one meant for a password field.
+    @Test(
+        arguments: ["refused", "left on the clipboard", "blocked by Secure Input", "pasted", "partly pasted", "partly typed"],
+        ["started in a password field", "released in a password field", "ordinary"])
+    func aPasswordTakeThatDoesNotGoInKeepsNothing(delivery: String, kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        arrange(rig, kind)
+        let (method, outcome): (DeliveryResult.Method, DeliveryResult.Outcome) =
+            switch delivery {
+            case "refused": (.none, .failed("Another paste is still in progress"))
+            case "left on the clipboard": (.clipboardOnly, .unknown)
+            case "blocked by Secure Input": (.none, .secureDiscard)
+            case "pasted": (.paste, .unknown)
+            case "partly pasted": (.paste, .partialPaste)
+            default: (.typed, .partialPaste)
+            }
+        rig.inserter.result = DeliveryResult(
+            method: method, outcome: outcome, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            secureInputBlocked: delivery == "blocked by Secure Input")
+        let id = try await take.press()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        let keeps = kind == "ordinary" || rig.inserter.result.wentIn
+        let row = try #require(try take.store.dictation(id: id))
+        #expect(row.finalText == (keeps ? "Hello world." : nil))
+        #expect((row.rawText != nil) == keeps)
+        #expect(take.hasAudio(id) == keeps)
+        if !keeps { #expect(row.isSecure == true) }
+    }
+
+    /// Released in a password field that then can't be read, with a real inserter's checks.
+    @Test(arguments: [true, false], ["released in a password field", "ordinary"])
+    func aPasswordReleaseThatCantBeReadAtDeliveryKeepsNothing(secureInput: Bool, kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        defer { rig.engine.releaseHeld() }
+        let desktop = attachDesktop(to: rig)
+        rig.engine.holds = 1
+        let id = try await take.press()
+        if kind != "ordinary" { desktop.showPasswordField() }
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.until { rig.log.contains("engine.transcribe") }
+        desktop.showNoField()
+        desktop.isSecureInputEnabled = secureInput
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+
+        let secure = kind != "ordinary"
+        let row = try #require(try take.store.dictation(id: id))
+        #expect((row.rawText == nil) == secure)
+        #expect(take.hasAudio(id) == !secure)
+        if secure {
+            #expect(row.finalText == nil && row.isSecure == true)
+            #expect(rig.inserter.desktop?.lastDelivered == nil)
+            #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+        }
+    }
+
+    /// The read-back is the first to say the paste never landed.
+    @Test(arguments: ["started in a password field", "ordinary"])
+    func aPasswordTakeThatNeverLandedLosesItsTextAndAudio(kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        arrange(rig, kind)
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            verificationID: 1)
+        let id = try await take.press()
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        #expect(try take.store.dictation(id: id)?.finalText == "Hello world." && take.hasAudio(id))
+
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        let secure = kind != "ordinary"
+        await rig.until {
+            (try? take.store.dictation(id: id))?.insertOutcome == "not landed" && take.hasAudio(id) != secure
+                && !rig.cards.presented.isEmpty
+        }
+        #expect(try take.store.dictation(id: id)?.finalText == (secure ? nil : "Hello world."))
+        #expect(rig.cards.presented == [secure ? DeliveryCard.secureDiscarded : DeliveryCard.notLanded("Hello world.")])
+    }
+
+    /// The row is scrubbed and the audio gone before the verdict is written, so a crash in between leaves no text. A mark
+    /// that fails still removes the audio and records the verdict.
+    @Test(arguments: [false, true])
+    func aPasswordTakeIsScrubbedBeforeItsVerdictIsWritten(markFails: Bool) async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7), finalText: "Hello world.",
+            verificationID: 1)
+        await rig.dictate()
+        if markFails { rig.store.failing = ["markSecure"] }
+        let before = rig.log.all.count
+
+        rig.inserter.verify(PasteVerification(id: 1, verdict: .notLanded, receiptMs: nil))
+        await rig.until { rig.store.verdicts.count == 1 }
+
+        let steps = rig.log.all.dropFirst(before).filter {
+            ["store.markSecure", "archive.remove", "store.recordInsertVerdict"].contains($0)
+        }
+        #expect(steps == ["store.markSecure", "archive.remove", "store.recordInsertVerdict"])
+        #expect(rig.cards.presented == [.secureDiscarded])
+    }
+
+    /// A row deleted mid-take can't be marked, so none of a password take's audio is written.
+    @Test(arguments: ["started in a password field", "ordinary"])
+    func aDeletedRowGetsNoRecordingOfAPasswordTake(kind: String) async throws {
+        let take = try stored()
+        let rig = take.rig
+        defer { try? FileManager.default.removeItem(at: take.dir) }
+        arrange(rig, kind)
+        let id = try await take.press()
+        try take.store.delete(id)
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+
+        #expect(take.hasAudio(id) == (kind == "ordinary"))
+    }
+}
+
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct KeyboardLanguageTakeTests {
     @Test func aMatchedKeyboardLanguageIsUsedForTheTake() async {
@@ -5387,5 +6824,1375 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.handle(.pressed(at: keyDown))
         #expect(rig.controller.phase == .idle)
         #expect(rig.pill.messages == [DictationController.engineLoadingPausedMessage])
+    }
+}
+
+/// Records what it was asked to translate. `during` runs inside the call, to stand in for something changing mid-translation.
+private final class FakeTranslator: TakeTranslating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [(text: String, from: String, to: String)] = []
+    var calls: [(text: String, from: String, to: String)] { lock.withLock { asked } }
+    var result: Result<String, any Error> = .success("Bonjour le monde.")
+    var during: (@MainActor @Sendable () async throws -> Void)?
+
+    func translate(_ text: String, from: Locale.Language, to: Locale.Language) async throws -> String {
+        lock.withLock { asked.append((text, from.minimalIdentifier, to.minimalIdentifier)) }
+        try await during?()
+        return try result.get()
+    }
+}
+
+/// A ready cleanup model that answers with `output`.
+private struct RewritingSmart: SmartCleaning {
+    let output: String
+    func readiness(waitingUpTo limit: Duration) async -> SmartCleanerInfo? { SmartCleanerInfo(id: "rewriting", revision: "1") }
+    func run(_ request: SmartCleanupRequest) async -> SmartCleanupResult {
+        await SmartCleanup(cleaner: ScriptedCleaner(returning: output), budget: { _ in .seconds(5) }).run(request)
+    }
+    func recordingStarted() {}
+}
+
+@MainActor
+@Suite struct TranslatedTakeControllerTests {
+    private let french = Locale.Language(identifier: "fr")
+    private let password = FocusSnapshot(pid: 7, bundleID: "com.apple.Safari", role: "AXTextField", isSecure: true)
+
+    /// A take started and ended the way the translate shortcut does it.
+    private func translatedTake(_ rig: Rig) async {
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+    }
+
+    private func start(_ rig: Rig) async {
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+    }
+
+    @Test func aTranslatedTakePastesTheTranslationAndHistoryKeepsBoth() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await translatedTake(rig)
+        #expect(rig.translator.calls.map(\.text) == ["Hello world."])
+        #expect(rig.translator.calls.first?.from == "en" && rig.translator.calls.first?.to == "fr")
+        #expect(rig.inserter.delivered == ["Bonjour le monde."])
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.detText == "Hello world.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
+        #expect(rig.controller.pendingTranslationTarget == nil)
+    }
+
+    /// A translator that hands the words back, and a take no translation was asked for, leave History unmarked.
+    @Test func aSkippedTranslationIsNotMarked() async {
+        let rig = Rig()
+        rig.translator.result = .success("Hello world.")
+        await translatedTake(rig)
+        #expect(rig.translator.calls.count == 1)
+        #expect(rig.store.insertion?.finalText.isEmpty == false)
+        #expect(rig.store.insertion?.translatedTo == nil)
+        await rig.dictate()
+        #expect(rig.translator.calls.count == 1)
+        #expect(rig.store.insertion?.translatedTo == nil)
+    }
+
+    @Test func anUndoneTranslatedTakeIsMarkedWhenItRuns() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await start(rig)
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await rig.controller.undoCancel()
+        await rig.controller.waitForProcessing()
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
+    }
+
+    @Test func anInterruptedTranslatedTakeIsMarkedWhenItIsInserted() async {
+        let rig = Rig()
+        rig.inserter.result.finalText = "Bonjour le monde."
+        await start(rig)
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.insertInterrupted()
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.translatedTo == "fr")
+    }
+
+    @Test func ordinaryAndToneTakesNeverTouchTheTranslator() async {
+        let rig = Rig()
+        await rig.dictate()
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        rig.controller.enqueueAutomation(.toggle, tone: .formal)
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.count == 2)
+        #expect(rig.translator.calls.isEmpty)
+    }
+
+    @Test func aTranslatedTakeDoesNotOfferCorrections() async {
+        let rig = Rig()
+        let corrections = FakeCorrections()
+        rig.controller.corrections = corrections
+        await translatedTake(rig)
+        #expect(corrections.pastes.isEmpty)
+        await rig.dictate()
+        #expect(corrections.pastes.count == 1)
+    }
+
+    @Test(arguments: TakeTranslationError.allCases)
+    func aFailedTranslationPastesNothingAndKeepsTheOriginalOnACard(_ error: TakeTranslationError) async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["See you at six, send it."]
+        rig.translator.result = .failure(error)
+        await translatedTake(rig)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        let original = rig.inserter.remembered.last ?? ""
+        #expect(original.hasPrefix("See you at six"))
+        #expect(original.lowercased().contains("send it"))
+        #expect(rig.cards.presented.last == .notTranslated(original, error))
+        #expect(rig.store.insertion?.finalText == original)
+        #expect(rig.store.insertion?.method == "none")
+        #expect(rig.store.insertion?.outcome == "not landed")
+        #expect(rig.store.insertion?.translatedTo == nil)
+    }
+
+    @Test func anyOtherErrorIsAFailureEvenACancellationThatIsNotTheTakes() async {
+        for error in [Boom() as any Error, CancellationError()] {
+            let rig = Rig()
+            rig.translator.result = .failure(error)
+            await translatedTake(rig)
+            #expect(rig.inserter.delivered.isEmpty)
+            #expect(rig.cards.presented.last == .notTranslated("Hello world.", .failed))
+        }
+    }
+
+    /// The field a take was released in, and a password field somewhere else in the same app.
+    private let releaseField = FocusedElement(AXUIElementCreateApplication(101))
+    private var otherPassword: FocusSnapshot {
+        var field = password
+        field.element = FocusedElement(AXUIElementCreateApplication(102))
+        return field
+    }
+
+    private func expectNothingKept(_ rig: Rig, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(rig.inserter.delivered.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.remembered.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.returnsPressed.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded, sourceLocation: sourceLocation)
+        #expect(rig.store.insertion?.finalText.isEmpty != false, sourceLocation: sourceLocation)
+    }
+
+    private func expectKept(_ rig: Rig, _ text: String, _ card: DeliveryCard, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(rig.inserter.delivered.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.returnsPressed.isEmpty, sourceLocation: sourceLocation)
+        #expect(rig.inserter.remembered == [text], sourceLocation: sourceLocation)
+        #expect(rig.cards.presented.last == card, sourceLocation: sourceLocation)
+        #expect(rig.store.insertion?.finalText == text, sourceLocation: sourceLocation)
+        #expect(rig.store.insertion?.outcome == "not landed", sourceLocation: sourceLocation)
+        #expect(rig.store.secureFinishes.isEmpty, sourceLocation: sourceLocation)
+    }
+
+    @Test(arguments: [0, 1])
+    func aTakeMeantForASecureFieldIsNeverTranslatedAndNothingIsKept(_ where_: Int) async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        switch where_ {
+        case 0: rig.inserter.focus.isSecure = true
+        default: rig.inserter.identitySecure = true
+        }
+        rig.inserter.secureNow = otherPassword
+        await translatedTake(rig)
+        #expect(rig.translator.calls.isEmpty)
+        expectNothingKept(rig)
+    }
+
+    /// No element was seen at release, or the field found secure is the one released in: it can't be told apart from a
+    /// password field the take was meant for.
+    @Test(arguments: [0, 1])
+    func aSecureFieldThatMayBeTheReleaseFieldKeepsNothing(_ release: Int) async {
+        let rig = Rig()
+        var field = password
+        if release == 1 {
+            rig.inserter.focus.element = releaseField
+            field.element = releaseField
+        }
+        rig.inserter.secureNow = field
+        await translatedTake(rig)
+        #expect(rig.translator.calls.isEmpty)
+        expectNothingKept(rig)
+    }
+
+    @Test func anUndoneTakeHasNoReleaseFocusSoASecureFieldKeepsNothing() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        await start(rig)
+        await rig.controller.handle(.cancelled(reason: .escape))
+        rig.inserter.secureNow = otherPassword
+        await rig.controller.undoCancel()
+        await rig.controller.waitForProcessing()
+        #expect(rig.translator.calls.isEmpty)
+        expectNothingKept(rig)
+    }
+
+    @Test func aPasswordFieldFocusedBeforeTranslationKeepsTheOriginalOnACard() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["See you at six, send it."]
+        rig.inserter.focus.element = releaseField
+        rig.inserter.secureNow = otherPassword
+        await translatedTake(rig)
+        #expect(rig.translator.calls.isEmpty)
+        let original = rig.inserter.remembered.last ?? ""
+        #expect(original.hasPrefix("See you at six"))
+        #expect(original.lowercased().contains("send it"))
+        expectKept(rig, original, .pasteFailed(original))
+        #expect(rig.store.insertion?.translatedTo == nil)
+    }
+
+    @Test func aPasswordFieldFocusedDuringAFailedTranslationKeepsTheOriginalOnACard() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        rig.translator.result = .failure(TakeTranslationError.failed)
+        let inserter = rig.inserter
+        let field = otherPassword
+        rig.translator.during = { inserter.secureNow = field }
+        await translatedTake(rig)
+        expectKept(rig, "Hello world.", .notTranslated("Hello world.", .failed))
+    }
+
+    /// The translation is already made, so delivery treats it as any take whose focus moved.
+    @Test func aPasswordFieldFocusedDuringTranslationIsNotPastedIntoAndHistoryKeepsTheOriginal() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        let inserter = rig.inserter
+        let field = otherPassword
+        rig.translator.during = {
+            inserter.focus = field
+            inserter.secureNow = field
+        }
+        await translatedTake(rig)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered == ["Bonjour le monde."])
+        #expect(rig.store.insertion?.finalText == "Bonjour le monde.")
+        #expect(rig.store.insertion?.detText == "Hello world.")
+        #expect(rig.store.secureFinishes.isEmpty)
+    }
+
+    @Test func aHeldTranslatedTakeBackAtAPasswordFieldKeepsNothing() async {
+        let rig = Rig()
+        rig.inserter.focus.element = releaseField
+        let inserter = rig.inserter
+        let field = otherPassword
+        let center = rig.distributedCenter
+        rig.translator.during = {
+            center.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            center.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+            inserter.secureNow = field
+        }
+        await translatedTake(rig)
+        expectNothingKept(rig)
+    }
+
+    @Test func aTranslatedTakeWithModelCleanupKeepsTheCleanedOriginal() async {
+        let rig = Rig(smart: RewritingSmart(output: "Let's grab coffee at two."))
+        rig.engine.texts = ["um let's grab coffee at two"]
+        await translatedTake(rig)
+        #expect(rig.translator.calls.map(\.text) == ["Let's grab coffee at two."])
+        #expect(rig.store.insertion?.detText == "Let's grab coffee at two.")
+    }
+
+    @Test(arguments: TakeTranslationError.allCases)
+    func onlyAMissingLanguageIsNotedForSettings(_ error: TakeTranslationError) async {
+        let rig = Rig()
+        rig.translator.result = .failure(error)
+        await translatedTake(rig)
+        #expect(rig.missingTranslationSources.languages == (error == .notInstalled ? [.english] : []))
+    }
+
+    @Test func theSecureDiscardWinsOverAFailedTranslation() async {
+        let rig = Rig()
+        rig.translator.result = .failure(TakeTranslationError.failed)
+        let inserter = rig.inserter
+        let password = password
+        rig.translator.during = { inserter.secureNow = password }
+        await translatedTake(rig)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == DeliveryCard.secureDiscarded)
+    }
+
+    @Test func aScreenThatLocksDuringTranslationHoldsTheTake() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = ["See you at six, send it."]
+        let center = rig.distributedCenter
+        rig.translator.during = { center.post(name: ScreenInterruptionObserver.screenLocked, object: nil) }
+        await translatedTake(rig)
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.inserter.remembered == ["Bonjour le monde."])
+        #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
+        #expect(rig.store.insertion?.detText?.lowercased().contains("send it") == true)
+    }
+
+    /// Both holds keep the translation: the Copy card has it, and so does the History row.
+    @Test(arguments: ["focus moved", "screen locked"])
+    func aHeldTranslatedTakeKeepsTheTranslationAndItsLanguageInHistory(why: String) async throws {
+        let dir = TestScratch.folder("mouthtype-held-translation")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let rig = Rig(storeWriter: TranscriptStoreWriter(store: store))
+        rig.inserter.focus.element = releaseField
+        var elsewhere = rig.inserter.focus
+        elsewhere.element = FocusedElement(AXUIElementCreateApplication(102))
+        let inserter = rig.inserter
+        let center = rig.distributedCenter
+        rig.translator.during = { [elsewhere] in
+            if why == "focus moved" {
+                inserter.focus = elsewhere
+            } else {
+                center.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+            }
+        }
+        await translatedTake(rig)
+
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Bonjour le monde.")
+        let id = try #require(try store.recentTakes(limit: 1).first?.id)
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.finalText == "Bonjour le monde." && row.translatedTo == "fr")
+        #expect(row.insertOutcome == "not landed")
+    }
+
+    @Test(arguments: ["escape", "pillClick"])
+    func escapeAndAPillClickStopATranslationInProgress(way: String) async {
+        let rig = Rig()
+        rig.translator.during = { try await Task.sleep(for: .seconds(30)) }
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle, translation: french)
+        await rig.controller.automationTail?.value
+        await rig.until { !rig.translator.calls.isEmpty }
+        if way == "escape" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.controller.handle(control: .pill)
+        }
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.store.finishes.last?.0 == .cancelled)
+    }
+
+    /// The translation of an hour's take can run for a while with nobody at the Mac.
+    @Test func aLimitStoppedTakeStaysAwakeUntilItsTranslationEnds() async {
+        let rig = Rig(limits: .init(warningAfter: 3, stopAfter: 5, partialFlushEvery: 2))
+        let gate = StartGate()
+        rig.translator.during = { await gate.wait() }
+        await start(rig)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 3)
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { !rig.translator.calls.isEmpty }
+        #expect(rig.activity.held == 1)
+        gate.open()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered == ["Bonjour le monde."])
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: 2)
+        await rig.until { rig.activity.held == 0 }
+        #expect(rig.activity.peak == 1)
+    }
+
+    @Test func cancellingDuringTranslationPastesNothing() async {
+        let rig = Rig()
+        rig.translator.during = { try await Task.sleep(for: .seconds(30)) }
+        await start(rig)
+        rig.controller.enqueueAutomation(.toggle)
+        await rig.controller.automationTail?.value
+        await rig.until { !rig.translator.calls.isEmpty }
+        rig.controller.cancelProcessing()
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.inserter.remembered.isEmpty)
+        #expect(rig.store.finishes.last?.0 == .cancelled)
+    }
+
+    @Test func aRefusedStartDoesNotLeakIntoTheNextTake() async {
+        let rig = Rig()
+        rig.controller.canStartRecording = { false }
+        await start(rig)
+        #expect(rig.controller.pendingTranslationTarget == nil)
+        rig.controller.canStartRecording = { true }
+        await rig.dictate()
+        #expect(rig.translator.calls.isEmpty)
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
+    @Test func theTargetIsFixedWhenTheTakeStarts() async {
+        let rig = Rig()
+        await start(rig)
+        // The setting changed, and the shortcut pressed again to stop carries the new language.
+        rig.controller.enqueueAutomation(.toggle, translation: Locale.Language(identifier: "de"))
+        await rig.controller.automationTail?.value
+        await rig.controller.waitForProcessing()
+        #expect(rig.translator.calls.map(\.to) == ["fr"])
+    }
+}
+
+/// What `onTakeEvent` says for every way a take can start and end.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TakeEventTests {
+    private final class Events {
+        var all: [TakeEvent] = []
+        var shape: [String] { all.map { $0.name.rawValue + ($0.outcome.map { ":\($0.rawValue)" } ?? "") } }
+        func shape(of take: String) -> [String] {
+            all.filter { $0.take == take }.map { $0.name.rawValue + ($0.outcome.map { ":\($0.rawValue)" } ?? "") }
+        }
+        var takes: [String] { all.filter { $0.name == .started }.map(\.take) }
+    }
+
+    private static let notes = "com.apple.Notes"
+
+    private func watch(_ rig: Rig) -> Events {
+        let events = Events()
+        rig.controller.onTakeEvent = { events.all.append($0) }
+        return events
+    }
+
+    private func shape(_ outcome: String) -> [String] { ["started", "stopped", "finished:\(outcome)"] }
+
+    @Test func aNormalTakeSendsEachEventOnce() async throws {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.map(\.text) == [nil, nil, "Hello world."])
+        let take = try #require(events.all.first?.take)
+        #expect(events.all.allSatisfy { $0.take == take && $0.time == FakeClock.wall })
+        #expect(rig.store.start?.id == take)
+    }
+
+    @Test func aPausedHistoryStillGivesTheText() async {
+        let rig = Rig(historyPaused: true)
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    @Test func aHandsFreeTakeSendsEachEventOnceThroughAPause() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.lockIn()
+        rig.controller.togglePause()
+        rig.controller.togglePause()
+        #expect(events.shape == ["started"])
+        rig.controller.stopHandsFree()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+    }
+
+    @Test func aShortTapEndsEmpty() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.discarded(reason: .tooShort))
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["silent", "nothing heard", "only fillers"])
+    func aTakeWithNoWordsEndsEmpty(how: String) async {
+        let silent = CapturedAudio(
+            samples: [Float](repeating: 0, count: 32_000), sampleRate: 16_000, deviceUID: "uid", deviceName: "Test Mic",
+            deviceTransport: "built-in", firstSampleMs: 30, firstNonzeroMs: 45, captureStartMs: 12, audioMs: 2_000)
+        let rig = Rig(audio: how == "silent" ? silent : capturedTone())
+        if how == "nothing heard" { rig.engine.result.text = ""; rig.engine.result.words = [] }
+        if how == "only fillers" { rig.engine.result.text = "Um."; rig.engine.result.words = [] }
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.text == nil)
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test func aTakeThatWasOnlyTheSendPhraseEndsEmpty() async {
+        let rig = Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.result.text = "Send it."
+        rig.engine.result.words = []
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+    }
+
+    @Test(arguments: [true, false])
+    func aCancelledTakeEndsCancelled(audioComesBack: Bool) async {
+        let rig = Rig()
+        if !audioComesBack { rig.capture.stopError = Boom() }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    @Test func undoingACancelFinishesTheSameTakeAgain() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await rig.controller.undoCancel()
+        #expect(events.shape == shape("cancelled") + ["finished:inserted"])
+        #expect(Set(events.all.map(\.take)).count == 1)
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    @Test func cancellingAnUndoneTakeFinishesItAsCancelledAgain() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.cancelled(reason: .escape))
+        rig.engine.holds = 1
+        let undo = Task { await rig.controller.undoCancel() }
+        await rig.engine.waitForHeld()
+        rig.controller.cancelProcessing()
+        rig.engine.releaseHeld()
+        await undo.value
+        #expect(events.shape == shape("cancelled") + ["finished:cancelled"])
+    }
+
+    // MARK: Running a take again
+
+    /// Starts a take and ends it the way a card can run again: Esc for Undo, a lost microphone for Insert.
+    private func endForLater(_ rig: Rig, _ path: String, beforeEnd: () -> Void = {}) async {
+        await rig.controller.handle(.pressed(at: keyDown))
+        beforeEnd()
+        if path == "undo" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+    }
+
+    private func runAgain(_ rig: Rig, _ path: String) async {
+        if path == "undo" { await rig.controller.undoCancel() } else { await rig.controller.insertInterrupted() }
+    }
+
+    private static func firstEnding(_ path: String) -> String { path == "undo" ? "cancelled" : "failed" }
+
+    /// Makes the next identity reads find `what`, or an ordinary field again.
+    private func keyUpRead(_ rig: Rig, finds what: String?) {
+        rig.inserter.identitySecure = what == "password"
+        rig.inserter.identityUnread = what == "unread"
+        rig.inserter.identityLookupFails = what == "lookup failed"
+    }
+
+    @Test(arguments: ["undo", "insert"], ["password", "unread", "lookup failed"])
+    func aTakeEndedAtAnUnclearFieldNamesNoAppThenOrLater(path: String, found: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path) { keyUpRead(rig, finds: found) }
+        keyUpRead(rig, finds: nil)
+        await runAgain(rig, path)
+        let password = found == "password"
+        #expect(
+            events.shape == [
+                "started", "stopped", "finished:\(password ? "empty" : Self.firstEnding(path))",
+                "finished:\(password ? "empty" : "inserted")",
+            ])
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    /// Cancelled in an ordinary field, then Undo pressed, or the text delivered, from a password field.
+    @Test(arguments: ["undo", "insert"], ["pressed", "delivered"])
+    func aPasswordFieldWhenTheTakeIsRunAgainNamesNoAppAndNoText(path: String, when: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path)
+        rig.engine.holds = 1
+        keyUpRead(rig, finds: when == "pressed" ? "password" : nil)
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        keyUpRead(rig, finds: when == "delivered" ? "password" : nil)
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(events.shape == ["started", "stopped", "finished:\(Self.firstEnding(path))", "finished:empty"])
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// Nothing is delivered, so the read as the card is answered is the only one.
+    @Test(arguments: ["undo", "insert"])
+    func aRunThatFailsAfterBeingAskedForAtAPasswordFieldNamesNoApp(path: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, path)
+        keyUpRead(rig, finds: "password")
+        rig.engine.error = Boom()
+        await runAgain(rig, path)
+        #expect(events.shape == ["started", "stopped", "finished:\(Self.firstEnding(path))", "finished:empty"])
+        #expect(events.all.last?.app == nil)
+    }
+
+    @Test(arguments: ["undo", "insert"], ["same field", "password field", "container", "container from the start"])
+    func runningATakeAgainUnderSecureInput(path: String, at place: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        if place == "container from the start" { rig.inserter.focus.role = "AXGroup" }
+        rig.inserter.isSecureInputEnabled = true
+        let events = watch(rig)
+        await endForLater(rig, path)
+        if place == "password field" { keyUpRead(rig, finds: "password") }
+        if place == "container" {
+            rig.inserter.focus.element = Self.element(9)
+            rig.inserter.focus.role = "AXGroup"
+        }
+        await runAgain(rig, path)
+        #expect(events.all.count == 4)
+        switch place {
+        case "same field":
+            #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, Self.notes])
+            #expect(events.all.last?.text == "Hello world.")
+        case "container from the start":
+            #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+        default:
+            #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes, nil])
+            #expect(events.all.last?.text == nil)
+        }
+        #expect(events.all.last?.outcome == (place == "password field" ? .empty : .inserted))
+    }
+
+    // MARK: Reads only the events need
+
+    @Test(arguments: ["undo", "insert"])
+    func withNoScriptChosenCancelUndoAndInsertReadNoFocus(path: String) async {
+        let rig = Rig()
+        _ = watch(rig)
+        rig.controller.wantsTakeEvents = { false }
+        await endForLater(rig, path)
+        await runAgain(rig, path)
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(!rig.log.contains("inserter.identity"))
+    }
+
+    @Test(arguments: ["undo", "insert"])
+    func aScriptChosenAfterTheTakeEndedGetsNoAppOrText(path: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        let chosen = Captured(false)
+        rig.controller.wantsTakeEvents = { chosen.value }
+        await endForLater(rig, path)
+        chosen.value = true
+        await runAgain(rig, path)
+        #expect(events.all.last?.outcome == .inserted)
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The stop leaves the main actor, as the microphone's does, so it gets there while a read blocks the main actor.
+    @Test func cancelStopsTheMicrophoneBeforeWaitingOnASlowRead() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        let stopped = DispatchSemaphore(value: 0)
+        var promptly = false
+        rig.capture.duringStop = { await Task.detached { _ = stopped.signal() }.value }
+        rig.inserter.duringSnapshotIdentity = { promptly = stopped.wait(timeout: .now() + 5) == .success }
+        await rig.controller.handle(.cancelled(reason: .escape))
+        #expect(promptly)
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    // MARK: Reads with the screen away
+
+    private func lock(_ rig: Rig) {
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+    }
+
+    @Test func aTakeStartedWithTheScreenAwayNamesNoApp() async {
+        let rig = Rig()
+        let events = watch(rig)
+        lock(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    /// A password field read as the screen locks still discards the take, so `empty` is what happened to it.
+    @Test(arguments: ["ordinary", "password"])
+    func aScreenLockAtReleaseNamesNoApp(found: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        keyUpRead(rig, finds: found == "password" ? found : nil)
+        lock(rig)
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape(found == "password" ? "empty" : "kept"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// The system says locked before the notification arrives.
+    @Test func aMicrophoneLostWithTheScreenLockedKeepsItsOutcome() async {
+        let rig = Rig()
+        let events = watch(rig)
+        await endForLater(rig, "insert") {
+            rig.screenState.locked = true
+            keyUpRead(rig, finds: "password")
+        }
+        #expect(events.shape == shape("failed"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+    }
+
+    @Test(arguments: ["undo", "insert"], ["ordinary", "password"])
+    func aTakeRunAgainWithTheScreenLockedKeepsItsOutcome(path: String, endedAt: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        let password = endedAt == "password"
+        await endForLater(rig, path) { keyUpRead(rig, finds: password ? endedAt : nil) }
+        rig.engine.holds = 1
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        lock(rig)
+        keyUpRead(rig, finds: "password")
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(events.all.last?.outcome == (password ? .empty : .kept))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The lock arrives during the delivery, whose last read was of the lock screen.
+    @Test func aLockDuringDeliveryKeepsTheTakeKept() async {
+        let rig = Rig()
+        let events = watch(rig)
+        var lockScreen = rig.inserter.focus
+        lockScreen.isSecure = true
+        rig.inserter.result = DeliveryResult(
+            method: .none, outcome: .failed(DeliveryResult.screenAwayReason), focusMoved: false, target: lockScreen,
+            finalText: "Hello world.")
+        rig.inserter.afterDeliver = { lock(rig) }
+        await rig.dictate()
+        #expect(events.shape == shape("kept"))
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["start", "release", "neither"])
+    func deliveryIsToldSecureInputWasOn(at moment: String) async {
+        let rig = Rig()
+        rig.inserter.isSecureInputEnabled = moment == "start"
+        await rig.controller.handle(.pressed(at: keyDown))
+        // The start read is over once the press returns.
+        rig.inserter.isSecureInputEnabled = moment == "release"
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.controller.waitForProcessing()
+        #expect(rig.inserter.secureInputSeen == [moment != "neither"])
+    }
+
+    @Test(arguments: ["undo", "insert"])
+    func aTakeRunAgainRemembersSecureInputFromWhereItEnded(path: String) async {
+        let rig = Rig()
+        await endForLater(rig, path) { rig.inserter.isSecureInputEnabled = true }
+        rig.inserter.isSecureInputEnabled = false
+        await runAgain(rig, path)
+        #expect(rig.inserter.secureInputSeen == [true])
+    }
+
+    /// A password field in an app that exposes no element leaves Secure Input as the only sign. Focus moving away, or
+    /// cancelling, ends the take before delivery would have looked.
+    @Test(arguments: ["start", "release"], ["focus moved", "cancelled"])
+    func noElementUnderSecureInputNamesNoAppAndNoText(at moment: String, ending: String) async {
+        let rig = Rig()
+        #expect(rig.inserter.focus.element == nil)
+        rig.engine.holds = 1
+        let events = watch(rig)
+        rig.inserter.isSecureInputEnabled = moment == "start"
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.isSecureInputEnabled = moment == "release"
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.engine.waitForHeld()
+        if ending == "cancelled" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.inserter.focus.pid = 8
+        }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape(ending == "cancelled" ? "cancelled" : "kept"))
+        #expect(events.all.map(\.app) == [moment == "start" ? nil : Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    /// Dictates with Secure Input as given at each key, then lets the take end as `ending` says.
+    private func take(
+        _ rig: Rig, ending: String, secureAtPress: Bool = false, secureAtRelease: Bool = false,
+        beforeRelease: () -> Void = {}
+    ) async -> Events {
+        rig.engine.holds = 1
+        let events = watch(rig)
+        rig.inserter.isSecureInputEnabled = secureAtPress
+        await rig.controller.handle(.pressed(at: keyDown))
+        beforeRelease()
+        rig.inserter.isSecureInputEnabled = secureAtRelease
+        await rig.controller.handle(.released(at: keyUp))
+        rig.inserter.isSecureInputEnabled = false
+        await rig.engine.waitForHeld()
+        if ending == "cancelled" { await rig.controller.handle(.cancelled(reason: .escape)) }
+        if ending == "focus moved" { rig.inserter.focus.pid = 8 }
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        let outcome = ["inserted": "inserted", "focus moved": "kept", "cancelled": "cancelled"][ending] ?? ""
+        #expect(events.shape == shape(outcome))
+        return events
+    }
+
+    private static func element(_ pid: pid_t) -> FocusedElement { FocusedElement(AXUIElementCreateApplication(pid)) }
+
+    private static let endings = ["inserted", "focus moved", "cancelled"]
+
+    /// An app may report a container, its web page or its window in place of the password field.
+    @Test(arguments: ["AXGroup", "AXWebArea", "AXWindow", "AXUnknown"], ["start", "release"])
+    func anUnconfirmedFieldUnderSecureInputNamesNoAppAndNoText(role: String, at moment: String) async {
+        for ending in Self.endings {
+            let rig = Rig()
+            rig.inserter.focus.element = Self.element(7)
+            rig.inserter.focus.role = role
+            let events = await take(rig, ending: ending, secureAtPress: moment == "start", secureAtRelease: moment == "release")
+            #expect(events.all.map(\.app) == [moment == "start" ? nil : Self.notes, nil, nil], "\(ending)")
+            #expect(events.all.allSatisfy { $0.text == nil }, "\(ending)")
+        }
+    }
+
+    @Test(arguments: ["AXTextField", "AXTextArea"], ["inserted", "focus moved", "cancelled"])
+    func aFoundElementUnderSecureInputIsStillAnOrdinaryField(role: String, ending: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = role
+        let events = await take(rig, ending: ending, secureAtPress: true, secureAtRelease: true)
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.last?.text == (ending == "cancelled" ? nil : "Hello world."))
+    }
+
+    @Test(arguments: ["inserted", "focus moved", "cancelled"])
+    func aReleaseInAnotherElementUnderSecureInputNamesNoApp(ending: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        let events = await take(rig, ending: ending, secureAtRelease: true) { rig.inserter.focus.element = Self.element(9) }
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: ["AXGroup", "AXWindow"])
+    func withSecureInputOffAnUnconfirmedFieldIsOrdinary(role: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = role
+        let events = await take(rig, ending: "inserted") { rig.inserter.focus.element = Self.element(9) }
+        #expect(events.all.map(\.app) == [Self.notes, Self.notes, Self.notes])
+        #expect(events.all.last?.text == "Hello world.")
+    }
+
+    /// Secure Input can come or go while a focus read is under way.
+    @Test(arguments: ["start", "release"], ["before", "after"])
+    func secureInputOnEitherSideOfAFocusReadCounts(read: String, side: String) async {
+        let rig = Rig()
+        rig.inserter.focus.element = Self.element(7)
+        rig.inserter.focus.role = "AXGroup"
+        let inserter = rig.inserter
+        let flip: @MainActor () -> Void = {
+            inserter.isSecureInputEnabled = side == "after"
+        }
+        if read == "start" { inserter.duringSnapshotFocus = flip } else { inserter.duringSnapshotIdentity = flip }
+        let events = watch(rig)
+        inserter.isSecureInputEnabled = read == "start" && side == "before"
+        await rig.controller.handle(.pressed(at: keyDown))
+        inserter.duringSnapshotFocus = nil
+        inserter.isSecureInputEnabled = read == "release" && side == "before"
+        await rig.controller.handle(.released(at: keyUp))
+        inserter.isSecureInputEnabled = false
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [read == "start" ? nil : Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test func escapeDuringProcessingEndsCancelled() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        #expect(events.shape == ["started", "stopped"])
+        await rig.controller.handle(.cancelled(reason: .escape))
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("cancelled"))
+    }
+
+    @Test(arguments: ["engine", "capture stop", "model load"])
+    func aFailureEndsFailed(where part: String) async {
+        let rig = Rig()
+        switch part {
+        case "engine": rig.engine.error = Boom()
+        case "capture stop": rig.capture.stopError = Boom()
+        default: rig.engine.readiness = .loading
+        }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        if part == "model load" {
+            await rig.until { rig.clock.sleeperCount >= 1 }
+            rig.engine.readiness = .failed
+            rig.clock.advance(by: 1)
+        }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("failed"))
+        #expect(events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["insert", "discard", "close"])
+    func aLostMicrophoneEndsFailedAndOnlyInsertFinishesAgain(answer: String) async {
+        let rig = Rig()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("failed"))
+        switch answer {
+        case "insert": await rig.controller.insertInterrupted()
+        case "discard": await rig.controller.discardInterrupted()
+        default: rig.cards.onDismissed?(.micDisconnected(seconds: 2))
+        }
+        #expect(events.shape == shape("failed") + (answer == "insert" ? ["finished:inserted"] : []))
+        #expect(Set(events.all.map(\.take)).count == 1)
+    }
+
+    @Test func aLostMicrophoneWithNoAudioEndsFailed() async {
+        let rig = Rig()
+        rig.capture.stopError = Boom()
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("failed"))
+    }
+
+    @Test(arguments: [false, true])
+    func aScreenLockKeepsTheTake(handsFree: Bool) async {
+        let rig = Rig()
+        let events = watch(rig)
+        if handsFree { await rig.lockIn() } else { await rig.controller.handle(.pressed(at: keyDown)) }
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("kept"))
+        // The read at the lock may have been of the lock screen.
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.last?.text == nil)
+    }
+
+    /// The standard limits, on the fake clock: 60 minutes, or 20 for a take Whisper reads.
+    @Test(arguments: [nil, WhisperEngine.turboID])
+    func theLengthLimitEndsTheTakeOnce(engine: String?) async {
+        let rig = Rig()
+        rig.engine.readingID = engine
+        let limit = DictationController.Limits.standard.take(readBy: engine ?? "parakeet")
+        #expect(limit.stopAfter == (engine == nil ? 60 * 60 : 20 * 60))
+        let events = watch(rig)
+        await rig.lockIn()
+        await rig.until { rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: limit.warningAfter)
+        await rig.until { rig.cards.presented.contains(.limitWarning(stopsAfter: limit.stopAfter)) && rig.clock.sleeperCount >= 1 }
+        rig.clock.advance(by: limit.stopAfter - limit.warningAfter - 1)
+        await rig.settle()
+        #expect(events.shape == ["started"])
+        rig.clock.advance(by: 1)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted"))
+    }
+
+    @Test func twoQueuedTakesEachGetTheirOwnEventsInOrder() async throws {
+        let rig = Rig()
+        rig.engine.holds = 1
+        rig.engine.texts = ["First.", "Second."]
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        await rig.controller.handle(.pressed(at: keyUp + 1_000_000_000))
+        await rig.controller.handle(.released(at: keyUp + 3_000_000_000))
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        try #require(events.takes.count == 2)
+        for take in events.takes { #expect(events.shape(of: take) == shape("inserted")) }
+        #expect(events.all.filter { $0.name == .finished }.map(\.take) == events.takes)
+        #expect(events.all.map(\.name) == [.started, .stopped, .started, .stopped, .finished, .finished])
+    }
+
+    @Test(arguments: ["start failure", "busy", "microphone lost", "screen locked", "quit"])
+    func aRecordingThatNeverGotGoingSendsNothing(how: String) async {
+        let rig = Rig()
+        var quitting: Task<Bool, Never>?
+        switch how {
+        case "start failure": rig.capture.startError = Boom()
+        case "busy": rig.capture.startError = CaptureError.busy(.voiceEdit)
+        default:
+            rig.capture.duringStart = {
+                switch how {
+                case "microphone lost": rig.capture.interrupt()
+                case "screen locked": rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+                default: quitting = Task { await rig.controller.prepareForTermination() }
+                }
+                for _ in 0..<5 { await Task.yield() }
+            }
+        }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        _ = await quitting?.value
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        #expect(events.all.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func quittingDuringARecordingEndsIt(audioComesBack: Bool) async {
+        let rig = Rig()
+        if !audioComesBack { rig.capture.stopError = Boom() }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        #expect(await rig.controller.prepareForTermination())
+        #expect(events.shape == shape("failed"))
+    }
+
+    @Test func quittingDuringProcessingEndsTheTake() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        #expect(await rig.controller.prepareForTermination())
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("failed"))
+        #expect(rig.inserter.delivered.isEmpty)
+    }
+
+    @Test(arguments: [
+        (DeliveryResult.Method.paste, DeliveryResult.Outcome.unknown, "inserted"),
+        (.typed, .unknown, "inserted"),
+        (.clipboardOnly, .unknown, "kept"),
+        (.paste, .partialPaste, "kept"),
+        (.typed, .partialPaste, "kept"),
+        (.none, .failed("no"), "kept"),
+        (.paste, .failed(DeliveryResult.screenAwayReason), "kept"),
+        (.none, .unknown, "empty"),
+    ])
+    func theOutcomeFollowsTheDeliveryResult(method: DeliveryResult.Method, outcome: DeliveryResult.Outcome, expected: String) async {
+        let rig = Rig()
+        rig.inserter.result = DeliveryResult(method: method, outcome: outcome, focusMoved: false, target: nil, finalText: "Hello world.")
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape(expected))
+        #expect(events.all.last?.text == (expected == "empty" ? nil : "Hello world."))
+    }
+
+    @Test func aTakeForgottenPartwayThroughTypingIsKeptWithNoText() async {
+        let rig = Rig()
+        rig.inserter.result = DeliveryResult(method: .typed, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("kept") && events.all.last?.text == nil)
+    }
+
+    @Test func aTakeDeletedFromHistoryWhileInFlightGivesNoText() async {
+        let rig = Rig()
+        rig.engine.holds = 1
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.engine.waitForHeld()
+        rig.controller.discardPending(for: events.takes[0])
+        rig.engine.releaseHeld()
+        await rig.controller.waitForProcessing()
+        #expect(events.shape == shape("inserted") && events.all.last?.text == nil)
+    }
+
+    // MARK: Password fields
+
+    private static func discard(blocked: Bool, target: FocusSnapshot? = nil) -> DeliveryResult {
+        DeliveryResult(
+            method: .none, outcome: .secureDiscard, focusMoved: false, target: target, finalText: "", secureInputBlocked: blocked,
+            withholdsTranscript: !blocked)
+    }
+
+    @Test func aTakeStartedInAPasswordFieldNamesNoAppAndNoText() async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        // Even a result claiming the text went in gives nothing away.
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    /// The key-up read comes before `stopped`, so only `started` went before the field was known.
+    @Test func aTakeReleasedInAPasswordFieldNamesNoAppFromTheStopOn() async {
+        let rig = Rig()
+        rig.inserter.identitySecure = true
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: [false, true])
+    func aReleaseInAPasswordFieldHoldsWhenTheTakeNeverReachesDelivery(engineFails: Bool) async {
+        let rig = Rig()
+        rig.inserter.identitySecure = true
+        if engineFails { rig.engine.error = Boom() } else { rig.engine.result.text = ""; rig.engine.result.words = [] }
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.app == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aDeliveryDiscardedForAPasswordFieldNamesNoAppAndNoText(secureInputOnly: Bool) async {
+        let rig = Rig()
+        rig.inserter.result = Self.discard(blocked: secureInputOnly)
+        let events = watch(rig)
+        await rig.dictate()
+        // Secure Input alone leaves the text on a card, but the field can't be ruled out as a password field.
+        #expect(events.shape == shape(secureInputOnly ? "kept" : "empty"))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+        #expect(events.all.first?.app == Self.notes)
+    }
+
+    @Test func aSecureDeliveryTargetIsEnough() async {
+        let rig = Rig()
+        rig.inserter.result = DeliveryResult(
+            method: .paste, outcome: .unknown, focusMoved: false, target: FocusSnapshot(pid: 7, isSecure: true), finalText: "Hello world.")
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    @Test func aHeldTakeBackAtAPasswordFieldNamesNoAppAndNoText() async {
+        let rig = Rig()
+        rig.inserter.secureNow = FocusSnapshot(pid: 7, bundleID: Self.notes, isSecure: true)
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        await rig.until { rig.controller.phase == .idle }
+        #expect(events.shape == shape("empty"))
+        #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    @Test(arguments: ["field unread", "lookup failed", "another app answered", "read missed its budget"])
+    func anUnclearStartFieldNamesNoAppAndNoText(how: String) async {
+        let rig = Rig()
+        let gate = DispatchSemaphore(value: 0)
+        switch how {
+        case "field unread": rig.inserter.focus.secureUnread = true
+        case "lookup failed": rig.inserter.focus.lookupFailed = true
+        case "another app answered":
+            rig.inserter.duringSnapshotFocus = { rig.inserter.focus.pid = 99 }
+        default:
+            rig.inserter.detailGate = gate
+            rig.controller.startFocusBudget = 0.05
+        }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.duringSnapshotFocus = nil
+        await rig.controller.handle(.released(at: keyUp))
+        await rig.controller.waitForProcessing()
+        gate.signal()
+        // The outcome is still told: nothing says it was a password field.
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    @Test(arguments: ["secure status", "element lookup"])
+    func anUnreadKeyUpFieldNamesNoAppAndNoTextFromTheStopOn(unread: String) async {
+        let rig = Rig()
+        if unread == "secure status" { rig.inserter.identityUnread = true } else { rig.inserter.identityLookupFails = true }
+        let events = watch(rig)
+        await rig.dictate()
+        #expect(events.shape == shape("inserted"))
+        #expect(events.all.map(\.app) == [Self.notes, nil, nil])
+        #expect(events.all.allSatisfy { $0.text == nil })
+    }
+
+    @Test(arguments: ["short tap", "cancel", "undo", "failure", "microphone lost", "quit"])
+    func everyEndingOfAPasswordTakeSaysEmpty(how: String) async {
+        let rig = Rig()
+        rig.inserter.focus.isSecure = true
+        if how == "failure" { rig.engine.error = Boom() }
+        let events = watch(rig)
+        await rig.controller.handle(.pressed(at: keyDown))
+        switch how {
+        case "short tap": await rig.controller.handle(.discarded(reason: .tooShort))
+        case "cancel": await rig.controller.handle(.cancelled(reason: .escape))
+        case "undo":
+            await rig.controller.handle(.cancelled(reason: .escape))
+            await rig.controller.undoCancel()
+        case "microphone lost":
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+            await rig.controller.insertInterrupted()
+        case "quit": _ = await rig.controller.prepareForTermination()
+        default:
+            await rig.controller.handle(.released(at: keyUp))
+            await rig.controller.waitForProcessing()
+        }
+        let twice = how == "undo" || how == "microphone lost"
+        #expect(events.shape == shape("empty") + (twice ? ["finished:empty"] : []))
+        #expect(events.all.allSatisfy { $0.app == nil && $0.text == nil })
+    }
+
+    // MARK: A hung script
+
+    @Test func aHungScriptDelaysNeitherDeliveryNorQuit() async throws {
+        let folder = try ScriptFolder()
+        defer { folder.remove() }
+        let script = try folder.script("hang.sh", "echo $$ > pid\necho $1 >> ran\nexec sleep 30")
+        let store = HookDefaults(script: script)
+        // Long enough that the script is still running below unless something waited for it.
+        let hook = DictationHook(defaults: store.defaults, runner: ScriptRunner(timeout: 20, killGrace: 0.2))
+        let rig = Rig()
+        rig.controller.onTakeEvent = { hook.send($0) }
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(await rig.controller.prepareForTermination())
+        hook.quit()
+        await rig.until { folder.read("ran") != nil }
+        let pid = try #require(folder.read("pid").flatMap { pid_t($0) })
+        // Delivery and quit are done and the first run is still going: neither waited for it.
+        #expect(kill(pid, 0) == 0)
+        #expect(folder.read("ran") == "started")
+        kill(pid, SIGKILL)
+    }
+}
+
+// MARK: - The microphone at the end of a take
+
+/// A real capture's input, which says when it was stopped.
+private final class StoppingInputDriver: CaptureInputDriving {
+    let stopped = DispatchSemaphore(value: 0)
+    let starts = Mutex(0)
+    private let sink = Mutex<InputSink?>(nil)
+
+    func prepare(device: InputDevice, followsDefault: Bool) throws {}
+    func start(device: InputDevice, followsDefault: Bool, sink: InputSink) throws -> InputDevice {
+        starts.withLock { $0 += 1 }
+        self.sink.withLock { $0 = sink }
+        return device
+    }
+    func stop() { stopped.signal() }
+
+    /// One second of a 440 Hz tone at the device's rate.
+    func deliver() throws {
+        let pcm = try makePCM(sampleRate: 48_000, channels: 1, frames: 48_000)
+        let now = HostClock.now()
+        sink.withLock { $0 }?.deliver(pcm, now, now)
+    }
+    func interrupt() { sink.withLock { $0 }?.routeChanged() }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct MicrophoneStopTests {
+    /// The real capture path over a fake input, under the controller's fakes.
+    private func make(
+        archive: (any DictationArchiving)? = nil, storeWriter: (any DictationStoring)? = nil
+    ) -> (Rig, StoppingInputDriver, MicCapture) {
+        let driver = StoppingInputDriver()
+        let microphone = MicCapture(
+            capture: AudioCapture(
+                input: driver, resolveInput: { .init(device: .init(sampleRate: 48_000, channels: 1, id: 99), followsDefault: false) }))
+        return (Rig(archive: archive, storeWriter: storeWriter, microphone: microphone), driver, microphone)
+    }
+
+    /// The front app can hold the focus read for a while, and the microphone must not stay open through it. The read here
+    /// holds the main actor until the input says it was stopped.
+    @Test(arguments: ["release", "lost microphone"])
+    func theMicrophoneIsStoppedBeforeTheFocusReadReturns(ending: String) async throws {
+        let (rig, driver, microphone) = make()
+        rig.controller.onTakeEvent = { rig.log.add("event.\($0.name)") }
+        var stoppedDuringTheRead: Bool?
+        rig.inserter.duringSnapshotIdentity = {
+            stoppedDuringTheRead = driver.stopped.wait(timeout: .now() + 10) == .success
+        }
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        if ending == "release" {
+            await rig.controller.handle(.released(at: keyUp))
+        } else {
+            driver.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        await rig.controller.waitForProcessing()
+
+        #expect(stoppedDuringTheRead == true)
+        #expect(microphone.holder == nil)
+        let order = rig.log.all.filter { $0 == "inserter.identity" || $0.hasPrefix("event.") }
+        #expect(order.prefix(3) == ["event.started", "inserter.identity", "event.stopped"])
+        if ending == "release" {
+            #expect(rig.inserter.releaseFocuses.count == 1 && rig.inserter.releaseFocuses.first??.pid == 7)
+            #expect(rig.inserter.delivered == ["Hello world."])
+        }
+    }
+
+    /// The route change goes through the real capture, so only a salvaging stop has any audio to archive.
+    @Test(arguments: ["ordinary", "started in a password field"])
+    func aLostMicrophoneArchivesWhatItSalvagedUnlessTheTakeWasForAPasswordField(field: String) async throws {
+        let dir = TestScratch.folder("mouthtype-lost-microphone")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let (rig, driver, _) = make(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        rig.inserter.focus.isSecure = field != "ordinary"
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        try driver.deliver()
+        driver.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+
+        if field == "ordinary" {
+            #expect(try archive.read(id: id).count > 10_000)
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+            #expect(try store.dictation(id: id)?.isSecure == true)
+        }
+    }
+
+    @Test func aPressStraightAfterAReleaseWaitsForTheEarlierStop() async throws {
+        let (rig, driver, microphone) = make()
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp))
+        // Nothing has suspended since the release, so the earlier stop still holds the microphone's claim.
+        await rig.controller.handle(.pressed(at: keyUp + 1))
+        #expect(rig.controller.phase == .recording && microphone.holder == .dictation)
+        #expect(driver.starts.withLock { $0 } == 2)
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp + 2_000_000_000))
+        await rig.controller.waitForProcessing()
+
+        #expect(rig.inserter.delivered == ["Hello world.", "Hello world."])
+    }
+
+    @Test func quitRightAfterAReleaseKeepsTheAudio() async throws {
+        let (rig, driver, microphone) = make()
+        await rig.controller.handle(.pressed(at: keyDown))
+        try driver.deliver()
+        await rig.controller.handle(.released(at: keyUp))
+        #expect(await rig.controller.prepareForTermination())
+
+        #expect(rig.log.contains("archive.write") && microphone.holder == nil)
     }
 }

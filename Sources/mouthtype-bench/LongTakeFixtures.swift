@@ -93,11 +93,15 @@ struct LongTakeManifest: Decodable, Equatable {
     }
 
     /// The corpus clips in pinned order: every manifest `real-<id>` clip in row order, then the rest sorted by name.
-    /// A manifest clip the corpus lacks is an error, so a take never silently skips pinned audio.
-    func ordered<Clip>(_ clips: [Clip], name: (Clip) -> String) throws -> [Clip] {
+    /// A manifest clip the corpus lacks is an error, so a take never silently skips pinned audio, unless the run already
+    /// said it is on a partial corpus.
+    func ordered<Clip>(_ clips: [Clip], name: (Clip) -> String, allowMissing: Bool = false) throws -> [Clip] {
         let byName = Dictionary(clips.map { (name($0), $0) }, uniquingKeysWith: { first, _ in first })
-        let pinned = try self.clips.map { entry -> Clip in
-            guard let clip = byName["real-\(entry.id)"] else { throw Failure.missingClip("real-\(entry.id)") }
+        let pinned = try self.clips.compactMap { entry -> Clip? in
+            guard let clip = byName["real-\(entry.id)"] else {
+                if allowMissing { return nil }
+                throw Failure.missingClip("real-\(entry.id)")
+            }
             return clip
         }
         let pinnedNames = Set(self.clips.map { "real-\($0.id)" })

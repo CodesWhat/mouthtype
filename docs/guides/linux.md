@@ -1,9 +1,9 @@
 # Linux
 
-Linux support is experimental. There's no supported Linux desktop release, and the only install that works today is from source.
+Linux support is experimental. Install from source to try it. Desktop packages are still in testing.
 
 > [!WARNING]
-> Experimental. The first target (Arch or Omarchy on x86_64, with Hyprland and PipeWire) has run the full flow on one desk. Wider hardware, HiDPI, multi-monitor and other distros haven't been tried. Container and headless checks don't establish microphone or Hyprland support.
+> This guide covers Arch and Omarchy on x86_64 with Hyprland and PipeWire. For Ubuntu GNOME and Fedora KDE, follow the [GNOME and KDE setup guide](linux-gnome-kde.md).
 
 ## What exists
 
@@ -16,20 +16,16 @@ The source includes a daemon and CLI aimed at Linux x86_64 on Arch or Omarchy, w
 | Spellings and phrases | Supported. |
 | File transcription | One WAV, AIFF or M4A at a time, with your distro's `ffmpeg`. |
 | Live word previews | Not available. |
-| Secure-field detection | Not available. Linux can't tell password fields apart, so paste goes wherever the cursor is. |
+| Secure-field detection | Hyprland can't identify password fields. On GNOME and KDE, Mouthtype saves the take to recovery when accessibility reports a password field. See [delivery and password fields](linux-gnome-kde.md) before enabling paste or typing. |
 | Insertion verification | Not available. |
 
 ## Where Linux stands
 
-What ran on one Arch/Omarchy desk (Hyprland 0.56, PipeWire): microphone takes, the pill, paste delivery, file import and local cleanup. What hasn't: HiDPI, multi-monitor, other distros and other compositors. Automated Ubuntu and Arch checks use synthetic audio and headless Wayland, so they don't count as desktop acceptance.
+Microphone takes, the pill, paste delivery, file import and local cleanup ran on one Arch/Omarchy machine with Hyprland 0.56 and PipeWire. HiDPI and multi-monitor setups are still unverified. Ubuntu GNOME and Fedora KDE have automated checks with synthetic audio and headless Wayland. Physical microphones on those desktops remain untested.
 
 ## Install
 
-There's no package to install yet.
-
-- **Arch and Omarchy (AUR):** not published. The recipe is in `packaging/arch/aur` and builds locally.
-- **Debian and Ubuntu (apt):** coming soon, see below.
-- **Source:** works today, and is the fallback until a package is live.
+Use the source installer below. The AUR, apt and Fedora packages are currently local test builds.
 
 The source archive is at [mouthtype.app/source](https://mouthtype.app/source). From a checkout or the archive:
 
@@ -38,21 +34,19 @@ python3 tools/linux-desktop/install.py --prefix "$HOME/.local"
 python3 tools/linux-desktop/setup.py
 ```
 
-`setup.py` prepares the speech model (about 465 MiB), installs the Omarchy bar plugin with its login service and binds the shortcuts. A package install does the same on its own at your next login.
+`setup.py` prepares the speech model (about 465 MiB), installs the Omarchy bar plugin with its login service and binds the shortcuts. Wait for setup to finish before trying your first take.
 
 ## First run
-
-Package installs set themselves up. Log in again and the first-run unit downloads the speech model, adds the bar widget and binds Super+Alt+M (dictate) and Super+Shift+T (Transform Selection). It shows progress as a notification. If it fails it retries at the next login, up to three times, and `mouthtype-linux-setup` is the manual repair path.
 
 Press Super+Alt+M, speak, and press it again. Basic cleanup is already on, so the text comes back tidied. Delivery starts as recovery-only, so the take lands under Recent takes on Home. The first time you open the bar menu, a card asks where your words should go: paste where you're typing (recommended), or just save them. You can change it later in Paste Options.
 
 ## Better cleanup (optional)
 
-Fast and Thorough clean up more than Basic. They need a one-time prepare step that downloads the model and the pinned upstream `llama-server` release (about 17 MB, checksum verified). Nothing is compiled. `mouthtype-linux-setup --cleanup fast --build-server` builds it locally instead, which needs git, cmake and a C++ toolchain. See the cleanup section of the [setup guide](../../tools/linux-desktop/README.md). If a model isn't ready or times out, you get the Basic text.
+Fast and Thorough clean up more than Basic. They need a one-time prepare step that downloads the model and the pinned upstream `llama-server` release (about 17 MB, checksum verified). Nothing is compiled. `python3 tools/linux-desktop/setup.py --cleanup fast --build-server` builds it locally instead, which needs git, cmake and a C++ toolchain. See the cleanup section of the [setup guide](../../tools/linux-desktop/README.md). If a model isn't ready or times out, you get the Basic text.
 
 ## Check and remove
 
-`mouthtype-linux doctor` reports what's missing and how to fix it. Before you remove the package, run `mouthtype-linux-setup --uninstall` to take out the bar widget, the shortcuts and the login service link. Models and recordings stay unless you add `--purge`.
+`mouthtype-linux doctor` reports what's missing and how to fix it. From the source checkout or archive, run `python3 tools/linux-desktop/setup.py --uninstall` to remove the bar widget, shortcuts and login service link. Then run `python3 tools/linux-desktop/install.py --prefix "$HOME/.local" --uninstall` to remove the installed client. Models and recordings stay unless you pass `--purge` to the setup command.
 
 ## Guides
 

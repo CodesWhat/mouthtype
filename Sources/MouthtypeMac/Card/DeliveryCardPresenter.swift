@@ -77,6 +77,7 @@ final class DeliveryCardPresenter: DictationCards {
     private let clock: any DictationClock
     private(set) var state: CardViewState?
     private var generation = 0
+    private var presentations = 0
     /// The take the card up carries the transcript of. Any present or dismiss replaces or clears it.
     private var ownerID: String?
     /// Speaks each card's header to VoiceOver, since the card's panel never takes focus.
@@ -114,18 +115,19 @@ final class DeliveryCardPresenter: DictationCards {
         resolveOffer(.replaced)
         handlers = actions
         generation += 1
-        state = CardViewState(card: card)
+        presentations += 1
+        state = CardViewState(card: card, presentation: presentations)
         surface.render(state)
         announcer.announce(card.spokenHeader)
         onCardChange?(card)
         // The pill's line under the card is laid out by now, which can have moved the edge the card hangs from.
         surface.reposition()
-        guard card.kind.isOffer else { return }
-        openOffer = card
+        guard card.closesByItself else { return }
+        if card.kind.isOffer { openOffer = card }
         let shown = generation
         Task { @MainActor [weak self, clock] in
             try? await clock.sleep(forSeconds: card.countdown ?? DeliveryCard.offerWindow)
-            guard let self, self.generation == shown, self.openOffer != nil else { return }
+            guard let self, self.generation == shown, !card.kind.isOffer || self.openOffer != nil else { return }
             self.resolveOffer(.timedOut)
             self.dismiss()
         }

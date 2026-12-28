@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Advanced > Press Return after inserting: the apps that get a Return once a take is pasted. Terminals, which can't confirm a paste, get it unchecked. Empty means off.
+/// Advanced settings for automatic and spoken sends after pasting.
 struct SendAfterInsertSection: View {
     @Environment(\.designReading) private var reading
     @Bindable var model: SettingsModel
@@ -9,31 +9,32 @@ struct SendAfterInsertSection: View {
     @FocusState private var phrasesFocused: Bool
 
     var body: some View {
-        DesignSection(
-            eyebrow: "PRESS RETURN AFTER INSERTING",
-            footer:
-                "After a dictation lands in one of these apps, Mouthtype presses Return to send it. It checks the text landed first, except in terminals, which can't report it. Never in password fields."
+        SettingsSection(
+            title: "Send after inserting",
+            footer: SettingsFootnote.sendAfterInsert
         ) {
-            if model.sendAfterInsertBundleIDs.isEmpty {
-                DesignRow(title: "Off", detail: "No apps send automatically after a paste.") { addButton }
-            } else {
-                ForEach(model.sendAfterInsertBundleIDs, id: \.self) { bundleID in
-                    appRow(bundleID)
-                }
-                DesignRow(title: "Add app") { addButton }
+            SettingsRow(.sendShortcut) {
+                SettingsPopup(
+                    title: "Send shortcut",
+                    selection: Binding(get: { model.sendChord }, set: { model.setSendChord($0) }),
+                    choices: SendChord.allCases.map { DesignChoice($0.label, $0) }
+                )
+                .accessibilityIdentifier("settings-send-chord")
             }
+            ForEach(model.sendAfterInsertBundleIDs, id: \.self) { bundleID in
+                appRow(bundleID)
+            }
+            SettingsRow(.sendApps) { addButton }
             if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: .red) }
         }.id(AdvancedSection.send)
-        DesignSection(eyebrow: "SEND BY VOICE") {
-            ModalToggleRow(
-                title: "Say a phrase at the end to send",
-                detail: "Works in any app. Mouthtype removes the phrase and presses Return only after confirming the paste or a terminal read. Typed delivery skips Return.",
-                isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
+        SettingsSection(title: "Send by voice") {
+            SettingsToggleRow(
+                .spokenSend, isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {
-                DesignRow(title: "Phrases", detail: "Separate them with commas. Use words and numbers only; a phrase with anything else, or one a saved spelling already rewrites, is ignored.") {
+                SettingsRow(.spokenPhrases) {
                     TextField("send it, send message", text: phraseBinding)
-                        .textFieldStyle(.roundedBorder).frame(width: 220).focused($phrasesFocused)
+                        .textFieldStyle(.roundedBorder).controlSize(.large).frame(width: DesignReading.controlWidth).focused($phrasesFocused)
                         .onSubmit(commitPhrases).onChange(of: phrasesFocused) { _, focused in if !focused { commitPhrases() } }
                         .accessibilityLabel("Spoken send phrases").accessibilityIdentifier("settings-spoken-send-phrases")
                 }
@@ -52,11 +53,11 @@ struct SendAfterInsertSection: View {
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseSendAfterInsertApplication).buttonStyle(.designSecondary).fixedSize()
-            .accessibilityLabel("Add an app that gets Return after inserting").accessibilityIdentifier("settings-send-after-insert-add")
+        Button("Add App…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
+            .accessibilityLabel("Add an app that sends after inserting").accessibilityIdentifier("settings-send-after-insert-add")
     }
 
-    static let unconfirmedNote = "Can't confirm the paste here, so Return goes out without checking."
+    static let unconfirmedNote = "Waits for the terminal to read the clipboard before sending."
 
     /// The secondary line under an app that can't confirm a paste, nil for the rest.
     static func note(for bundleID: String) -> String? {
@@ -82,10 +83,10 @@ struct SendAfterInsertSection: View {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(DesignPalette.ink3)
                     .frame(width: 28, height: 28).contentShape(RoundedRectangle(cornerRadius: 7))
             }
-            .buttonStyle(.plain).accessibilityLabel("Remove \(name) from Press Return after inserting")
+            .buttonStyle(.plain).accessibilityLabel("Remove \(name) from Send after inserting")
             .accessibilityIdentifier("settings-send-after-insert-remove")
         }
-        .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 6).frame(minHeight: 40)
+        .padding(.vertical, 6).frame(minHeight: 48)
     }
 }
 

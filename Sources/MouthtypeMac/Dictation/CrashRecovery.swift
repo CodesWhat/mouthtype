@@ -62,6 +62,21 @@ final class CrashRecovery {
         return scan
     }
 
+    func rerun(_ item: RecoverableDictation, options: TakeRerunOptions) async throws -> String {
+        guard !isRecovering, canRecover() else { throw HomeLogModel.RerunError.busy }
+        isRecovering = true
+        recoveringID = item.id
+        defer { isRecovering = false; recoveringID = nil; onFinished?() }
+        if let cutoff = TextRetentionPreference.load().cutoff(at: clock.now()), item.startedAt < cutoff {
+            throw HomeLogModel.RerunError.changed
+        }
+        let result = try await pipeline.rerun(item, options: options)
+        if let cutoff = TextRetentionPreference.load().cutoff(at: clock.now()), item.startedAt < cutoff {
+            throw HomeLogModel.RerunError.changed
+        }
+        return result
+    }
+
     /// The card's Recover.
     func recover() async {
         guard !isRecovering, let item = offered else { return }

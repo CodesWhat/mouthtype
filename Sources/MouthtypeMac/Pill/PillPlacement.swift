@@ -11,6 +11,8 @@ enum PillPlacement {
         var auxRightWidth: CGFloat?
         /// The display's identity (its CGDirectDisplayID), nil when unknown. A pill that is up stays on the display it began on.
         var id: UInt32?
+        /// Device pixels per point.
+        var backing: CGFloat = 2
     }
 
     /// Distance from the bottom of the visible frame (above the Dock) to the bottom of the pill.

@@ -101,7 +101,7 @@ import Testing
 
     @Test func veryCasualKeepsASentenceInitialNameUnlessAlsoSeenLowercase() {
         let o = StylePreset.veryCasual.options
-        #expect(style("Dana called. Congratulations", o).text == "Dana called. Congratulations")
+        #expect(style("Dana called. Gorgeous", o).text == "Dana called. Gorgeous")
         #expect(style("Congratulations to the team. congratulations again", o).text == "congratulations to the team. congratulations again")
         #expect(style("Dana will call. I asked dana", o).text == "dana will call. I asked dana")
     }
@@ -155,6 +155,27 @@ import Testing
     @Test func unlistedSentenceStartsKeepTheirCapitalInVeryCasual() {
         // The documented miss: "Milk" is not in the common-word list and appears nowhere in lowercase.
         #expect(run("bullet milk bullet eggs", .veryCasual).text == "- Milk\n- Eggs")
+    }
+
+    @Test(arguments: [
+        "Quick", "Congratulations", "Congrats", "Reminder", "Update", "Heads", "Morning", "Afternoon", "Evening", "Apologies",
+        "Cheers", "Sounds", "Looks", "Following", "Regarding",
+    ])
+    func veryCasualLowercasesAMessageOpener(word: String) {
+        #expect(run("\(word) then", .veryCasual).text == "\(word.lowercased()) then")
+    }
+
+    @Test func everyListedOpenerLowercasesAndAddsToCommonWords() {
+        for word in StyleStage.messageOpeners {
+            #expect(!CommonWords.set.contains(word), "\(word)")
+            #expect(run("Ok. \(word.capitalized) then", .veryCasual).text == "ok. \(word) then")
+        }
+    }
+
+    @Test func namesStillKeepOrLoseTheirCapitalAsBefore() {
+        #expect(run("Mark said yes", .veryCasual).text == "Mark said yes")
+        #expect(run("Grace said yes", .veryCasual).text == "Grace said yes")
+        #expect(run("Will said yes", .veryCasual).text == "Will said yes")
     }
 
     @Test func midSentenceContinuationStaysLowercaseInEveryStyle() {

@@ -48,8 +48,13 @@ bash packaging/debian/build-deb.sh --output /tmp/debs --version 0.4.0-1  # relea
 lintian --pedantic /tmp/debs/*.deb
 bash packaging/debian/test-install.sh /tmp/debs/mouthtype-linux_*.deb   # core only (Ubuntu 24.04 ok), root, disposable container only
 bash packaging/debian/test-install.sh /tmp/debs/mouthtype-linux_*.deb /tmp/debs/mouthtype-linux-desktop_*.deb   # Debian 13, Ubuntu 26.04
-bash packaging/debian/test-apt-repo.sh /path/to/repo                    # signed repo flow, throwaway key
+bash packaging/debian/test-apt-repo.sh /path/to/repo                    # signed core, Ubuntu 24.04
+bash packaging/debian/test-apt-repo.sh /path/to/repo --desktop          # signed core and desktop, Debian 13
 ```
+
+Run each signed test as root in a fresh disposable container. Both use temporary keys and serve the archive only on loopback.
+The Debian 13 test checks matching installed versions and renders Settings offscreen before and after the upgrade.
+Both tests reject altered metadata and an untrusted signer, then purge the packages.
 
 On the NAS testbed, mount a synced checkout read-only and a named volume for output (see
 `~/code/scttbnsn/localhost/docs/nas-docker.md`), and use a distinct volume name.

@@ -1,12 +1,12 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @Suite struct LivePreviewPreferenceTests {
     @Test func previewIsExplicitlyOptInAndPersistsSeparately() throws {
-        let name = "LivePreviewTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("LivePreviewTests")
+        let defaults = try #require(TestDefaults.suite(name))
         defaults.set("preserve", forKey: "unrelated")
         #expect(!LivePreviewPreference.isEnabled(defaults))
         LivePreviewPreference.set(true, in: defaults)

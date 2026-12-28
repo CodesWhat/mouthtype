@@ -182,6 +182,28 @@ import Testing
         let extras = try store.achievementExtras(calibrated: false)
         #expect(extras.rememberedCount == 1 && extras.firstRememberedDay == "2026-10-01")
     }
+
+    @Test func eachLevelKeepsTheFirstDayItWasReached() throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // 160 words in a minute, then 620 words in two and a half: 160 and 248 WPM.
+        try insert(store, day: "2026-10-02", at: Self.origin + 86_400, words: 160, voiced: 60_000, mode: "hands_free", app: "A")
+        try insert(store, day: "2026-10-04", at: Self.origin + 3 * 86_400, words: 620, voiced: 150_000, app: "B")
+        try insert(store, day: "2026-10-05", at: Self.origin + 4 * 86_400, words: 1_200, voiced: 6_000, app: "C", secure: 1)
+        for (index, app) in ["C", "D", "E"].enumerated() {
+            try insert(store, day: "2026-10-0\(6 + index)", at: Self.origin + Double(5 + index) * 86_400, app: app)
+        }
+        let extras = try store.achievementExtras(calibrated: false)
+        #expect(extras.day("longest", reaching: 150) == "2026-10-02")
+        #expect(extras.day("longest", reaching: 300) == "2026-10-04")
+        #expect(extras.day("longest", reaching: 600) == "2026-10-04")
+        #expect(extras.day("longest", reaching: 1_000) == nil)
+        #expect(extras.day("wpm", reaching: 150) == "2026-10-02")
+        #expect(extras.day("wpm", reaching: 225) == "2026-10-04")
+        #expect(extras.day("wpm", reaching: 250) == nil)
+        #expect(extras.day("apps", reaching: 5) == "2026-10-08")
+        #expect(extras.day("apps", reaching: 10) == nil)
+    }
 }
 
 private final class PostCounter: @unchecked Sendable {

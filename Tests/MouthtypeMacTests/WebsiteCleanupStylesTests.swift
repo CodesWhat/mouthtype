@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -16,9 +17,8 @@ import MouthtypeCore
     }
 
     @Test func websiteRulesRoundTripAndLegacyPreferencesRemainReadable() throws {
-        let suite = "website-style-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("website-style")
+        let defaults = try #require(TestDefaults.suite(suite))
         defaults.set(Data("{\"version\":1,\"entries\":[]}".utf8), forKey: AppCleanupStyles.preferenceKey)
         var styles = try AppCleanupStyles.load(defaults)
         #expect(styles.websites.isEmpty)

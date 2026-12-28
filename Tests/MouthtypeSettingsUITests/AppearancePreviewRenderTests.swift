@@ -1,15 +1,15 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct AppearancePreviewRenderTests {
     private func model(
-        skin: PillSkinKind, readout: PillReadoutColour = .amber, size: PillSize = .standard,
+        skin: PillSkinKind, readout: PillReadoutColour = .amber, size: PillSize = .small,
         wallpaper: PreviewWallpaper = .dark
-    ) -> (SettingsModel, UserDefaults, String) {
-        let name = "AppearancePreviewRender-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+    ) -> SettingsModel {
+        let defaults = TestDefaults.make("AppearancePreviewRender")
         PillSkinPreference.set(skin, in: defaults)
         PillReadoutPreference.set(readout, in: defaults)
         PillSizePreference.set(size, in: defaults)
@@ -17,7 +17,7 @@ import Testing
         let model = SettingsModel(defaults: defaults)
         model.page = .appearance
         model.previewWallpaper = wallpaper
-        return (model, defaults, name)
+        return model
     }
 
     private func stage(in view: NSView) -> PillPreviewStage? {
@@ -30,8 +30,7 @@ import Testing
         for skin in PillSkinKind.allCases {
             for dark in [false, true] {
                 for swatch in PreviewWallpaper.allCases {
-                    let (model, defaults, name) = model(skin: skin, wallpaper: swatch)
-                    defer { defaults.removePersistentDomain(forName: name) }
+                    let model = model(skin: skin, wallpaper: swatch)
                     let bitmap = try SettingsRender.render(model: model, actions: SettingsActions(), dark: dark)
                     #expect(bitmap.pixelsWide >= 900 && bitmap.pixelsHigh >= 620)
                     try SettingsRender.save(bitmap, name: "appearance-\(skin.rawValue)-\(dark ? "dark" : "light")-swatch-\(swatch.rawValue)")
@@ -45,7 +44,7 @@ import Testing
         for readout in PillReadoutColour.allCases {
             let canvas = PreviewFit.canvas
             let height = PillSkinKind.hifi.pillHeight + 2 * PillGeometry.verticalMargin
-            let view = try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: canvas.width, height: height), scale: .standard, readout: readout)
+            let view = try PillSkinFactory.make(.hifi, frame: NSRect(x: 0, y: 0, width: canvas.width, height: height), scale: .small, readout: readout)
             view.appear(reduceMotion: true)
             view.showMessage(PillMessage("Mic unavailable", isError: true), overRecording: false)
             let context = try #require(
@@ -63,15 +62,13 @@ import Testing
 
     @Test func rendersEachReadoutColourForHiFi() throws {
         for readout in PillReadoutColour.allCases {
-            let (model, defaults, name) = model(skin: .hifi, readout: readout)
-            defer { defaults.removePersistentDomain(forName: name) }
+            let model = model(skin: .hifi, readout: readout)
             let bitmap = try SettingsRender.render(model: model, actions: SettingsActions(), dark: false)
             try SettingsRender.save(bitmap, name: "appearance-hifi-\(readout.rawValue)-light")
             let dark = try SettingsRender.render(model: model, actions: SettingsActions(), dark: true)
             try SettingsRender.save(dark, name: "appearance-hifi-\(readout.rawValue)-dark")
         }
-        let (model, defaults, name) = model(skin: .hifi, readout: .coolWhite, size: .large)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let model = model(skin: .hifi, readout: .coolWhite, size: .large)
         try SettingsRender.save(try SettingsRender.render(model: model, actions: SettingsActions(), dark: false), name: "appearance-hifi-large-light")
     }
 
@@ -82,13 +79,12 @@ import Testing
     }
 
     @Test func stageShowsTheSelectedStyleSizeAndReadout() async throws {
-        let (model, defaults, name) = model(skin: .hifi, readout: .red, size: .large)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let model = model(skin: .hifi, readout: .red, size: .large)
         let (view, _) = SettingsRender.host(model: model, actions: SettingsActions(), dark: false)
         let stage = try #require(stage(in: view))
         #expect(stage.kind == .hifi && stage.scale == .large && stage.readout == .red)
         let hifi = try #require(stage.skin as? HiFiPillView)
-        #expect(hifi.artScale == 2)
+        #expect(hifi.pillSize == CGSize(width: 292, height: 64))
         model.setSkin(.matrix)
         view.layoutSubtreeIfNeeded()
         await awaitCondition { stage.kind == .matrix }
@@ -109,8 +105,7 @@ import Testing
 
     @Test func animationRunsWhileShownAndStopsWhenThePageChanges() async throws {
         try await withOnscreenWindow {
-            let (model, defaults, name) = model(skin: .matrix)
-            defer { defaults.removePersistentDomain(forName: name) }
+            let model = model(skin: .matrix)
             let (view, _) = SettingsRender.host(model: model, actions: SettingsActions(), dark: false)
             let stage = try #require(stage(in: view))
             stage.refresh()
@@ -125,8 +120,7 @@ import Testing
 
     @Test func animationStopsWhenTheWindowClosesOrIsCovered() async throws {
         try await withOnscreenWindow {
-            let (model, defaults, name) = model(skin: .glass)
-            defer { defaults.removePersistentDomain(forName: name) }
+            let model = model(skin: .glass)
             let (view, window) = SettingsRender.host(model: model, actions: SettingsActions(), dark: false)
             let stage = try #require(stage(in: view))
             stage.refresh()
@@ -143,8 +137,7 @@ import Testing
 
     @Test func reduceMotionKeepsTheStageStill() async throws {
         try await withOnscreenWindow {
-            let (model, defaults, name) = model(skin: .matrix)
-            defer { defaults.removePersistentDomain(forName: name) }
+            let model = model(skin: .matrix)
             PillPreviewStage.reduceMotion = { true }
             let (view, _) = SettingsRender.host(model: model, actions: SettingsActions(), dark: false)
             let stage = try #require(stage(in: view))
@@ -154,8 +147,7 @@ import Testing
     }
 
     @Test func aWindowThatIsNotOnScreenNeverAnimates() throws {
-        let (model, defaults, name) = model(skin: .classic)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let model = model(skin: .classic)
         let (view, _) = SettingsRender.host(model: model, actions: SettingsActions(), dark: false)
         let stage = try #require(stage(in: view))
         stage.refresh()

@@ -30,6 +30,8 @@
   --muted: #5b6472;
   --line: #d9dee5;
   --orange: #ef8b43;
+  /* --orange is decoration only (2.5:1 on white). Orange text uses this: 4.9:1 or better on paper and panel. */
+  --orange-ink: #a8500f;
   --lime: #d3e58b;
   --lime-hover: #c4d874;
   --lime-active: #b6ca62;
@@ -74,7 +76,7 @@ a {
 a:focus-visible,
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--orange);
+  outline: 2px solid var(--action);
   outline-offset: 6px;
 }
 h1,
@@ -293,12 +295,12 @@ h1 em {
   left: 50%;
   transform: translateX(-50%) rotate(-3deg);
   display: block;
-  width: 340px;
+  width: 459px;
   max-width: 95%;
   height: auto;
 }
 .object-stage[data-skin="hifi"] .pill-preview {
-  width: 350px;
+  width: 408px;
   image-rendering: pixelated;
   bottom: 67px;
   filter: drop-shadow(0 8px 7px #11182725);
@@ -370,6 +372,31 @@ h1 em {
   gap: 68px;
   padding: 105px 0 75px;
   align-items: start;
+}
+.home-shot {
+  padding: 80px 0 20px;
+  border-top: 1px solid var(--line);
+}
+.home-shot h2 {
+  font-size: clamp(34px, 9.4vw, 76px);
+}
+.home-shot .section-heading > p {
+  max-width: none;
+}
+.home-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 32px;
+}
+@media (max-width: 600px) {
+  .home-shot {
+    padding-top: 48px;
+  }
+  .home-shot img {
+    max-width: 402px;
+    margin: 24px auto 0;
+  }
 }
 .story > * {
   min-width: 0;
@@ -772,12 +799,12 @@ footer {
     font-size: 30px;
   }
   .pill-preview {
-    width: 310px;
+    width: 418px;
     bottom: 34px;
   }
   .object-stage[data-skin="hifi"] .pill-preview {
     bottom: 60px;
-    width: 300px;
+    width: 349px;
   }
   .skin-controls {
     margin-top: 24px;
@@ -964,7 +991,7 @@ footer {
 }
 .object-stage[data-skin="hifi"] .pill-preview {
   bottom: 72px;
-  width: 292px;
+  width: 340px;
 }
 .shortcut-hint {
   gap: 14px;
@@ -1016,11 +1043,11 @@ footer {
   }
   .pill-preview {
     bottom: 72px;
-    width: 300px;
+    width: 405px;
   }
   .object-stage[data-skin="hifi"] .pill-preview {
     bottom: 72px;
-    width: 292px;
+    width: 340px;
     max-width: none;
   }
   .shortcut-hint kbd {
@@ -1194,6 +1221,19 @@ footer {
 }
 .principles:focus-visible {
   outline-offset: -4px;
+}
+
+@media (width > 600px) {
+  .skin-controls {
+    font-size: 14px;
+  }
+  .skin-controls legend {
+    font-size: 10px;
+    margin-bottom: 4px;
+  }
+  .skin-controls label {
+    min-height: 40px;
+  }
 }
 
 /* Phone scale: a 10px type floor and 44px hit areas. Hit areas grow with offsetting insets, so nothing moves. */

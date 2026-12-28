@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -32,9 +33,8 @@ import Testing
     private let usb = MicrophoneDevice(uid: "usb", name: "USB Mic", input: .init(sampleRate: 48_000, channels: 1, id: 42))
 
     @Test func choosingAnInputPersistsItAndNotifiesOnce() throws {
-        let suite = "microphone-settings-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-settings")
+        let defaults = try #require(TestDefaults.suite(suite))
         var changed = 0
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [usb] }, defaultInput: { 42 }, onChanged: { changed += 1 })
         model.choose(.device("usb"))
@@ -47,9 +47,8 @@ import Testing
     }
 
     @Test func missingSavedInputAndDiscoveryFailurePreserveThePreference() throws {
-        let suite = "microphone-settings-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-settings")
+        let defaults = try #require(TestDefaults.suite(suite))
         try PreferredMicrophone.save(.init(uid: "usb", name: "USB Mic"), in: defaults)
         let original = defaults.data(forKey: PreferredMicrophone.defaultsKey)
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [] }, defaultInput: { nil })
@@ -65,9 +64,8 @@ import Testing
     }
 
     @Test func brokenPreferenceNeedsAnExplicitNewChoice() throws {
-        let suite = "microphone-settings-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("microphone-settings")
+        let defaults = try #require(TestDefaults.suite(suite))
         defaults.set(Data("broken".utf8), forKey: PreferredMicrophone.defaultsKey)
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [usb] }, defaultInput: { 42 })
         #expect(model.choice == .invalidPreference)
@@ -80,11 +78,43 @@ import Testing
         #expect(defaults.object(forKey: PreferredMicrophone.defaultsKey) == nil)
     }
 
+    @Test func theBluetoothReadyRowShowsWithABluetoothInputOrWhileTheSettingIsOn() throws {
+        let suite = TestDefaults.name("microphone-settings")
+        let defaults = try #require(TestDefaults.suite(suite))
+        var transport = "usb"
+        let model = MicrophoneSettingsModel(defaults: defaults, devices: { [usb] }, defaultInput: { 42 }, transport: { _ in transport })
+        #expect(model.ready == .off && !model.showsReadyRow)
+        transport = "bluetooth"
+        model.refresh()
+        #expect(model.showsReadyRow)
+        model.setReady(.oneMinute)
+        transport = "usb"
+        model.refresh()
+        #expect(model.ready == .oneMinute && model.showsReadyRow, "still there to turn it off")
+        model.setReady(.off)
+        #expect(!model.showsReadyRow)
+    }
+
+    @Test func changingTheReadySettingSavesItAndNotifiesOnce() throws {
+        let suite = TestDefaults.name("microphone-settings")
+        let defaults = try #require(TestDefaults.suite(suite))
+        var ready = 0
+        var microphone = 0
+        let model = MicrophoneSettingsModel(
+            defaults: defaults, devices: { [usb] }, defaultInput: { 42 }, onChanged: { microphone += 1 }, onReadyChanged: { ready += 1 })
+        model.setReady(.fiveMinutes)
+        model.setReady(.fiveMinutes)
+        #expect(BluetoothMicReady.current(defaults) == .fiveMinutes)
+        #expect(ready == 1 && microphone == 0)
+        model.setReady(.off)
+        #expect(BluetoothMicReady.current(defaults) == .off && ready == 2)
+    }
+
     private func testModel(
         canStart: Bool = true, startError: (any Error)? = nil, onTick: @escaping @MainActor () -> Void = {}
-    ) throws -> (MicrophoneSettingsModel, SetupTestTake, TestTakeCapture, () -> Void) {
-        let suite = "microphone-settings-test-take-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+    ) throws -> (MicrophoneSettingsModel, SetupTestTake, TestTakeCapture) {
+        let suite = TestDefaults.name("microphone-settings-test-take")
+        let defaults = try #require(TestDefaults.suite(suite))
         let samples = (0..<16_000).map { 0.3 * sin(Float($0) * 0.2) }
         let capture = TestTakeCapture(
             audio: CapturedAudio(
@@ -99,7 +129,7 @@ import Testing
             })
         let model = MicrophoneSettingsModel(defaults: defaults, devices: { [usb] }, defaultInput: { 42 })
         model.testTake = take
-        return (model, take, capture, { defaults.removePersistentDomain(forName: suite) })
+        return (model, take, capture)
     }
 
     private func settle(_ take: SetupTestTake) async {
@@ -108,10 +138,9 @@ import Testing
 
     @Test func aTestTakeFromSettingsReportsLevelThenText() async throws {
         var levels: [Double] = []
-        var holder: SetupTestTake?
-        let (model, take, capture, cleanup) = try testModel(onTick: { if let holder { levels.append(holder.level) } })
-        defer { cleanup() }
-        holder = take
+        let holder = Captured<SetupTestTake?>(nil)
+        let (model, take, capture) = try testModel(onTick: { if let holder = holder.value { levels.append(holder.level) } })
+        holder.value = take
         model.testTake?.start()
         await settle(take)
         #expect(levels.contains { $0 > 0 }, "the level bar moves while recording")
@@ -121,16 +150,14 @@ import Testing
     }
 
     @Test func aTestTakeIsRefusedWhileADictationIsActive() throws {
-        let (model, take, capture, cleanup) = try testModel(canStart: false)
-        defer { cleanup() }
+        let (model, take, capture) = try testModel(canStart: false)
         model.testTake?.start()
         #expect(take.state == .failed(SetupTestTake.busyMessage))
         #expect(capture.started == 0)
     }
 
     @Test func aCaptureErrorSurfacesInTheTestTake() async throws {
-        let (model, take, _, cleanup) = try testModel(startError: CaptureError.noInputDevice)
-        defer { cleanup() }
+        let (model, take, _) = try testModel(startError: CaptureError.noInputDevice)
         model.testTake?.start()
         await settle(take)
         guard case let .failed(message) = take.state else { Issue.record("expected failure: \(take.state)"); return }
@@ -138,24 +165,23 @@ import Testing
     }
 
     @Test func theAdmissionRuleRefusesATestTakeWhileDictationIsProcessingOnAFreeMicrophone() throws {
-        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false))
-        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .recording, microphoneHeldElsewhere: false))
-        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: true))
-        #expect(AppDelegate.testTakeAdmitted(dictationPhase: nil, microphoneHeldElsewhere: false))
-        #expect(AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .recording, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: true, transcribingFile: false))
+        #expect(AppDelegate.testTakeAdmitted(dictationPhase: nil, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false, transcribingFile: false))
+        #expect(!AppDelegate.testTakeAdmitted(dictationPhase: .idle, microphoneHeldElsewhere: false, transcribingFile: true))
 
         // Wired the way the app wires it: a processing dictation with a free microphone never starts the capture.
-        let (model, take, capture, cleanup) = try testModel(
-            canStart: AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false))
-        defer { cleanup() }
+        let (model, take, capture) = try testModel(
+            canStart: AppDelegate.testTakeAdmitted(dictationPhase: .processing, microphoneHeldElsewhere: false, transcribingFile: false))
         model.testTake?.start(owner: .settings)
         #expect(take.state == .failed(SetupTestTake.busyMessage))
         #expect(capture.started == 0)
     }
 
     @Test func aTestTakeReportsReleasingTheMicrophoneSoSkippedPreparationCanRun() async throws {
-        let (_, take, _, cleanup) = try testModel()
-        defer { cleanup() }
+        let (_, take, _) = try testModel()
         var released = 0
         take.onCaptureReleased = { released += 1 }
         take.start(owner: .settings)
@@ -163,8 +189,7 @@ import Testing
         await settle(take)
         #expect(released == 1)
 
-        let (_, failing, _, cleanupFailing) = try testModel(startError: CaptureError.noInputDevice)
-        defer { cleanupFailing() }
+        let (_, failing, _) = try testModel(startError: CaptureError.noInputDevice)
         var failedReleased = 0
         failing.onCaptureReleased = { failedReleased += 1 }
         failing.start(owner: .settings)
@@ -180,8 +205,7 @@ import Testing
     }
 
     @Test func closingOneScreenCancelsOnlyItsOwnTestTake() async throws {
-        let (model, take, _, cleanup) = try testModel()
-        defer { cleanup() }
+        let (model, take, _) = try testModel()
         model.testTake?.start(owner: .settings)
         await take.cancel(owner: .setup)
         #expect(take.state == .recording, "Setup closing leaves a take Settings started")

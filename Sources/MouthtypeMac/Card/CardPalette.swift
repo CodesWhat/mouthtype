@@ -50,7 +50,8 @@ struct CardPalette {
     var body: NSColor
     /// The corrected spelling in a question card.
     var emphasis: NSColor
-    /// The status dot and countdown bar: `warn` for a delivery problem, `quiet` for good news, `question` for a question.
+    /// The countdown ring and the Hi-Fi bar: `warn` for a delivery problem, which also colours its title and sign,
+    /// `quiet` for good news, `question` for a question.
     var warn: NSColor
     var quiet: NSColor
     var question: NSColor
@@ -64,8 +65,11 @@ struct CardPalette {
     var squircleControls: Bool
     /// Secondary buttons carry a glass chip's specular edge.
     var chips: Bool
-    /// The status dot sits in the header. The squircle cards keep it in the pill's readout row.
-    var showsDot: Bool
+    /// Behind the warning sign's mark: the card's own colour.
+    var markHole: NSColor
+    /// The line under the title: the ink a step toward the card. Mixed to an opaque colour, because a text field draws
+    /// translucent ink far brighter than its alpha.
+    var detail: NSColor { ink.blended(withFraction: 0.22, of: markHole) ?? ink }
     /// The standalone card's body and edge; nil where the material or the pill draws the body.
     var bodyFill: NSColor?
     var border: NSColor?
@@ -78,7 +82,7 @@ struct CardPalette {
     static let classicInk = NSColor(hex: 0xF4F3E8)
     static let classicBody = NSColor(hex: 0xF1F0E6)
     static let onInk = NSColor(hex: 0x1D1D1F)
-    static let classicWarn = NSColor(hex: 0xFF453A)
+    static let classicWarn = NSColor(hex: 0xFF6B5E)
     /// The app's v1-pass lime (`DesignPalette.NS.accent` and `onAccent`) for a card's one primary action. The card resolves its own
     /// appearance, so these are fixed per appearance rather than the adaptive colours.
     /// Minimal's lime takes dark ink, so hover and press lighten it (more contrast) where the other skins darken on press.
@@ -99,8 +103,12 @@ struct CardPalette {
     static var lime: NSColor { NSColor(hex: 0xD3E58B) }
     static func onLime(dark: Bool) -> NSColor { NSColor(hex: dark ? 0x1F1F21 : 0x1D1D1F) }
 
-    func accent(for kind: DeliveryCard.Kind) -> NSColor {
-        kind.isQuestion ? question : kind.isQuiet ? quiet : warn
+    func accent(for tone: CardReadout.Tone) -> NSColor {
+        switch tone {
+        case .question: question
+        case .quiet: quiet
+        case .alert: warn
+        }
     }
 
     static let classic = CardPalette(
@@ -109,7 +117,7 @@ struct CardPalette {
         secondary: CardTint(color: NSColor(white: 0.5, alpha: 1), rest: 0.18, hover: 0.30, press: 0.42), secondaryText: classicBody,
         dismiss: CardTint(color: NSColor(white: 0.5, alpha: 1), rest: 0.16, hover: 0.30, press: 0.42),
         dismissGlyph: NSColor(white: 1, alpha: 0.85),
-        squircleControls: false, chips: false, showsDot: true,
+        squircleControls: false, chips: false, markHole: ClassicPillView.markHole,
         bodyFill: ClassicPillView.fill.withAlphaComponent(0.96), border: ClassicPillView.stroke,
         shadowFill: ClassicPillView.fill, rowShade: .clear, rowRule: .clear
     )
@@ -131,6 +139,7 @@ struct CardPalette {
                 if variant == .clear {
                     let ink = GlassPillView.clearInk
                     p.ink = ink
+                    p.markHole = .white
                     p.emphasis = ink
                     p.body = NSColor(hex: 0x2C2C2E)
                     p.warn = GlassPillView.clearErrorInk
@@ -158,7 +167,7 @@ struct CardPalette {
                 primaryFill: flavor == .matrix ? amber : lime, primaryText: flavor == .matrix ? onInk : onLime(dark: dark),
                 secondary: tint, secondaryText: dark ? classicBody : onInk,
                 dismiss: tint, dismissGlyph: dark ? .white : onInk,
-                squircleControls: true, chips: false, showsDot: false,
+                squircleControls: true, chips: false, markHole: s.bodyTop,
                 bodyFill: nil, border: nil, shadowFill: .clear,
                 rowShade: dark ? NSColor.black.withAlphaComponent(0.25) : NSColor.black.withAlphaComponent(0.04),
                 rowRule: dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08),

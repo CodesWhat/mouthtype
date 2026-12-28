@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -8,14 +9,12 @@ import MouthtypeCore
     private struct Fixture {
         let dir: URL
         let defaults: UserDefaults
-        let suite: String
         let model: SettingsModel
         let spellings: SpellingEditor
         let suggestions: SpellingSuggestionsModel
         let phrases: PhraseEditor
         let customTransforms: CustomTransformEditor
         func cleanup() {
-            defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: dir)
         }
     }
@@ -24,8 +23,8 @@ import MouthtypeCore
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-words-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let vocabulary = FileVocabulary(url: dir.appendingPathComponent("dictionary.json"))
-        let suite = "SettingsWords-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let suite = TestDefaults.name("SettingsWords")
+        let defaults = try #require(TestDefaults.suite(suite))
         let spellings = SpellingEditor(store: vocabulary)
         let suggestions = SpellingSuggestionsModel(vocabulary: vocabulary, dismissedURL: dir.appendingPathComponent("dismissed.json"))
         let phrases = PhraseEditor(store: FilePhrases(url: dir.appendingPathComponent("phrases.json")))
@@ -33,7 +32,7 @@ import MouthtypeCore
         let model = SettingsModel(
             defaults: defaults, spellings: spellings, spellingSuggestions: suggestions, phrases: phrases, customTransforms: customTransforms)
         return Fixture(
-            dir: dir, defaults: defaults, suite: suite, model: model, spellings: spellings, suggestions: suggestions, phrases: phrases,
+            dir: dir, defaults: defaults, model: model, spellings: spellings, suggestions: suggestions, phrases: phrases,
             customTransforms: customTransforms)
     }
 

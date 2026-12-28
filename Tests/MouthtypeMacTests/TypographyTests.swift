@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -28,16 +29,13 @@ import Testing
 
     @Test func theSystemaSetHandsEachRoleItsFace() {
         let t = Typography(choice: .systema)
-        #expect(t.font(.header).familyName == "Instrument Serif")
-        #expect(t.font(.pillMessage).familyName == "Instrument Serif")
+        // No serif in pills or cards: headings are the semibold sans.
+        #expect(t.font(.header).fontName == "InstrumentSans-SemiBold")
+        #expect(t.font(.pillMessage).fontName == "InstrumentSans-SemiBold")
         #expect(t.font(.body).familyName == "Instrument Sans")
         #expect(t.font(.pillDetail).familyName == "Instrument Sans")
         #expect(t.font(.button).fontName == "InstrumentSans-SemiBold")
         #expect(t.font(.numeric).familyName == "JetBrains Mono")
-        // The serif is sized up against the sans it stands in for.
-        let sans = Typography(choice: .system)
-        #expect(t.font(.header).pointSize >= sans.font(.header).pointSize + 2)
-        #expect(t.font(.pillMessage).pointSize >= sans.font(.pillMessage).pointSize + 2)
         #expect(t.font(.pillDetail).pointSize < t.font(.pillMessage).pointSize)
     }
 
@@ -52,7 +50,7 @@ import Testing
             #expect(serif.font(role).fontName.contains("NewYork"))
             #expect(mono.font(role).isFixedPitch)
         }
-        #expect(system.font(.pillMessage).pointSize == 12 && system.font(.body).pointSize == 13)
+        #expect(system.font(.pillMessage).pointSize == 13 && system.font(.body).pointSize == 13)
     }
 
     @Test func aCustomFamilyServesEveryRoleAndAMissingOneFallsBackToSystem() {
@@ -81,9 +79,8 @@ import Testing
     }
 
     @Test func theChoiceIsStoredAndReadBack() throws {
-        let suite = "mouthtype-typography-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("mouthtype-typography")
+        let defaults = try #require(TestDefaults.suite(suite))
         #expect(TextFontPreference.current(defaults) == .systema)
         for choice in TextFontChoice.standard + [.custom("Menlo")] {
             TextFontPreference.set(choice, in: defaults)
@@ -98,9 +95,8 @@ import Testing
     }
 
     @Test func theTextFontMenuListsTheChoicesAndAppliesAPick() throws {
-        let suite = "mouthtype-fontmenu-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("mouthtype-fontmenu")
+        let defaults = try #require(TestDefaults.suite(suite))
         let section = TextFontMenuSection(defaults: defaults)
         let submenu = try #require(section.items.first?.submenu)
         #expect(

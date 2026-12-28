@@ -15,7 +15,7 @@ public enum SubtitleFormatter {
     public static let maximumSeconds = 7.0
     public static let gapSeconds = 0.6
 
-    private static let sentenceEnders: Set<Character> = [".", "?", "!", "\u{2026}", "\u{3002}", "\u{FF01}", "\u{FF1F}", "\u{FF0E}", "\u{FF61}"]
+    private static let sentenceEnders: Set<Character> = [".", "?", "!", "\u{2026}", "\u{3002}", "\u{FF01}", "\u{FF1F}", "\u{FF0E}", "\u{FF61}", "\u{061F}"]
     private static let closers: Set<Character> = [
         "\"", "'", ")", "]", "}", "\u{201D}", "\u{2019}", "\u{00BB}", "\u{300D}", "\u{300F}", "\u{FF09}", "\u{3011}",
     ]

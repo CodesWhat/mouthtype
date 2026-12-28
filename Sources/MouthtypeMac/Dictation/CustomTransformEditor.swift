@@ -77,6 +77,16 @@ import Observation
         } catch { self.error = error.localizedDescription }
     }
 
+    /// The trash on a transform's row, which leaves the draft alone.
+    func delete(_ transform: CustomTransform) {
+        guard !isDirty, !loadFailed else { return }
+        do {
+            try store.remove(id: transform.id)
+            reload()
+            onChanged()
+        } catch { self.error = error.localizedDescription }
+    }
+
     private func setDraft(_ transform: CustomTransform?) {
         original = transform
         name = transform?.name ?? ""

@@ -6,12 +6,12 @@ Click a text field, hold <kbd>Fn</kbd> and speak, then release to paste. Double-
 
 ## Mac release
 
-The latest published release, 0.13.8, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
+The latest published release, 0.14.0, supports Apple Silicon Macs on macOS 26 or later. Download the signed, notarized DMG from [mouthtype.app](https://mouthtype.app/download) and follow [the install notes](READ-ME.md). Repository access is not required. [Corresponding release source](https://mouthtype.app/source) is available separately.
 
 > [!NOTE]
 > Existing alpha.1–3 users need this download once to get the built-in updater.
 
-For a larger pill in any style, choose **Settings → Appearance → Pill size → Large**. Automatic, the default, picks Large on screens at least 2000 pt wide. The size is saved. Changes during recording take effect the next time the pill appears.
+For a larger pill in any style but Notch, choose **Pill size → Large** on the Appearance page, or **Small** for a more compact one. Automatic, the default, picks Large on screens at least 2000 pt wide and Standard otherwise. The size is saved. Changes during recording take effect the next time the pill appears.
 
 ## Run from source
 
@@ -32,7 +32,7 @@ The bundled app also has isolated paste and recovery self-tests, which take desk
 
 The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Microphone, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
 
-Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed and wait for dictation, recovery and file transcription to finish.
+Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for queued files and unsaved file transcripts, while the app stays open. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.
 
 ## Recording and shortcuts
 
@@ -40,7 +40,7 @@ Mac also has update-check preferences. The menu offers **Check for Updates…**,
 
 <kbd>Esc</kbd> cancels, except when <kbd>Esc</kbd> itself is your dictation key; use the pill or menu to cancel then. After you let go, Esc or a click on the pill cancels a take that's still processing, and nothing is pasted.
 
-If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed and kept in History, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending Press Return is cancelled. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take sends nothing. It keeps a send phrase in its text, History entry and Copy card, even when the screen went away after transcription had started. A take meant for a password field is not kept at all, held or not.
+If the screen locks, the display sleeps or the Mac goes to sleep while you're recording, Mouthtype stops the recording the way a normal stop does. The audio is transcribed, and saved to History unless History is paused, but nothing is pasted or typed, because nobody is there to see it. The text waits on a "Screen locked or asleep" card with a Copy button. Takes still processing when the screen goes away are held the same way, typing stops mid-take and leaves the rest on the Copy card, and a pending automatic send is cancelled. While it records, Mouthtype keeps the display from idle sleep, so a long hands-free take isn't ended by the display's timer; pausing lets it sleep again, and locking or sleeping the Mac yourself still ends the take. When the length limit stops a take, the display is kept awake until its text is ready. A take is held if the screen went away at any point after you released the key, even if it is back by the time the text is ready. Delivery resumes for takes recorded after the screen unlocks and wakes. A held take sends nothing. It keeps a send phrase in its text, History entry and Copy card, even when the screen went away after transcription had started. A take Mouthtype knows was meant for a password field is not kept at all, held or not. If you moved to a password field just before the lock, Mouthtype may not have seen it, and keeps the take like any other.
 
 ## Permissions and models
 
@@ -78,14 +78,15 @@ Open **Dictionary** in the Mouthtype window sidebar to add, edit or delete words
 - Leaving Heard as empty fixes capitalization only.
 - Rules match whole words and phrases regardless of capitalization, so use a specific phrase for ambiguous common words. An exact “geoff → Jeff” rule leaves “Geoffrey” alone through model cleanup too.
 - The editor uses the existing local dictionary and learned corrections. It rejects blank or duplicate rules, preserves other entries, and keeps your draft if the file changes outside the editor.
-- **Edit dictionary file…** under Settings > Advanced > Files and keys still opens the file for manual repair.
+- **Edit dictionary file…** under Settings > Advanced > Files and automation still opens the file for manual repair.
 - Cleanup Off leaves words unchanged.
 
-Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on one line (long text fades out at the edge), and a tag: TEXT, n LINES, CLIPBOARD or DATE.
+Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on up to two lines, and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
 
 - **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
-- Below the phrases, **On selected text** lists the menu bar transforms and whether the Thorough model they need is ready.
-- **Your transforms** saves your own instructions for Transform Selection. The same page has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
+- The **On selected text** tab lists the menu bar transforms and whether the Thorough model they need is ready.
+- The **Your transforms** tab saves your own instructions for Transform Selection. **On selected text** has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
+- To revise your last take, leave the cursor at its end and choose **Edit Last Take by Voice**. To start from an empty field, choose **Draft by Voice**. Both menu commands show a preview. Only **Accept** changes the field.
 - For example, set “my work email” to your email address, then say it alone or inside a sentence. Matching ignores capitalization, uses whole phrases, and picks the longest match.
 - The library starts empty and is stored locally in `~/Library/Application Support/Mouthtype/phrases.json`.
 - Add, edit, or delete transforms in the sheet; save or cancel a draft before changing selection. Duplicate triggers are rejected.
@@ -99,23 +100,37 @@ Replacements expand after cleanup, so their spelling, capitalization, spaces, an
 - Punctuation outside the spoken trigger stays outside the replacement.
 - Cleanup Off also turns phrase expansion off.
 
-## Press Return after inserting
+## Send after inserting
 
-To send a message as soon as you stop talking, open **Settings > Advanced > Press Return after inserting** and add the app. After a normal dictation pastes there, Mouthtype presses Return once. It does that when it can confirm the text landed in a text field, and not if you typed or clicked after the paste, started another recording, or the take was recovered. It never sends in password fields. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste, so when you add one Mouthtype presses Return a moment after the paste without checking. That's still never in password fields, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste. The list starts empty, so nothing is sent until you add an app.
+Choose **Send shortcut** in this section to use Return (the default), Command–Return or Control–Return. The same shortcut applies to all listed apps and to voice sends.
+
+To send a message as soon as you stop talking, open **Settings > Advanced > Send after inserting** and add the app. After a normal dictation pastes there, Mouthtype uses the send shortcut once. It does that when it can confirm the text landed in a text field, and not if you typed or clicked after the paste, started another recording, or the take was recovered. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste. In a terminal, Mouthtype can send after something reads the clipboard following the paste. It can't tell who read it or whether the text landed, so a clipboard manager can trigger the send early. In any app, sending is skipped if Mouthtype detects a password field or Secure Input is on, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste. The list starts empty, so nothing is sent until you add an app.
 
 ## Match keyboard language
 
-If you switch keyboards to write in different languages, tick **Match keyboard** next to the Language picker in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
+If you switch keyboards to write in different languages, turn on the **Match keyboard** switch in **Settings > General**. It's off by default. At the start of each take Mouthtype reads the keyboard layout you're using and, if its main language is one Mouthtype transcribes, dictates that take in it. If it isn't, or that language's speech model isn't loaded yet, the take uses your **Language** setting as usual. Your saved Language setting is never changed, and the next take reads the keyboard again.
 
 ## Type instead of paste
 
 Some apps ignore a paste, like some Chromium and Electron apps. Open **Settings > Advanced > Type instead of paste** and add the app. From then on Mouthtype types your dictation into it as key presses, about 20 characters at a time. Each line break is typed as Shift+Return, so a chat box starts a new line instead of sending. It never uses the clipboard for these apps, so your clipboard stays as it was. The list starts empty, so every app pastes until you add one.
 
-Typing runs the same checks as a paste: never in password fields or while Secure Input is on without a confirmed text field, and not if focus belongs to another app. It checks again before each burst. If focus moves, Mouthtype can't confirm which field has focus, a password field takes focus, you type or click, you cancel or quit, or it takes longer than 30 seconds, Mouthtype stops and puts exactly what's left on the Copy card. If Mouthtype can't watch for your typing at all, it types nothing and the whole take goes to the Copy card. Mouthtype can't read back typed text to confirm it landed, so Press Return after inserting and the spoken send phrase don't press Return after a typed take. Typed text is sent with a placeholder key code, so remote desktop and VM clients that forward physical key codes can type the wrong characters and may need paste instead. Typed delivery hasn't been tried in live apps yet.
+Typing runs the same checks as a paste: never in a password field it can spot or while Secure Input is on without a confirmed text field, and not if focus belongs to another app. It checks again before each burst. If focus moves, Mouthtype can't confirm which field has focus, a password field takes focus, you type or click, you cancel or quit, or it takes longer than 30 seconds, Mouthtype stops and puts exactly what's left on the Copy card. If Mouthtype can't watch for your typing at all, it types nothing and the whole take goes to the Copy card. Mouthtype can't read back typed text to confirm it landed, so Send after inserting and the spoken send phrase don't use the send shortcut after a typed take. Typed text is sent with a placeholder key code, so remote desktop and VM clients that forward physical key codes can type the wrong characters and may need paste instead. Typed delivery hasn't been tried in live apps yet.
+
+## Paste with formatting
+
+Normally every paste is plain text, so a phrase or cleanup instruction that writes `**bold**` or a list lands with the symbols showing. Open **Settings > Advanced > Paste with formatting** and add the app, like Mail, Notes or Slack. When the text has Markdown Mouthtype reads, a paste into that app carries it as formatted text, with a plain copy without the symbols for fields that only take plain text. The list starts empty.
+
+It reads bold, italic, inline code, web and mail links, headings, bulleted and numbered lists with one nested level, and line breaks. Everything else stays as you said it. Markdown you typed into a phrase works too, so a phrase can paste a formatted signature or checklist.
+
+In apps that take rich text, the paste uses the font and size of the text by the cursor when the field reports them. An empty field usually doesn't, and an empty line after large text (over 18 points) gets Helvetica 12. Text color isn't copied.
+
+It's careful, because dictated text is full of symbols. `2 * 3 * 4`, `snake_case_name`, `*.swift`, `#1` and file paths stay as they are. A list needs at least two lines, so one line starting with "- " or "1. " isn't one.
+
+History, Copy, Copy Last Take, the Copy card and Stats keep your original text. Paste Last Take follows the app you're pasting into. Terminals and split pastes stay plain, and an app on the Type instead of paste list gets typed text. See [known limits](KNOWN-LIMITS.md#paste-with-formatting). It hasn't been tried in live apps yet.
 
 ## Say a phrase at the end to send
 
-To send without touching the keyboard, turn on **Settings > Advanced > Say a phrase at the end to send**. It's off by default. End a take with "send it" or "send message" and Mouthtype cuts the phrase off, pastes the rest and presses Return, in any app, listed or not. You can change the phrases in the same place. A phrase can hold only letters, numbers and spaces; one with anything else, like "C++", is ignored. Mouthtype looks for the phrase in what the speech engine heard, so a snippet or a spoken command can't produce one. A phrase that overlaps the heard side of a saved spelling is ignored too. The phrase only counts as the last words of the take, in any case and with or without punctuation after it, so "send it to Dana" is pasted as spoken. If you say only the phrase, nothing is pasted or sent. It sends under the same rules as Press Return after inserting: only after Mouthtype can confirm the text landed (or a terminal read it), never in password fields, and not after a recovered take. An Electron app that isn't on the Press Return list isn't prepared when recording starts, so its first send can be skipped because the paste couldn't be confirmed. It presses plain Return.
+To send without touching the keyboard, turn on **Settings > Advanced > Say a phrase at the end to send**. It's off by default. End a take with "send it" or "send message" and Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut, in any app, listed or not. You can change the phrases in the same place. A phrase can hold only letters, numbers and spaces; one with anything else, like "C++", is ignored. Mouthtype looks for the phrase in what the speech engine heard, so a snippet or a spoken command can't produce one. A phrase that overlaps the heard side of a saved spelling is ignored too. The phrase only counts as the last words of the take, in any case and with or without punctuation after it, so "send it to Dana" is pasted as spoken. If you say only the phrase, nothing is pasted or sent. It sends under the same rules as Send after inserting: only after Mouthtype can confirm the text landed (in a terminal, only that something read the clipboard after the paste), not when it detects a password field or Secure Input is on, and not after a recovered take. An Electron app that isn't on the Send after inserting list isn't prepared when recording starts, so its first send can be skipped because the paste couldn't be confirmed.
 
 ## Pasting into terminals
 
@@ -129,7 +144,7 @@ For a terminal that loses text from large pastes, open **Settings > Advanced > D
 6. An interrupted paste offers the full transcript with Copy and warns that some text may already be there. Check the field before pasting the full copy, to avoid duplicates.
 
 > [!NOTE]
-> Split pastes preserve the text exactly and add no Return between parts. If the app is on the Press Return after inserting list, one Return can follow the whole paste. Mouthtype confirms it first except in terminals, where it can press Return without confirmation under the send policy above. A read permits advancing the clipboard; it does not prove insertion.
+> Split pastes preserve the text exactly and add no Return between parts. If the app is on the Send after inserting list, one send shortcut can follow the whole paste. Mouthtype confirms it first except in terminals, where it sends after the clipboard is read, without knowing that the terminal read it. A clipboard manager can trigger the send too early. A read permits advancing the clipboard; it does not prove insertion.
 
 Per-app paste shortcut selection is deferred. Per-app cleanup styles are available on the **Style** page. Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
 
@@ -146,7 +161,7 @@ Open the **Cleanup** tab on the **Style** page to choose the cleanup path: Off k
 | Tone | What it does |
 | --- | --- |
 | Formal | Keeps sentence capitalization and punctuation, and removes or softens swearing at Basic, Fast and Thorough (Off bypasses cleanup). |
-| Casual | Keeps sentence capitalization and drops the final full stop. |
+| Casual | Keeps sentence capitalization and drops the final period. |
 | Very Casual | Also relaxes sentence capitalization while protecting names and technical spellings. |
 
 > [!NOTE]
@@ -156,15 +171,15 @@ Questions still keep their question marks. These presets don't add enthusiasm or
 
 To change the tone for one take, turn on **Switch tone by voice** on the Cleanup tab. It is off by default. Then start a take with "formal mode", "casual mode" or "very casual mode", and pause after it (the comma or period in the text comes from the pause), and that take is cleaned in that tone instead of the app's. The phrase is cut from the text and History keeps the text without it. Only the start of a take counts, so "Casual Friday is fun" and "I'm in formal mode now" are left alone, and a take that is only the phrase delivers nothing. With cleanup Off the phrase is still cut but no tone applies. Your saved tones don't change.
 
-To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone · by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
+To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual or Very casual under **Tone by voice** on the Cleanup tab. They are off by default. One press starts a take in that tone and the next press of any of them, or of the dictation toggle, ends it. Hold mode isn't supported for these. If you also say a tone phrase, the phrase wins. Your saved tones don't change.
 
 ## Microphone, live words and files
 
 **Settings → Microphone** follows System Default or remembers a named input for Mouthtype. A missing chosen microphone is reported instead of silently using another input. The choice applies to the next take and does not change the Mac’s system input.
 
-**Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. Quieting mutes supported output while recording and restores the state Mouthtype still owns. If a crash leaves the output muted, the next launch unmutes it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
+**Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. It mutes the current output while you record, or lowers it to 20% if you choose Lower, then restores what Mouthtype still owns. If a crash skips that, the next launch restores it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
-Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import one WAV, AIFF, M4A, MP3, CAF or FLAC file (choose it or drop it on the window) up to 10 minutes and 512 MB. The full raw result is selectable, with explicit Copy and Save (Text, SRT or WebVTT). It preserves the original and does not paste, run cleanup or change dictation statistics. See [file transcription](FILE-TRANSCRIPTION.md).
+Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT. It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear Finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
 
 ## Experimental Linux source
 
@@ -184,9 +199,9 @@ The ordered install checklist is at [mouthtype.app/linux/agent-install.md](../we
 
 ## Recovery and sound
 
-A single recording stops after 20 minutes; a "One minute left" card appears at 19. If the field doesn't change after a paste, Mouthtype shows "Paste didn't land" with the transcript to copy. Secure fields and "Nothing to paste into" also keep the text for copying. If the microphone disconnects mid-recording, what was captured is saved and you can Insert or Discard it. If a take you held for a second or more picked up no sound or no speech, a "Microphone heard nothing" or "No speech heard" card names the microphone that was recording and has a **Sound settings** button. It shows at most once every 30 seconds, and a quick tap never triggers it. When you correct a dictated word, Mouthtype can offer "Remember this spelling?"; **Learn from my corrections** in Advanced writing turns that off.
+A single recording stops after 60 minutes of active recording, or 20 if Whisper is selected (a language setting that includes a [Whisper Turbo language](LANGUAGES.md)) or filling in for a model that isn't loaded when the take starts. A "One minute left" card appears a minute before. After an hour-long recording, transcribing takes about 10 to 15 seconds on an M4 Pro. If the field doesn't change after a paste, Mouthtype shows "Paste didn't land" with the transcript to copy. "Nothing to paste into" also keeps the text for copying. A take that started or ended in a password field Mouthtype spotted, and never went into a field, keeps nothing. For other password field cases, see [secure fields](guides/privacy-and-data.md#secure-fields). If the microphone disconnects mid-recording, you can Insert or Discard what was captured. That audio isn't always saved for later, for example with History paused. If a take you held for a second or more picked up no sound or no speech, a "Microphone heard nothing" or "No speech heard" card names the microphone that was recording and has a **Sound settings** button. It shows at most once every 30 seconds, and a quick tap never triggers it. When you correct a dictated word, Mouthtype can offer "Remember this spelling?"; **Learn from my corrections** in Settings > Advanced turns that off.
 
-If a paste fails or there's nowhere to paste, the result stays available to copy. **Paste Last Take** and **Copy Last Take** restore the latest saved take after restart. <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd> and <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd> are their global shortcuts, shown beside them in the menu, unless your dictation shortcut uses the same combination, in which case the menu shows none. **Recent Takes** lists earlier ones.
+If delivery fails, check the card for a Copy button. **Paste Last Take** and **Copy Last Take** restore the latest saved take after restart. <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd> and <kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd> are their global shortcuts, shown beside them in the menu, unless your dictation shortcut uses the same combination, in which case the menu shows none. **Recent Takes** lists earlier ones.
 
 A recording interrupted by a crash can be recovered on the next launch. **Saved Recordings** makes older interrupted or failed recordings available to recover without pasting into the wrong app. Audio that has no history entry is listed there too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Failed recovery keeps a Recover action so it can be retried, and Recover and Discard stay done. Recovery pauses new recordings until it finishes.
 
@@ -194,9 +209,13 @@ Click is the default sound set: a bright key-down thunk to start, a duller key-u
 
 ## Data
 
-History, settings, dictionary and audio stay on this Mac. The default store is `~/Library/Application Support/Mouthtype/mouthtype.sqlite`; recordings are in its sibling `audio` directory. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
+History, settings, dictionary and audio are stored on this Mac. The default store is `~/Library/Application Support/Mouthtype/mouthtype.sqlite`; recordings are in its sibling `audio` directory. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
-**Settings > Advanced > Storage** offers 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and again every six hours. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
+**Settings > Advanced > History and storage** offers 1, 7, 14, 30 or 90 days, or No age limit, and a 2 GB or 10 GB size limit. Defaults stay 90 days and 2 GB. Mouthtype prunes completed recordings past your age or size limit at launch and about every six hours while idle. Recovery audio (failed or interrupted takes and crash partials) is kept for 30 days, then the same limit applies to it. Text and timings stay. See [saved audio](AUDIO-RETENTION.md). Model downloads require network access.
+
+## Move your settings to another Mac
+
+Open **Settings > Advanced > Files and automation** and choose **Export…**. On the other Mac, choose **Import…**, check the list and click **Import**. The file carries your settings, dictionary and phrases, never your history or audio. [What's in the file](SETTINGS.md#settings-file).
 
 ## Website
 

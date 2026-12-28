@@ -90,6 +90,79 @@ import Testing
             audioURL: URL(fileURLWithPath: "/tmp/\(id).wav"), seconds: 4, isPartial: false)
     }
 
+    private var rerunOptions: TakeRerunOptions {
+        TakeRerunOptions(tone: .casual, level: .basic, language: .english, modelID: DictationLanguageRequest.english.speechEngineID)
+    }
+
+    @Test func missingAudioNeverStartsRerunOrChangesOriginal() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Original")
+        let home = HomeLogModel(store: store, observing: false)
+        home.rerunAudio = { _, _ in
+            Issue.record("No recording to process"); return "Unexpected"
+        }
+        await home.loadText()
+        await #expect(throws: HomeLogModel.RerunError.noAudio) { try await home.rerun(id, options: rerunOptions) }
+        #expect(home.takes.first?.text == "Original")
+        #expect(home.takes.first?.rerunText == nil)
+        #expect(home.rerunningID == nil)
+    }
+
+    @Test func rerunRetainsBothCopiesAndSurvivesAudioExpiry() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Original")
+        var copies: [String] = []
+        let home = HomeLogModel(store: store, copy: { copies.append($0) }, observing: false)
+        await home.loadText()
+        var audio = recording(id, minutes: 1)
+        audio.isCompleted = true
+        home.attach([audio])
+        let requested = rerunOptions
+        home.rerunAudio = { item, options in
+            #expect(item.id == id)
+            #expect(options == requested)
+            return "Alternative"
+        }
+        try await home.rerun(id, options: requested)
+        #expect(home.takes.first?.rerunText == "Alternative")
+        home.rerunAudio = { _, _ in "Another result" }
+        try await home.rerun(id, options: requested)
+        #expect(home.takes.first?.rerunText == "Another result")
+        home.attach([])
+        await home.loadText()
+        let take = try #require(home.takes.first)
+        #expect(home.takes.count == 1)
+        #expect(take.text == "Original")
+        #expect(take.rerunText == "Another result")
+        home.copy(take)
+        home.copyRerun(take)
+        #expect(copies == ["Original", "Another result"])
+        await #expect(throws: HomeLogModel.RerunError.noAudio) { try await home.rerun(id, options: requested) }
+        #expect(await home.clearHistory())
+        home.copyRerun(take)
+        #expect(copies.count == 2)
+    }
+
+    @Test func deletedTakeCannotComeBackWhenRerunFinishes() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Original")
+        let home = HomeLogModel(store: store, observing: false)
+        await home.loadText()
+        var audio = recording(id, minutes: 1)
+        audio.isCompleted = true
+        home.attach([audio])
+        home.rerunAudio = { _, _ in
+            try store.delete(id)
+            return "Late result"
+        }
+        await #expect(throws: HomeLogModel.RerunError.changed) { try await home.rerun(id, options: rerunOptions) }
+        #expect(home.rerunningID == nil)
+        #expect(try store.recentTakes(limit: 1).isEmpty)
+    }
+
     @Test func takesAreNewestFirstAndSkipSecureAndBlankRows() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -205,6 +278,66 @@ import Testing
         #expect(inserter.lastDelivered == nil)
     }
 
+    @Test func deleteSelectedRemovesOnlyVisibleSelectedTakesAndTheirAudio() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try dictate(store, minutes: 1, text: "visible first")
+        let second = try dictate(store, minutes: 2, text: "visible second")
+        let unselected = try dictate(store, minutes: 3, text: "visible unselected")
+        let hidden = try dictate(store, minutes: 4, text: "hidden")
+        let archive = AudioArchive(supportDirectory: dir)
+        for id in [first, second, unselected, hidden] {
+            try archive.write(samples: [0.1], id: id)
+        }
+        let model = HomeLogModel(store: store, observing: false)
+        model.archive = archive
+        model.query = "visible"
+        await model.reload()
+        #expect(!model.takes.contains { $0.id == hidden })
+
+        let removed = await model.deleteSelected([first, second, hidden])
+
+        #expect(removed == [first, second])
+        #expect(model.takes.map(\.id) == [unselected])
+        #expect(model.deleteError == nil)
+        #expect(try store.recentTakes(limit: 10).map(\.id) == [hidden, unselected])
+        for id in [first, second] {
+            #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        }
+        for id in [unselected, hidden] {
+            #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        }
+    }
+
+    @Test func deleteSelectedRetainsBusyTakesAndReportsFailureEvenWhenOtherDeletesSucceed() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let removable = try dictate(store, minutes: 1, text: "remove")
+        let inserting = try dictate(store, minutes: 2, text: "inserting")
+        let recovering = try dictate(store, minutes: 3, text: "recovering")
+        let model = HomeLogModel(store: store, observing: false)
+        model.isRecovering = { $0 == recovering }
+        model.isInserting = { $0 == inserting }
+        var callbacks: [String] = []
+        model.afterDelete = { callbacks.append($0) }
+        await model.reload()
+
+        let removed = await model.deleteSelected([removable, inserting, recovering])
+
+        #expect(removed == [removable])
+        #expect(callbacks == [removable])
+        #expect(model.deleteError?.contains("2 selected takes weren’t deleted") == true)
+        #expect(model.takes.map(\.id) == [recovering, inserting])
+        #expect(!model.isDeletingSelection)
+
+        model.isRecovering = { _ in false }
+        model.isInserting = { _ in false }
+        let retried = await model.deleteSelected([inserting, recovering])
+        #expect(retried == [inserting, recovering])
+        #expect(model.takes.isEmpty)
+        #expect(model.deleteError == nil)
+    }
+
     @Test func clearHistoryEmptiesTheListRemovesAudioKeepsStatsAndForgetsPasteLast() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -273,9 +406,9 @@ import Testing
             try store.recordInsertion(id, InsertionRecord(finalText: final))
             return id
         }
-        try take(0, raw: "um hello there", final: "Hello there.", app: "Notes")
-        try take(1, raw: "same words", final: "same words", app: nil)
-        try take(24 * 60 + 5, raw: "next day raw", final: "Next day.", app: "Mail")
+        _ = try take(0, raw: "um hello there", final: "Hello there.", app: "Notes")
+        _ = try take(1, raw: "same words", final: "same words", app: nil)
+        _ = try take(24 * 60 + 5, raw: "next day raw", final: "Next day.", app: "Mail")
         let secure = try store.begin(DictationStart(startedAt: base.addingTimeInterval(120), timeZone: utc))
         try store.finishSecureTake(secure, InsertionRecord(finalText: "", target: DictationTarget(isSecure: true)))
         let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(180), timeZone: utc))
@@ -467,7 +600,68 @@ import Testing
         model.query = "zebra"
         #expect(model.emptyMessage == "Searching…")
         await model.reload()
-        #expect(model.emptyMessage == "No takes match \"zebra\".")
+        #expect(model.emptyMessage == "No takes match “zebra”.")
+    }
+
+    @Test func noTakesShowsOnlyAfterAnEmptyFirstAnswer() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = HomeLogModel(store: store, observing: false)
+        #expect(model.emptyMessage == "" && model.showsFirstTimeOutline)
+        await model.reload()
+        #expect(model.emptyMessage == "No takes yet. Use your shortcut and talk, and they land here.")
+        #expect(model.showsFirstTimeOutline)
+    }
+
+    @Test func clearingASearchKeepsWhatIsOnScreenUntilTheAnswer() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "planning agenda")
+        let model = HomeLogModel(store: store, observing: false)
+        await model.reload()
+
+        model.query = "agenda"
+        await model.reload()
+        model.query = ""
+        #expect(model.takes.map(\.text) == ["planning agenda"])
+        await model.reload()
+        #expect(model.takes.map(\.text) == ["planning agenda"])
+
+        model.query = "zebra"
+        await model.reload()
+        model.query = ""
+        #expect(model.emptyMessage == "No takes match “zebra”.")
+        #expect(!model.showsFirstTimeOutline)
+        await model.reload()
+        #expect(model.takes.map(\.text) == ["planning agenda"])
+
+        // Cleared before the search answered.
+        model.query = "quartz"
+        model.query = ""
+        #expect(model.emptyMessage == "Searching…" && !model.showsFirstTimeOutline)
+    }
+
+    @Test func anAnswerForAnOldQueryArrivingLateIsDropped() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try dictate(store, minutes: 1, text: "planning agenda")
+        let model = HomeLogModel(store: store, observing: false)
+        let stale = FetchProbe()
+        defer { stale.release() }
+        model.fetchRecent = { store, limit in
+            let rows = try store.recentTakes(limit: limit)
+            stale.hold()
+            return rows
+        }
+        let old = Task { await model.loadText() }
+        await pollUntil { stale.started }
+        try #require(stale.started, "the read never started")
+        model.query = "zebra"
+        stale.release()
+        await old.value
+        #expect(model.takes.isEmpty && model.emptyMessage == "Searching…")
+        await model.loadText()
+        #expect(model.emptyMessage == "No takes match “zebra”.")
     }
 
     @Test func deleteIsRefusedWhileThatTakeIsBeingRecovered() async throws {
@@ -607,11 +801,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = HomeLogModel(store: store, observing: false)
         await model.reload()
-        #expect(model.emptyMessage == "No takes yet. Hold your shortcut and talk, and they land here.")
+        #expect(model.emptyMessage == "No takes yet. Use your shortcut and talk, and they land here.")
         model.query = "zebra"
         await model.reload()
         #expect(model.takes.isEmpty)
-        #expect(model.emptyMessage == "No takes match \"zebra\".")
+        #expect(model.emptyMessage == "No takes match “zebra”.")
     }
 
     private func waitUntil(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {

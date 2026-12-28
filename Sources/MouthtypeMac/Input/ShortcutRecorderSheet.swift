@@ -13,8 +13,8 @@ final class ShortcutRecorderSheet: NSObject, NSWindowDelegate {
     private weak var parent: NSWindow?
     private var finished = false
 
-    init(saved: DictationShortcut?, apply: @escaping (DictationShortcut?) -> String?, onClose: @escaping () -> Void) {
-        recorder = ShortcutRecorder(saved: saved)
+    init(saved: DictationShortcut?, copyOnly: Bool = false, apply: @escaping (DictationShortcut?) -> String?, onClose: @escaping () -> Void) {
+        recorder = ShortcutRecorder(saved: saved, copyOnly: copyOnly)
         self.apply = apply
         self.onClose = onClose
         let window = CaptureWindow(

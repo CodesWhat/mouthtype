@@ -309,16 +309,47 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         try write(Self.render(entries))
     }
 
-    func previewImport(_ data: Data, source: SpellingImportSource = .mouthtype) throws -> SpellingImportPreview {
+    func previewImport(_ data: Data, source: SpellingImportSource = .mouthtype, fileName: String = "") throws -> SpellingImportPreview {
         let original = try libraryContents()
         let entries = try managedEntries(contents: original)
         let candidates: [SpellingImportSource.Candidate]
-        do { candidates = try source.candidates(from: data) } catch { return SpellingImportPreview(rows: [], problem: error.localizedDescription, originalContents: original) }
+        do { candidates = try source.candidates(from: data, fileName: fileName) } catch { return SpellingImportPreview(rows: [], problem: error.localizedDescription, originalContents: original) }
         let existing = Dictionary(uniqueKeysWithValues: entries.map { (Self.heardKey(Self.rule($0).heard), Self.rule($0).written) })
         var seen: [String: String] = [:]
-        let rows = candidates.map { candidate -> SpellingImportPreview.Row in
+        // Other apps' name lists often differ from what is saved only in case. Import CSV keeps its exact rules.
+        let foldsNames = source != .mouthtype
+        let savedSpellings = Dictionary(grouping: existing.values, by: { $0.lowercased() })
+        var seenNames: [String: String] = [:]
+        // Names that were skipped still say what their heard phrase is written as, ignoring case.
+        var skippedNames: [String: String] = [:]
+        // A file's own correction of a name's capitals, such as kubernetes to Kubernetes, stands in for the name.
+        var recased: [String: String] = [:]
+        for case let .pair(_, heard, written) in candidates where foldsNames {
+            let key = Self.heardKey(heard)
+            let written = written.trimmingCharacters(in: .whitespacesAndNewlines)
+            if Self.heardKey(written) == key, heard.split(whereSeparator: \.isWhitespace).joined(separator: " ") != written {
+                recased[key] = written
+            }
+        }
+        var skippedOff = 0
+        var skippedRegularExpressions = 0
+        var skippedNoText = 0
+        var skippedCaseSensitive = 0
+        let rows = candidates.compactMap { candidate -> SpellingImportPreview.Row? in
             let line: Int, heard: String, written: String
             switch candidate {
+            case .skipped(.off):
+                skippedOff += 1
+                return nil
+            case .skipped(.regularExpression):
+                skippedRegularExpressions += 1
+                return nil
+            case .skipped(.noText):
+                skippedNoText += 1
+                return nil
+            case .skipped(.caseSensitive):
+                skippedCaseSensitive += 1
+                return nil
             case let .bad(badLine, badHeard, message):
                 return .init(id: badLine, rule: DictionaryRule(heard: badHeard, written: ""), status: .invalid(message))
             case let .pair(pairLine, pairHeard, pairWritten):
@@ -329,30 +360,62 @@ final class FileVocabulary: VocabularyProviding, Sendable {
             let rule = DictionaryRule(heard: heard, written: written)
             let key = Self.heardKey(heard)
             let status: SpellingImportPreview.Row.Status
+            let isName = foldsNames && heard == written
             if let message = Self.validationMessage(heard: heard, written: written) {
                 status = .invalid(message)
+            } else if isName, seen[key].map({ $0.lowercased() != written.lowercased() }) == true {
+                status = .invalid("Conflicts with another row in this file.")
+            } else if isName, savedSpellings[written.lowercased()]?.contains(where: { $0 != written }) == true {
+                skippedNames[key] = written.lowercased()
+                return .init(id: line, rule: rule, status: .existing)
+            } else if isName, let earlier = seenNames[written.lowercased()], earlier != written {
+                skippedNames[key] = written.lowercased()
+                return .init(id: line, rule: rule, status: .duplicate)
+            } else if isName, let correction = recased[key], correction != written {
+                skippedNames[key] = written.lowercased()
+                return .init(id: line, rule: rule, status: .duplicate)
+            } else if let claimed = skippedNames[key], claimed != written.lowercased() {
+                status = .invalid("Conflicts with another row in this file.")
             } else if let saved = existing[key] {
                 status = saved == written ? .existing : .invalid("Conflicts with the saved spelling “\(saved)”.")
             } else if let earlier = seen[key] {
-                status = earlier == written ? .duplicate : .invalid("Conflicts with another CSV row.")
+                status = earlier == written ? .duplicate : .invalid("Conflicts with another row in this file.")
             } else {
                 status = .add
             }
             seen[key] = written
+            if isName { seenNames[written.lowercased()] = written }
             return .init(id: line, rule: rule, status: status)
         }
-        return SpellingImportPreview(rows: rows, problem: rows.isEmpty ? source.emptyProblem : nil, originalContents: original)
+        var preview = SpellingImportPreview(
+            rows: rows, problem: nil, originalContents: original, skippedOff: skippedOff, skippedRegularExpressions: skippedRegularExpressions,
+            skippedNoText: skippedNoText, skippedCaseSensitive: skippedCaseSensitive)
+        // When everything was left out, the note says why, so only a really empty file is a problem.
+        if rows.isEmpty, preview.skippedNote == nil { preview.problem = source.emptyProblem }
+        return preview
     }
 
     func importSpellings(_ preview: SpellingImportPreview) throws {
-        guard preview.canImport else { throw WriteError.invalid("Fix the CSV errors before importing.") }
+        guard preview.canImport else { throw WriteError.invalid("Fix the errors in this file before importing.") }
         let contents = try libraryContents()
         guard contents == preview.originalContents else { throw WriteError.changed }
         var entries = try managedEntries(contents: contents)
         for rule in preview.additions {
-            entries.append(["heard": rule.heard, "written": rule.written, "starred": false])
+            entries.append(["heard": rule.heard, "written": rule.written, "starred": rule.starred])
         }
         try write(Self.render(entries))
+    }
+
+    /// The file as it is now, nil when there isn't one.
+    func contents() throws -> Data? { try libraryContents() }
+
+    /// Puts the file back as `contents()` found it, removing the file when there was none.
+    func restore(contents: Data?) throws {
+        do {
+            if let contents { try contents.write(to: url, options: .atomic) } else { try FileManager.default.removeItem(at: url) }
+        } catch { throw WriteError.failed(error.localizedDescription) }
+        snapshot.withLock { $0.stamp = nil }
+        reloadIfChanged()
     }
 
     private func libraryContents() throws -> Data? {

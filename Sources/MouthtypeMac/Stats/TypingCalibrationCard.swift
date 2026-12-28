@@ -16,33 +16,50 @@ struct TypingCalibrationCard: View {
         return resigning === host
     }
 
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Your typing speed").font(DesignFont.sans(14.5, .semibold)).foregroundStyle(DesignPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(baselineText).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if model.isCustomBaseline {
+            Button("Reset to \(Int(TypingBaselinePreference.defaultWPM))") { model.reset() }
+                .buttonStyle(.designSecondary).fixedSize()
+                .accessibilityLabel("Reset typing speed to the default of \(Int(TypingBaselinePreference.defaultWPM)) words per minute")
+                .accessibilityIdentifier("typing-reset")
+        }
+        Button(model.isOpen ? "Close" : "Calibrate") { model.isOpen ? model.close() : model.open() }
+            .buttonStyle(.designSecondary).fixedSize()
+            .accessibilityLabel(model.isOpen ? "Close the typing calibration" : "Open the one minute typing calibration")
+            .accessibilityIdentifier("typing-calibrate")
+    }
+
     private var baselineText: String {
         let wpm = Int(model.baseline)
-        return model.isCustomBaseline ? "\(wpm) words per minute, from your own typing." : "\(wpm) words per minute, the default."
+        return model.isCustomBaseline ? "\(wpm) words per minute, from your typing test." : "\(wpm) words per minute, the default."
     }
 
     var body: some View {
-        DesignSection(
-            eyebrow: "TYPING SPEED",
-            footer: "Time saved is worked out against this speed. Worked out on this Mac. What you type here is not saved."
-        ) {
-            VStack(alignment: .leading, spacing: 0) {
-                DesignRow(title: "Your typing speed", detail: baselineText) {
-                    if model.isCustomBaseline {
-                        Button("Reset to \(Int(TypingBaselinePreference.defaultWPM))") { model.reset() }
-                            .buttonStyle(.designSecondary).fixedSize()
-                            .accessibilityLabel("Reset typing speed to the default of \(Int(TypingBaselinePreference.defaultWPM)) words per minute")
-                            .accessibilityIdentifier("typing-reset")
-                    }
-                    Button(model.isOpen ? "Close" : "Calibrate") { model.isOpen ? model.close() : model.open() }
-                        .buttonStyle(.designSecondary).fixedSize()
-                        .accessibilityLabel(model.isOpen ? "Close the typing calibration" : "Open the one minute typing calibration")
-                        .accessibilityIdentifier("typing-calibrate")
+        VStack(alignment: .leading, spacing: 0) {
+            DesignHairline()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 8) {
+                    label.frame(minWidth: 260, maxWidth: .infinity, alignment: .leading)
+                    controls
                 }
-                if model.isOpen {
-                    Divider().overlay(DesignPalette.hair)
-                    exercise.padding(14)
+                VStack(alignment: .leading, spacing: 8) {
+                    label.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 8) { controls }
                 }
+            }
+            .padding(.top, 14)
+            .help("Time saved is worked out against this speed.")
+            if model.isOpen {
+                exercise.padding(.top, 14)
             }
         }
         .onDisappear { model.close() }
@@ -77,6 +94,7 @@ struct TypingCalibrationCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             readout
             HStack(spacing: 8) { buttons }
+            Text("What you type here is not saved.").font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.sideGlyph)
         }
     }
 
@@ -101,7 +119,7 @@ struct TypingCalibrationCard: View {
 
     @ViewBuilder private var readout: some View {
         if let result = model.result {
-            let summary = "\(result.roundedWPM) words per minute, \(result.errorCharacters) \(result.errorCharacters == 1 ? "error" : "errors") left in the text"
+            let summary = "\(StatsFormat.words(result.roundedWPM)) per minute, \(result.errorCharacters) \(result.errorCharacters == 1 ? "error" : "errors") left in the text"
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(result.roundedWPM) WPM").font(DesignFont.serif(DesignFont.display)).foregroundStyle(DesignPalette.ink)
                 Text("\(result.errorCharacters) \(result.errorCharacters == 1 ? "error" : "errors") left in the text. Five characters count as a word.")
@@ -115,7 +133,7 @@ struct TypingCalibrationCard: View {
             Text("\(seconds) seconds left. \(errors) \(errors == 1 ? "error" : "errors") so far.")
                 .font(DesignFont.mono(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("\(seconds) seconds left, \(errors) \(errors == 1 ? "error" : "errors") so far")
+                .accessibilityLabel("\(seconds) \(seconds == 1 ? "second" : "seconds") left, \(errors) \(errors == 1 ? "error" : "errors") so far")
         }
     }
 
