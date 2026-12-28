@@ -10,6 +10,9 @@ private final class Client: @unchecked Sendable {
 
     struct Refused: Error {}
 
+    /// Whether the last `read` ran out of time, as opposed to the server closing or resetting the connection.
+    private(set) var gaveUp = false
+
     /// An `abortive` client resets the connection when it closes, so opening thousands doesn't use up local ports.
     init(port: UInt16, address: String = "127.0.0.1", abortive: Bool = false) throws {
         descriptor = socket(AF_INET, SOCK_STREAM, 0)
@@ -39,6 +42,13 @@ private final class Client: @unchecked Sendable {
 
     deinit { close() }
 
+    /// For a server under a flood, where a busy Mac can take well over 10 s and still answer.
+    func waitingLonger() -> Client {
+        var limit = timeval(tv_sec: 60, tv_usec: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        return self
+    }
+
     func close() {
         if descriptor >= 0 { Darwin.close(descriptor) }
         descriptor = -1
@@ -66,18 +76,22 @@ private final class Client: @unchecked Sendable {
     /// Reads until `marker` has arrived, or to the end when there is none.
     func read(until marker: String? = nil) async -> Data {
         let descriptor = descriptor
-        return await withCheckedContinuation { continuation in
+        let (received, timedOut): (Data, Bool) = await withCheckedContinuation { continuation in
             DispatchQueue.global().async {
                 var received = Data()
                 var chunk = [UInt8](repeating: 0, count: 65_536)
+                var timedOut = false
                 while marker.map({ received.range(of: Data($0.utf8)) == nil }) ?? true {
                     let count = recv(descriptor, &chunk, chunk.count, 0)
+                    timedOut = count < 0 && errno == EAGAIN
                     guard count > 0 else { break }
                     received.append(contentsOf: chunk[0..<count])
                 }
-                continuation.resume(returning: received)
+                continuation.resume(returning: (received, timedOut))
             }
         }
+        gaveUp = timedOut
+        return received
     }
 
     func reply() async throws -> Reply {
@@ -736,7 +750,7 @@ private func eventually(
             let before = flood.opened
             // A Mac stalled past `silence` can leave a real client's bytes unread, so it passes for a socket that sent nothing
             // and is dropped before any answer. A client would try again, and so does this, a few times over the whole test
-            // case: a server that keeps the key holder out still fails.
+            // case: a server that keeps the key holder out still fails. A wait that runs out is a slow Mac, not a drop.
             var unanswered = 0
             func retry() throws {
                 unanswered += 1
@@ -744,8 +758,10 @@ private func eventually(
             }
             func status(_ send: () throws -> Client) async throws -> Int {
                 while true {
-                    let data = try await send().read()
+                    let client = try send().waitingLonger()
+                    let data = await client.read()
                     if data.isEmpty {
+                        try #require(!client.gaveUp, "No answer and no close in 60 s")
                         try retry()
                         continue
                     }
@@ -757,11 +773,11 @@ private func eventually(
             }
             // An upload can only be lost before the server admits it, so this returns one that it has.
             func admitted(_ start: Data) async throws -> Client {
-                await eventually { await running.server.admittedConnections == 0 }
+                await eventually(within: .seconds(60)) { await running.server.admittedConnections == 0 }
                 while true {
-                    let client = try running.client()
+                    let client = try running.client().waitingLonger()
                     client.send(start)
-                    await eventually { await running.server.admittedConnections == 1 || client.hasSomethingToRead }
+                    await eventually(within: .seconds(60)) { await running.server.admittedConnections == 1 || client.hasSomethingToRead }
                     if !client.hasSomethingToRead { return client }
                     let early = await client.read()
                     try #require(early.isEmpty, "Answered part way through: \(String(decoding: early, as: UTF8.self))")
