@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
 
+### Changed
+
+- The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added
