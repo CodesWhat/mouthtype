@@ -18,6 +18,8 @@ public struct SyncReport: Sendable, Equatable {
     /// Sends iCloud didn't take, or that got no reply. They're merged again next run.
     public var unsent: Set<SyncID> = []
     public var sendError: String?
+    /// Why the send failed, when iCloud said.
+    public var sendFailure: CloudError?
     /// There were changes to make here and the check said not now.
     public var isPutOff = false
     /// The libraries kept changing, so it's left for the next run.
@@ -47,6 +49,8 @@ public actor SyncRunner {
     /// For tests, which stop or interfere with a run between steps.
     private var step: @Sendable (Step) throws -> Void = { _ in }
     private var approved: Set<SyncID> = []
+    /// Kept apart from the report, which a later run or a failure replaces.
+    private var unclaimed: Set<SyncID> = []
     private var isRunning = false
     private var isAskedAgain = false
     private var isNoticeDue = false
@@ -106,8 +110,12 @@ public actor SyncRunner {
     /// Takes in what's changed here without iCloud, so an edit keeps its time while there's no connection. It counts as a run:
     /// during one it asks for another, and a run asked for while it reads follows it. While a run waits on iCloud it's also taken
     /// in at once.
-    public func notice(approved: Set<SyncID> = []) async throws {
-        guard !isOff else { return }
+    public func notice(approved: Set<SyncID> = []) async throws { _ = try await noticeAndReport(approved: approved) }
+
+    /// `notice`, with the report of a run that followed it, or nil when none did. A `sync()` called while this one read
+    /// returned nil, and this is the only place its report goes.
+    public func noticeAndReport(approved: Set<SyncID> = []) async throws -> SyncReport? {
+        guard !isOff else { return nil }
         self.approved.formUnion(approved)
         isNoticeDue = true
         if isRunning {
@@ -117,19 +125,32 @@ public actor SyncRunner {
                 takeWaitingNotice()
                 await waitingNotice?.value
             }
-            return
+            return nil
         }
         isRunning = true
         defer { isRunning = false }
         do { try await takeNotice() } catch { if !isAskedAgain { throw error } }
-        if isAskedAgain { _ = try await runWhileAsked() }
+        return isAskedAgain ? try await runWhileAsked() : nil
+    }
+
+    /// The changes runs have made here since the last call.
+    public func takeApplied() -> Set<SyncID> {
+        defer { unclaimed = [] }
+        return unclaimed
     }
 
     private func runWhileAsked() async throws -> SyncReport {
         var report = SyncReport()
         while isAskedAgain {
             isAskedAgain = false
-            do { report = try await run() } catch { if !isAskedAgain { throw error } }
+            do {
+                report = try await run()
+                // iCloud asked to be left alone, so a run asked for meanwhile is left to the caller.
+                if case .busy = report.sendFailure { isAskedAgain = false }
+            } catch {
+                if case CloudError.busy = error { isAskedAgain = false }
+                if !isAskedAgain { throw error }
+            }
         }
         return report
     }
@@ -241,6 +262,7 @@ public actor SyncRunner {
             try file.save(plan.afterWriting(verified: verified))
             try step(.savedAfterWriting)
             report.applied = verified
+            unclaimed.formUnion(verified)
             report.refused = Set(plan.writes.map(\.id)).subtracting(verified)
             self.approved.subtract(approved)
 
@@ -249,6 +271,7 @@ public actor SyncRunner {
             if !plan.sends.isEmpty {
                 do { accepted = try await waitingOnCloud { try await transport.send(plan.sends) } } catch {
                     sendError = error.localizedDescription
+                    report.sendFailure = error as? CloudError
                 }
             }
             // Turned off or reset while sending. Not saving is as safe as a lost reply.

@@ -209,7 +209,7 @@ import MouthtypeCore
 
     /// Whether `version` comes after `other`: by the numbers, and then a release after its own prereleases. A build with no
     /// number is the oldest.
-    private static func isNewer(_ version: String, than other: String) -> Bool {
+    static func isNewer(_ version: String, than other: String) -> Bool {
         let a = version.split(separator: "-", maxSplits: 1), b = other.split(separator: "-", maxSplits: 1)
         var x = (a.first ?? "").split(separator: ".").map { Int($0) ?? 0 }, y = (b.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
         let count = max(x.count, y.count)
