@@ -223,3 +223,108 @@ It's the same LibriSpeech utterance for both, typed almost word for word.
 - **Noise and background.** 25 synthetic noise clips and clean copies of speech, with no room, TV or distance. Real noise can draw made-up words that these didn't.
 - **The pipeline itself.** The trim, the order of the gates and the word time shift are repeated in the bench, because the pipeline lives in the app target.
 - **The rest of the app.** No microphone, so no mic gain, distance or start cue through the room. No text cleanup, no spoken send, no insertion, English only, no saved words.
+
+## After
+
+The same 1097 clips and both engines with the soft speech fix, commit `8c94a53c`, same machine. Network denied, models cloned into a temporary home. No clip errored. Everything above is from before the fix.
+
+Two things changed. A take with under 150 ms over the guard's floor is now counted a second time: frames over the trimmer's floor and 1.4 times the take's own quiet level, in runs of 50 ms or more, where the audio around them isn't flat. And the trimmer's 5% threshold is set by the loudest level held for 150 ms, not the loudest frame. Its 0.003 floor didn't move.
+
+### What the app types
+
+| Engine | Level | Real: typed before | after | app WER before | after | Synthetic: typed before | after | app WER before | after |
+|---|---|---|---|---|---|---|---|---|---|
+| Parakeet v3 | -30 | 70/70 | 70/70 | 0.9% | 0.9% | 84/84 | 84/84 | 3.3% | 3.3% |
+| Parakeet v3 | -40 | 70/70 | 70/70 | 0.7% | 0.7% | 83/84 | 83/84 | 4.4% | 4.4% |
+| Parakeet v3 | -46 | 70/70 | 70/70 | 0.9% | 0.9% | 79/84 | 82/84 | 9.0% | 5.2% |
+| Parakeet v3 | -49 | 46/70 | 70/70 | 17.7% | 1.0% | 19/84 | 80/84 | 77.3% | 6.7% |
+| Parakeet v3 | -53 | 0/70 | 26/70 | 100.0% | 39.0% | 0/84 | 0/84 | 100.0% | 100.0% |
+| Parakeet v3 | -58 | 0/70 | 0/70 | 100.0% | 100.0% | 0/84 | 0/84 | 100.0% | 100.0% |
+| Whisper turbo | -30 | 70/70 | 70/70 | 0.7% | 0.7% | 84/84 | 84/84 | 3.7% | 3.8% |
+| Whisper turbo | -40 | 70/70 | 70/70 | 0.6% | 0.6% | 84/84 | 84/84 | 3.6% | 3.6% |
+| Whisper turbo | -46 | 70/70 | 70/70 | 0.9% | 0.9% | 81/84 | 84/84 | 8.3% | 4.6% |
+| Whisper turbo | -49 | 46/70 | 70/70 | 17.8% | 0.9% | 22/84 | 84/84 | 74.3% | 4.2% |
+| Whisper turbo | -53 | 0/70 | 26/70 | 100.0% | 39.2% | 0/84 | 0/84 | 100.0% | 100.0% |
+| Whisper turbo | -58 | 0/70 | 0/70 | 100.0% | 100.0% | 0/84 | 0/84 | 100.0% | 100.0% |
+
+The sources as recorded are unchanged: 22 of 22 on both, at 1.2% and 1.0%.
+
+### Delivered takes and WER by level and noise, after
+
+| Engine | Level | clean | hiss 20 dB | hiss 10 dB | hiss 3 dB | hum 20 dB | hum 10 dB | hum 3 dB |
+|---|---|---|---|---|---|---|---|---|
+| Parakeet v3 | as recorded | 22/22, 1.2% |  |  |  |  |  |  |
+| Parakeet v3 | -30 | 22/22, 1.2% | 22/22, 1.0% | 22/22, 2.2% | 22/22, 5.0% | 22/22, 1.2% | 22/22, 1.0% | 22/22, 1.0% |
+| Parakeet v3 | -40 | 22/22, 1.7% | 22/22, 0.7% | 22/22, 2.0% | 21/22, 6.5% | 22/22, 1.5% | 22/22, 1.5% | 22/22, 0.7% |
+| Parakeet v3 | -46 | 22/22, 1.0% | 22/22, 1.2% | 22/22, 2.0% | 20/22, 9.7% | 22/22, 1.2% | 22/22, 1.0% | 22/22, 1.2% |
+| Parakeet v3 | -49 | 22/22, 1.0% | 22/22, 1.7% | 22/22, 2.5% | 18/22, 14.0% | 22/22, 0.7% | 22/22, 1.0% | 22/22, 1.0% |
+| Parakeet v3 | -53 | 3/22, 66.1% | 3/22, 66.1% | 4/22, 59.1% | 4/22, 59.1% | 3/22, 66.1% | 4/22, 59.1% | 5/22, 57.1% |
+| Parakeet v3 | -58 | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% |
+| Whisper turbo | as recorded | 22/22, 1.0% |  |  |  |  |  |  |
+| Whisper turbo | -30 | 22/22, 1.0% | 22/22, 1.7% | 22/22, 2.2% | 22/22, 4.2% | 22/22, 0.7% | 22/22, 1.5% | 22/22, 1.5% |
+| Whisper turbo | -40 | 22/22, 1.7% | 22/22, 1.5% | 22/22, 1.5% | 22/22, 2.7% | 22/22, 1.5% | 22/22, 1.5% | 22/22, 1.5% |
+| Whisper turbo | -46 | 22/22, 1.7% | 22/22, 2.2% | 22/22, 2.0% | 22/22, 4.7% | 22/22, 2.0% | 22/22, 1.7% | 22/22, 1.5% |
+| Whisper turbo | -49 | 22/22, 1.7% | 22/22, 1.7% | 22/22, 3.0% | 22/22, 3.5% | 22/22, 1.7% | 22/22, 1.7% | 22/22, 1.5% |
+| Whisper turbo | -53 | 3/22, 66.1% | 3/22, 66.3% | 4/22, 59.4% | 4/22, 59.4% | 3/22, 66.1% | 4/22, 59.1% | 5/22, 57.1% |
+| Whisper turbo | -58 | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% |
+
+### Where each take ended, after
+
+| Engine | Case | trimmed-to-nothing | trim-missed-speech | voice-activity | silent-span-filter | engine-empty | guard | failed | delivered |
+|---|---|---|---|---|---|---|---|---|---|
+| Parakeet v3 | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
+| Parakeet v3 | level (924) | 140 | 0 | 20 | 0 | 20 | 109 | 0 | 635 |
+| Parakeet v3 | click (54) | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 38 |
+| Parakeet v3 | long-tail (36) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 |
+| Whisper turbo | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
+| Whisper turbo | level (924) | 140 | 0 | 0 | 8 | 1 | 133 | 0 | 642 |
+| Whisper turbo | click (54) | 0 | 0 | 0 | 0 | 13 | 3 | 0 | 38 |
+| Whisper turbo | long-tail (36) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 |
+
+### Clicks and the trim
+
+| Click before speech at | Parakeet typed | WER | Whisper typed | WER |
+|---|---|---|---|---|
+| -30 | 18/18 to 18/18 | 2.3% to 2.3% | 18/18 to 18/18 | 1.9% to 2.3% |
+| -46 | 10/18 to 18/18 | 42.4% to 1.9% | 11/18 to 18/18 | 43.6% to 2.7% |
+| -53 | 2/18 to 2/18 | 98.5% to 98.5% | 2/18 to 2/18 | 98.5% to 98.5% |
+
+A -53 take is mostly under the trimmer's floor, so only the click is still kept.
+
+The kept range changed on 79 of the 1097 clips, and every new range contains the old one: 35 click (up to 6.04 s longer), 32 level (0.42 s), 6 long-tail (0.20 s), 4 normal (0.07 s), 2 noise (0.06 s). The same 170 clips trim to nothing as before.
+
+### Takes that were already typed
+
+Every take delivered before is still delivered. The text changed on 17 of Parakeet's 609 and 13 of Whisper's 616, all of them with a longer kept range.
+
+| Changed text | Parakeet | Whisper |
+|---|---|---|
+| fewer word errors | 8 | 8 |
+| the same, mostly punctuation and case | 8 | 3 |
+| more word errors | 1 | 2 |
+
+The three that got worse are `say` voices at -30 whose range grew by under 0.2 s: "home before six" became "below before six" (Parakeet), and Whisper read "retreat" as "VTV" with a stray "*Squad*" in one and "meeting" as "VT" in another.
+
+### Noise and long tails
+
+- Nothing was typed on the 25 noise clips, before or after, and their voiced time didn't change.
+- Long tails went from 35 to 36 of 36 on both. The new one is a -46 take that had 40 ms over the guard's floor and now has 2310 ms, and it types exactly what was said. No long-tail take gained a word that wasn't spoken.
+
+### Background speech
+
+| Engine | Level | Typed before | Words | Typed after | Words |
+|---|---|---|---|---|---|
+| Parakeet | -50 | 1/9 | 43 | 8/9 | 123 |
+| Whisper | -50 | 1/9 | 43 | 8/9 | 124 |
+| both | -56, -62, -68 | 0/27 | 0 | 0/27 | 0 |
+
+This is the cost. Speech at -50 is between soft speech at -49 and at -53, and a level can't tell them apart.
+
+### What is still left out
+
+- At -53 the guard passes 26 of 154 takes, all real recordings, and at -58 none.
+- Silero hears no speech on a few `say` takes that now pass the guard: 1 at -40, 2 at -46 and 4 at -49. Whisper types all 154 at each of those levels.
+
+### How it was checked
+
+A Python copy of the new rule and trim gives the same voiced time and the same kept range as the Swift on all 1097 clips. The limits under "Not shown" still apply. The background clips in particular are clean copies of speech, not a TV or a person across a room.
