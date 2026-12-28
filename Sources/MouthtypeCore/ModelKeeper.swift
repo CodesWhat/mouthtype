@@ -6,16 +6,19 @@ import Foundation
 /// back from it what a failed load took.
 ///
 /// A file only goes back when it matches its digest in `ModelManifest.json`. A model with no digests there gets back only
-/// what's missing, nothing over a file that differs, and only between folders at the pinned revision. A clone left by a
-/// killed load is used the same way by `recover`.
+/// what's missing, nothing over a file that differs or one the clone lacks, and only between folders at the pinned
+/// revision. A clone left by a killed load is used the same way by `recover`.
 enum ModelKeeper {
     typealias File = ModelCacheAdoption.Manifest.File
 
     /// Runs `load`, which can delete files in `folder`. Its result or error comes back unchanged.
     ///
     /// Loads of one folder take turns, for up to `wait`. Where no clone can be made, `load` runs without one.
+    ///
+    /// `provesModel` says a `load` that returns has loaded the model. Pass false for a step that only fetches or looks
+    /// for files: its success keeps a clone an earlier call left.
     static func keeping<T: Sendable>(
-        _ folder: URL, pin: ModelPins.Pin,
+        _ folder: URL, pin: ModelPins.Pin, provesModel: Bool = true,
         manifest: ModelCacheAdoption.Manifest? = ModelCacheAdoption.bundledManifest,
         clone: @Sendable (URL, URL) -> Bool = ModelKeeper.apfsClone,
         wait: Duration = .seconds(30),
@@ -39,13 +42,16 @@ enum ModelKeeper {
         // Any bundle at all: one missing small file mustn't leave a good encoder unprotected. The digests decide what goes
         // back. A copy still here couldn't be put back, so it isn't replaced.
         let inside = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-        if inside.contains(where: { $0.hasSuffix(".mlmodelc") }), !fm.fileExists(atPath: copy.path), !clone(folder, copy) {
-            try? fm.removeItem(at: copy)
+        var cloned = false
+        if inside.contains(where: { $0.hasSuffix(".mlmodelc") }), !fm.fileExists(atPath: copy.path) {
+            cloned = clone(folder, copy)
+            if !cloned { try? fm.removeItem(at: copy) }
         }
         do {
             let loaded = try await load()
-            // The model works, so no clone is needed, including one an earlier failed restore left.
-            try? fm.removeItem(at: copy)
+            // A model that loaded needs no clone, including one an earlier failed restore left. A step that proves nothing
+            // takes back only its own.
+            if provesModel || cloned { try? fm.removeItem(at: copy) }
             return loaded
         } catch {
             putBack(from: copy, to: folder, pin: pin, manifest: manifest)
@@ -107,9 +113,19 @@ enum ModelKeeper {
             try? fm.removeItem(at: copy)
             return
         }
-        // FluidAudio empties and remakes the folder on a revision mismatch, so a folder that's gone is filled again too.
-        let wasGone = !fm.fileExists(atPath: folder.path)
         var failed = false
+        // The marker goes back first. Without it the next download empties the folder, so a kill partway through the files
+        // mustn't leave them unmarked. With it, FluidAudio downloads whatever is still missing.
+        let mark = folder.appendingPathComponent(ModelCacheAdoption.markerName)
+        if !fm.fileExists(atPath: mark.path), marker(copy) == pin.revision {
+            do {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try fm.copyItem(at: copy.appendingPathComponent(ModelCacheAdoption.markerName), to: mark)
+            } catch {
+                failed = true
+            }
+        }
+        // FluidAudio empties and remakes the folder on a revision mismatch, so a folder that's gone is filled again too.
         for name in names where !name.hasPrefix(".") && !isPartial(name) {
             let inside = pinned.filter { $0.path == name || $0.path.hasPrefix(name + "/") }
             guard needsPutBack(name, copy: copy, folder: folder, pinned: inside) else { continue }
@@ -127,11 +143,6 @@ enum ModelKeeper {
                 failed = true
             }
         }
-        // The marker comes back with the files, or the next download empties the folder again.
-        if wasGone, marker(copy) == pin.revision {
-            let name = ModelCacheAdoption.markerName
-            try? fm.copyItem(at: copy.appendingPathComponent(name), to: folder.appendingPathComponent(name))
-        }
         // What couldn't be moved stays for the next try.
         if !failed { try? fm.removeItem(at: copy) }
     }
@@ -146,6 +157,8 @@ enum ModelKeeper {
             return !ModelCacheAdoption.filesMatch(folder: folder, files: pinned)
                 && ModelCacheAdoption.filesMatch(folder: copy, files: pinned)
         }
+        // A live bundle with a file the clone's lacks came from a fuller download than the clone did.
+        guard Set(regularFiles(name, in: folder)).isSubset(of: paths) else { return false }
         let there = paths.filter { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
         return there.count < paths.count
             && there.allSatisfy {

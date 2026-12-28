@@ -116,7 +116,8 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
 
         var directory = modelDirectory
         let downloadTime = try await clock.measure {
-            directory = try await ModelKeeper.keeping(modelDirectory, pin: pin) {
+            // Only fetches what's missing, so it can't vouch for the files already there.
+            directory = try await ModelKeeper.keeping(modelDirectory, pin: pin, provesModel: false) {
                 try await AsrModels.download(
                     version: version,
                     progressHandler: { progress in

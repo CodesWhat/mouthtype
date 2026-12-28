@@ -73,11 +73,12 @@ import os
     }
 
     private func keeping(
-        _ folder: URL, manifest: ModelCacheAdoption.Manifest? = nil, pinned: Bool = true,
+        _ folder: URL, manifest: ModelCacheAdoption.Manifest? = nil, pinned: Bool = true, provesModel: Bool = true,
         clone: @Sendable (URL, URL) -> Bool = ModelKeeper.apfsClone, wait: Duration = .seconds(30), load: @Sendable () async throws -> Void
     ) async throws {
         try await ModelKeeper.keeping(
-            folder, pin: pin, manifest: pinned ? manifest ?? self.manifest : nil, clone: clone, wait: wait, load: load)
+            folder, pin: pin, provesModel: provesModel, manifest: pinned ? manifest ?? self.manifest : nil, clone: clone,
+            wait: wait, load: load)
     }
 
     @Test func aLoadThatWorksLeavesNoCopy() async throws {
@@ -272,6 +273,79 @@ import os
         try await keeping(folder) {
             #expect(FileManager.default.fileExists(atPath: ModelKeeper.cloneURL(of: folder).path))
         }
+        #expect(!hasCopy(folder))
+    }
+
+    @Test func aStepThatOnlyFetchesLeavesAnOldClone() async throws {
+        let folder = try makeModel()
+        defer { remove(folder) }
+        #expect(ModelKeeper.apfsClone(folder, ModelKeeper.cloneURL(of: folder)))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("Model.mlmodelc/weights"))
+        // The restore fails, so the clone is still the only good copy when the download step finds its files.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        try await keeping(folder, provesModel: false) {}
+        #expect(contents(ModelKeeper.cloneURL(of: folder)) == good)
+    }
+
+    @Test func aStepThatOnlyFetchesRemovesTheCloneItMade() async throws {
+        let folder = try makeModel()
+        defer { remove(folder) }
+        try await keeping(folder, provesModel: false) {
+            #expect(FileManager.default.fileExists(atPath: ModelKeeper.cloneURL(of: folder).path))
+        }
+        #expect(!hasCopy(folder))
+        #expect(contents(folder) == good)
+    }
+
+    @Test func theMarkerGoesBackBeforeAnyFile() throws {
+        let folder = try makeModel()
+        defer { remove(folder) }
+        #expect(ModelKeeper.apfsClone(folder, ModelKeeper.cloneURL(of: folder)))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("Model.mlmodelc/weights"))
+        try mark(folder, nil)
+        let mark = marker(folder)
+        ModelKeeper.recover(folder, pin: pin, manifest: manifest) { kept, real in
+            #expect(FileManager.default.fileExists(atPath: mark.path))
+            return ModelKeeper.atomicSwap(kept, real)
+        }
+        #expect(contents(folder) == good)
+        #expect(!hasCopy(folder))
+    }
+
+    /// What a kill leaves while a folder that was gone is refilled: the marker alone, or a bundle moved and no marker.
+    @Test(arguments: [(true, true), (true, false), (false, true), (false, false)])
+    func aKillWhileRefillingIsFinishedByTheNextRecover(markerThere: Bool, pinned: Bool) throws {
+        let folder = try makeModel()
+        defer { remove(folder) }
+        let copy = ModelKeeper.cloneURL(of: folder)
+        #expect(ModelKeeper.apfsClone(folder, copy))
+        try FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if markerThere {
+            try mark(folder, pin.revision)
+        } else {
+            let bundle = "Model.mlmodelc"
+            try FileManager.default.moveItem(at: copy.appendingPathComponent(bundle), to: folder.appendingPathComponent(bundle))
+        }
+        ModelKeeper.recover(folder, pin: pin, manifest: pinned ? manifest : nil)
+        #expect(contents(folder) == good)
+        #expect((try? String(contentsOf: marker(folder), encoding: .utf8)) == pin.revision + "\n")
+        #expect(!hasCopy(folder))
+    }
+
+    @Test func withoutDigestsABundleWithMoreThanTheCloneStays() throws {
+        let layout = "Model.mlmodelc/coremldata.bin"
+        let program = "Model.mlmodelc/model.mil"
+        let folder = try makeModel([layout: good[layout]!, program: Data("program".utf8)])
+        defer { remove(folder) }
+        #expect(ModelKeeper.apfsClone(folder, ModelKeeper.cloneURL(of: folder)))
+        // A download got a file the clone never had, and another is missing for now.
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(program))
+        try write(["Model.mlmodelc/weights/weight.bin": Data("downloaded weights".utf8)], to: folder)
+        let live = contents(folder)
+        ModelKeeper.recover(folder, pin: pin, manifest: nil)
+        #expect(contents(folder) == live)
         #expect(!hasCopy(folder))
     }
 
