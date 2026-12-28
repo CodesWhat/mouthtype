@@ -24,7 +24,7 @@ concurrency:
 jobs:
   sign:
     name: Sign release assets
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: write      # gh release upload of the .sigstore.json bundles
