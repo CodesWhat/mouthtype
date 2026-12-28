@@ -215,7 +215,7 @@ enum StyleSync {
         var result = styles
         for write in writes where write.id.kind == .contextMember && write.value == nil && write.id.key.hasPrefix("removed:") {
             guard let (id, mark) = removal(String(write.id.key.dropFirst("removed:".count))),
-                let app = StyleContexts.builtIns(id).first(where: { $0.keys.count > 1 && $0.keys.map { "key:" + $0 }.contains(mark) })
+                let app = StyleContexts.builtIns(id).first(where: { $0.keys.map { "key:" + $0 }.contains(mark) })
             else { continue }
             result.contexts.keepOutListedElsewhere(app, from: id)
         }
@@ -224,13 +224,60 @@ enum StyleSync {
 
     // MARK: Lost
 
+    /// The kinds that were gone when a save made their document whole again, kept until sync has put them back.
+    static let lostKey = "syncStylesLost"
+
+    /// Called before a save of the document that holds `kinds`. Once saved over, one that was gone or couldn't be read looks
+    /// whole, and what it held would be sent as deleted. Nothing to note until sync has read these preferences.
+    static func noteLost(_ kinds: Set<SyncKind>, in defaults: UserDefaults) {
+        let gone = missing(in: defaults).intersection(kinds)
+        let earlier = noted(in: defaults)
+        guard defaults.object(forKey: SettingsSync.readKey) != nil, !gone.isSubset(of: earlier) else { return }
+        defaults.set(earlier.union(gone).map(\.rawValue).sorted(), forKey: lostKey)
+    }
+
+    /// Takes the note away, but only once everything memory holds is saved again.
+    static func clearLost(_ memory: SyncMemory, in defaults: UserDefaults) {
+        guard defaults.object(forKey: lostKey) != nil, let styles = read(defaults), lost(memory, from: styles, in: defaults).isEmpty
+        else { return }
+        defaults.removeObject(forKey: lostKey)
+    }
+
+    private static func noted(in defaults: UserDefaults) -> Set<SyncKind> {
+        Set((defaults.stringArray(forKey: lostKey) ?? []).map(SyncKind.init(rawValue:)))
+    }
+
     /// The writes that give back what memory holds and a lost document doesn't. The app writes an empty list when the last rule
-    /// goes and keeps an empty contexts document, so one that's missing was lost and nothing in it was deleted.
+    /// goes and keeps an empty contexts document, so one that's missing was lost and nothing in it was deleted. What has been
+    /// set since the loss is the user's and stays.
     static func lost(_ memory: SyncMemory, from styles: AppCleanupStyles, in defaults: UserDefaults) -> [SyncWrite] {
         let gone = missing(in: defaults)
-        return memory.entries.sorted { $0.key < $1.key }.compactMap { id, entry in
-            guard gone.contains(id.kind), let held = entry.record.value, value(id, in: styles) != held else { return nil }
-            return SyncWrite(id: id, value: held)
+        return memory.held.sorted { $0.key < $1.key }.compactMap { id, held in
+            guard gone.contains(id.kind) else { return nil }
+            let now = value(id, in: styles)
+            let back = now.map { filled($0, from: held, kind: id.kind) } ?? held
+            return back == now ? nil : SyncWrite(id: id, value: back)
+        }
+    }
+
+    /// `now` with each part it leaves at the default given back from `held`. A tone's own parts come back together.
+    private static func filled(_ now: SyncValue, from held: SyncValue, kind: SyncKind) -> SyncValue {
+        func decoded<Value: Decodable>(_ value: SyncValue) -> Value? { try? JSONDecoder().decode(Value.self, from: value.bytes) }
+        switch kind {
+        case .contextStyle:
+            guard var style: Style = decoded(now), let old: Style = decoded(held) else { return now }
+            style.tone = style.tone ?? old.tone
+            style.level = style.level ?? old.level
+            return SyncFile.encode(style) ?? now
+        case .appRule, .siteRule:
+            guard var rule: Rule = decoded(now), let old: Rule = decoded(held) else { return now }
+            if rule.capitalisation == nil {
+                (rule.capitalisation, rule.endingPunctuation, rule.excited) = (old.capitalisation, old.endingPunctuation, old.excited)
+            }
+            rule.level = rule.level ?? old.level
+            rule.instructions = rule.instructions ?? old.instructions
+            return SyncFile.encode(rule) ?? now
+        default: return now
         }
     }
 
@@ -244,16 +291,16 @@ enum StyleSync {
         }
     }
 
-    /// The kinds whose document, or list in it, isn't there.
+    /// The kinds whose document, or list in it, isn't there or can't be read, or was saved over while it was like that.
     private static func missing(in defaults: UserDefaults) -> Set<SyncKind> {
-        var gone: Set<SyncKind> = []
+        var gone = noted(in: defaults)
         if let data = defaults.data(forKey: AppCleanupStyles.preferenceKey) {
             let document = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            if document?["websites"] == nil { gone = [.siteRule] }
+            if document?["websites"] == nil { gone.insert(.siteRule) }
         } else {
-            gone = [.appRule, .siteRule]
+            gone.formUnion([.appRule, .siteRule])
         }
-        if defaults.object(forKey: StyleContexts.preferenceKey) == nil { gone.formUnion([.contextStyle, .contextMember]) }
+        if !StyleContexts.isSaved(defaults) { gone.formUnion([.contextStyle, .contextMember]) }
         return gone
     }
 

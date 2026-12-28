@@ -51,6 +51,46 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
     mac.model.reloadAppStyles()
 }
 
+/// Keeps the order of what's saved.
+private final class Recorder: UserDefaults, @unchecked Sendable {
+    var keys: [String] = []
+
+    override func set(_ value: Any?, forKey key: String) {
+        keys.append(key)
+        super.set(value, forKey: key)
+    }
+}
+
+/// An edit made on the Style page.
+enum StyleEdit: CaseIterable, Sendable {
+    case rule, context
+}
+
+@MainActor private func make(_ edit: StyleEdit, on mac: Mac) {
+    switch edit {
+    case .rule: mac.model.setAppStyle(bundleID: "test.new", appName: "New", tone: .casual)
+    case .context: mac.model.setContextLevel(.email, .medium)
+    }
+    #expect(mac.model.appStylesError == nil)
+}
+
+/// What `sharingEverything` set up, and what was saved on top of it.
+@MainActor private func expectEverythingAnd(_ edit: StyleEdit, on macs: [Mac]) {
+    for mac in macs {
+        let styles = styles(mac)
+        #expect(Set(styles.entries.map(\.bundleID)) == (edit == .rule ? ["test.one", "test.new"] : ["test.one"]))
+        #expect(styles.websites.map(\.domain).contains("example.com"))
+        #expect(styles.contexts.level(.work) == .off && styles.contexts.level(.email) == (edit == .context ? .medium : nil))
+        #expect(styles.contexts.context(bundleID: slack) == nil && styles.contexts.context(host: "test.example") == .work)
+    }
+}
+
+struct RuleParts: Sendable {
+    var tone: StylePreset?
+    var level: CleanupLevel?
+    var notes: String?
+}
+
 @MainActor @Suite(.serialized) struct StyleSyncTests {
     private let cloud = Cloud()
     private let clock = Clock()
@@ -662,5 +702,319 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         #expect(styles(a).contexts.config(.work).sites == ["z.example", "c.example", "b.example"])
         #expect(styles(b).contexts.config(.work).sites == ["z.example", "b.example", "c.example"])
         try await expectSettled(a, b)
+    }
+
+    // MARK: A save after a loss
+
+    @Test(arguments: [["cleanupAppStyles"], ["styleContexts"], ["cleanupAppStyles", "styleContexts"]], StyleEdit.allCases)
+    func aSaveOverALostDocumentSendsNoDeletes(_ keys: [String], _ edit: StyleEdit) async throws {
+        let (a, b) = try await sharingEverything()
+        let c = try mac()
+        try await syncAll(c, a, b)
+        for key in keys { a.defaults.removeObject(forKey: key) }
+        make(edit, on: a)
+        try await syncAll(a, b, c)
+        expectEverythingAnd(edit, on: [a, b, c])
+        #expect(await styleRecords().values.allSatisfy { $0.value != nil })
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        try await expectSettled(a, b, c)
+    }
+
+    @Test(arguments: ["not json", "{\"version\":2,\"contexts\":{}}"])
+    func aSaveOverUnreadableContextsSendsNoDeletes(_ json: String) async throws {
+        let (a, b) = try await sharingEverything()
+        save(json, StyleContexts.preferenceKey, on: a)
+        make(.context, on: a)
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) != nil)
+        try await syncAll(a, b)
+        expectEverythingAnd(.context, on: [a, b])
+        #expect(await styleRecords().values.allSatisfy { $0.value != nil })
+        try await expectSettled(a, b)
+    }
+
+    @Test func unreadableRulesAreNeverSavedOver() async throws {
+        let (a, b) = try await sharingEverything()
+        let records = await styleRecords()
+        save("not json", AppCleanupStyles.preferenceKey, on: a)
+        a.model.setAppStyle(bundleID: "test.new", appName: "New", tone: .casual)
+        a.model.setContextLevel(.email, .medium)
+        #expect(a.model.appStylesError != nil)
+        #expect(a.defaults.data(forKey: AppCleanupStyles.preferenceKey) == Data("not json".utf8))
+        let report = try await a.sync()
+        #expect(report.held == Dictionary(uniqueKeysWithValues: kinds.map { ($0, SyncHold.unreadable) }))
+        try await b.sync()
+        #expect(await styleRecords() == records)
+    }
+
+    @Test func aSaveNotesALossBeforeItWrites() throws {
+        let writes = try #require(Recorder(suiteName: TestDefaults.name("style-order")))
+        writes.set("1.0.0", forKey: SettingsSync.readKey)
+        writes.keys = []
+        var styles = AppCleanupStyles()
+        styles.contexts.setLevel(.work, .off)
+        try styles.save(to: writes)
+        #expect(writes.keys == [StyleSync.lostKey, AppCleanupStyles.preferenceKey, StyleSync.lostKey, StyleContexts.preferenceKey])
+        writes.keys = []
+        try styles.save(to: writes)
+        #expect(writes.keys == [AppCleanupStyles.preferenceKey])
+    }
+
+    /// The stop comes after the note and before the document it was made for.
+    @Test func aNoteWithTheDocumentStillGoneIsPutBack() async throws {
+        let (a, b) = try await sharingEverything()
+        let before = styles(a)
+        a.defaults.removeObject(forKey: StyleContexts.preferenceKey)
+        StyleSync.noteLost([.contextStyle, .contextMember], in: a.defaults)
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) != nil)
+        try await a.sync()
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        try await expectEverything(a, b, before)
+    }
+
+    @Test func theNoteStaysUntilWhatWasPutBackIsFlushed() async throws {
+        let (a, b) = try await sharingEverything()
+        let records = await styleRecords()
+        a.defaults.removeObject(forKey: StyleContexts.preferenceKey)
+        make(.context, on: a)
+        a.isFlushing = false
+        await #expect(throws: SyncStop.unconfirmed) { try await a.sync() }
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) != nil)
+        #expect(await styleRecords() == records)
+        a.isFlushing = true
+        try await syncAll(a, b)
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        expectEverythingAnd(.context, on: [a, b])
+        try await expectSettled(a, b)
+    }
+
+    @Test(arguments: [SyncRunner.Step.savedBeforeWriting, .wrote(.setting), .savedAfterWriting, .sent, .savedAfterSending])
+    func aStopWhilePuttingBackSendsNoDeletes(_ stop: SyncRunner.Step) async throws {
+        let (a, b) = try await sharingEverything()
+        for key in [AppCleanupStyles.preferenceKey, StyleContexts.preferenceKey] { a.defaults.removeObject(forKey: key) }
+        make(.context, on: a)
+        b.model.addWebsiteRule(domain: "other.example", tone: .casual, level: nil)
+        try await b.sync()
+        await a.runner.onStep { if $0 == stop { throw Stopped() } }
+        await #expect(throws: Stopped.self) { try await a.sync() }
+        await a.runner.onStep { _ in }
+        try await syncAll(a, b)
+        expectEverythingAnd(.context, on: [a, b])
+        #expect(await styleRecords().values.allSatisfy { $0.value != nil })
+        try await expectSettled(a, b)
+    }
+
+    @Test func aLossAndASaveBetweenThePlanAndTheWriteSendNoDeletes() async throws {
+        let (a, b) = try await sharingEverything()
+        b.model.addWebsiteRule(domain: "other.example", tone: .casual, level: nil)
+        try await b.sync()
+        a.hooks.on(.beforeWrite) {
+            a.defaults.removeObject(forKey: StyleContexts.preferenceKey)
+            make(.context, on: a)
+        }
+        try await syncAll(a, b)
+        expectEverythingAnd(.context, on: [a, b])
+        #expect(await styleRecords().values.allSatisfy { $0.value != nil })
+        try await expectSettled(a, b)
+    }
+
+    @Test func aDeleteAfterWhatWasLostIsBackIsSent() async throws {
+        let (a, b) = try await sharingEverything()
+        for key in [AppCleanupStyles.preferenceKey, StyleContexts.preferenceKey] { a.defaults.removeObject(forKey: key) }
+        make(.context, on: a)
+        try await syncAll(a, b)
+        a.model.removeAppStyle(bundleID: "test.one")
+        a.model.removeContextMember(StyleMember(kind: .site, name: "test.example", keys: ["test.example"], isBuiltIn: false), from: .work)
+        try await syncAll(a, b)
+        for mac in [a, b] { #expect(styles(mac).entries.isEmpty && styles(mac).contexts.config(.work).sites.isEmpty) }
+        #expect(await styleRecords()[app("test.one")]?.value == nil)
+        #expect(await styleRecords()[member("site:test.example")]?.value == nil)
+        try await expectSettled(a, b)
+    }
+
+    @Test func nothingIsNotedForANewMacOrWhenEverythingIsDeleted() async throws {
+        let new = try mac()
+        make(.context, on: new)
+        make(.rule, on: new)
+        #expect(new.defaults.object(forKey: StyleSync.lostKey) == nil)
+        let (a, b) = try await sharingEverything()
+        a.model.removeAppStyle(bundleID: "test.one")
+        a.model.removeWebsiteStyle(domain: "example.com")
+        a.model.updateAppStyles { $0.contexts = StyleContexts() }
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        try await syncAll(a, b)
+        #expect(styles(a) == AppCleanupStyles() && styles(b) == AppCleanupStyles())
+    }
+
+    /// Sync makes a Mac's first contexts document, and what arrived in it can still be deleted.
+    @Test func whatSyncSavesNotesNothing() async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        a.model.addContextSite(.work, domain: "test.example")
+        try await a.sync()
+        try await b.sync()
+        #expect(b.defaults.object(forKey: StyleSync.lostKey) == nil)
+        b.model.removeContextMember(StyleMember(kind: .site, name: "test.example", keys: ["test.example"], isBuiltIn: false), from: .work)
+        try await syncAll(b, a)
+        for mac in [a, b] { #expect(styles(mac).contexts.config(.work).sites.isEmpty) }
+        try await expectSettled(a, b)
+    }
+
+    /// Email's tone and level before the loss, then what was set on the Style page after it.
+    @Test(
+        arguments: [
+            (.veryCasual, nil, nil, .medium),
+            (nil, .medium, .veryCasual, nil),
+            (.veryCasual, .medium, .casual, .light),
+        ] as [(StylePreset?, CleanupLevel?, StylePreset?, CleanupLevel?)])
+    func aContextSetAfterALossGetsBackOnlyWhatIsAtTheDefault(
+        _ tone: StylePreset?, _ level: CleanupLevel?, _ newTone: StylePreset?, _ newLevel: CleanupLevel?
+    ) async throws {
+        let a = try mac(), b = try mac()
+        func set(_ tone: StylePreset?, _ level: CleanupLevel?) {
+            if let tone { a.model.setContextTone(.email, tone) }
+            if let level { a.model.setContextLevel(.email, level) }
+        }
+        set(tone, level)
+        try await syncAll(a, b)
+        a.defaults.removeObject(forKey: StyleContexts.preferenceKey)
+        set(newTone, newLevel)
+        // The stop comes after what was put back is saved and before the note is cleared.
+        a.isFlushing = false
+        await #expect(throws: SyncStop.unconfirmed) { try await a.sync() }
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) != nil)
+        a.isFlushing = true
+        try await syncAll(a, b)
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        for mac in [a, b] {
+            let contexts = styles(mac).contexts
+            #expect(contexts.config(.email).tone == (newTone ?? tone)?.rawValue)
+            #expect(contexts.level(.email) == (newLevel ?? level))
+        }
+        try await expectSettled(a, b)
+    }
+
+    /// An app rule and a website rule before the loss, then what was set on them after it.
+    @Test(arguments: [
+        (RuleParts(tone: .formal, notes: "Be brief."), RuleParts(level: .medium)),
+        (RuleParts(level: .medium), RuleParts(tone: .formal)),
+        (RuleParts(tone: .excited), RuleParts(tone: .casual)),
+        (RuleParts(tone: .formal, level: .medium, notes: "Be brief."), RuleParts(tone: .casual, level: .light, notes: "Be warm.")),
+    ])
+    func aRuleSetAfterALossGetsBackOnlyWhatIsAtTheDefault(_ had: RuleParts, _ new: RuleParts) async throws {
+        let a = try mac(), b = try mac()
+        func set(_ parts: RuleParts) {
+            if let tone = parts.tone {
+                a.model.setAppStyle(bundleID: "test.one", appName: "One", tone: tone)
+                a.model.setWebsiteStyle(domain: "example.com", tone: tone)
+            }
+            if let level = parts.level {
+                a.model.setAppCleanupLevel(bundleID: "test.one", appName: "One", level: level)
+                a.model.setWebsiteCleanupLevel(domain: "example.com", level: level)
+            }
+            if let notes = parts.notes {
+                a.model.setAppInstructions(bundleIDs: ["test.one"], appName: "One", instructions: notes)
+                a.model.setWebsiteInstructions(domain: "example.com", instructions: notes)
+            }
+        }
+        set(had)
+        try await syncAll(a, b)
+        a.defaults.removeObject(forKey: AppCleanupStyles.preferenceKey)
+        set(new)
+        a.isFlushing = false
+        await #expect(throws: SyncStop.unconfirmed) { try await a.sync() }
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) != nil)
+        a.isFlushing = true
+        try await syncAll(a, b)
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        for mac in [a, b] {
+            let rule = try #require(styles(mac).entries.first)
+            let website = try #require(styles(mac).websiteRule(domain: "example.com"))
+            #expect(rule.style == (new.tone ?? had.tone)?.options && website.style == rule.style)
+            #expect(rule.level == (new.level ?? had.level) && website.level == rule.level)
+            #expect(rule.instructions == (new.notes ?? had.notes) && website.instructions == rule.instructions)
+        }
+        try await expectSettled(a, b)
+    }
+
+    // MARK: A first sync that stopped
+
+    @Test(arguments: [SyncRunner.Step.savedBeforeWriting, .wrote(.setting), .savedAfterWriting, .sent, .savedAfterSending])
+    func contextsLostAfterAFirstSyncStoppedSendNoDefaults(_ stop: SyncRunner.Step) async throws {
+        let a = try mac(), b = try mac(), c = try mac()
+        a.model.setContextLevel(.work, .medium)
+        try await a.sync()
+        b.model.setContextLevel(.work, .light)
+        b.model.setContextLevel(.email, .off)
+        await b.runner.onStep { if $0 == stop { throw Stopped() } }
+        await #expect(throws: Stopped.self) { try await b.sync() }
+        await b.runner.onStep { _ in }
+        b.defaults.removeObject(forKey: StyleContexts.preferenceKey)
+        try await syncAll(b, a, c)
+        for mac in [a, b, c] { #expect(styles(mac).contexts.level(.work) == .medium && styles(mac).contexts.level(.email) == .off) }
+        #expect(await value(context(.work)) == "{\"level\":\"medium\"}")
+        try await expectSettled(a, b, c)
+        // Going back to the default is still sent.
+        b.model.setContextLevel(.work, nil)
+        try await syncAll(b, a, c)
+        for mac in [a, b, c] { #expect(styles(mac).contexts.level(.work) == nil) }
+        #expect(await value(context(.work)) == "{}")
+        try await expectSettled(a, b, c)
+    }
+
+    // MARK: An app with one ID
+
+    @Test(arguments: [true, false]) func aRestoredAppAnotherMacMovedIsInOneContext(_ isRestoreFirst: Bool) async throws {
+        let a = try mac(), b = try mac(), c = try mac()
+        try await syncAll(a, b, c)
+        a.model.removeContextMember(try builtIn("Messages", in: .personal), from: .personal)
+        try await syncAll(a, b, c)
+        a.model.addContextApp(.personal, bundleID: messages, appName: "Messages")
+        b.model.addContextApp(.work, bundleID: messages, appName: "Messages")
+        try await a.runner.notice()
+        try await b.runner.notice()
+        try await syncAll(isRestoreFirst ? a : b, isRestoreFirst ? b : a, c)
+        try await syncAll(a, b, c)
+        for mac in [a, b, c] {
+            let contexts = styles(mac).contexts
+            #expect(contexts.context(bundleID: messages) == .work)
+            #expect(contexts.members(.personal).allSatisfy { !$0.keys.contains(messages) })
+        }
+        try await expectSettled(a, b, c)
+    }
+
+    @Test(arguments: [SyncRunner.Step.savedBeforeWriting, .wrote(.setting), .savedAfterWriting, .sent, .savedAfterSending])
+    func aStopWhileTakingARestoredAppOutStillEndsInOneContext(_ stop: SyncRunner.Step) async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        a.model.removeContextMember(try builtIn("Messages", in: .personal), from: .personal)
+        try await syncAll(a, b)
+        a.model.addContextApp(.personal, bundleID: messages, appName: "Messages")
+        b.model.addContextApp(.work, bundleID: messages, appName: "Messages")
+        try await a.sync()
+        await b.runner.onStep { if $0 == stop { throw Stopped() } }
+        await #expect(throws: Stopped.self) { try await b.sync() }
+        await b.runner.onStep { _ in }
+        try await syncAll(b, a)
+        try await syncAll(a, b)
+        for mac in [a, b] {
+            #expect(styles(mac).contexts.context(bundleID: messages) == .work)
+            #expect(styles(mac).contexts.members(.personal).allSatisfy { !$0.keys.contains(messages) })
+        }
+        try await expectSettled(a, b)
+    }
+
+    @Test func anAppWithOneIDMovedOnPurposeStillMoves() async throws {
+        let a = try mac(), b = try mac(), c = try mac()
+        try await syncAll(a, b, c)
+        for target in [StyleContextID.work, .personal, .email, .personal] {
+            a.model.addContextApp(target, bundleID: messages, appName: "Messages")
+            try await syncAll(a, b, c)
+            for mac in [a, b, c] {
+                let contexts = styles(mac).contexts
+                let listed = StyleContextID.allCases.filter { contexts.members($0).contains { $0.keys.contains(messages) } }
+                #expect(listed == [target])
+            }
+            try await expectSettled(a, b, c)
+        }
     }
 }

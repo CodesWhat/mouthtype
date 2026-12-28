@@ -130,7 +130,7 @@ struct AppCleanupStyles: Equatable, Sendable {
         }
     }
 
-    func save(to defaults: UserDefaults = .standard) throws {
+    func save(to defaults: UserDefaults = .standard, notingLoss: Bool = true) throws {
         let document = Document(
             entries: entries.map {
                 Record(
@@ -144,9 +144,12 @@ struct AppCleanupStyles: Equatable, Sendable {
                     endingPunctuation: $0.style?.endingPunctuation.rawValue, cleanupLevel: $0.level?.rawValue,
                     excited: $0.style?.excited == true ? true : nil, instructions: $0.instructions)
             })
-        defaults.set(try JSONEncoder().encode(document), forKey: Self.preferenceKey)
+        let data = try JSONEncoder().encode(document)
+        // Before the write, so a stop between the two keeps the note.
+        if notingLoss { StyleSync.noteLost([.appRule, .siteRule], in: defaults) }
+        defaults.set(data, forKey: Self.preferenceKey)
         // Unchanged ones are left, so contexts this version can't read aren't replaced by the built-ins it showed instead.
-        if contexts != StyleContexts.load(defaults) { try contexts.save(to: defaults) }
+        if contexts != StyleContexts.load(defaults) { try contexts.save(to: defaults, notingLoss: notingLoss) }
     }
 
     /// A rule that sets none of tone, level and instructions is removed, the same as choosing "Use default" for all of them.

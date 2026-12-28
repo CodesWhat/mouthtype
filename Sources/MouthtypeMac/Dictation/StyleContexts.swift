@@ -285,11 +285,19 @@ struct StyleContexts: Equatable, Sendable {
         var contexts: [String: StyleContextConfig]
     }
 
-    /// Unreadable data falls back to the built-in contexts rather than blocking dictation.
-    static func load(_ defaults: UserDefaults = .standard) -> StyleContexts {
+    /// The saved document, or nil when there's none this version can read.
+    private static func stored(in defaults: UserDefaults) -> Document? {
         guard let data = defaults.data(forKey: preferenceKey),
             let document = try? JSONDecoder().decode(Document.self, from: data), document.version == 1
-        else { return StyleContexts() }
+        else { return nil }
+        return document
+    }
+
+    static func isSaved(_ defaults: UserDefaults) -> Bool { stored(in: defaults) != nil }
+
+    /// Unreadable data falls back to the built-in contexts rather than blocking dictation.
+    static func load(_ defaults: UserDefaults = .standard) -> StyleContexts {
+        guard let document = stored(in: defaults) else { return StyleContexts() }
         var result = StyleContexts()
         for (key, config) in document.contexts {
             if let id = StyleContextID(rawValue: key), !config.isDefault { result.configs[id] = tidied(config, in: id) }
@@ -299,9 +307,11 @@ struct StyleContexts: Equatable, Sendable {
 
     /// A Mac that never changed the built-ins stores nothing. One put back to them keeps an empty document, so a reset can be
     /// told from a lost one.
-    func save(to defaults: UserDefaults = .standard) throws {
+    func save(to defaults: UserDefaults = .standard, notingLoss: Bool = true) throws {
         guard !isDefault || defaults.object(forKey: Self.preferenceKey) != nil else { return }
         let document = Document(contexts: Dictionary(uniqueKeysWithValues: configs.map { ($0.key.rawValue, $0.value) }))
-        defaults.set(try JSONEncoder().encode(document), forKey: Self.preferenceKey)
+        let data = try JSONEncoder().encode(document)
+        if notingLoss { StyleSync.noteLost([.contextStyle, .contextMember], in: defaults) }
+        defaults.set(data, forKey: Self.preferenceKey)
     }
 }

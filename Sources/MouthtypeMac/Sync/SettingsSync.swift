@@ -61,6 +61,7 @@ import MouthtypeCore
         putBackStyles(memory)
         // A value that was set reads the same whether or not it reached the disk.
         if !flush() { throw SyncStop.unconfirmed }
+        StyleSync.clearLost(memory, in: model.defaults)
         return state(memory)
     }
 
@@ -158,8 +159,9 @@ import MouthtypeCore
 
     private func save(_ styles: AppCleanupStyles) {
         model.dropUnchangedDrafts()
-        // What fails to save reads back as before, and is left out.
-        try? styles.save(to: model.defaults)
+        // What fails to save reads back as before, and is left out. Sync only saves what's complete or had nothing to lose, so
+        // it notes no loss.
+        try? styles.save(to: model.defaults, notingLoss: false)
         model.reloadAppStyles()
     }
 
