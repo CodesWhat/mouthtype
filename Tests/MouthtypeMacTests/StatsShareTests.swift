@@ -72,11 +72,14 @@ import Testing
             try? FileManager.default.removeItem(at: firstDirectory)
             try? FileManager.default.removeItem(at: secondDirectory)
         }
+        // Each picture is made right after its own take, so words kept anywhere between the two would show.
         try dictate(first, text: "alpha bravo charlie delta echo foxtrot", app: "Notes")
+        let firstContent = try content(first)
+        let one = try #require(StatsShareCard.png(firstContent))
         try dictate(second, text: "Siobhan Kubernetes drydock Xcode Nguyen colour", app: "Slack")
-        #expect(try content(first) == content(second))
-        let one = try #require(StatsShareCard.png(try content(first)))
-        let two = try #require(StatsShareCard.png(try content(second)))
+        let secondContent = try content(second)
+        let two = try #require(StatsShareCard.png(secondContent))
+        #expect(firstContent == secondContent)
         #expect(try pixels(one) == pixels(two))
     }
 
@@ -98,12 +101,39 @@ import Testing
         #expect(bitmap.pixelsWide == 1_200 && bitmap.pixelsHigh == 630)
         let found = chunks(data)
         #expect(found.first?.type == "IHDR" && found.last?.type == "IEND")
-        #expect(Set(found.map(\.type)).isDisjoint(with: ["tEXt", "zTXt", "iTXt", "tIME"]))
+        // Only what draws the picture: no text or time chunks.
+        #expect(Set(found.map(\.type)).isSubset(of: ["IHDR", "sRGB", "gAMA", "cHRM", "iCCP", "pHYs", "sBIT", "eXIf", "IDAT", "IEND"]))
         // Outside the pixel data, nothing names the user, the computer or a folder.
         let extra = String(decoding: found.filter { $0.type != "IDAT" }.reduce(into: Data()) { $0.append($1.body) }, as: UTF8.self)
         for secret in [NSUserName(), NSFullUserName(), ProcessInfo.processInfo.hostName, NSHomeDirectory()] where secret.count > 2 {
             #expect(!extra.contains(secret))
         }
+    }
+
+    @Test func theContentHoldsOnlyNumbers() {
+        for child in Mirror(reflecting: StatsShareContent(report: report())).children {
+            #expect(child.value is Int || child.value is Double || child.value is Int?, "\(child.label ?? "") isn't a number")
+        }
+    }
+
+    @Test func darkModeAndIncreasedContrastLeaveThePictureAlone() throws {
+        let content = StatsShareContent(report: report())
+        let app = NSApplication.shared
+        let before = app.appearance
+        defer { app.appearance = before }
+        app.appearance = NSAppearance(named: .aqua)
+        let light = try pixels(try #require(StatsShareCard.png(content)))
+        for name in [NSAppearance.Name.darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
+            app.appearance = NSAppearance(named: name)
+            var data: Data?
+            app.effectiveAppearance.performAsCurrentDrawingAppearance { data = StatsShareCard.png(content) }
+            #expect(try pixels(try #require(data)) == light, "\(name.rawValue)")
+        }
+        // The system's Increase Contrast switch reaches the app's palette, which the picture must not use.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/Stats/StatsShareCard.swift"), encoding: .utf8)
+        #expect(!source.contains("DesignPalette"))
     }
 
     @Test func emptySmallAndMissingValues() throws {

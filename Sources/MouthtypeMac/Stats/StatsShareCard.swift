@@ -72,6 +72,15 @@ struct StatsShareLabels: Sendable {
 struct StatsShareCard: View {
     static let size = CGSize(width: 600, height: 315)
     static let scale: CGFloat = 2
+    static let strongWidth: CGFloat = 240
+    static let labelWidth: CGFloat = 134
+    static let valueWidth: CGFloat = 128
+    /// Each row has the same room, so five two-line labels still fit under the header, with a gap between rows.
+    static let rowHeight: CGFloat = 40
+    static let rowGap: CGFloat = 6
+    /// The sizes text starts at, and how far each may shrink to fit. A test checks that the longest ones do.
+    static let labelType = (size: CGFloat(17), shrink: CGFloat(0.5))
+    static let valueType = (size: CGFloat(20), shrink: CGFloat(0.3))
 
     private static let paper = Color(.sRGB, red: 1, green: 1, blue: 1, opacity: 1)
     private static let ink = Color(.sRGB, red: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, opacity: 1)
@@ -89,21 +98,21 @@ struct StatsShareCard: View {
                 }
                 Text("mouthtype").font(DesignFont.serif(24)).foregroundStyle(Self.ink)
                 Spacer(minLength: 12)
-                Text(labels.onThisMac).font(DesignFont.sans(14)).foregroundStyle(Self.quiet)
+                Text(labels.onThisMac).font(DesignFont.sans(16)).foregroundStyle(Self.quiet)
                     .lineLimit(2).minimumScaleFactor(0.5).multilineTextAlignment(.trailing)
             }
             Rectangle().fill(Self.hair).frame(height: 1).padding(.top, 14)
-            HStack(spacing: 32) {
-                strong.frame(width: 240, alignment: .leading)
-                VStack(spacing: 8) {
+            HStack(spacing: 24) {
+                strong.frame(width: Self.strongWidth, alignment: .leading)
+                VStack(spacing: 0) {
                     let rows = content.rows(labels)
-                    ForEach(rows.indices, id: \.self) { row(rows[$0]) }
+                    ForEach(rows.indices, id: \.self) { row(rows[$0]).frame(maxHeight: Self.rowHeight - Self.rowGap).frame(height: Self.rowHeight) }
                 }
                 .frame(maxWidth: .infinity)
             }
             .frame(maxHeight: .infinity)
         }
-        .padding(EdgeInsets(top: 28, leading: 32, bottom: 18, trailing: 32))
+        .padding(EdgeInsets(top: 32, leading: 32, bottom: 0, trailing: 32))
         .frame(width: Self.size.width, height: Self.size.height)
         .background(Self.paper)
         .environment(\.colorScheme, .light)
@@ -112,22 +121,22 @@ struct StatsShareCard: View {
     @ViewBuilder private var strong: some View {
         if let headline = content.headline(labels) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(headline.value).font(DesignFont.sans(56, .semibold)).foregroundStyle(Self.ink)
+                Text(headline.value).font(DesignFont.sans(68, .semibold)).foregroundStyle(Self.ink)
                     .lineLimit(1).minimumScaleFactor(0.2)
-                Text(headline.caption).font(DesignFont.sans(18)).foregroundStyle(Self.ink)
+                Text(headline.caption).font(DesignFont.sans(20)).foregroundStyle(Self.ink)
                     .lineLimit(3).minimumScaleFactor(0.5)
             }
         }
     }
 
     private func row(_ row: (label: String, value: String)) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(row.label).font(DesignFont.sans(15)).foregroundStyle(Self.quiet)
-                .lineLimit(2).minimumScaleFactor(0.5)
-                .frame(width: 128, alignment: .leading)
-            Text(row.value).font(DesignFont.sans(18, .semibold)).foregroundStyle(Self.ink)
-                .lineLimit(1).minimumScaleFactor(0.3)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(row.label).font(DesignFont.sans(Self.labelType.size)).foregroundStyle(Self.quiet)
+                .lineLimit(2).minimumScaleFactor(Self.labelType.shrink)
+                .frame(width: Self.labelWidth, alignment: .leading)
+            Text(row.value).font(DesignFont.sans(Self.valueType.size, .semibold)).foregroundStyle(Self.ink)
+                .lineLimit(1).minimumScaleFactor(Self.valueType.shrink)
+                .frame(width: Self.valueWidth, alignment: .trailing)
         }
     }
 

@@ -66,14 +66,7 @@ import MouthtypeCore
         try SettingsRender.save(try #require(NSBitmapImageRep(data: data)), name: "stats-picture")
     }
 
-    @Test func hugeNumbersAndLongLabelsRender() throws {
-        FontRegistry.registerBundledFonts()
-        var report = StatsPagesRenderTests.snapshot.report
-        report.wordsAllTime = .max
-        report.dictationCount = .max
-        report.currentStreakDays = 1_000_000
-        report.longestStreakDays = 1_000_000
-        report.minutesSaved = 1e15
+    private static var longLabels: StatsShareLabels {
         var labels = StatsShareLabels()
         labels.onThisMac = "Ausschließlich auf diesem Computer berechnet"
         labels.savedCaption = "die du überhaupt nicht selbst auf der Tastatur tippen musstest"
@@ -82,8 +75,79 @@ import MouthtypeCore
         labels.streak = "Aktuelle Serie in Folge"
         labels.longestStreak = "Längste jemals erreichte Serie"
         labels.fastest = "Höchstgeschwindigkeit beim Sprechen"
-        let card = StatsShareCard(content: StatsShareContent(report: report), labels: labels)
-        try SettingsRender.save(
-            try SettingsRender.render(card, dark: false, size: NSSize(width: 600, height: 315)), name: "stats-picture-long")
+        return labels
+    }
+
+    private func content(words: Int, takes: Int, streak: Int, minutes: Double) -> StatsShareContent {
+        var report = StatsPagesRenderTests.snapshot.report
+        report.wordsAllTime = words
+        report.dictationCount = takes
+        report.currentStreakDays = streak
+        report.longestStreakDays = streak
+        report.minutesSaved = minutes
+        return StatsShareContent(report: report)
+    }
+
+    /// Far past anything a person can dictate, and then the largest the types hold.
+    private var large: StatsShareContent { content(words: 123_456_789, takes: 1_234_567, streak: 36_500, minutes: 3_086_420) }
+    private var largest: StatsShareContent { content(words: .max, takes: .max, streak: 1_000_000, minutes: 1e15) }
+
+    /// Text is cut off when it can't fit its box at its smallest size, so measure each label and value that way.
+    @Test func everyLabelAndValueFitsItsBox() throws {
+        FontRegistry.registerBundledFonts()
+        let labelType = StatsShareCard.labelType
+        let valueType = StatsShareCard.valueType
+        let labelFont = try #require(NSFont(name: FontRegistry.sansNames[0], size: labelType.size * labelType.shrink))
+        let valueFont = try #require(NSFont(name: FontRegistry.sansNames[2], size: valueType.size * valueType.shrink))
+        for labels in [StatsShareLabels(), Self.longLabels] {
+            for row in largest.rows(labels) {
+                let value = (row.value as NSString).size(withAttributes: [.font: valueFont])
+                #expect(value.width <= StatsShareCard.valueWidth, "\(row.value)")
+                let label = (row.label as NSString).boundingRect(
+                    with: NSSize(width: StatsShareCard.labelWidth, height: .greatestFiniteMagnitude),
+                    options: .usesLineFragmentOrigin, attributes: [.font: labelFont])
+                let line = labelFont.ascender - labelFont.descender + labelFont.leading
+                #expect(label.height <= line * 2 + 1, "\(row.label)")
+                let longest = row.label.split(separator: " ").map { (String($0) as NSString).size(withAttributes: [.font: labelFont]).width }
+                #expect((longest.max() ?? 0) <= StatsShareCard.labelWidth, "\(row.label)")
+            }
+        }
+    }
+
+    /// Long labels and huge numbers stay inside the margins, and each is kept to look at.
+    @Test func hugeNumbersAndLongLabelsStayInsideTheMargins() throws {
+        FontRegistry.registerBundledFonts()
+        let cards = [
+            ("stats-picture-long", StatsShareContent(report: StatsPagesRenderTests.snapshot.report), Self.longLabels),
+            ("stats-picture-large", large, StatsShareLabels()),
+            ("stats-picture-huge", largest, Self.longLabels),
+        ]
+        for (name, content, labels) in cards {
+            let renderer = ImageRenderer(content: StatsShareCard(content: content, labels: labels))
+            renderer.scale = StatsShareCard.scale
+            let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            try SettingsRender.save(bitmap, name: name)
+            var marks = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide where x < 56 || x >= bitmap.pixelsWide - 56 || y < 40 || y >= bitmap.pixelsHigh - 24 {
+                    if (bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.greenComponent ?? 0) < 0.97 { marks += 1 }
+                }
+            }
+            #expect(marks == 0, "\(name) draws into its margin")
+        }
+    }
+
+    @Test func theSheetKeepsItsSize() {
+        FontRegistry.registerBundledFonts()
+        let model = StatsPictureModel(content: StatsShareContent(report: StatsPagesRenderTests.snapshot.report))
+        let size = NSHostingView(rootView: StatsPictureSheet(model: model)).fittingSize
+        #expect(size.width == 648)
+        #expect((420...480).contains(size.height), "\(size)")
+    }
+
+    @Test func theSmallPictureRenders() throws {
+        let small = content(words: 1, takes: 1, streak: 1, minutes: 0)
+        let data = try #require(StatsShareCard.png(small))
+        try SettingsRender.save(try #require(NSBitmapImageRep(data: data)), name: "stats-picture-small")
     }
 }
