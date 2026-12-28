@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 15
     container:
       # Official Ubuntu 26.04 index, resolved 2026-10-16. Hosted kernel remains Ubuntu 24.04.
-      image: ubuntu:26.04@sha256:2e27ff302056b2b96df4a524ce48e72c595abfe3fd7a3d923adf8e782e16896f
+      image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
       options: --init
     steps:
       - name: Install signed Ubuntu component prerequisites
