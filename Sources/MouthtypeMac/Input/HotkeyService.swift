@@ -495,21 +495,22 @@ final class HotkeyService {
         moveToTapsIfDue()
     }
 
-    /// The controller ended a take, or refused its press. Only the Carbon keys, a held shortcut and the trigger key,
-    /// need telling: a release lost to a lock or sleep would leave the engine recording and Esc held. A newer take is
-    /// left alone.
+    /// The controller ended a take, or refused its press. A held hot key, the mouse button and the trigger key need
+    /// telling: a release lost to a lock or sleep would leave the engine recording, Esc held, or the button still owning
+    /// the hold. A newer take is left alone.
     func takeEnded(startedAt: UInt64) {
-        let keyTake = keyMapper.held && takeStart == startedAt
-        guard heldShortcut != nil || keyTake else { return }
+        let buttonTake = (mouseMapper.held || keyMapper.held) && takeStart == startedAt
+        guard heldShortcut != nil || buttonTake else { return }
         if engine.isRecording {
             guard takeStart == nil || takeStart == startedAt else { return }
         }
-        if engine.isRecording || keyTake {
+        if engine.isRecording || buttonTake {
             // With the mappers cleared too, a release that still arrives does nothing.
             engine = GestureEngine(configuration: options.configuration)
             // With the taps up the shortcut's own state is still true, so it's kept.
             if heldShortcut != nil { mapper = HotkeyInputMapper(source: options.source) }
             mapper.lockedRecording = false
+            mouseMapper.reset()
             keyMapper.reset()
             setRecording(false)
         }

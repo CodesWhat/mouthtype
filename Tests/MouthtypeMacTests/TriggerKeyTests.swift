@@ -380,6 +380,43 @@ import Testing
         #expect(await rig.events(4) == ["pressed", "released", "pressed", "released"])
     }
 
+    @Test(arguments: [RecordingMode.hold, .toggle])
+    func theEndOfItsTakeFreesFnFromAMouseHoldWhoseReleaseWasLost(mode: RecordingMode) async throws {
+        let rig = try makeRig(mode: mode)
+        defer { rig.service.stop() }
+        let started = mode == .hold ? ["pressed"] : ["pressed", "locked"]
+        let pressedAt = rig.time
+        rig.down(.mouse)
+        rig.service.takeEnded(startedAt: pressedAt)
+        #expect(!rig.recording)
+        #expect(await rig.events(started.count) == started)
+        rig.wait(1)
+        rig.down(.shortcut)
+        #expect(await rig.events(started.count) == started)
+        // A release that turns up late does nothing.
+        rig.up(.mouse)
+        #expect(await rig.events(0) == [])
+        #expect(rig.recording)
+    }
+
+    @Test func theEndOfAnEarlierTakeLeavesTheMouseButtonsNewOneAlone() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        let first = rig.time
+        rig.down(.mouse)
+        rig.wait(1)
+        rig.up(.mouse)
+        rig.wait(1)
+        rig.down(.mouse)
+        rig.service.takeEnded(startedAt: first)
+        #expect(rig.recording)
+        // The button still owns the hold, so Fn adds nothing.
+        rig.tap(.shortcut)
+        rig.wait(1)
+        rig.up(.mouse)
+        #expect(await rig.events(4) == ["pressed", "released", "pressed", "released"])
+    }
+
     // MARK: The taps
 
     @Test func theTriggerKeysOwnEventsThroughTheTapsAreIgnored() async throws {
