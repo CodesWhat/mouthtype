@@ -1,9 +1,9 @@
 # Languages
 
-Mouthtype supports 38 languages: the 25 Parakeet v3 languages, plus 13 through Whisper Turbo. Those 13 are in Beta. English gets every cleanup rule; other languages get the smaller set below.
+Mouthtype supports 38 languages: the 25 Parakeet v3 languages, plus 13 through Whisper Turbo. 18 are in Beta: those 13, and Greek, Latvian, Lithuanian, Maltese and Slovenian. English gets every cleanup rule; other languages get the smaller set below.
 
 > [!NOTE]
-> Japanese, Hindi and Tamil were introduced as Beta in 0.7.0 and remain in Beta. Arabic, Catalan, Chinese, Hebrew, Indonesian, Korean, Malay, Norwegian, Turkish and Vietnamese are on the development branch and aren't in a release yet. All 13 use the multilingual Whisper Turbo model (a separate 1.6 GB download, no live words). Nobody fluent has checked them in the app.
+> Japanese, Hindi and Tamil were introduced as Beta in 0.7.0 and remain in Beta. Arabic, Catalan, Chinese, Hebrew, Indonesian, Korean, Malay, Norwegian, Turkish and Vietnamese are new in 0.14.0. All 13 use the multilingual Whisper Turbo model (a separate 1.6 GB download, no live words). Nobody fluent has checked them in the app.
 
 > [!NOTE]
 > Dictation language is separate from the language of the app. Mouthtype's menus and settings are English only.
