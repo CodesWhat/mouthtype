@@ -64,7 +64,7 @@
             A key, a thought, and somewhere to put it.<br />
             Here’s how to get Mouthtype ready on your Mac.
           </p>
-          <p class="page-meta">0.13.8 · macOS 26+ · APPLE SILICON</p>
+          <p class="page-meta">0.14.0 · macOS 26+ · APPLE SILICON</p>
           <div class="page-actions">
             <a class="primary" href="/download/">Download for Mac <span aria-hidden="true">↓</span></a>
             <a class="text-link" href="/source">Source code (GPL-3.0) <span aria-hidden="true">↗</span></a>
@@ -84,7 +84,7 @@
                     copy before replacing it, and open the app from Applications.
                   </p>
                   <p>
-                    This is <strong>0.13.8</strong> (build 41), for Apple
+                    This is <strong>0.14.0</strong> (build 42), for Apple
                     Silicon Macs running macOS 26 or later. This is a stable
                     release; read the notes below before your first dictation.
                   </p>
@@ -99,7 +99,12 @@
                     voice and <strong>Accessibility</strong> access to insert
                     text into the app you’re using. Set Up Mouthtype goes one step
                     at a time and checks your microphone and shortcut on the
-                    way. You can defer it and reopen it from Settings → Health → Set Up Mouthtype.
+                    way. You can go on without Accessibility. Mouthtype then
+                    normally copies your dictation for you to paste with ⌘V. It
+                    can’t identify password fields in this mode, so don’t
+                    dictate passwords. You
+                    can defer it and reopen it from Settings → Health → Set Up
+                    Mouthtype.
                   </p>
                 </div>
               </li>
@@ -127,7 +132,8 @@
                     Click a blank TextEdit document. Hold <kbd>Fn</kbd>, say a
                     short sentence, then <strong>release</strong>. Wait for your
                     words to appear. The shortcut can be changed if Fn isn’t
-                    your thing.
+                    your thing. Without Accessibility, use your Setup shortcut,
+                    then press <kbd>⌘</kbd><kbd>V</kbd> after each take.
                   </p>
                   <p>
                     Try a second sentence without clicking or typing between
@@ -148,7 +154,7 @@
             <h2>Hold. Speak. Release.</h2>
             <p>
               Mouthtype finishes the take, cleans up the text and inserts it
-              where you started.
+              where you started. Without Accessibility, you press ⌘V.
             </p>
             <p class="default-shortcut">With the default Fn shortcut:</p>
             <dl class="key-list">
@@ -189,7 +195,7 @@
             <article>
               <h3>Keep the words.</h3>
               <p>
-                If delivery fails, use the recovery card’s Copy action. Saved
+                If delivery fails, check the card for a Copy button. Saved
                 Recordings keeps retained audio available. Check the destination
                 first so a second paste doesn’t duplicate a take.
               </p>
@@ -208,8 +214,8 @@
         <section class="build-note" id="your-build">
           <h2>What’s in this release?</h2>
           <p>
-            0.13.8 dictates in <strong>25 languages</strong>, plus Japanese,
-            Hindi and Tamil in Beta. Auto-detect is the default and picks the
+            0.14.0 dictates in <strong>38 languages</strong>, 18 of them in
+            Beta. Auto-detect is the default and picks the
             language per take. You can add a mouse
             button as a dictation trigger, export your dictionary, and import
             one from Wispr Flow or VoiceInk. Setup has a Models page and a
@@ -249,11 +255,10 @@
             menu to see your last 50 takes, newest first, with Copy and
             Recover. Recover works for any take whose audio is still saved and
             offers the text again without changing the history entry. Home
-            updates as you dictate, and it shows your stats and records: words
-            today, this week and all time, a 14-day chart, speed, streaks and
-            time saved compared with typing at 40 WPM. They’re worked out on
-            your Mac from your own history, and takes from secure fields are
-            never counted.
+            updates as you dictate and shows words this week and today, your
+            streak and time saved. Stats has the rest. They’re worked out on
+            your Mac from your own history, and leave out takes Mouthtype
+            discards for a detected password field.
           </p>
           <p>
             Saved spellings now suggest spellings from your recent takes: names
@@ -272,7 +277,7 @@
             unchanged, and Cmd-Z or Copy original gets the old text back.
           </p>
           <p>
-            <strong>Boost my saved words while recognising</strong> is off by
+            <strong>Boost saved words</strong> is off by
             default. It favours your saved spellings during recognition. First
             use downloads an English speech model of about 100 MB, and dictation
             never waits for it. App and website rules can now set a cleanup
@@ -299,16 +304,16 @@
             microphone fallback is a separate choice.
           </p>
           <p>
-            This release includes <strong>Transcribe Audio File…</strong>: choose one WAV,
-            AIFF or M4A, then review and explicitly Copy or Save Text. It preserves
-            your original, with no automatic paste. See the
+            This release includes <strong>Transcribe Audio File…</strong>: choose
+            audio or video files up to 2 hours and 4 GB each, then review
+            and explicitly Copy or Save. It preserves your originals, with no automatic paste. See the
             <a href="https://docs.mouthtype.app/transcribe-audio-files/">file transcription guide</a>.
           </p>
           <p>
-            <strong>Saved audio</strong> lives in Settings → Advanced → Storage:
-            choose a completed-recording age and size limit. They apply at launch
-            and again every six hours. Text stays, and recovery recordings are
-            kept for 30 days first. Microphone setup now follows
+            <strong>Keep finished audio for</strong> and <strong>Completed audio size limit</strong>
+            are in Settings → Advanced → History and storage. They apply at launch
+            and about every six hours while Mouthtype is idle. Text stays, and
+            recovery recordings are kept for 30 days first. Microphone setup now follows
             actual recording readiness. See <a href="https://docs.mouthtype.app/privacy-and-data/">saved audio</a>.
           </p>
           <p>

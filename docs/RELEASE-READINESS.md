@@ -1,7 +1,8 @@
-# Mac 0.13.8 release readiness
+# Mac 0.14.0 release readiness
 
 What each stable release added:
 
+- Stable 0.14.0 (build 42) redraws Settings, Setup and the main windows, makes Accessibility optional, raises the recording limit to 60 minutes, or 20 if Whisper is selected or filling in when the take starts, adds pause and resume, translation, voice edits to the last take and drafts, several long audio and video files at once, ten more Beta languages, history, word list and settings import, paste with formatting and local automation (command-line transcription, MCP, a local API and your own script).
 - Stable 0.13.8 (build 41) adds Easy Reader, shortcuts to sections in Advanced, a reminder when history is paused and more room for app names in Style.
 - Stable 0.13.7 (build 40) keeps the spoken send phrase when the screen locks during a slow focus check after part of a take has been typed. The hosted smoke suite also checks that dictation reaches a real TextEdit document.
 - Stable 0.13.6 (build 39) counts links from browser web apps as coming from a browser, keeps a spoken punctuation word out of the text after a spoken line break, keeps the send phrase on the Copy card when the screen locks mid-typing, checks spoken tone and send phrases against dictionary rules the way the dictionary applies them, and holds a paste when you moved to another field in a slow app.
@@ -30,15 +31,22 @@ What each stable release added:
 - Stable 0.2.0 (build 16) added selected-text transforms, optional saved-word boosting during recognition, cleanup levels in app and website rules, the Formal swearing change, Settings keyboard access and the Appearance preview change.
 - Stable 0.1.0 (build 15) was cut from the rc.4 tree plus the quit-recovery fix and a docs correction.
 
-Not verified on a device for stable 0.13.8:
+Not verified on a device for stable 0.14.0:
 
+- Dictating with Accessibility off in the running app.
+- The redrawn Setup on a fresh macOS 27.3 install.
+- A real screen lock during a take.
+- An hour-long take, and a 2 hour file on Whisper.
+- A real update while files are queued.
+- The installer window in dark mode.
+- The ten newest Beta languages in the app with a fluent speaker.
 - Fresh install on a Mac that has never run Mouthtype.
 - VoiceOver.
 - Bluetooth and USB microphones.
 - Real speech in languages other than English. Those paths were checked with fixtures and synthetic voices only.
 - Press Return after inserting, which was checked with unit tests and offscreen renders and never in a live app.
 - The Japanese, Hindi and Tamil Beta paths and their 1.6 GB model download, which were checked with synthetic speech and renders only.
-- The new Setup, Microphone and Style screens, which were checked by renders and no one has used them on a Mac yet.
+- The redrawn Settings, Setup, Microphone and Style screens, which were checked by renders and no one has used them on a Mac yet.
 - The Notch pill style on a notched Mac and on external displays, which was checked with stubbed screen metrics only.
 - The Test microphone row on a real microphone.
 - Dropping a file on Transcribe Audio File, which was checked with unit tests only.
