@@ -115,7 +115,7 @@ private struct NamingSpeakers: SpeakerDiarizing {
         _ = await done(queue, "talk.wav")
         let naming = try #require(queue.speakerNaming(queue.items[0].id))
         #expect(naming.speakers.map(\.number) == [1, 2])
-        #expect(naming.speakers.map(\.firstLine) == ["Hello there.", "Hi."])
+        #expect(naming.speakers.map(\.firstLine) == ["Hello there. Bye.", "Hi."])
         #expect(naming.speakers.map(\.name) == [nil, nil] && naming.filename == "talk.wav")
         #expect(!naming.isDirty)
         naming.names[2] = "Bo"
@@ -123,6 +123,42 @@ private struct NamingSpeakers: SpeakerDiarizing {
         #expect(queue.apply(naming))
         let again = try #require(queue.speakerNaming(queue.items[0].id))
         #expect(again.speakers.map(\.name) == [nil, "Bo"] && again.names[2] == "Bo" && !again.isDirty)
+    }
+
+    /// One turn whose words are a second apart only where a sentence ends, so each sentence is a cue.
+    private func turn(_ speaker: Int, _ sentences: String...) -> SpeakerTurn {
+        let words = sentences.enumerated().flatMap { sentence, text in
+            text.split(separator: " ").enumerated().map { index, word in
+                let start = Double(sentence * 10) + Double(index) * 0.2
+                return WordTiming(word: String(word), start: start, end: start + 0.1, confidence: 1)
+            }
+        }
+        return SpeakerTurn(speaker: speaker, words: words)
+    }
+    private func firstLines(_ turns: [SpeakerTurn]) -> [String] { FileTranscriptionModel.speakers(in: turns).map(\.firstLine) }
+
+    @Test func aShortFirstCueTakesTheCuesAfterItUntilTheLineIsLongEnough() {
+        let turns = [turn(1, "Morning.", "I finished the login fix.", "It is ready for review.")]
+        #expect(firstLines(turns) == ["Morning. I finished the login fix."])
+    }
+
+    @Test func aShortFirstTurnGoesOnIntoTheSameSpeakersLaterTurns() {
+        let turns = [
+            turn(1, "Morning."), turn(2, "Hi."), turn(1, "I finished the login fix."), turn(1, "It is ready for review."),
+        ]
+        #expect(firstLines(turns) == ["Morning. I finished the login fix.", "Hi."])
+    }
+
+    @Test func aSpeakerWhoOnlyEverSaysYeahKeepsWhatThereIs() {
+        #expect(firstLines([turn(1, "Yeah.")]) == ["Yeah."])
+        #expect(firstLines([turn(1, "Yeah."), turn(1, "Yeah.")]) == ["Yeah. Yeah."])
+        let many = Array(repeating: turn(1, "Yeah."), count: 20)
+        #expect(firstLines(many) == [Array(repeating: "Yeah.", count: 6).joined(separator: " ")])
+    }
+
+    @Test func aFirstCueThatIsAlreadyLongStandsAlone() {
+        let long = "I finished the login fix yesterday."
+        #expect(firstLines([turn(1, long, "It is ready."), turn(1, "Thanks.")]) == [long])
     }
 
     @Test func namesShowInTheTranscriptCopyTextSRTAndWebVTT() async throws {

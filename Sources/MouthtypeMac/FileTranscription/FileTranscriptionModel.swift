@@ -194,13 +194,31 @@ final class FileTranscriptionModel {
     }
 
     /// The people in the transcript, in number order.
-    var speakers: [TranscriptSpeaker] {
-        var first: [Int: SpeakerTurn] = [:]
-        for turn in speakerTurns where first[turn.speaker] == nil { first[turn.speaker] = turn }
-        return first.keys.sorted().compactMap { number in
-            first[number].map {
-                TranscriptSpeaker(number: number, name: $0.name, firstLine: SubtitleFormatter.cues(from: $0.words).first?.text ?? "")
+    var speakers: [TranscriptSpeaker] { Self.speakers(in: speakerTurns) }
+
+    /// A first line shorter than this says too little to tell who is talking.
+    private static let firstLineCharacters = 30
+    /// More than it takes to fill a first line, so a long turn isn't cut into cues from end to end.
+    private static let firstLineWords = 128
+
+    /// Each speaker once. Their first line is their first cue, plus the cues after it, into their later turns if need be,
+    /// until it is long enough to recognise them by.
+    static func speakers(in turns: [SpeakerTurn]) -> [TranscriptSpeaker] {
+        var names: [Int: String?] = [:]
+        var lines: [Int: String] = [:]
+        for turn in turns {
+            if names[turn.speaker] == nil { names.updateValue(turn.name, forKey: turn.speaker) }
+            var line = lines[turn.speaker, default: ""]
+            guard line.count < firstLineCharacters else { continue }
+            for cue in SubtitleFormatter.cues(from: Array(turn.words.prefix(firstLineWords))) {
+                let text = cue.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+                line += line.isEmpty ? text : " " + text
+                if line.count >= firstLineCharacters { break }
             }
+            lines[turn.speaker] = line
+        }
+        return names.keys.sorted().map { number in
+            TranscriptSpeaker(number: number, name: names[number] ?? nil, firstLine: lines[number] ?? "")
         }
     }
 
