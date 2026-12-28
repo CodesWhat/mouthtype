@@ -129,7 +129,7 @@ Choose **Hold to talk** or **Press to toggle** under Recording behavior beside t
 - Toggle starts on one press, ignores release while you speak and finishes on the next press.
 - Your chosen key stays the same.
 - Caps Lock keeps its existing toggle behavior in either mode; its system state may also change.
-- <kbd>Escape</kbd> cancels unless Escape itself is your chosen shortcut. Use Cancel Dictation in the menu in that case.
+- <kbd>Escape</kbd> cancels unless Escape itself is your chosen shortcut. Use Cancel Dictation in the menu in that case. Without Accessibility, <kbd>Escape</kbd> on its own still cancels when your shortcut is Escape with ⌘, ⌥ or ⌃.
 - The pill and menu retain Stop and Cancel. Once the take is processing, clicking the pill cancels it, and so does Escape.
 
 > [!NOTE]
@@ -156,7 +156,7 @@ Without Accessibility access, the shortcut still works when it's a key with ⌘,
 - While you hold the shortcut, the mouse button or this key, presses of the other two do nothing. A hands-free recording ends with a press of any of them.
 - A double-tap has to be two taps of the same one.
 - It needs no new permission. macOS reports only the key you chose.
-- If your dictation shortcut is already that key alone, or macOS won't register it, Settings says so under the row and your shortcut keeps working.
+- If your dictation shortcut is already that key, alone or with Fn, or macOS won't register it, Settings says so under the row and your shortcut keeps working.
 - Changing the key doesn't cancel a recording. If you're holding it, the change waits until you let go or the take ends.
 - The choice stays on this Mac. It isn't in the settings file.
 

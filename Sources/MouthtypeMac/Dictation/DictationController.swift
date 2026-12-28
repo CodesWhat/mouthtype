@@ -57,8 +57,11 @@ final class DictationController {
     @ObservationIgnored var canStartRecording: @MainActor () -> Bool = { true }
     /// Fired when a recording becomes hands-free and when it stops being, so the menu can offer Stop and Cancel.
     @ObservationIgnored var onHandsFreeChanged: (@MainActor (Bool) -> Void)?
-    /// Fired when a lock ends or is refused, so the hotkey side can drop its own lock state.
-    @ObservationIgnored var onLockEnded: (@MainActor () -> Void)?
+    /// Fired when a lock ends or is refused, so the hotkey side can drop its own lock state. Carries the press time of that
+    /// take, since a newer one may be locked by then.
+    @ObservationIgnored var onLockEnded: (@MainActor (UInt64) -> Void)?
+    @ObservationIgnored private var lastPressAt: UInt64 = 0
+    @ObservationIgnored private var handsFreeStart: UInt64 = 0
     /// Whether the user chose to go on without Accessibility, for the card that says a take was copied.
     @ObservationIgnored var copyOnly: @MainActor () -> Bool = { false }
     /// Fired when a take ends, however it ends, or a press never becomes one, with the press's time.
@@ -291,7 +294,9 @@ final class DictationController {
     func handle(_ event: HotkeyEvent) async {
         guard !shuttingDown else { return }
         switch event {
-        case let .pressed(nanos): await pressed(at: nanos)
+        case let .pressed(nanos):
+            lastPressAt = nanos
+            await pressed(at: nanos)
         case let .locked(_, trigger): await locked(trigger)
         case let .released(nanos): released(at: nanos)
         case .discarded: await discarded()
@@ -690,11 +695,12 @@ final class DictationController {
     private func locked(_ trigger: LockTrigger) async {
         guard phase == .recording, let current = session else {
             // The press never became a recording (engine loading, no mic), so the lock has nothing to hold.
-            onLockEnded?()
+            onLockEnded?(lastPressAt)
             return
         }
         guard !isHandsFree else { return }
         isHandsFree = true
+        handsFreeStart = current.keyDownAt
         sounds.playLock()
         pill.showHandsFree()
         onHandsFreeChanged?(true)
@@ -950,7 +956,7 @@ final class DictationController {
         guard isHandsFree else { return }
         isHandsFree = false
         onHandsFreeChanged?(false)
-        onLockEnded?()
+        onLockEnded?(handsFreeStart)
     }
 
     // MARK: Release

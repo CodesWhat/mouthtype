@@ -812,7 +812,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
         dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
         dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
-        dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
+        dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock(startedAt: $0) }
         dictation.copyOnly = { [weak self] in self?.diagnostics.copyOnly == true }
         diagnostics.onCopyOnlyChange = { [weak self] in
             guard let self else { return }
