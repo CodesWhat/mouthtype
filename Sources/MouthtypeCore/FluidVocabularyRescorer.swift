@@ -141,7 +141,8 @@ typealias CtcModelStore = ModelStore<CtcModels>
 /// Whether the Names (CTC) model is already on disk.
 public enum VocabularyBoostModel {
     public static var isCached: Bool {
-        CtcModels.modelsExist(at: CtcModels.defaultCacheDirectory(for: .ctc110m))
+        ModelKeeper.recover(ModelCacheAdoption.cacheFolder(for: .parakeetCtc110m), pin: ModelPins.ctc110m)
+        return CtcModels.modelsExist(at: CtcModels.defaultCacheDirectory(for: .ctc110m))
     }
 }
 
@@ -149,10 +150,14 @@ extension ModelStore where Model == CtcModels {
     init() {
         self.init(loader: { report in
             ModelPins.installFluidAudioRevisions()
+            let folder = ModelCacheAdoption.cacheFolder(for: .parakeetCtc110m)
+            ModelKeeper.recover(folder, pin: ModelPins.ctc110m)
             await ModelCacheAdoption.adoptCache(of: .parakeetCtc110m, pin: ModelPins.ctc110m)
             let directory = CtcModels.defaultCacheDirectory(for: .ctc110m)
             report(CtcModels.modelsExist(at: directory) ? .preparing : .downloading(fraction: nil))
-            return try await CtcModels.downloadAndLoad(variant: .ctc110m)
+            return try await ModelKeeper.keeping(folder, pin: ModelPins.ctc110m) {
+                try await CtcModels.downloadAndLoad(variant: .ctc110m)
+            }
         })
     }
 }

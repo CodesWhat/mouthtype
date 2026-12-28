@@ -42,24 +42,28 @@ public actor FluidSpeakerDiarizer: SpeakerDiarizing {
             await report(.progress(ModelDownloadProgress(fraction: 0, knownTotalBytes: Self.downloadBytes)))
         }
         let compiling = OSAllocatedUnfairLock(initialState: false)
-        let models = try await OfflineDiarizerModels.load(
-            progressHandler: { progress in
-                switch progress.phase {
-                case .listing:
-                    break
-                case .downloading:
-                    // A repo load spends the first half of its fraction on the download and the rest on compiling.
-                    guard !cached, !compiling.withLock({ $0 }) else { return }
-                    let update = ModelDownloadProgress(fraction: min(progress.fractionCompleted / 0.5, 1), knownTotalBytes: Self.downloadBytes)
-                    Task { await report(.progress(update)) }
-                case .compiling:
-                    let first = compiling.withLock { settled -> Bool in
-                        defer { settled = true }
-                        return !settled
+        let models = try await ModelKeeper.keeping(
+            ModelCacheAdoption.cacheFolder(for: .diarizer), pin: ModelPins.diarizer, required: Self.requiredFiles
+        ) {
+            try await OfflineDiarizerModels.load(
+                progressHandler: { progress in
+                    switch progress.phase {
+                    case .listing:
+                        break
+                    case .downloading:
+                        // A repo load spends the first half of its fraction on the download and the rest on compiling.
+                        guard !cached, !compiling.withLock({ $0 }) else { return }
+                        let update = ModelDownloadProgress(fraction: min(progress.fractionCompleted / 0.5, 1), knownTotalBytes: Self.downloadBytes)
+                        Task { await report(.progress(update)) }
+                    case .compiling:
+                        let first = compiling.withLock { settled -> Bool in
+                            defer { settled = true }
+                            return !settled
+                        }
+                        if first { Task { await report(.compiling) } }
                     }
-                    if first { Task { await report(.compiling) } }
-                }
-            })
+                })
+        }
         let loaded = OfflineDiarizerManager()
         loaded.initialize(models: models)
         manager = loaded
@@ -75,18 +79,22 @@ public actor FluidSpeakerDiarizer: SpeakerDiarizing {
         }
     }
 
+    /// The files the offline diarizer loads.
+    static let requiredFiles: [String] =
+        ["plda-parameters.json"]
+        + ["Segmentation", "FBank", "Embedding", "PldaRho"].flatMap { bundle in
+            ["coremldata.bin", "model.mil", "weights/weight.bin"].map { "\(bundle).mlmodelc/\($0)" }
+        }
+
     /// True when every file the offline diarizer loads is on disk at the pinned commit, so a run fetches nothing. FluidAudio
     /// makes the real decision; this only decides whether to show a download.
     static func isCached(
         in folder: URL = MLModelConfigurationUtils.defaultModelsDirectory(for: .diarizer), revision: String = ModelPins.diarizer.revision
     ) -> Bool {
+        ModelKeeper.recover(folder, pin: ModelPins.diarizer)
         guard let marker = try? String(contentsOf: folder.appendingPathComponent(ModelCacheAdoption.markerName), encoding: .utf8),
             marker.trimmingCharacters(in: .whitespacesAndNewlines) == revision
         else { return false }
-        var files = ["plda-parameters.json"]
-        for bundle in ["Segmentation", "FBank", "Embedding", "PldaRho"] {
-            for name in ["coremldata.bin", "model.mil", "weights/weight.bin"] { files.append("\(bundle).mlmodelc/\(name)") }
-        }
-        return files.allSatisfy { HubDownloader.fileIsNonempty(folder.appendingPathComponent($0)) }
+        return requiredFiles.allSatisfy { HubDownloader.fileIsNonempty(folder.appendingPathComponent($0)) }
     }
 }

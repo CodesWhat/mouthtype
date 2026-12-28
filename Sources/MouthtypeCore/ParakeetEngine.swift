@@ -97,7 +97,14 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
             return PrepareTimings(downloadSeconds: 0, loadSeconds: 0, downloaded: false)
         }
         let clock = ContinuousClock()
-        await ModelCacheAdoption.adoptCache(of: version == .v2 ? .parakeetV2 : .parakeetV3, pin: version == .v2 ? ModelPins.parakeetV2 : ModelPins.parakeetV3)
+        // A local, so the `@Sendable` loads below don't capture the actor.
+        let version = self.version
+        let pin = version == .v2 ? ModelPins.parakeetV2 : ModelPins.parakeetV3
+        let vadFolder = ModelCacheAdoption.cacheFolder(for: .vad)
+        // A clone left by a killed load goes back before anything calls a model missing.
+        ModelKeeper.recover(modelDirectory, pin: pin)
+        ModelKeeper.recover(vadFolder, pin: ModelPins.sileroVAD)
+        await ModelCacheAdoption.adoptCache(of: version == .v2 ? .parakeetV2 : .parakeetV3, pin: pin)
         await ModelCacheAdoption.adoptCache(of: .vad, pin: ModelPins.sileroVAD)
         let alreadyPresent = AsrModels.modelsExist(at: modelDirectory, version: version)
         let tracker = OSAllocatedUnfairLock(initialState: StagedDownloadTracker(stageBytes: Self.downloadStageBytes(for: version)))
@@ -109,41 +116,47 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
 
         var directory = modelDirectory
         let downloadTime = try await clock.measure {
-            directory = try await AsrModels.download(
-                version: version,
-                progressHandler: { progress in
-                    guard let report else { return }
-                    let event: StagedDownloadTracker.Event
-                    switch progress.phase {
-                    case .listing: event = .listing
-                    case .downloading: event = .downloading
-                    case let .compiling(modelName): event = modelName.isEmpty ? .finished : .compiling
-                    }
-                    let (update, complete) = tracker.withLock { ($0.update(fraction: progress.fractionCompleted, event: event), $0.isComplete) }
-                    // Compiling one model while the next still downloads is not the compile stage the user waits on.
-                    let stage: EnginePreparation = complete ? .compiling : .progress(update)
-                    Task { await report(stage) }
-                })
+            directory = try await ModelKeeper.keeping(modelDirectory, pin: pin) {
+                try await AsrModels.download(
+                    version: version,
+                    progressHandler: { progress in
+                        guard let report else { return }
+                        let event: StagedDownloadTracker.Event
+                        switch progress.phase {
+                        case .listing: event = .listing
+                        case .downloading: event = .downloading
+                        case let .compiling(modelName): event = modelName.isEmpty ? .finished : .compiling
+                        }
+                        let (update, complete) = tracker.withLock { ($0.update(fraction: progress.fractionCompleted, event: event), $0.isComplete) }
+                        // Compiling one model while the next still downloads is not the compile stage the user waits on.
+                        let stage: EnginePreparation = complete ? .compiling : .progress(update)
+                        Task { await report(stage) }
+                    })
+            }
         }
         await report?(.loadingModel)
         let newManager = AsrManager(config: .default)
         var newDetector: VadManager?
         let loadTime = try await clock.measure {
-            let models = try await AsrModels.load(from: directory, version: version)
+            let models = try await ModelKeeper.keeping(modelDirectory, pin: pin) { [directory] in
+                try await AsrModels.load(from: directory, version: version)
+            }
             try await newManager.loadModels(models)
             loadedModels = models
-            newDetector = try await VadManager(
-                config: VadConfig(defaultThreshold: 0.5),
-                progressHandler: { progress in
-                    guard let report else { return }
-                    let stage: EnginePreparation
-                    switch progress.phase {
-                    case .listing: stage = .downloading(fraction: 0)
-                    case .downloading: stage = .downloading(fraction: progress.fractionCompleted)
-                    case .compiling: stage = .compiling
-                    }
-                    Task { await report(stage) }
-                })
+            newDetector = try await ModelKeeper.keeping(vadFolder, pin: ModelPins.sileroVAD) {
+                try await VadManager(
+                    config: VadConfig(defaultThreshold: 0.5),
+                    progressHandler: { progress in
+                        guard let report else { return }
+                        let stage: EnginePreparation
+                        switch progress.phase {
+                        case .listing: stage = .downloading(fraction: 0)
+                        case .downloading: stage = .downloading(fraction: progress.fractionCompleted)
+                        case .compiling: stage = .compiling
+                        }
+                        Task { await report(stage) }
+                    })
+            }
             var state = TdtDecoderState.make(decoderLayers: await newManager.decoderLayerCount)
             _ = try await newManager.transcribe([Float](repeating: 0, count: 16_000), decoderState: &state, language: version == .v3 ? DictationLanguageRequest.english.parakeetHint : nil)
         }
