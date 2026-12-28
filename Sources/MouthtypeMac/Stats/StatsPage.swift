@@ -82,17 +82,17 @@ struct StatsPage: View {
     var overview: some View {
         VStack(alignment: .leading, spacing: 0) {
             StatsHero(report: report).padding(.top, 4)
-            StatsTapeSection(takes: snapshot.todayTakes, nowSeconds: nowSeconds, typingWPM: report.typingWPM)
+            StatsTapeSection(takes: snapshot.todayTakes, nowSeconds: nowSeconds, typingWPM: report.typingWPM).statsSection()
                 .padding(.top, Self.groupGap)
             StatsColumns(minimumColumnWidth: 160) {
-                StatsSpeedColumn(report: report)
-                StatsStreakColumn(daily: snapshot.daily, current: report.currentStreakDays, longest: report.longestStreakDays)
-                StatsDayColumn(hourly: snapshot.hourlyWords)
+                StatsSpeedColumn(report: report).statsSection(fillsHeight: true)
+                StatsStreakColumn(daily: snapshot.daily, current: report.currentStreakDays, longest: report.longestStreakDays).statsSection(fillsHeight: true)
+                StatsDayColumn(hourly: snapshot.hourlyWords).statsSection(fillsHeight: true)
             }
             .padding(.top, Self.groupGap)
             StatsColumns(minimumColumnWidth: 300) {
-                StatsHighScores(records: snapshot.records, today: today)
-                if let achievements { StatsRecentTrophies(model: achievements, today: today) }
+                StatsHighScores(records: snapshot.records, today: today).statsSection(fillsHeight: true)
+                if let achievements { StatsRecentTrophies(model: achievements, today: today).statsSection(fillsHeight: true) }
             }
             .padding(.top, Self.groupGap)
         }
@@ -110,7 +110,7 @@ struct StatsPage: View {
     }
 }
 
-/// Columns of equal width side by side, stacked when the page is too narrow for all of them.
+/// Columns of equal width side by side, each as tall as the tallest, stacked at their own heights when the page is too narrow for all of them.
 struct StatsColumns: Layout {
     var minimumColumnWidth: CGFloat
     var spacing: CGFloat = StatsPage.columnGap
@@ -137,7 +137,7 @@ struct StatsColumns: Layout {
             for (index, view) in subviews.enumerated() {
                 view.place(
                     at: CGPoint(x: bounds.minX + CGFloat(index) * (each + spacing), y: bounds.minY), anchor: .topLeading,
-                    proposal: ProposedViewSize(width: each, height: nil))
+                    proposal: ProposedViewSize(width: each, height: bounds.height))
             }
         } else {
             var y = bounds.minY
@@ -678,5 +678,17 @@ struct StatsHighScores: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(value ?? "none yet")" + (detail.isEmpty ? "" : ", \(detail)"))
+    }
+}
+
+private extension View {
+    /// The light background behind a section. `fillsHeight` stretches it to the height it is offered, for cards in a row.
+    func statsSection(fillsHeight: Bool = false) -> some View {
+        frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(DesignPalette.soft)
+                    .padding(-12)
+            }
     }
 }
