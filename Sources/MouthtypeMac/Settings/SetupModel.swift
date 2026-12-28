@@ -282,8 +282,8 @@ import Observation
     var holdsToTalk: Bool { RecordingModePreference.current(defaults) == .hold && diagnostics.shortcut?.isCapsLock != true }
 
     /// Takes the user's shortcut while the shortcut check is showing, so the press starts no take. True when the event is
-    /// taken. A press taken keeps its release even if the step has changed by then. A press of the mouse trigger is taken
-    /// too, but says nothing about the shortcut.
+    /// taken. A press taken keeps its release even if the step has changed by then. A press of the mouse button or
+    /// the trigger key is taken too, but says nothing about the shortcut.
     func interceptShortcut(_ event: HotkeyEvent, recording: Bool, fromMouse: Bool = false) -> Bool {
         switch event {
         case .pressed:

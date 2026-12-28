@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- On Mac, dictate with a foot pedal or macro key that sends F13 to F18 or F20, while Fn or your shortcut keeps working. Choose it under Settings > General > Pedal or key.
+
+### Fixed
+
+- On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added

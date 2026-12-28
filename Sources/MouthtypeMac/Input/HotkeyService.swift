@@ -20,15 +20,18 @@ final class HotkeyService {
         var observesKeys: Bool
         /// An extra mouse button that dictates like the shortcut. `.none` installs no mouse tap at all.
         var mouseTrigger: MouseTrigger
+        /// A function key that dictates like the shortcut. `.none` registers nothing.
+        var triggerKey: TriggerKey
 
         init(
             source: HotkeySource = .fnFlag, configuration: GestureConfiguration = .default, observesKeys: Bool = false,
-            mouseTrigger: MouseTrigger = .none
+            mouseTrigger: MouseTrigger = .none, triggerKey: TriggerKey = .none
         ) {
             self.source = source
             self.configuration = configuration
             self.observesKeys = observesKeys
             self.mouseTrigger = mouseTrigger
+            self.triggerKey = triggerKey
         }
     }
 
@@ -52,6 +55,9 @@ final class HotkeyService {
     /// Every sample either tap delivers, before it reaches the processor. For the probes.
     var sampleObserver: (@MainActor (TapSample) -> Void)?
 
+    /// What can press. The first to start a held take owns it until it lets go.
+    private enum PressSource { case shortcut, mouse, triggerKey }
+
     private struct Slot {
         var tap: (any TapHandle)?
         var recovery = TapRecovery()
@@ -66,6 +72,7 @@ final class HotkeyService {
     private let system: any HotkeySystem
     private let keys: any HotKeyRegistering
     private let escapeKeys: any HotKeyRegistering
+    private let triggerKeys: any HotKeyRegistering
     private let now: @MainActor () -> UInt64
     /// The shortcut macOS is holding for us while there's no Accessibility access, so no tap. Nil in tap mode.
     private var heldShortcut: DictationShortcut?
@@ -81,6 +88,14 @@ final class HotkeyService {
     private var engine: GestureEngine
     private var mapper: HotkeyInputMapper
     private var mouseMapper = MouseInputMapper()
+    private var keyMapper = MouseInputMapper()
+    /// The choice `triggerKeys` was last registered for. It lags `options` while the old key still holds a take.
+    private var registeredTriggerKey = TriggerKey.none
+    /// Whose press started the held take. A locked take belongs to nobody.
+    private var owner: PressSource?
+    private var lastPress: PressSource?
+    /// The shortcut went down during another source's take, so it does nothing until it's fully up.
+    private var shortcutSpent = false
     private var thread: TapThread?
     private var slots: [TapRole: Slot] = [:]
     private var secureInput = false
@@ -95,12 +110,14 @@ final class HotkeyService {
         options: Options, otherKeysHeld: @escaping @MainActor ([UInt16]) -> Bool, system: any HotkeySystem = LiveHotkeySystem(),
         keys: any HotKeyRegistering = GlobalShortcuts(signature: 0x4D54_444B),  // 'MTDK'
         escapeKeys: any HotKeyRegistering = GlobalShortcuts(signature: 0x4D54_4553),  // 'MTES'
+        triggerKeys: any HotKeyRegistering = GlobalShortcuts(signature: 0x4D54_544B),  // 'MTTK'
         now: @escaping @MainActor () -> UInt64 = HostClock.now
     ) {
         self.options = options
         self.system = system
         self.keys = keys
         self.escapeKeys = escapeKeys
+        self.triggerKeys = triggerKeys
         self.now = now
         otherKeysHeldProbe = otherKeysHeld
         engine = GestureEngine(configuration: options.configuration)
@@ -139,8 +156,27 @@ final class HotkeyService {
     /// Whether the last `.pressed` sent came from the mouse trigger and not the keyboard.
     private(set) var pressFromMouse = false
 
+    /// Whether the last `.pressed` sent came from the trigger key.
+    private(set) var pressFromTriggerKey = false
+    private(set) var triggerKeyState: TriggerKeyState = .off {
+        didSet { if triggerKeyState != oldValue { onTriggerKeyStateChange?() } }
+    }
+    var onTriggerKeyStateChange: (@MainActor () -> Void)?
+
     /// The mouse button is down and its press was passed to the engine (not refused).
     private var mouseHeld: Bool { mouseMapper.held }
+
+    /// The owner of the held take, while it's still down.
+    private var holding: PressSource? {
+        switch owner {
+        case .shortcut?: mapper.hotkeyHeld ? .shortcut : nil
+        case .mouse?: mouseMapper.held ? .mouse : nil
+        case .triggerKey?: keyMapper.held ? .triggerKey : nil
+        case nil: nil
+        }
+    }
+
+    private var armedKeyCode: UInt16? { UInt16(exactly: shared.triggerKeyCode.load(ordering: .relaxed)) }
 
     // MARK: - Lifecycle
 
@@ -203,6 +239,7 @@ final class HotkeyService {
                 self.monitorTick(runWatchdog: tick % Self.watchdogEveryTicks == 0)
             }
         }
+        registerTriggerKey()
         refreshHealth()
         Log.hotkey.info("tap created, health \(self.health.statusText, privacy: .public)")
     }
@@ -219,6 +256,7 @@ final class HotkeyService {
             release: { [weak self] in self?.hotKey(.keyUp, shortcut.keyCode, flags: 0) })
         guard registered else { throw StartError.hotKeyRefused }
         heldShortcut = shortcut
+        registerTriggerKey()
         secureInput = false
         if engine.isRecording { holdEscape(true) }
         refreshHealth()
@@ -278,7 +316,7 @@ final class HotkeyService {
     }
 
     private func moveToTapsIfDue() {
-        guard tapsDue, !engine.isRecording, !mapper.hotkeyHeld else { return }
+        guard tapsDue, !engine.isRecording, !mapper.hotkeyHeld, !keyMapper.held else { return }
         stop()
         do { try start() } catch {
             Log.hotkey.error("taps not started: \(String(describing: error), privacy: .public)")
@@ -295,6 +333,7 @@ final class HotkeyService {
     func stop() {
         keys.unregisterAll()
         escapeKeys.unregisterAll()
+        dropTriggerKey()
         heldShortcut = nil
         tapsDue = false
         consumer?.cancel()
@@ -316,6 +355,9 @@ final class HotkeyService {
         engine = GestureEngine(configuration: options.configuration)
         mapper = HotkeyInputMapper(source: options.source)
         mouseMapper.reset()
+        owner = nil
+        lastPress = nil
+        shortcutSpent = false
         health = .off
     }
 
@@ -395,6 +437,52 @@ final class HotkeyService {
         return interrupted
     }
 
+    /// Changes the trigger key without touching a take. A key that is down holding one stays until it lets go or the
+    /// take ends, so what was said is kept.
+    func switchTriggerKey(_ key: TriggerKey) {
+        options.triggerKey = key
+        applyTriggerKey()
+    }
+
+    private func applyTriggerKey() {
+        guard options.triggerKey != registeredTriggerKey, !(keyMapper.held && engine.isRecording) else { return }
+        registerTriggerKey()
+    }
+
+    /// Carbon holds the key with or without Accessibility. A refusal or a clash leaves the shortcut working.
+    private func registerTriggerKey() {
+        dropTriggerKey()
+        let key = options.triggerKey
+        registeredTriggerKey = key
+        guard isRunning, let code = key.keyCode else { return }
+        if let shortcut, shortcut.keyCode == code, shortcut.modifiers == 0 {
+            triggerKeyState = .clash
+            return
+        }
+        let registered = triggerKeys.register(
+            .init(keyCode: Int(code), modifiers: 0), action: { [weak self] in self?.triggerKey(down: true) },
+            release: { [weak self] in self?.triggerKey(down: false) })
+        if registered { shared.triggerKeyCode.store(Int(code), ordering: .relaxed) }
+        triggerKeyState = registered ? .listening : .refused
+    }
+
+    private func dropTriggerKey() {
+        triggerKeys.unregisterAll()
+        shared.triggerKeyCode.store(-1, ordering: .relaxed)
+        keyMapper.reset()
+        registeredTriggerKey = .none
+        triggerKeyState = .off
+    }
+
+    private func triggerKey(down: Bool) {
+        let key = registeredTriggerKey
+        // A press while the key still counts as down means its release was lost, to a lock or sleep.
+        if down, keyMapper.held { process(button: MouseSample(isDown: false, flags: 0, timestamp: now()), from: .triggerKey) }
+        // That release may have moved to a newly chosen key, which makes this press the old one's.
+        if key == registeredTriggerKey { process(button: MouseSample(isDown: down, flags: 0, timestamp: now()), from: .triggerKey) }
+        moveToTapsIfDue()
+    }
+
     /// Whether a hands-free take is on.
     var holdsLockedTake: Bool { engine.isLocked }
 
@@ -407,17 +495,25 @@ final class HotkeyService {
         moveToTapsIfDue()
     }
 
-    /// The controller ended a take, or refused its press. Only a held hot key needs telling: a release lost to a lock or
-    /// sleep would leave the engine recording and Esc held. A newer take is left alone.
+    /// The controller ended a take, or refused its press. Only the Carbon keys, a held shortcut and the trigger key,
+    /// need telling: a release lost to a lock or sleep would leave the engine recording and Esc held. A newer take is
+    /// left alone.
     func takeEnded(startedAt: UInt64) {
-        guard heldShortcut != nil else { return }
+        let keyTake = keyMapper.held && takeStart == startedAt
+        guard heldShortcut != nil || keyTake else { return }
         if engine.isRecording {
             guard takeStart == nil || takeStart == startedAt else { return }
-            // With the mapper cleared too, a release that still arrives does nothing.
+        }
+        if engine.isRecording || keyTake {
+            // With the mappers cleared too, a release that still arrives does nothing.
             engine = GestureEngine(configuration: options.configuration)
-            mapper = HotkeyInputMapper(source: options.source)
+            // With the taps up the shortcut's own state is still true, so it's kept.
+            if heldShortcut != nil { mapper = HotkeyInputMapper(source: options.source) }
+            mapper.lockedRecording = false
+            keyMapper.reset()
             setRecording(false)
         }
+        applyTriggerKey()
         moveToTapsIfDue()
     }
 
@@ -432,6 +528,7 @@ final class HotkeyService {
             guard engine.beginExternalLock() else { return }
         }
         takeStart = nil
+        owner = nil
         mapper.lockedRecording = true
         setRecording(true)
     }
@@ -465,15 +562,46 @@ final class HotkeyService {
 
     /// The chosen mouse button, mapped to an Fn-held chord so the keyboard trigger's rules apply unchanged.
     func process(mouse sample: MouseSample) {
+        process(button: sample, from: .mouse)
+    }
+
+    /// The mouse button and the trigger key.
+    private func process(button sample: MouseSample, from source: PressSource) {
+        // Someone else's hold: this press does nothing, and its release then finds the button not held.
+        if sample.isDown, let holding, holding != source { return }
         let probe = otherKeysHeldProbe
-        // The keyboard trigger is already down: the button adds nothing, and its release must not end that take.
-        if sample.isDown, mapper.hotkeyHeld { return }
-        guard let mapped = mouseMapper.map(sample, otherKeysHeld: { probe([]) }) else { return }
+        let excluded = armedKeyCode.map { [$0] } ?? []
+        // As for the shortcut: no key-state read without Accessibility.
+        let asks = heldShortcut == nil
+        let mapped =
+            source == .mouse
+            ? mouseMapper.map(sample, otherKeysHeld: { asks && probe(excluded) })
+            : keyMapper.map(sample, otherKeysHeld: { asks && probe(excluded) })
+        defer { if source == .triggerKey, !sample.isDown { applyTriggerKey() } }
+        guard let mapped else { return }
+        if sample.isDown {
+            press(from: source, nanos: mapped.timestampNanos)
+        } else if let holding, holding != source {
+            return
+        }
         guard let gesture = engine.process(mapped.keyEvent, now: Self.date(nanos: mapped.timestampNanos)) else { return }
-        dispatch(gesture, nanos: mapped.timestampNanos)
+        dispatch(gesture, nanos: mapped.timestampNanos, from: source)
+    }
+
+    /// A press on its way to the engine.
+    private func press(from source: PressSource, nanos: UInt64) {
+        // A tap another source left mustn't pair with this one into a hands-free lock.
+        if source != lastPress { engine.forgetLastTap() }
+        lastPress = source
+        owner = nil
+        // Toggle mode waits for the release of the press that started a locked take, which another source never sends.
+        if engine.isLocked { _ = engine.process(KeyEvent(key: nil, modifiers: []), now: Self.date(nanos: nanos)) }
+        if source != .shortcut, mapper.hotkeyHeld { shortcutSpent = true }
     }
 
     func process(_ sample: TapSample) {
+        // The trigger key's own events come through Carbon. Here they're neither the shortcut nor typing.
+        if shared.isTriggerKey(sample, shortcut: shortcut, shortcutDown: mapper.hotkeyHeld) { return }
         sampleObserver?(sample)
         // Past the release there is no gesture for Esc to cancel, so it goes straight to the controller.
         if processing, !engine.isRecording, !mapper.hotkeyHeld, sample.kind == .keyDown, !sample.isAutorepeat,
@@ -482,16 +610,9 @@ final class HotkeyService {
             eventSink.yield(.cancelled(reason: .escape))
             return
         }
-        if mouseHeld, !mapper.hotkeyHeld, engine.isRecording, !engine.isLocked, !sample.isAutorepeat,
-            sample.kind == .keyDown, sample.userData != SyntheticEvents.stamp
-        {
-            // Keys typed during a mouse hold follow the keyboard's rules: Esc cancels, another key early discards.
-            if sample.keyCode == FnCombos.spaceKeyCode, let gesture = engine.lockFromChord() {
-                dispatch(gesture, nanos: sample.timestamp)
-                return
-            }
-            let keyEvent = KeyEvent(key: Key(code: sample.keyCode), modifiers: [.fn])
-            if let gesture = engine.process(keyEvent, now: Self.date(nanos: sample.timestamp)) { dispatch(gesture, nanos: sample.timestamp) }
+        if !mapper.hotkeyHeld { shortcutSpent = false }
+        if holding == .mouse || holding == .triggerKey {
+            processDuringButtonHold(sample)
             return
         }
         if isLockChord(sample) {
@@ -501,10 +622,15 @@ final class HotkeyService {
         var excluded: [UInt16] = []
         if let swallowedKey { excluded.append(swallowedKey) }
         if let shortcut { excluded.append(shortcut.keyCode) }
+        if let armedKeyCode { excluded.append(armedKeyCode) }
         // Reading key state could raise an Input Monitoring prompt, so the held hot key asks nothing.
         let probe = otherKeysHeldProbe
         let asks = heldShortcut == nil
+        let wasDown = mapper.hotkeyHeld
         guard let mapped = mapper.map(sample, otherKeysHeld: { asks && probe(excluded) }) else { return }
+        // A spent shortcut only gets to let go, which clears a dirty chord, and to pass on Esc.
+        if shortcutSpent, mapper.hotkeyHeld, sample.keyCode != TapPolicy.escapeKeyCode { return }
+        if !wasDown, mapper.hotkeyHeld { press(from: .shortcut, nanos: mapped.timestampNanos) }
         if shortcut?.isCapsLock == true, sample.kind == .flagsChanged, sample.keyCode == 57 {
             if engine.isLocked {
                 engine.endLock()
@@ -520,6 +646,29 @@ final class HotkeyService {
         dispatch(gesture, nanos: mapped.timestampNanos)
     }
 
+    /// While the mouse or trigger key holds a take the shortcut is only tracked, and typed keys follow these rules:
+    /// Esc cancels, Space locks, another key early discards.
+    private func processDuringButtonHold(_ sample: TapSample) {
+        _ = mapper.map(sample, otherKeysHeld: { false })
+        let shortcutDown = mapper.hotkeyHeld
+        if shortcutDown { shortcutSpent = true }
+        // Caps Lock counts as down until its next press, which would then be ignored too.
+        if shortcut?.isCapsLock == true { mapper.resetCapsLockHold() }
+        guard sample.kind == .keyDown, !sample.isAutorepeat, sample.userData != SyntheticEvents.stamp,
+            engine.isRecording, !engine.isLocked
+        else { return }
+        // The shortcut's own key is a press of the shortcut, not typing.
+        if shortcutDown, sample.keyCode == swallowedKey ?? shortcut?.keyCode { return }
+        if sample.keyCode == FnCombos.spaceKeyCode, let gesture = engine.lockFromChord() {
+            dispatch(gesture, nanos: sample.timestamp)
+            return
+        }
+        // A key typed with the shortcut down is a combo of its own, such as Fn+Delete.
+        if shortcutDown, sample.keyCode != TapPolicy.escapeKeyCode { return }
+        let keyEvent = KeyEvent(key: Key(code: sample.keyCode), modifiers: [.fn])
+        if let gesture = engine.process(keyEvent, now: Self.date(nanos: sample.timestamp)) { dispatch(gesture, nanos: sample.timestamp) }
+    }
+
     /// Space while the hotkey is held and a recording is in progress: the hands-free toggle.
     private func isLockChord(_ sample: TapSample) -> Bool {
         sample.kind == .keyDown && !sample.isAutorepeat && sample.keyCode == FnCombos.spaceKeyCode
@@ -527,16 +676,19 @@ final class HotkeyService {
             && sample.userData != SyntheticEvents.stamp && mapper.hotkeyHeld && engine.isRecording && !engine.isLocked
     }
 
-    private func dispatch(_ gesture: GestureEvent, nanos: UInt64) {
+    private func dispatch(_ gesture: GestureEvent, nanos: UInt64, from source: PressSource = .shortcut) {
         defer { mapper.lockedRecording = engine.isLocked }
         switch gesture {
         case .pressed:
             takeStart = nanos
+            owner = engine.isLocked ? nil : source
             setRecording(true)
-            pressFromMouse = mouseHeld && !mapper.hotkeyHeld
+            pressFromMouse = source == .mouse
+            pressFromTriggerKey = source == .triggerKey
             eventSink.yield(.pressed(at: nanos))
             if engine.isLocked { eventSink.yield(.locked(at: nanos, trigger: .toggle)) }
         case let .locked(trigger):
+            owner = nil
             eventSink.yield(.locked(at: nanos, trigger: trigger))
             refreshHealth()
         case .released:

@@ -44,6 +44,14 @@
 | The Notch style's wing widths come from the notch measurements macOS reports, and the tab's top-flush placement under AppKit and its fallback in a scaled display mode (such as Scale to Fit Below Built-in Camera) were only checked with stubbed screen metrics. None of it has had a physical check on a notched Mac or after a display change. | Use another style if the tab doesn't line up with your notch. |
 | The Hi-Fi card falls back to the Classic card for text its pixel font can't draw, including any accented letter. The font would drop the accent or show a question mark. | Nothing to do. The card shows your text in the Classic style instead, and the text is unchanged. |
 
+## Pedal or key
+
+- It hasn't been tried with a real pedal or macro key.
+- macOS can accept the key and still send Mouthtype nothing if another app holds it exclusively.
+- F14 and F15 can be brightness keys on some keyboards.
+- A pedal that only sends Page Down or a letter isn't supported.
+- Without Accessibility it works only while your dictation shortcut is one macOS can hold.
+
 ## Paste with formatting
 
 - It hasn't been tried in live apps yet. It was checked with tests on private clipboards and a text view inside the test.

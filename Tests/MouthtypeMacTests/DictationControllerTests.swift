@@ -3828,6 +3828,56 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
     }
 
+    /// The Fn key, the mouse button and the trigger key on one controller: a second press during a hold adds nothing.
+    @Test(arguments: TriggerKeyTests.Presser.allCases, TriggerKeyTests.Presser.allCases)
+    func overlappingPressesMakeOneTake(first: TriggerKeyTests.Presser, second: TriggerKeyTests.Presser) async throws {
+        guard first != second else { return }
+        for ownerLetsGoFirst in [true, false] {
+            let rig = Rig()
+            let trigger = FakeHotKeys()
+            let time = TestCell(keyDown)
+            let system = UntrustedSystem()
+            system.isProcessTrusted = true
+            let service = HotkeyService(
+                options: .init(mouseTrigger: .middle, triggerKey: .f13), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+                escapeKeys: FakeHotKeys(), triggerKeys: trigger, now: { time.value })
+            try service.start()
+            rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+            rig.controller.onLockEnded = { service.releaseLock() }
+            let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+            defer { service.stop(); consumer.cancel() }
+            func set(_ presser: TriggerKeyTests.Presser, down: Bool, at nanos: UInt64) {
+                time.value = nanos
+                switch presser {
+                case .shortcut:
+                    let flags = down ? CGEventFlags.maskSecondaryFn.rawValue : 0
+                    service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: nanos))
+                case .mouse: service.process(mouse: .init(isDown: down, flags: 0, timestamp: nanos))
+                case .key: down ? trigger.press() : trigger.release()
+                }
+            }
+            set(first, down: true, at: keyDown)
+            await rig.until { rig.log.contains("capture.start") }
+            await rig.settle()
+            set(second, down: true, at: keyDown + 200_000_000)
+            await rig.settle()
+            set(ownerLetsGoFirst ? first : second, down: false, at: keyDown + 1_000_000_000)
+            await rig.settle()
+            if !ownerLetsGoFirst { #expect(rig.controller.phase == .recording) }
+            set(ownerLetsGoFirst ? second : first, down: false, at: keyUp)
+            await rig.until { rig.controller.phase != .recording }
+            await rig.controller.waitForProcessing()
+            await rig.settle()
+            #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
+            #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
+            #expect(rig.inserter.delivered == ["Hello world."])
+            #expect(rig.log.all.filter { $0 == "store.recordInsertion" }.count == 1)
+            #expect(rig.store.finishes.isEmpty)
+            #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
+            #expect(!service.keyTapInstalled)
+        }
+    }
+
     @Test func aDiscardNeverEndsAHandsFreeRecording() async {
         let rig = Rig()
         await rig.lockIn()

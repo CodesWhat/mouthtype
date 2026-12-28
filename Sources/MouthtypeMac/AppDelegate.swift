@@ -182,6 +182,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
                 onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
                 onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
+                onTriggerKeyChanged: { [weak self] key in self?.hotkeyService?.switchTriggerKey(key) },
+                triggerKeyState: { [weak self] in self?.hotkeyService?.triggerKeyState ?? .off },
                 onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
                 isRecording: { [weak self] in self?.dictation?.phase == .recording },
                 isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
@@ -800,7 +802,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         dictation.interceptHotkey = { [weak self, weak dictation] event in
             guard let self,
                 self.setupModel.interceptShortcut(
-                    event, recording: dictation?.phase == .recording, fromMouse: self.hotkeyService?.pressFromMouse == true)
+                    event, recording: dictation?.phase == .recording,
+                    fromMouse: self.hotkeyService?.pressFromMouse == true || self.hotkeyService?.pressFromTriggerKey == true)
             else { return false }
             // A lock taken here has no take to end it.
             if case .locked = event { self.hotkeyService?.releaseLock() }
@@ -1333,12 +1336,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? makeHotkeyService(
                 .init(
                     source: source, configuration: .init(recordingMode: RecordingModePreference.current()),
-                    mouseTrigger: MouseTriggerPreference.current()))
+                    mouseTrigger: MouseTriggerPreference.current(), triggerKey: TriggerKeyPreference.current()))
         service.onHealthChange = { [weak self] health in
             Log.hotkey.info("health \(health.statusText, privacy: .public)")
             self?.systemSection.update(hotkeyHealth: health)
             self?.diagnostics.hotkeyHealth = health
         }
+        service.onTriggerKeyStateChange = { [weak self] in self?.builtSettingsWindow?.model.refreshTriggerKeyState() }
         service.onWatchdog = { [weak self] in self?.verifyRemap() }
         service.onAccessibilityLost = { [weak self] in _ = self?.accessibility.tick() }
         service.onStopped = { [weak self] in

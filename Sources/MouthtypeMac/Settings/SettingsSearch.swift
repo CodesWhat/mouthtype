@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Every row the Settings panel can show. A row can only be drawn through one of these, so whatever is on a page is also searchable.
 enum SettingID: Hashable {
-    case shortcut, recordingBehavior, language, autoDetect, matchKeyboard, mouseButton, sounds, liveWords, quietAudio
+    case shortcut, recordingBehavior, language, autoDetect, matchKeyboard, mouseButton, triggerKey, sounds, liveWords, quietAudio
     case microphone, inputs, bluetoothReady, microphoneTest, microphonePriority, priorityFallback
     case launchAtLogin, showInDock, autoUpdates, updates, achievements
     case microphonePermission, accessibilityPermission, speechModel, cleanupModel, shortcutListener, howDictationWorks, globeKey
@@ -20,7 +20,7 @@ enum SettingID: Hashable {
     /// Page order, which is also the order search results come in.
     static var all: [SettingID] {
         let head: [SettingID] = [
-            .shortcut, .recordingBehavior, .language, .autoDetect, .matchKeyboard, .mouseButton, .sounds, .liveWords, .quietAudio,
+            .shortcut, .recordingBehavior, .language, .autoDetect, .matchKeyboard, .mouseButton, .triggerKey, .sounds, .liveWords, .quietAudio,
             .microphone, .inputs, .bluetoothReady, .microphoneTest, .microphonePriority, .priorityFallback,
             .launchAtLogin, .showInDock, .autoUpdates, .updates, .achievements,
             .microphonePermission, .accessibilityPermission, .speechModel, .cleanupModel, .shortcutListener, .howDictationWorks,
@@ -135,6 +135,10 @@ struct SettingsCatalog {
             return make(.general, "Dictation", "Match keyboard", "Use your current keyboard\u{2019}s language for each take, when Mouthtype supports it.")
         case .mouseButton:
             return make(.general, "Dictation", "Mouse button", "An extra mouse button that works like the shortcut.")
+        case .triggerKey:
+            return make(
+                .general, "Dictation", "Pedal or key", "A key your pedal or macro key sends. It works like the shortcut.",
+                keywords: "foot macro keypad F13 F14 F15 F16 F17 F18 F20")
         case .sounds:
             return make(.general, "While recording", "Recording sounds", "A small cue when you start and finish.")
         case .liveWords:

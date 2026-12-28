@@ -1,0 +1,561 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+import MouthtypeCore
+import MouthtypeTestSupport
+import Testing
+@testable import MouthtypeMac
+
+@MainActor @Suite struct TriggerKeyTests {
+    /// What can press. `shortcut` is Fn with the taps up, and ⌘D as a held hot key without Accessibility.
+    enum Presser: CaseIterable, Sendable { case shortcut, mouse, key }
+
+    private nonisolated static let fn = CGEventFlags.maskSecondaryFn.rawValue
+    private nonisolated static let command = CGEventFlags.maskCommand.rawValue
+    private nonisolated static let shift = CGEventFlags.maskShift.rawValue
+    private nonisolated static let commandD = DictationShortcut(keyCode: 2, modifiers: command, keyName: "D")
+    private nonisolated static let bareF13 = DictationShortcut(keyCode: 105, keyName: "F13")
+    private nonisolated static let f13 = GlobalShortcuts.Shortcut(keyCode: kVK_F13, modifiers: 0)
+    private nonisolated static let f14 = GlobalShortcuts.Shortcut(keyCode: kVK_F14, modifiers: 0)
+
+    /// The service over fake taps and fake hot keys, so nothing real is registered or read.
+    private final class Rig {
+        let system = UntrustedSystem()
+        let keys = FakeHotKeys()
+        let escape = FakeHotKeys()
+        let trigger = FakeHotKeys()
+        var time: UInt64 = 1_000_000_000
+        /// What each key-state probe was told to leave out.
+        var probes: [[UInt16]] = []
+        private(set) var service: HotkeyService!
+        private let source: HotkeySource
+        private var seen: [HotkeyEvent] = []
+        private var reader: Task<Void, Never>?
+
+        @MainActor init(_ source: HotkeySource?, trusted: Bool, mode: RecordingMode, refused: Bool) throws {
+            self.source = source ?? (trusted ? .fnFlag : .shortcut(TriggerKeyTests.commandD))
+            system.isProcessTrusted = trusted
+            trigger.refuses = refused
+            service = HotkeyService(
+                options: .init(source: self.source, configuration: .init(recordingMode: mode), mouseTrigger: .middle, triggerKey: .f13),
+                otherKeysHeld: { [unowned self] excluded in
+                    probes.append(excluded)
+                    return false
+                },
+                system: system, keys: keys, escapeKeys: escape, triggerKeys: trigger, now: { [unowned self] in time })
+            reader = Task { [weak self, events = service.events] in
+                for await event in events { self?.seen.append(event) }
+            }
+            try service.start()
+        }
+
+        /// Whether the take is still being listened for: the key tap with the taps up, Esc held without them.
+        @MainActor var recording: Bool { system.isProcessTrusted ? service.keyTapInstalled : !escape.shortcuts.isEmpty }
+
+        @MainActor func wait(_ seconds: Double) { time += UInt64(seconds * 1_000_000_000) }
+
+        @MainActor func down(_ presser: Presser) { set(presser, down: true) }
+        @MainActor func up(_ presser: Presser) { set(presser, down: false) }
+
+        /// A press too short to count as a hold.
+        @MainActor func tap(_ presser: Presser) {
+            down(presser)
+            wait(0.05)
+            up(presser)
+        }
+
+        @MainActor private func set(_ presser: Presser, down: Bool) {
+            switch presser {
+            case .mouse: service.process(mouse: MouseSample(isDown: down, flags: 0, timestamp: time))
+            case .key: down ? trigger.press() : trigger.release()
+            case .shortcut:
+                guard system.isProcessTrusted else { return down ? keys.press() : keys.release() }
+                switch source {
+                case .fnFlag: send(.flagsChanged, 63, flags: down ? TriggerKeyTests.fn : 0)
+                case .remapped(let code): send(down ? .keyDown : .keyUp, code)
+                case .shortcut(let shortcut): send(down ? .keyDown : .keyUp, shortcut.keyCode, flags: shortcut.modifiers)
+                }
+            }
+        }
+
+        /// One sample as a tap delivers it.
+        @MainActor func send(_ kind: TapSample.Kind, _ keyCode: UInt16, flags: UInt64 = 0) {
+            service.process(TapSample(kind: kind, keyCode: keyCode, flags: flags, timestamp: time))
+        }
+
+        /// Shift going down or up while the shortcut stays held.
+        @MainActor func shiftKey(down: Bool) {
+            let held = source == .fnFlag ? TriggerKeyTests.fn : 0
+            send(.flagsChanged, 56, flags: held | (down ? TriggerKeyTests.shift : 0))
+        }
+
+        /// Everything reported since the last look, by name, once at least `count` events are in.
+        @MainActor func events(_ count: Int) async -> [String] {
+            await pollUntil { seen.count >= count }
+            for _ in 0..<20 { await Task.yield() }
+            defer { seen = [] }
+            return seen.map { event -> String in
+                switch event {
+                case .pressed: "pressed"
+                case .released: "released"
+                case .locked: "locked"
+                case .cancelled: "cancelled"
+                case .discarded: "discarded"
+                }
+            }
+        }
+    }
+
+    private func makeRig(_ source: HotkeySource? = nil, trusted: Bool = true, mode: RecordingMode = .hold, refused: Bool = false) throws -> Rig {
+        try Rig(source, trusted: trusted, mode: mode, refused: refused)
+    }
+
+    // MARK: Setting
+
+    @Test func theKeyIsOffByDefaultAndAnUnknownSavedValueIsOff() {
+        let defaults = TestDefaults.make("TriggerKeyTests")
+        #expect(TriggerKeyPreference.current(defaults) == TriggerKey.none)
+        for value in ["f19", "F13", "f21", 105] as [Any] {
+            defaults.set(value, forKey: TriggerKeyPreference.key)
+            #expect(TriggerKeyPreference.current(defaults) == TriggerKey.none)
+        }
+        for key in TriggerKey.allCases {
+            TriggerKeyPreference.set(key, in: defaults)
+            #expect(TriggerKeyPreference.current(defaults) == key)
+        }
+    }
+
+    @Test func theOfferedKeysAreF13ToF20WithoutTheRemapsF19() {
+        #expect(TriggerKey.none.keyCode == nil)
+        #expect(TriggerKey.allCases.compactMap(\.keyCode) == [105, 107, 113, 106, 64, 79, 90])
+        for key in TriggerKey.allCases {
+            if let code = key.keyCode { #expect(ShortcutKeyNames.name(for: code) == key.displayName) }
+        }
+    }
+
+    @Test func theSettingsRowSaysWhyTheKeyIsNotListening() {
+        var state = TriggerKeyState.off
+        let defaults = TestDefaults.make("TriggerKeyRow")
+        let model = SettingsModel(defaults: defaults, triggerKeyState: { state })
+        state = .clash
+        model.setTriggerKey(.f13)
+        #expect(TriggerKeyPreference.current(defaults) == .f13)
+        #expect(model.triggerKeyError == "Your dictation shortcut already uses F13.")
+        state = .refused
+        model.refreshTriggerKeyState()
+        #expect(model.triggerKeyError == "macOS wouldn\u{2019}t give Mouthtype F13. Choose another key.")
+        state = .listening
+        model.refreshTriggerKeyState()
+        #expect(model.triggerKeyError == nil)
+    }
+
+    // MARK: Recording behavior
+
+    @Test(arguments: [true, false])
+    func aHoldRecordsWhileTheTriggerKeyIsDown(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        #expect(rig.trigger.shortcuts == [Self.f13])
+        #expect(rig.service.triggerKeyState == .listening)
+        rig.down(.key)
+        #expect(rig.recording)
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(2) == ["pressed", "released"])
+        #expect(rig.service.pressFromTriggerKey && !rig.service.pressFromMouse)
+        #expect(rig.probes == (trusted ? [[105]] : []))
+        if !trusted { #expect(rig.system.keyStateReads == 0 && rig.system.tapRoles.isEmpty) }
+        rig.service.stop()
+        #expect(rig.trigger.shortcuts.isEmpty)
+        #expect(rig.service.triggerKeyState == .off)
+    }
+
+    @Test(arguments: [true, false])
+    func twoQuickTapsOfTheTriggerKeyLockAndTheNextPressStops(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        rig.tap(.key)
+        rig.wait(0.1)
+        rig.tap(.key)
+        #expect(await rig.events(4) == ["pressed", "discarded", "pressed", "locked"])
+        rig.wait(1)
+        rig.tap(.key)
+        #expect(await rig.events(1) == ["released"])
+        #expect(!rig.recording)
+    }
+
+    @Test(arguments: [true, false])
+    func inToggleModeThePressStartsAndTheNextOneStops(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted, mode: .toggle)
+        defer { rig.service.stop() }
+        rig.tap(.key)
+        #expect(await rig.events(2) == ["pressed", "locked"])
+        rig.wait(1)
+        rig.tap(.key)
+        #expect(await rig.events(1) == ["released"])
+        #expect(!rig.recording)
+    }
+
+    // MARK: One owner per hold
+
+    @Test(arguments: Presser.allCases, Presser.allCases)
+    func theFirstPressOwnsTheHold(first: Presser, second: Presser) async throws {
+        guard first != second else { return }
+        // Without Accessibility there's no mouse tap.
+        for trusted in [true, false] where trusted || (first != .mouse && second != .mouse) {
+            for ownerLetsGoFirst in [true, false] {
+                let rig = try makeRig(trusted: trusted)
+                defer { rig.service.stop() }
+                rig.down(first)
+                rig.wait(0.5)
+                rig.down(second)
+                if ownerLetsGoFirst {
+                    rig.up(first)
+                    #expect(await rig.events(2) == ["pressed", "released"])
+                    rig.up(second)
+                    #expect(await rig.events(0) == [])
+                } else {
+                    rig.up(second)
+                    #expect(await rig.events(1) == ["pressed"])
+                    rig.wait(0.5)
+                    rig.up(first)
+                    #expect(await rig.events(1) == ["released"])
+                }
+                #expect(!rig.recording)
+            }
+        }
+    }
+
+    @Test(arguments: Presser.allCases, Presser.allCases)
+    func onlyTwoTapsOfOneSourceLock(first: Presser, second: Presser) async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.tap(first)
+        rig.wait(0.1)
+        rig.tap(second)
+        #expect(await rig.events(4) == ["pressed", "discarded", "pressed", first == second ? "locked" : "discarded"])
+    }
+
+    @Test(arguments: [Presser.mouse, .key], [HotkeySource.fnFlag, .remapped(keyCode: 80)])
+    func aShortcutHeldPastTheOwnersReleaseStartsNothing(owner: Presser, source: HotkeySource) async throws {
+        let rig = try makeRig(source)
+        defer { rig.service.stop() }
+        rig.down(owner)
+        rig.down(.shortcut)
+        rig.wait(1)
+        rig.up(owner)
+        #expect(await rig.events(2) == ["pressed", "released"])
+        rig.shiftKey(down: true)
+        rig.shiftKey(down: false)
+        #expect(await rig.events(0) == [])
+        rig.up(.shortcut)
+        #expect(await rig.events(0) == [])
+        rig.wait(1)
+        rig.down(.shortcut)
+        rig.wait(1)
+        rig.up(.shortcut)
+        #expect(await rig.events(2) == ["pressed", "released"])
+    }
+
+    @Test(arguments: [Presser.mouse, .key])
+    func shiftAndTheShortcutPlusALetterLeaveAButtonHoldAlone(owner: Presser) async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.down(owner)
+        rig.wait(0.05)
+        rig.send(.flagsChanged, 56, flags: Self.shift)
+        rig.send(.flagsChanged, 56)
+        rig.down(.shortcut)
+        rig.send(.keyDown, 0, flags: Self.fn)
+        rig.shiftKey(down: true)
+        rig.shiftKey(down: false)
+        rig.up(.shortcut)
+        #expect(await rig.events(1) == ["pressed"])
+        rig.wait(1)
+        rig.up(owner)
+        #expect(await rig.events(1) == ["released"])
+    }
+
+    @Test(arguments: Presser.allCases, Presser.allCases)
+    func aPressOfAnySourceEndsALockedTake(starter: Presser, ender: Presser) async throws {
+        for mode in [RecordingMode.hold, .toggle] {
+            let rig = try makeRig(mode: mode)
+            defer { rig.service.stop() }
+            rig.tap(starter)
+            if mode == .hold {
+                rig.wait(0.1)
+                rig.tap(starter)
+                #expect(await rig.events(4) == ["pressed", "discarded", "pressed", "locked"])
+            } else {
+                #expect(await rig.events(2) == ["pressed", "locked"])
+            }
+            rig.wait(1)
+            rig.down(ender)
+            #expect(await rig.events(1) == ["released"])
+            rig.wait(1)
+            rig.up(ender)
+            #expect(await rig.events(0) == [])
+            rig.wait(1)
+            rig.down(ender)
+            rig.wait(1)
+            rig.up(ender)
+            #expect(await rig.events(2) == ["pressed", mode == .hold ? "released" : "locked"])
+        }
+    }
+
+    @Test(arguments: Presser.allCases, Presser.allCases)
+    func aToggledTakeEndsFromAnotherSourceWhileItsStarterIsStillDown(starter: Presser, ender: Presser) async throws {
+        guard starter != ender else { return }
+        let rig = try makeRig(mode: .toggle)
+        defer { rig.service.stop() }
+        rig.down(starter)
+        rig.wait(1)
+        rig.down(ender)
+        #expect(await rig.events(3) == ["pressed", "locked", "released"])
+        rig.up(ender)
+        rig.up(starter)
+        #expect(await rig.events(0) == [])
+        #expect(!rig.recording)
+    }
+
+    @Test func aShortcutStillDownWhenItsLockIsEndedStartsNothing() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.down(.shortcut)
+        rig.send(.keyDown, 49, flags: Self.fn)
+        rig.wait(1)
+        rig.tap(.mouse)
+        #expect(await rig.events(3) == ["pressed", "locked", "released"])
+        rig.shiftKey(down: true)
+        rig.shiftKey(down: false)
+        rig.up(.shortcut)
+        #expect(await rig.events(0) == [])
+    }
+
+    // MARK: Lost releases
+
+    @Test(arguments: [true, false])
+    func aPressAfterALostReleaseEndsTheTakeAndStartsAnother(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        rig.down(.key)
+        rig.wait(1)
+        rig.down(.key)
+        #expect(await rig.events(3) == ["pressed", "released", "pressed"])
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(1) == ["released"])
+    }
+
+    @Test(arguments: [true, false], [RecordingMode.hold, .toggle])
+    func theEndOfItsTakeClearsATriggerKeyWhoseReleaseWasLost(trusted: Bool, mode: RecordingMode) async throws {
+        let rig = try makeRig(trusted: trusted, mode: mode)
+        defer { rig.service.stop() }
+        let pressedAt = rig.time
+        rig.down(.key)
+        rig.service.takeEnded(startedAt: pressedAt)
+        #expect(!rig.recording)
+        // A release that turns up late does nothing.
+        rig.up(.key)
+        #expect(await rig.events(1) == (mode == .hold ? ["pressed"] : ["pressed", "locked"]))
+        rig.wait(1)
+        rig.down(.shortcut)
+        #expect(await rig.events(1) == (mode == .hold ? ["pressed"] : ["pressed", "locked"]))
+    }
+
+    @Test(arguments: [true, false])
+    func theEndOfAnEarlierTakeLeavesTheTriggerKeysNewOneAlone(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        let first = rig.time
+        rig.down(.key)
+        rig.wait(1)
+        rig.up(.key)
+        rig.wait(1)
+        rig.down(.key)
+        rig.service.takeEnded(startedAt: first)
+        #expect(rig.recording)
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(4) == ["pressed", "released", "pressed", "released"])
+    }
+
+    // MARK: The taps
+
+    @Test func theTriggerKeysOwnEventsThroughTheTapsAreIgnored() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        for owner in [Presser.key, .shortcut] {
+            rig.down(owner)
+            rig.wait(0.05)
+            rig.send(.keyDown, 105, flags: Self.fn)
+            rig.send(.keyUp, 105, flags: Self.fn)
+            rig.wait(1)
+            rig.up(owner)
+            #expect(await rig.events(2) == ["pressed", "released"])
+            rig.wait(1)
+        }
+    }
+
+    @Test func theTapsNeitherCountNorConsumeTheTriggerKey() throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        let before = try #require(rig.service.userInputGeneration)
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_F13), keyDown: true))
+        for role in [TapRole.flags, .keys] {
+            let result = handleTapEvent(type: .keyDown, event: event, context: rig.service.tapContext(for: role))
+            #expect(result?.takeUnretainedValue() === event)
+        }
+        #expect(rig.service.userInputGeneration == before)
+        let typed = try #require(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_A), keyDown: true))
+        _ = handleTapEvent(type: .keyDown, event: typed, context: rig.service.tapContext(for: .flags))
+        #expect(rig.service.userInputGeneration == before + 1)
+    }
+
+    @Test func aShortcutOnTheSameKeyWithModifiersStillWorks() async throws {
+        let rig = try makeRig(.shortcut(DictationShortcut(keyCode: 105, modifiers: Self.command, keyName: "F13")))
+        defer { rig.service.stop() }
+        #expect(rig.service.triggerKeyState == .listening)
+        rig.down(.shortcut)
+        rig.wait(1)
+        rig.up(.shortcut)
+        #expect(await rig.events(2) == ["pressed", "released"])
+        rig.wait(1)
+        rig.down(.key)
+        rig.send(.keyDown, 105, flags: Self.fn)
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(2) == ["pressed", "released"])
+    }
+
+    @Test(arguments: [true, false])
+    func escapeCancelsATriggerKeyHold(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        rig.down(.key)
+        if trusted { rig.send(.keyDown, 53) } else { rig.escape.press(modifiers: 0) }
+        #expect(await rig.events(2) == ["pressed", "cancelled"])
+        rig.up(.key)
+        #expect(await rig.events(0) == [])
+        rig.wait(1)
+        rig.down(.key)
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(2) == ["pressed", "released"])
+    }
+
+    @Test func spaceLocksATriggerKeyHold() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.down(.key)
+        rig.send(.keyDown, 49)
+        #expect(await rig.events(2) == ["pressed", "locked"])
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(0) == [])
+        rig.tap(.key)
+        #expect(await rig.events(1) == ["released"])
+    }
+
+    @Test func aLetterEarlyInATriggerKeyHoldDiscardsIt() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.down(.key)
+        rig.wait(0.1)
+        rig.send(.keyDown, 0)
+        #expect(await rig.events(2) == ["pressed", "discarded"])
+        rig.up(.key)
+        #expect(await rig.events(0) == [])
+    }
+
+    // MARK: Registration
+
+    @Test(arguments: [true, false])
+    func aRefusedKeyLeavesTheShortcutWorking(trusted: Bool) async throws {
+        let rig = try makeRig(trusted: trusted, refused: true)
+        defer { rig.service.stop() }
+        #expect(rig.service.triggerKeyState == .refused)
+        #expect(rig.service.isRunning)
+        rig.down(.shortcut)
+        rig.wait(1)
+        rig.up(.shortcut)
+        #expect(await rig.events(2) == ["pressed", "released"])
+    }
+
+    @Test(arguments: [true, false])
+    func aShortcutOnTheSameBareKeyKeepsItAndSaysSo(trusted: Bool) async throws {
+        let rig = try makeRig(.shortcut(Self.bareF13), trusted: trusted)
+        defer { rig.service.stop() }
+        #expect(rig.service.triggerKeyState == .clash)
+        #expect(rig.trigger.shortcuts.isEmpty)
+        rig.down(.shortcut)
+        rig.wait(1)
+        rig.up(.shortcut)
+        #expect(await rig.events(2) == ["pressed", "released"])
+        var changes = 0
+        rig.service.onTriggerKeyStateChange = { changes += 1 }
+        try rig.service.switchSource(.shortcut(Self.commandD))
+        #expect(rig.service.triggerKeyState == .listening)
+        #expect(rig.trigger.shortcuts == [Self.f13])
+        #expect(changes > 0)
+    }
+
+    @Test(arguments: [true, false], [TriggerKey.f14, TriggerKey.none])
+    func changingTheKeyMidHoldKeepsTheTakeAndThenSwitches(trusted: Bool, next: TriggerKey) async throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        rig.down(.key)
+        rig.service.switchTriggerKey(next)
+        #expect(rig.trigger.shortcuts == [Self.f13])
+        #expect(await rig.events(1) == ["pressed"])
+        rig.wait(1)
+        rig.up(.key)
+        #expect(await rig.events(1) == ["released"])
+        #expect(rig.trigger.shortcuts == (next == TriggerKey.none ? [] : [Self.f14]))
+    }
+
+    @Test(arguments: [true, false])
+    func theTakeEndingSwitchesToTheNewKey(trusted: Bool) throws {
+        let rig = try makeRig(trusted: trusted)
+        defer { rig.service.stop() }
+        let pressedAt = rig.time
+        rig.down(.key)
+        rig.service.switchTriggerKey(.f14)
+        rig.service.takeEnded(startedAt: pressedAt)
+        #expect(rig.trigger.shortcuts == [Self.f14])
+    }
+
+    @Test func aLostReleaseOfTheOldKeySwitchesWithoutStartingAnother() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.down(.key)
+        rig.service.switchTriggerKey(.f14)
+        rig.wait(1)
+        rig.down(.key)
+        #expect(await rig.events(2) == ["pressed", "released"])
+        #expect(rig.trigger.shortcuts == [Self.f14])
+    }
+
+    @Test func changingTheKeyLeavesAnotherSourcesTakeAlone() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        rig.down(.shortcut)
+        rig.service.switchTriggerKey(.f14)
+        #expect(rig.trigger.shortcuts == [Self.f14])
+        rig.wait(1)
+        rig.up(.shortcut)
+        #expect(await rig.events(2) == ["pressed", "released"])
+    }
+
+    @Test func changingTheKeyAfterItsTapLockedKeepsTheLock() async throws {
+        let rig = try makeRig(mode: .toggle)
+        defer { rig.service.stop() }
+        rig.tap(.key)
+        rig.service.switchTriggerKey(.f14)
+        #expect(rig.trigger.shortcuts == [Self.f14])
+        #expect(rig.service.holdsLockedTake)
+        rig.wait(1)
+        rig.tap(.key)
+        #expect(await rig.events(3) == ["pressed", "locked", "released"])
+    }
+}

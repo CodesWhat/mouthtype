@@ -40,6 +40,10 @@ Turn on the automation switch as shown above and run `mouthtype serve`. It print
 
 The [local API reference](../AUTOMATION.md#local-api) has `curl` and Python examples, the fields it takes and its limits.
 
+## Foot pedals and macro keys
+
+A pedal or macro key doesn't need the automation switch. Set it to send F13 to F18 or F20 in its own software, then choose that key under **Settings > General > Pedal or key**. Hold it, double-tap it or use it as a toggle. If your tool can only open a link, use `mouthtype://toggle` below, which is hands-free only.
+
 ## URLs
 
 | URL | What it does |
