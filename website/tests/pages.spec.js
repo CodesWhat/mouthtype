@@ -168,7 +168,7 @@ test("comparison pages cite official sources and keep the tradeoffs visible", as
   await page.goto("/compare/wispr-flow/");
   await expect(page.locator("main")).toContainText("cloud");
   await expect(page.locator("main")).toContainText("Windows");
-  await expect(page.locator("main")).toContainText("stable release");
+  await expect(page.locator("main")).toContainText("young app");
   await expect(
     page.locator('main a[href^="https://docs.wisprflow.ai/"]'),
   ).not.toHaveCount(0);
