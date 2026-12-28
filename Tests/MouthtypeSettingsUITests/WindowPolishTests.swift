@@ -34,13 +34,17 @@ import os
         return [found] + children.flatMap { elements($0, depth: depth + 1) }
     }
 
-    private func drawn<Content: View>(_ content: Content, size: NSSize) async throws -> [Element] {
+    private func accessibleHost<Content: View>(_ content: Content, size: NSSize) -> (NSHostingView<AnyView>, NSWindow) {
         FontRegistry.registerBundledFonts()
         _ = NSApplication.shared
         // SwiftUI only builds its accessibility tree for a process that says an assistive client is there.
         NSApp.perform(
             NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-        let (view, window) = SettingsRender.host(content, dark: false, size: size)
+        return SettingsRender.host(content, dark: false, size: size)
+    }
+
+    private func drawn<Content: View>(_ content: Content, size: NSSize) async throws -> [Element] {
+        let (view, window) = accessibleHost(content, size: size)
         defer { withExtendedLifetime(window) {} }
         try await Task.sleep(for: .milliseconds(300))
         view.layoutSubtreeIfNeeded()
@@ -204,21 +208,23 @@ import os
     // MARK: Search
 
     @Test func aSearchThatFindsNothingCanBeCleared() async throws {
-        let (home, _, _) = try oneTake("polish-search")
+        let (home, _, id) = try oneTake("polish-search")
+        let (view, window) = accessibleHost(HomePage(model: home), size: NSSize(width: 700, height: 420))
+        defer { withExtendedLifetime(window) {} }
         home.searchDebounce = .zero
+        try #require(await awaitCondition { home.takes.map(\.id) == [id] })
         home.searchText = "zebra"
-        #expect(await awaitCondition { home.query == "zebra" })
-        await home.loadText()
-        #expect(home.showsClearSearch)
-        let ids = try await drawn(HomePage(model: home), size: NSSize(width: 700, height: 420)).compactMap(\.id)
-        #expect(ids.contains("home-clear-search"), "under the message")
-        #expect(ids.contains("home-search-clear"), "in the field")
+        try #require(await awaitCondition { home.showsClearSearch })
+        let hasClearButton = await awaitCondition {
+            view.layoutSubtreeIfNeeded()
+            return elements(view).contains { $0.id == "home-clear-search" }
+        }
+        #expect(hasClearButton, "under the message")
+        #expect(elements(view).contains { $0.id == "home-search-clear" }, "in the field")
 
         home.clearSearch()
-        await home.loadText()
         #expect(home.searchText.isEmpty && home.query.isEmpty && !home.showsClearSearch)
-        #expect(await awaitCondition { home.takes.count == 1 })
-        home.deactivate()
+        #expect(await awaitCondition { home.takes.map(\.id) == [id] })
     }
 
     // MARK: Style
