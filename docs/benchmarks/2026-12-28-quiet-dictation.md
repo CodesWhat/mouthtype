@@ -226,11 +226,9 @@ It's the same LibriSpeech utterance for both, typed almost word for word.
 
 ## After
 
-The same 1097 clips and both engines with the soft speech fix, commit `8c94a53c`, same machine. Network denied, models cloned into a temporary home. No clip errored. Everything above is from before the fix.
+The same 1097 clips and both engines with the soft speech fix, commit `2095387b`, same machine. Network denied, models cloned into a temporary home. No clip errored. Everything above is from before the fix.
 
-Two things changed. A take with under 150 ms over the guard's floor is now counted a second time: frames over the trimmer's floor and 1.4 times the take's own quiet level, in runs of 50 ms or more, where the audio around them isn't flat. And the trimmer's 5% threshold is set by the loudest level held for 150 ms, not the loudest frame. Its 0.003 floor didn't move.
-
-The rule was tightened in review after these numbers were measured, and the engines weren't run again. Around a run, 50 ms now has to rise above the 200 ms window's own quiet level, so one spike in a hum no longer counts, and the last window of a long run stays inside it. Where nothing is held for 150 ms, the trimmer goes by the loudest level held for 50 ms before falling back to the loudest frame, and the second count's 20 dB peak term uses that same held level. A take that only passes the second count never sends by itself. See [the check of the tightened rule](#the-tightened-rule).
+Two things changed. A take with under 150 ms over the guard's floor is now counted a second time: frames over the trimmer's floor and 1.4 times the take's own quiet level, in runs of 50 ms or more, where 50 ms of the audio around them rises above its own quiet level. And the trimmer's 5% threshold is set by the loudest level held for 150 ms, not the loudest frame, or for 50 ms where nothing is held that long. The second count's 20 dB peak term uses that same held level. The trimmer's 0.003 floor didn't move. A take that only passes the second count never sends by itself.
 
 ### What the app types
 
@@ -276,11 +274,11 @@ The sources as recorded are unchanged: 22 of 22 on both, at 1.2% and 1.0%.
 |---|---|---|---|---|---|---|---|---|---|
 | Parakeet v3 | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
 | Parakeet v3 | level (924) | 140 | 0 | 20 | 0 | 20 | 109 | 0 | 635 |
-| Parakeet v3 | click (54) | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 38 |
+| Parakeet v3 | click (54) | 0 | 0 | 12 | 0 | 0 | 4 | 0 | 38 |
 | Parakeet v3 | long-tail (36) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 |
 | Whisper turbo | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
-| Whisper turbo | level (924) | 140 | 0 | 0 | 8 | 1 | 133 | 0 | 642 |
-| Whisper turbo | click (54) | 0 | 0 | 0 | 0 | 13 | 3 | 0 | 38 |
+| Whisper turbo | level (924) | 140 | 0 | 0 | 9 | 0 | 133 | 0 | 642 |
+| Whisper turbo | click (54) | 0 | 0 | 0 | 0 | 9 | 7 | 0 | 38 |
 | Whisper turbo | long-tail (36) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 |
 
 ### Clicks and the trim
@@ -289,19 +287,19 @@ The sources as recorded are unchanged: 22 of 22 on both, at 1.2% and 1.0%.
 |---|---|---|---|---|
 | -30 | 18/18 to 18/18 | 2.3% to 2.3% | 18/18 to 18/18 | 1.9% to 2.3% |
 | -46 | 10/18 to 18/18 | 42.4% to 1.9% | 11/18 to 18/18 | 43.6% to 2.7% |
-| -53 | 2/18 to 2/18 | 98.5% to 98.5% | 2/18 to 2/18 | 98.5% to 98.5% |
+| -53 | 2/18 to 2/18 | 98.5% to 67.4% | 2/18 to 2/18 | 98.5% to 67.4% |
 
-A -53 take is mostly under the trimmer's floor, so only the click is still kept.
+A -53 take is mostly under the trimmer's floor, so in most of them only the click is still kept. Six now keep the speech too: the two that were typed are typed in full, and the guard drops the other four.
 
-The kept range changed on 79 of the 1097 clips, and every new range contains the old one: 35 click (up to 6.04 s longer), 32 level (0.42 s), 6 long-tail (0.20 s), 4 normal (0.07 s), 2 noise (0.06 s). The same 170 clips trim to nothing as before.
+The kept range changed on 85 of the 1097 clips, and every new range contains the old one: 41 click (up to 12.91 s longer), 32 level (0.42 s), 6 long-tail (0.20 s), 4 normal (0.07 s), 2 noise (0.06 s). The same 170 clips trim to nothing as before.
 
 ### Takes that were already typed
 
-Every take delivered before is still delivered. The text changed on 17 of Parakeet's 609 and 13 of Whisper's 616, all of them with a longer kept range.
+Every take delivered before is still delivered. The text changed on 19 of Parakeet's 609 and 15 of Whisper's 616, all of them with a longer kept range.
 
 | Changed text | Parakeet | Whisper |
 |---|---|---|
-| fewer word errors | 8 | 8 |
+| fewer word errors | 10 | 10 |
 | the same, mostly punctuation and case | 8 | 3 |
 | more word errors | 1 | 2 |
 
@@ -316,8 +314,8 @@ The three that got worse are `say` voices at -30 whose range grew by under 0.2 s
 
 | Engine | Level | Typed before | Words | Typed after | Words |
 |---|---|---|---|---|---|
-| Parakeet | -50 | 1/9 | 43 | 8/9 | 123 |
-| Whisper | -50 | 1/9 | 43 | 8/9 | 124 |
+| Parakeet | -50 | 1/9 | 43 | 7/9 | 110 |
+| Whisper | -50 | 1/9 | 43 | 7/9 | 111 |
 | both | -56, -62, -68 | 0/27 | 0 | 0/27 | 0 |
 
 This is the cost. Speech at -50 is between soft speech at -49 and at -53, and a level can't tell them apart.
@@ -330,12 +328,3 @@ This is the cost. Speech at -50 is between soft speech at -49 and at -53, and a 
 ### How it was checked
 
 A Python copy of the new rule and trim gives the same voiced time and the same kept range as the Swift on all 1097 clips. The limits under "Not shown" still apply. The background clips in particular are clean copies of speech, not a TV or a person across a room.
-
-### The tightened rule
-
-A Python copy of the tightened rule, run over the same WAVs, against the Python copy of the measured one (which matches the Swift results on all 1097 clips). It covers the guard's count and the trim range only, not the engines or the Swift.
-
-- No speech clip that passed the guard fails it now, and none newly passes: 738 both times.
-- Noise: the second count passes none of the 25 clips, as before.
-- Background: 7 of 36 pass the guard, down from 8.
-- The kept range changed on 6 clips, all -53 takes behind a click, which now keep the speech as well as the click. No range got shorter.

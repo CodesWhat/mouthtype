@@ -87,6 +87,11 @@ import Testing
         #expect(Self.isQuietSpeech(Self.add(Self.tone(0.01, rms: 0.1), to: audio, at: 3_200)))
     }
 
+    /// Three runs of 50 ms are exactly the guard's 150 ms.
+    @Test func justEnoughSoftSpeechPasses() {
+        #expect(Self.isQuietSpeech(Self.silence(0.5) + Self.bursts(3, length: 0.05)))
+    }
+
     @Test func clicksDoNotCount() {
         #expect(!Self.isQuietSpeech(Self.silence(0.5) + Self.bursts(10, length: 0.04)))
     }

@@ -870,7 +870,6 @@ private func attachDesktop(to rig: Rig) -> FakeDesktop {
     return desktop
 }
 
-@MainActor
 /// 0.5 s silence, then five 100 ms bursts at about -48 dBFS, which pass only as soft speech.
 private func capturedSoft() -> CapturedAudio {
     var audio = capturedTone()
@@ -880,6 +879,7 @@ private func capturedSoft() -> CapturedAudio {
     return audio
 }
 
+@MainActor
 private struct Rig {
     let log = CallLog()
     let capture: FakeCapture
