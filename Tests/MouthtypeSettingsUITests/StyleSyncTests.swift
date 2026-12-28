@@ -1092,6 +1092,24 @@ struct RuleParts: Sendable {
         for _ in 0..<3 { try await expectSettled(a, b) }
     }
 
+    /// Saving then would make the lost rules document whole, and what it held would be sent as deleted.
+    @Test func anAppInTwoContextsStaysWhileTheRulesCannotAllBePutBack() async throws {
+        let (a, b) = try await sharingEverything()
+        let records = await styleRecords()
+        try a.remember(newer("{\"appName\":\"Bad\",\"level\":\"heavy\"}"), at: app("test.bad"))
+        a.defaults.removeObject(forKey: AppCleanupStyles.preferenceKey)
+        var contexts = styles(a).contexts
+        var configs = contexts.configs
+        configs[.email, default: StyleContextConfig()].apps.append(.init(bundleID: messages, appName: "Messages"))
+        contexts.replaceConfigs(configs)
+        try contexts.save(to: a.defaults, notingLoss: false)
+        let listed = saved(a)
+        for _ in 0..<2 { try await a.sync() }
+        #expect(saved(a) == listed)
+        try await b.sync()
+        #expect(await styleRecords() == records)
+    }
+
     @Test func anAppWithOneIDMovedOnPurposeStillMoves() async throws {
         let a = try mac(), b = try mac(), c = try mac()
         try await syncAll(a, b, c)
