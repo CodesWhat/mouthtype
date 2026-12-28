@@ -233,7 +233,7 @@ private struct Random: RandomNumberGenerator {
         expectSame(b, words: ["one": "1", "three": "3"])
     }
 
-    enum ResetStop: CaseIterable { case none, relaunch, halfway }
+    enum ResetStop: CaseIterable { case none, relaunch, beforeZone, beforeNames }
 
     @Test(arguments: ResetStop.allCases)
     func aResetByOneMacLosesNothingOnEither(stop: ResetStop) async throws {
@@ -245,8 +245,8 @@ private struct Random: RandomNumberGenerator {
         try a.word("two", "2")
         try b.word("three", "3")
         await server.resetEncryption()
-        if stop == .halfway {
-            await server.fail(.makeZone, .error(.offline))
+        if stop == .beforeZone || stop == .beforeNames {
+            await server.fail(stop == .beforeZone ? .makeZone : .save, .error(.offline))
             await #expect(throws: CloudError.offline) { try await a.sync() }
         }
         if stop != .none { a = try Mac(server, clock, hardware: "a", folder: a.folder) }

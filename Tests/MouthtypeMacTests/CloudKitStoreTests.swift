@@ -56,6 +56,14 @@ import Testing
         guard case .other = CloudKitStore.error(for: partial([])) else { Issue.record("empty"); return }
     }
 
+    @Test func aCancelledOperationStaysACancel() {
+        #expect(CloudKitStore.failure(for: error(.operationCancelled)) is CancellationError)
+        #expect(CloudKitStore.failure(for: partial([error(.batchRequestFailed), error(.operationCancelled)])) is CancellationError)
+        #expect(CloudKitStore.failure(for: CancellationError()) is CancellationError)
+        #expect(CloudKitStore.failure(for: error(.networkFailure)) as? CloudError == .offline)
+        #expect(CloudKitStore.failure(for: partial([error(.batchRequestFailed), error(.serverRecordChanged)])) as? CloudError == .conflict)
+    }
+
     @Test func anItemBecomesARecordAndBack() throws {
         let item = CloudItem(name: "abc", format: 1, payload: Data("secret".utf8))
         let record = try CloudKitStore.record(item)

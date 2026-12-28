@@ -80,18 +80,20 @@ public actor CloudTransport: SyncTransport {
         try await alone { () async throws -> Set<SyncID> in try await save(sends) }
     }
 
-    /// For "Delete from iCloud". It won't delete from an account other than the one this Mac syncs with.
+    /// For "Delete from iCloud". It won't delete from an account other than the one this Mac syncs with, or while it can't tell
+    /// which that is. Turn off and reset every runner sharing this transport first, since a plan made before could otherwise be
+    /// sent to what comes after.
     public func deleteAll() async throws {
         try await alone { () async throws -> Void in
             let account = try await accountHash()
-            // One that can't be read is no reason to refuse what was asked for.
-            if let state = try? loadState(), state.account != account { throw CloudError.accountChanged }
+            if let state = try loadState(), state.account != account { throw CloudError.accountChanged }
             try await deleteZoneIfThere()
             try removeState()
         }
     }
 
-    /// For turning sync off, or starting with a new account. iCloud is left as it is.
+    /// For turning sync off, or starting with a new account. iCloud is left as it is. Turn off and reset every runner sharing
+    /// this transport first, since a plan made before could otherwise be sent to what comes after.
     public func forget() async throws {
         try await alone { () async throws -> Void in try removeState() }
     }
@@ -108,7 +110,7 @@ public actor CloudTransport: SyncTransport {
         let account = try await accountHash()
         var state = try loadState()
         if let state, state.account != account { throw CloudError.accountChanged }
-        var reset = false, reread = false, lostRace = false
+        var reset = false, reread = false, lostRace = false, remade = false
         while true {
             do {
                 var token = cache?.token
@@ -127,6 +129,8 @@ public actor CloudTransport: SyncTransport {
                 guard try await accountHash() == account else { throw CloudError.accountChanged }
                 guard let token else { throw CloudError.unreadable }
                 guard let next = try apply(changes, token: token, known: state?.key) else {
+                    // To a joined Mac this is another's new zone, still without its key, and filling it would bring everything back.
+                    if state?.joined == true, state?.key != nil { throw CloudError.deletedElsewhere }
                     // The first Mac here makes the names item, with the key it already knows if there is one. One that loses the
                     // race reads the winner's.
                     let key = state?.key ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
@@ -140,20 +144,21 @@ public actor CloudTransport: SyncTransport {
                 // Deleted from another Mac or in iCloud settings, and this one mustn't bring it all back. One that hasn't joined
                 // has only now had sync turned on.
                 if state?.joined == true { throw CloudError.deletedElsewhere }
-                // Making it joins, so this happens once.
+                // A key here is from a reset, which joins only once it has read the key back. Either way it's made once.
+                if remade { throw error }
+                remade = true
                 cache = nil
                 try await store.makeZone()
-                try join(account, &state)
+                if state?.key == nil { try join(account, &state) }
             } catch CloudError.encryptionReset where !reset {
                 reset = true
                 cache = nil
-                // Not joined while there may be no zone, or a stop here would look like another Mac's delete.
+                // Not joined until the key has been read back, or a stop before then would look like another Mac's delete.
                 let leaving = State(account: account, joined: false, key: state?.key)
                 try saveState(leaving)
                 state = leaving
                 try await deleteZoneIfThere()
                 try await store.makeZone()
-                try join(account, &state)
             } catch CloudError.expiredToken where !reread {
                 reread = true
                 cache = nil
@@ -219,7 +224,13 @@ public actor CloudTransport: SyncTransport {
         }
         var requests = Self.requests(outgoing, beside: Self.names(key))
         var taken: Set<SyncID> = []
+        var isFirst = true
         while !requests.isEmpty {
+            if !isFirst, Task.isCancelled {
+                if taken.isEmpty { throw CancellationError() }
+                break
+            }
+            isFirst = false
             let request = requests.removeFirst()
             do {
                 // The names item goes with every request. In a zone made again since the read it doesn't match, so nothing goes
@@ -231,9 +242,12 @@ public actor CloudTransport: SyncTransport {
                     cache?.records[sent.item.name] = Cached(id: sent.id, record: sent.record, tag: tags[sent.item.name] ?? nil)
                     taken.insert(sent.id)
                 }
-            } catch CloudError.tooManyAtOnce where request.count > 1 {
-                let half = request.count / 2
-                requests.insert(contentsOf: [Array(request[..<half]), Array(request[half...])], at: 0)
+            } catch CloudError.tooManyAtOnce {
+                // One record too large by itself is left unsent, and the rest still go.
+                if request.count > 1 {
+                    let half = request.count / 2
+                    requests.insert(contentsOf: [Array(request[..<half]), Array(request[half...])], at: 0)
+                }
             } catch CloudError.conflict {
                 // Nothing of this request went in. The next run reads again and merges.
                 break

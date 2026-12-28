@@ -109,13 +109,21 @@ struct CloudKitStore: CloudStore {
             tag: coder.encodedData)
     }
 
+    /// What a failure is thrown as. A cancelled operation stays a cancel, and everything else is named.
+    static func failure(for error: any Error) -> any Error {
+        var cause = error
+        if let causes = (error as? CKError)?.partialErrorsByItemID, !causes.isEmpty { cause = Self.cause(of: Array(causes.values)) }
+        if cause is CancellationError || (cause as? CKError)?.code == .operationCancelled { return CancellationError() }
+        return Self.error(for: error)
+    }
+
     static func error(for error: any Error) -> CloudError {
         if let error = error as? CloudError { return error }
         guard let error = error as? CKError else { return .other(error.localizedDescription) }
         switch error.code {
         case .partialFailure:
             let causes = error.partialErrorsByItemID.map { Array($0.values) } ?? []
-            return causes.isEmpty ? .other(error.localizedDescription) : cause(of: causes)
+            return causes.isEmpty ? .other(error.localizedDescription) : Self.error(for: cause(of: causes))
         case .networkUnavailable, .networkFailure, .serverResponseLost: return .offline
         case .serviceUnavailable, .requestRateLimited, .zoneBusy, .accountTemporarilyUnavailable:
             return .busy(retryAfter: error.retryAfterSeconds)
@@ -135,12 +143,11 @@ struct CloudKitStore: CloudStore {
     }
 
     /// In an atomic request the items that did nothing wrong fail too, so what's wrong is whatever else there is.
-    private static func cause(of errors: [any Error]) -> CloudError {
-        let real = errors.first { ($0 as? CKError)?.code != .batchRequestFailed }
-        return error(for: real ?? errors[0])
+    private static func cause(of errors: [any Error]) -> any Error {
+        errors.first { ($0 as? CKError)?.code != .batchRequestFailed } ?? errors[0]
     }
 
     private nonisolated(nonsending) func mapped<T>(_ body: nonisolated(nonsending) () async throws -> T) async throws -> T {
-        do { return try await body() } catch is CancellationError { throw CancellationError() } catch { throw Self.error(for: error) }
+        do { return try await body() } catch { throw Self.failure(for: error) }
     }
 }

@@ -290,7 +290,47 @@ private func wait(until condition: () async -> Bool) async throws {
         #expect(await server.requests.count { $0.count <= 3 && $0.first == CloudTransport.namesItem } >= 5)
         #expect(try await a.transport.fetch().count == 10)
         await server.set(itemLimit: 0)
-        await #expect(throws: CloudError.tooManyAtOnce) { try await a.transport.send(many(4, prefix: "z")) }
+        #expect(try await a.transport.send(many(4, prefix: "z")).isEmpty)
+    }
+
+    @Test func aRecordICloudRefusesAsTooLargeDoesNotStopTheRest() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        await server.set(byteLimit: 100_000)
+        let big = new(phrase("m"), record(String(repeating: "x", count: 200_000)))
+        #expect(try await a.transport.send([new(phrase("a"), record("v")), big, new(phrase("z"), record("v"))]) == [phrase("a"), phrase("z")])
+        #expect(try await a.transport.fetch().keys.map(\.key).sorted() == ["a", "z"])
+        #expect(try await a.transport.send([big, new(phrase("next"), record("v"))]) == [phrase("next")])
+    }
+
+    @Test func aCancelStopsBeforeTheNextRequest() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        await server.clearLog()
+        let gate = Gate()
+        await server.onCall { if $0 == .save { await gate.pass() } }
+        let send = Task { try await a.transport.send(many(800)) }
+        try await wait { await gate.arrivals == 1 }
+        send.cancel()
+        await gate.open()
+        #expect(try await send.value == Set(many(349).map(\.id)))
+        #expect(await server.count(.save) == 1)
+    }
+
+    @Test func aCancelWithNothingTakenIsThrown() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        await server.set(itemLimit: 1)
+        await server.clearLog()
+        let gate = Gate()
+        await server.onCall { if $0 == .save { await gate.pass() } }
+        // The first request is too large, so it's halved and the cancel is seen before either half.
+        let send = Task { try await a.transport.send(many(4)) }
+        try await wait { await gate.arrivals == 1 }
+        send.cancel()
+        await gate.open()
+        await #expect(throws: CancellationError.self) { try await send.value }
+        #expect(await server.count(.save) == 1)
     }
 
     @Test func everyRequestOfASendCarriesTheNamesItem() async throws {
@@ -436,16 +476,51 @@ private func wait(until condition: () async -> Bool) async throws {
         await #expect(throws: CloudError.unreadable) { try await Device(server).transport.fetch() }
     }
 
+    /// A Mac part way through a reset may still fill an empty zone, so it can lose that race.
     @Test func aRaceForTheNamesItemLostToAnotherKeyCountsAsDeleted() async throws {
         let a = Device(server)
         _ = try await a.transport.fetch()
-        _ = try await a.store.deleteZone()
-        _ = try await a.store.makeZone()
+        await server.resetEncryption()
+        await server.fail(.save, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await a.transport.fetch() }
         let server = server
         await server.onCall { call in
             if call == .save { await server.put(CloudItem(name: CloudTransport.namesItem, format: 1, payload: Data(repeating: 1, count: 32))) }
         }
         await #expect(throws: CloudError.deletedElsewhere) { try await a.transport.fetch() }
+    }
+
+    enum Since: CaseIterable { case sameToken, expiredToken, relaunch }
+
+    @Test(arguments: Since.allCases)
+    func aJoinedMacNeverFillsAnEmptyZone(since: Since) async throws {
+        let a = Device(server), b = Device(server)
+        _ = try await a.transport.fetch()
+        _ = try await a.transport.send(many(1))
+        _ = try await a.transport.fetch()
+        if since == .sameToken {
+            // The token still works, so the empty zone is found in a later read.
+            for name in await server.items().keys { await server.remove(name) }
+        } else {
+            _ = try await b.transport.fetch()
+            try await b.transport.deleteAll()
+            await server.fail(.save, .error(.offline))
+            await #expect(throws: CloudError.offline) { try await b.transport.fetch() }
+        }
+        let transport = since == .relaunch ? CloudTransport(store: a.store, folder: a.folder) : a.transport
+        let state = a.state
+        await server.clearLog()
+        for _ in 0..<2 {
+            await #expect(throws: CloudError.deletedElsewhere) { try await transport.fetch() }
+            #expect(try await transport.send(many(1)).isEmpty)
+        }
+        #expect(await server.count(.save) == 0)
+        #expect(await server.items().isEmpty)
+        #expect(a.state == state)
+        guard since != .sameToken else { return }
+        // The one that started again finishes, under another key.
+        _ = try await b.transport.fetch()
+        await #expect(throws: CloudError.deletedElsewhere) { try await transport.fetch() }
     }
 
     /// A stop between joining and reading the key.
@@ -470,6 +545,19 @@ private func wait(until condition: () async -> Bool) async throws {
         #expect(await server.count(.makeZone) == 1)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aZoneStillMissingAfterAResetMadeItIsLeftForTheNextRun() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        _ = try await a.transport.send(many(3))
+        await server.resetEncryption()
+        // The first read finds the reset, and the next two find no zone.
+        for _ in 1...2 { await server.fail(.changes, .error(.zoneMissing), after: 1) }
+        await #expect(throws: CloudError.zoneMissing) { try await a.transport.fetch() }
+        #expect(await server.count(.makeZone) == 3)
+        #expect(try await a.transport.fetch().isEmpty)
+        #expect(try await a.transport.send(many(3)).count == 3)
+    }
+
     @Test func anEncryptionResetStartsAgainWithTheSameKey() async throws {
         let a = Device(server)
         _ = try await a.transport.fetch()
@@ -482,7 +570,7 @@ private func wait(until condition: () async -> Bool) async throws {
         #expect(try await a.transport.send(many(3)).count == 3)
     }
 
-    enum ResetStop: CaseIterable { case none, relaunch, delete, make, names }
+    enum ResetStop: CaseIterable { case none, relaunch, delete, make, read, names, lostNames }
 
     @Test(arguments: ResetStop.allCases)
     func otherMacsCarryOnAfterAResetByOneThatKnowsTheKey(stop: ResetStop) async throws {
@@ -493,14 +581,17 @@ private func wait(until condition: () async -> Bool) async throws {
         await server.resetEncryption()
         var transport = a.transport
         if stop == .relaunch { transport = CloudTransport(store: a.store, folder: a.folder) }
-        let call: FakeCloudServer.Call? = [.delete: .deleteZone, .make: .makeZone, .names: .save][stop]
+        let call: FakeCloudServer.Call? = [.delete: .deleteZone, .make: .makeZone, .read: .changes, .names: .save, .lostNames: .save][stop]
         if let call {
-            await server.fail(call, .error(.offline))
+            // The first read is the one that finds the reset.
+            await server.fail(call, stop == .lostNames ? .lostReply : .error(.offline), after: stop == .read ? 1 : 0)
             let first = transport
             await #expect(throws: CloudError.offline) { try await first.fetch() }
             transport = CloudTransport(store: a.store, folder: a.folder)
         }
+        let key = await server.items()[CloudTransport.namesItem]?.payload
         #expect(try await transport.fetch().isEmpty)
+        if stop == .lostNames { #expect(await server.items()[CloudTransport.namesItem]?.payload == key) }
         #expect(try await transport.send(many(2)).count == 2)
         #expect(try await b.transport.fetch().count == 2)
         #expect(try await b.transport.send(many(1, prefix: "z")).count == 1)
@@ -601,8 +692,15 @@ private func wait(until condition: () async -> Bool) async throws {
         await #expect(throws: CloudError.unreadable) { try await relaunched.fetch() }
         #expect(await server.count(.changes) == 0)
         #expect(a.state == "nonsense")
-        try await relaunched.deleteAll()
+        // Which account it was can't be told, so nothing is deleted.
+        await #expect(throws: CloudError.unreadable) { try await relaunched.deleteAll() }
+        #expect(await server.count(.deleteZone) == 0)
+        #expect(await server.hasZone())
+        #expect(a.state == "nonsense")
+        try await relaunched.forget()
         #expect(a.state == nil)
+        try await relaunched.deleteAll()
+        #expect(await !server.hasZone())
     }
 
     @Test func theStateFileIsReplacedAndNeverWrittenInPlace() async throws {
