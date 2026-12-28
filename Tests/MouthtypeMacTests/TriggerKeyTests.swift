@@ -154,17 +154,17 @@ import Testing
     }
 
     @Test func theSettingsRowSaysWhyTheKeyIsNotListening() {
-        var state = TriggerKeyState.off
+        let state = TestCell(TriggerKeyState.off)
         let defaults = TestDefaults.make("TriggerKeyRow")
-        let model = SettingsModel(defaults: defaults, triggerKeyState: { state })
-        state = .clash
+        let model = SettingsModel(defaults: defaults, triggerKeyState: { state.value })
+        state.value = .clash
         model.setTriggerKey(.f13)
         #expect(TriggerKeyPreference.current(defaults) == .f13)
         #expect(model.triggerKeyError == "Your dictation shortcut already uses F13.")
-        state = .refused
+        state.value = .refused
         model.refreshTriggerKeyState()
         #expect(model.triggerKeyError == "macOS wouldn\u{2019}t give Mouthtype F13. Choose another key.")
-        state = .listening
+        state.value = .listening
         model.refreshTriggerKeyState()
         #expect(model.triggerKeyError == nil)
     }
@@ -265,6 +265,9 @@ import Testing
         rig.wait(1)
         await rig.up(owner)
         #expect(await rig.events(2) == ["pressed", "released"])
+        // Caps Lock changes the flags with the shortcut as it was, which would read as a fresh press. Shift comes after, since it
+        // dirties the chord and would hide that.
+        rig.send(.flagsChanged, 57, flags: source == .fnFlag ? Self.fn : 0)
         rig.shiftKey(down: true)
         rig.shiftKey(down: false)
         #expect(await rig.events(0) == [])

@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
+- On Mac, a mouse button press now stops a hands-free take while you're still holding Fn or your shortcut.
+- On Mac, with Caps Lock as your shortcut, double-tapping the mouse button now starts hands-free recording.
+- On Mac without Accessibility, Escape on its own now cancels a take when your shortcut is Escape with Command, Option or Control.
 
 ## [0.14.0] - 2026-12-28
 

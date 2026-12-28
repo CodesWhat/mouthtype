@@ -3918,6 +3918,29 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { rig.log.all.filter { $0 == "capture.start" }.count == 2 && rig.controller.isHandsFree }
         await rig.settle()
         #expect(service.holdsLockedTake)
+        // Ending the second take names the second take, so its lock does go.
+        rig.controller.stopHandsFree()
+        #expect(!service.holdsLockedTake)
+    }
+
+    /// A press the controller refuses still has to give its lock back, or the next press would only end it.
+    @Test func aRefusedPressGivesItsLockBack() async throws {
+        let rig = Rig()
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+        try service.start()
+        rig.controller.canStartRecording = { false }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        for (flags, at) in [(CGEventFlags.maskSecondaryFn.rawValue, keyDown), (0, keyDown + 50_000_000)] {
+            service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: at))
+        }
+        #expect(service.holdsLockedTake)
+        let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+        defer { service.stop(); consumer.cancel() }
+        await rig.until { !service.holdsLockedTake }
     }
 
     /// The taps up, with the middle mouse button and F13, wired to the controller as the app wires it.
