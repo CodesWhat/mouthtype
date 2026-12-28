@@ -81,6 +81,50 @@ import Testing
         #expect(!Self.isQuietSpeech(Self.add(Self.tone(0.01, rms: 0.02), to: audio)))
     }
 
+    /// A 30 Hz cycle is longer than a frame, so the frame levels swing and scattered frames stand out.
+    @Test func aLowHumBetweenSilenceDoesNotCount() {
+        let hum = Self.tone(3, rms: 0.0061 / Float(2).squareRoot(), frequency: 30)
+        let features = AudioFeatures.compute(samples: Self.silence(0.5) + hum + Self.silence(0.5))
+        #expect(!features.quiet)
+        #expect(features.voicedMs == 0)
+    }
+
+    /// Four 10 ms clicks 100 ms apart make 160 ms with their hangover, over the guard's minimum by themselves.
+    @Test func clicksThatPassOnTheirHangoverLeaveTheTakeSoft() throws {
+        let click = [Float](repeating: 0.5, count: 160) + Self.silence(0.09)
+        let clicks = [Float]((0..<4).map { _ in click }.joined())
+        let audio = Self.silence(0.5) + clicks + Self.silence(1.5) + Self.bursts(5)
+        let features = AudioFeatures.compute(samples: audio)
+        #expect(features.quiet)
+        #expect(abs(features.voicedMs - 160) < 1)
+        let range = try #require(SilenceTrimmer.voicedRange(audio))
+        // The last burst ends one 100 ms gap before the take does.
+        #expect(range.upperBound >= audio.count - 1_600)
+    }
+
+    /// A second of speech, and a short word.
+    @Test(arguments: [1.0, 0.2]) func loudSpeechIsNotSoft(seconds: Double) {
+        #expect(!Self.isQuietSpeech(Self.silence(0.5) + Self.tone(seconds, rms: 0.1) + Self.silence(0.5)))
+    }
+
+    /// A frame exactly on the trimmer's floor comes out just under it in `Float`, and not in `Double`.
+    @Test func theGuardHoldsTheSameLevelAsTheTrimmer() throws {
+        func level(_ seconds: Double, _ value: Float) -> [Float] {
+            [Float](repeating: value, count: Int(seconds * 16_000))
+        }
+        let gap = level(0.5, 0.0015)
+        let onFloor = level(0.15, SilenceTrimmer.minimumLevel)
+        let loud = level(0.05, 0.1)
+        let soft = level(0.1, Self.soft) + gap
+        let audio = [gap, onFloor, gap, loud, gap, soft, soft, soft].flatMap { $0 }
+        let features = AudioFeatures.compute(samples: audio)
+        let range = try #require(SilenceTrimmer.voicedRange(audio))
+        // The trimmer holds the loud burst's level and cuts the soft bursts, so the guard must not count them.
+        #expect(range.upperBound < audio.count - soft.count * 3)
+        #expect(!features.quiet)
+        #expect(abs(features.voicedMs - 80) < 1)
+    }
+
     /// The click is loud enough to have set the floor for the whole take.
     @Test func aClickDoesNotVetoSoftSpeechInRoomNoise() {
         let audio = Self.add(Self.bursts(5), to: Self.hiss(3, rms: 0.0015))

@@ -6,9 +6,10 @@ import Foundation
 /// Only `AudioFeatures.compute` asks, and only when its own count is under `TranscriptGuard.minVoicedMs`. A frame has to
 /// clear the trimmer's floor and rise above the take's own quiet level by `SilentSpans.flatRatio`, so steady noise doesn't
 /// count, even beside a cough or the start cue. Frames count in runs of 50 ms or more, so clicks don't, and only where 50 ms
-/// of the audio around them rises above its own quiet level by `SilentSpans`' ratios, so hum doesn't, nor one spike in it.
-/// A level can't tell the user's soft speech from a TV or another person about as loud, so those count too, which is why a
-/// soft take never sends by itself.
+/// in a row of the audio around them rises above its own quiet level by `SilentSpans`' ratios, so hum doesn't, nor one spike
+/// in it. A level can't tell the user's soft speech from a TV or another person about as loud, so those count too, which is
+/// why a take let through here is marked `AudioFeatures.quiet` and never sends by itself. So is one whose own count passes
+/// only on the hangover around short sounds, since clicks would otherwise let the soft audio behind them send.
 enum QuietSpeech {
     /// The shortest run of frames that counts, 50 ms.
     static let minimumRun = 5
@@ -18,11 +19,12 @@ enum QuietSpeech {
         // A rise is judged over this many frames around a run; a shorter take has too little to judge.
         let window = SilentSpans.minimumFrames
         guard frameDb.count >= window,
-            let heldDb = SilenceTrimmer.heldLevel(frameDb, minimum: db(SilenceTrimmer.minimumLevel))
+            // The trimmer's own `Float` levels, so the two can't disagree about a level on its floor.
+            let held = SilenceTrimmer.heldLevel(SilenceTrimmer.frameLevels(samples), minimum: SilenceTrimmer.minimumLevel)
         else { return 0 }
         let threshold = max(
             db(SilenceTrimmer.minimumLevel), floorDb + db(SilentSpans.flatRatio),
-            min(floorDb + AudioFeatures.marginDb, heldDb - AudioFeatures.peakMarginDb))
+            min(floorDb + AudioFeatures.marginDb, db(held) - AudioFeatures.peakMarginDb))
 
         var runs: [Range<Int>] = []
         var start = 0
@@ -56,12 +58,17 @@ enum QuietSpeech {
         return milliseconds(counted)
     }
 
-    /// Whether `minimumRun` of these frames stand above their own quiet level, the 10th percentile, as recorded or with the
-    /// low frequencies filtered out.
+    /// Whether `minimumRun` frames in a row stand above the quiet level of these frames, the 10th percentile, each as recorded
+    /// or with the low frequencies filtered out.
     private static func rises(_ levels: ArraySlice<Float>, filtered: ArraySlice<Float>) -> Bool {
         let quiet = levels.sorted()[levels.count / 10] * SilentSpans.flatRatio
         let filteredQuiet = filtered.sorted()[filtered.count / 10] * SilentSpans.filteredFlatRatio
-        return zip(levels, filtered).count { $0 > quiet || $1 > filteredQuiet } >= minimumRun
+        var run = 0
+        for (level, sharp) in zip(levels, filtered) {
+            run = level > quiet || sharp > filteredQuiet ? run + 1 : 0
+            if run == minimumRun { return true }
+        }
+        return false
     }
 
     private static func milliseconds(_ frames: Int) -> Double {

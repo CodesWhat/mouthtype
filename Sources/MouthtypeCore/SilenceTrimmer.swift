@@ -48,16 +48,8 @@ public enum SilenceTrimmer {
 
     /// The sample range to keep, or nil if nothing clears the threshold.
     public static func voicedRange(_ audio: [Float]) -> Range<Int>? {
-        let frames = audio.count / frameLength
-        guard frames > 0 else { return nil }
-        var levels = [Float](repeating: 0, count: frames)
-        audio.withUnsafeBufferPointer { samples in
-            for f in 0..<frames {
-                var sum: Float = 0
-                for s in samples[(f * frameLength)..<((f + 1) * frameLength)] { sum += s * s }
-                levels[f] = (sum / Float(frameLength)).squareRoot()
-            }
-        }
+        let levels = frameLevels(audio)
+        guard !levels.isEmpty else { return nil }
         let peak = levels.max() ?? 0
         let threshold = Self.threshold(levels)
         guard peak >= threshold,
@@ -67,6 +59,20 @@ public enum SilenceTrimmer {
         let start = max(0, first * frameLength - Int(leadMargin * Double(sampleRate)))
         let end = min(audio.count, (last + 1) * frameLength + Int(trailMargin * Double(sampleRate)))
         return start..<end
+    }
+
+    /// The RMS of each whole frame.
+    static func frameLevels(_ audio: [Float]) -> [Float] {
+        let frames = audio.count / frameLength
+        var levels = [Float](repeating: 0, count: frames)
+        audio.withUnsafeBufferPointer { samples in
+            for f in 0..<frames {
+                var sum: Float = 0
+                for s in samples[(f * frameLength)..<((f + 1) * frameLength)] { sum += s * s }
+                levels[f] = (sum / Float(frameLength)).squareRoot()
+            }
+        }
+        return levels
     }
 
     /// The frame level a take has to reach to count as sound.

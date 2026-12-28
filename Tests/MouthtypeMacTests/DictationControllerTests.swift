@@ -879,6 +879,15 @@ private func capturedSoft() -> CapturedAudio {
     return audio
 }
 
+/// Four 10 ms clicks 100 ms apart, then `capturedSoft` with its speech 1.5 s later. The clicks pass the guard on their own.
+private func capturedClicksThenSoft() -> CapturedAudio {
+    var audio = capturedSoft()
+    let click = [Float](repeating: 0.5, count: 160) + [Float](repeating: 0, count: 1_440)
+    audio.samples = [Float]((0..<4).map { _ in click }.joined()) + [Float](repeating: 0, count: 16_000) + audio.samples
+    audio.audioMs = Double(audio.samples.count) / 16
+    return audio
+}
+
 @MainActor
 private struct Rig {
     let log = CallLog()
@@ -5393,6 +5402,14 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.isEmpty)
     }
 
+    @Test func softSpeechBehindClicksIsDeliveredAndAsksForNoReturn() async {
+        #expect(AudioFeatures.compute(samples: capturedClicksThenSoft().samples).quiet)
+        let rig = Rig(audio: capturedClicksThenSoft())
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
     @Test func undoNeverAsksForAReturn() async {
         let rig = Rig()
         await rig.controller.handle(.pressed(at: keyDown))
@@ -5573,6 +5590,14 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func aSoftTakeKeepsThePhraseAndNeverSends() async {
         let rig = Rig(audio: capturedSoft(), spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func softSpeechBehindClicksKeepsThePhraseAndNeverSends() async {
+        let rig = Rig(audio: capturedClicksThenSoft(), spokenSend: phrases)
         rig.engine.texts = ["Sounds good, send it."]
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Sounds good, send it."])
