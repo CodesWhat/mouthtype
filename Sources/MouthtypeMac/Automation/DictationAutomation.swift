@@ -90,8 +90,8 @@ extension DictationController {
             return
         }
         release()
+        automationLockStart = keyDownAt
         await handle(.locked(at: keyDownAt, trigger: .toggle))
-        if isHandsFree { onAutomationLock?(keyDownAt) }
     }
 
     /// Stops a hands-free recording, or starts one when idle. A held-key recording is left alone, same as start.

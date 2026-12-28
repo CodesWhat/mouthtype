@@ -4021,6 +4021,41 @@ private final class FakeCorrections: CorrectionObserving {
         await rig.until { !service.holdsLockedTake }
     }
 
+    /// The URL take stops while its lock is still being written to history, and Fn locks the next one.
+    @Test(.timeLimit(.minutes(1)))
+    func aURLTakesSlowLockWriteLeavesTheNextTakesLockItsOwn() async throws {
+        let rig = Rig()
+        let gate = StartGate()
+        var locks = 0
+        rig.store.duringLock = {
+            locks += 1
+            if locks == 1 { await gate.wait() }
+        }
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+        try service.start()
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        rig.controller.onAutomationLock = { service.adoptLockedRecording(startedAt: $0) }
+        let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+        defer { service.stop(); consumer.cancel() }
+        let url = Task { @MainActor in await rig.controller.startHandsFree() }
+        await rig.until { locks == 1 }
+        rig.controller.stopHandsFree()
+        for (flags, at) in [(CGEventFlags.maskSecondaryFn.rawValue, keyDown), (0, keyDown + 50_000_000)] {
+            service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: at))
+        }
+        await rig.until { locks == 2 }
+        gate.open()
+        await url.value
+        #expect(service.lockedTakeStart == keyDown)
+        rig.controller.stopHandsFree()
+        #expect(!service.holdsLockedTake)
+    }
+
     /// The taps up, with the middle mouse button and F13, wired to the controller as the app wires it.
     private func holdingTheTriggerKey(_ rig: Rig, time: TestCell<UInt64>) throws -> (HotkeyService, FakeHotKeys, Task<Void, Never>) {
         let trigger = FakeHotKeys()

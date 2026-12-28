@@ -319,11 +319,11 @@ final class HotkeyService {
             stop()
             // The key's release can no longer be seen, so a held take ends here and keeps what was said.
             if held { eventSink.yield(.released(at: now())) }
+            // A locked take is still recording whether or not a key can be held for it, so a later start finds its lock.
+            if locked { adoptLockedRecording(startedAt: takeStart) }
             do { try startWithoutTaps() } catch {
                 Log.hotkey.info("hotkey off without Accessibility: \(String(describing: error), privacy: .public)")
-                return
             }
-            if locked { adoptLockedRecording(startedAt: takeStart) }
         }
     }
 
@@ -459,6 +459,8 @@ final class HotkeyService {
     private func applyTriggerKey() {
         guard options.triggerKey != registeredTriggerKey, !(holding == .triggerKey && engine.isRecording) else { return }
         registerTriggerKey()
+        // A tap of the old key mustn't pair with one of the new key's into a hands-free lock.
+        if lastPress == .triggerKey { engine.forgetLastTap() }
     }
 
     /// Carbon holds the key with or without Accessibility. A refusal or a clash leaves the shortcut working.
@@ -776,12 +778,11 @@ final class HotkeyService {
                 slots[.keys] = Slot(tap: keyTap)
             }
             shared.recording.store(true, ordering: .relaxed)
-        } else if keyTapStaysOn {
-            shared.recording.store(false, ordering: .relaxed)
-        } else if let slot = slots[.keys] {
+        } else {
+            // Cleared with or without a key tap: a take can end while the listener is stopped.
             shared.recording.store(false, ordering: .relaxed)
             // A take still processing keeps the tap up so Esc can reach it.
-            if !processing {
+            if !keyTapStaysOn, !processing, let slot = slots[.keys] {
                 slot.retry?.cancel()
                 slot.tap?.teardown()
                 slots[.keys] = nil

@@ -123,6 +123,8 @@ final class DictationController {
     @ObservationIgnored var automationWaitLimit: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     /// Fired when an automation start has become a hands-free recording, so the hotkey side can adopt the lock.
     @ObservationIgnored var onAutomationLock: (@MainActor (UInt64) -> Void)?
+    /// The press time of the automation start that is locking, so `locked` knows to tell the hotkey side.
+    @ObservationIgnored var automationLockStart: UInt64?
     /// Called with the focus a recording starts in, so a press-Return app can be readied while the user talks.
     @ObservationIgnored private let prepareSendTarget: @MainActor (FocusSnapshot) -> SendTargetReadiness?
     /// The spoken send phrases to look for at the end of a take, nil while "Say a phrase at the end to send" is off.
@@ -699,6 +701,8 @@ final class DictationController {
         guard !isHandsFree else { return }
         isHandsFree = true
         handsFreeStart = current.keyDownAt
+        // Told in the step that makes it hands-free: by the time the history write returns, another take may be.
+        if automationLockStart == start { onAutomationLock?(start) }
         sounds.playLock()
         pill.showHandsFree()
         onHandsFreeChanged?(true)

@@ -35,12 +35,12 @@ import Testing
         private var seen: [HotkeyEvent] = []
         private var reader: Task<Void, Never>?
 
-        @MainActor init(_ source: HotkeySource?, trusted: Bool, mode: RecordingMode, refused: Bool) throws {
+        @MainActor init(_ source: HotkeySource?, trusted: Bool, mode: RecordingMode, refused: Bool, triggerKey: TriggerKey) throws {
             self.source = source ?? (trusted ? .fnFlag : .shortcut(TriggerKeyTests.commandD))
             system.isProcessTrusted = trusted
             trigger.refuses = refused
             service = HotkeyService(
-                options: .init(source: self.source, configuration: .init(recordingMode: mode), mouseTrigger: .middle, triggerKey: .f13),
+                options: .init(source: self.source, configuration: .init(recordingMode: mode), mouseTrigger: .middle, triggerKey: triggerKey),
                 otherKeysHeld: { [unowned self] excluded in
                     probes.append(excluded)
                     return !keysDown.subtracting(excluded).isEmpty
@@ -131,8 +131,11 @@ import Testing
         }
     }
 
-    private func makeRig(_ source: HotkeySource? = nil, trusted: Bool = true, mode: RecordingMode = .hold, refused: Bool = false) throws -> Rig {
-        try Rig(source, trusted: trusted, mode: mode, refused: refused)
+    private func makeRig(
+        _ source: HotkeySource? = nil, trusted: Bool = true, mode: RecordingMode = .hold, refused: Bool = false,
+        triggerKey: TriggerKey = .f13
+    ) throws -> Rig {
+        try Rig(source, trusted: trusted, mode: mode, refused: refused, triggerKey: triggerKey)
     }
 
     // MARK: Setting
@@ -696,6 +699,16 @@ import Testing
         #expect(rig.recording)
     }
 
+    @Test func tapsOfTwoDifferentTriggerKeysDontLock() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        await rig.tap(.key)
+        rig.service.switchTriggerKey(.f14)
+        rig.wait(0.1)
+        await rig.tap(.key)
+        #expect(await rig.events(4) == ["pressed", "discarded", "pressed", "discarded"])
+    }
+
     @Test func aButtonStopsALockedTakeWhateverElseIsHeld() async throws {
         let rig = try makeRig(.shortcut(Self.commandD))
         defer { rig.service.stop() }
@@ -708,8 +721,9 @@ import Testing
         #expect(await rig.events(3) == ["pressed", "locked", "released"])
     }
 
-    @Test func aButtonStartsNothingWhileTheShortcutsLetterIsBeingTyped() async throws {
-        let rig = try makeRig(.shortcut(Self.commandD))
+    @Test(arguments: [TriggerKey.f13, TriggerKey.none])
+    func aButtonStartsNothingWhileTheShortcutsLetterIsBeingTyped(triggerKey: TriggerKey) async throws {
+        let rig = try makeRig(.shortcut(Self.commandD), triggerKey: triggerKey)
         defer { rig.service.stop() }
         rig.keysDown = [Self.commandD.keyCode]
         await rig.down(.mouse)
