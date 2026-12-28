@@ -69,7 +69,11 @@ enum ModelCacheAdoption {
     /// Every manifest file must be present with its recorded size and content id, and no `.partial` files may remain.
     /// Files outside the manifest are ignored; FluidAudio never loads them.
     static func verify(folder: URL, files: [Manifest.File]) -> Bool {
-        guard !hasPartialFiles(in: folder) else { return false }
+        !hasPartialFiles(in: folder) && filesMatch(folder: folder, files: files)
+    }
+
+    /// Each file is there with its recorded size and content id. Sizes come first, so a mismatch is cheap to reject.
+    static func filesMatch(folder: URL, files: [Manifest.File]) -> Bool {
         var present: [(URL, Manifest.File)] = []
         for file in files {
             let url = folder.appendingPathComponent(file.path)

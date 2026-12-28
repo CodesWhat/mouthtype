@@ -87,9 +87,15 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     /// Writes the example file when there is none. Returns the url to open.
     @discardableResult
     func createIfMissing() throws -> URL {
+        // Opening a file that's there changes nothing, so it doesn't wait for the lock.
         if !FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Self.exampleContents.write(to: url, atomically: true, encoding: .utf8)
+            try locked {
+                // Another writer may have made it while this waited.
+                guard !FileManager.default.fileExists(atPath: url.path) else { return }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try SyncMarker.noteStart(of: url, kind: .spelling)
+                try Self.exampleContents.write(to: url, atomically: true, encoding: .utf8)
+            }
         }
         reloadIfChanged()
         return url
@@ -123,36 +129,40 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     /// in the file's usual one-line-per-entry shape, keeping order and any extra keys. Creates the file when missing.
     @discardableResult
     func save(heard: String, written: String) throws -> SaveResult {
-        guard !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            !written.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-            throw WriteError.invalid("Enter both the heard phrase and the spelling to use.")
-        }
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            try write("[\n  \(Self.line(heard: heard, written: written, starred: false, extra: [:]))\n]\n")
+        try locked {
+            guard !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                !written.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                throw WriteError.invalid("Enter both the heard phrase and the spelling to use.")
+            }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                try write("[\n  \(Self.line(heard: heard, written: written, starred: false, extra: [:]))\n]\n")
+                return .added
+            }
+            let (text, entries) = try readEntries()
+            if let index = entries.firstIndex(where: { Self.string($0["heard"])?.lowercased() == heard.lowercased() }) {
+                guard Self.string(entries[index]["written"]) != written else { return .unchanged }
+                var changed = entries
+                changed[index]["written"] = written
+                try write(Self.render(changed))
+                return .updated
+            }
+            try write(Self.appending(Self.line(heard: heard, written: written, starred: false, extra: [:]), to: text))
             return .added
         }
-        let (text, entries) = try readEntries()
-        if let index = entries.firstIndex(where: { Self.string($0["heard"])?.lowercased() == heard.lowercased() }) {
-            guard Self.string(entries[index]["written"]) != written else { return .unchanged }
-            var changed = entries
-            changed[index]["written"] = written
-            try write(Self.render(changed))
-            return .updated
-        }
-        try write(Self.appending(Self.line(heard: heard, written: written, starred: false, extra: [:]), to: text))
-        return .added
     }
 
     /// Takes out the rule with this `heard` (ignoring case). False when there isn't one.
     @discardableResult
     func remove(heard: String) throws -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        let (_, entries) = try readEntries()
-        let kept = entries.filter { Self.string($0["heard"])?.lowercased() != heard.lowercased() }
-        guard kept.count != entries.count else { return false }
-        try write(Self.render(kept))
-        return true
+        try locked {
+            guard FileManager.default.fileExists(atPath: url.path) else { return false }
+            let (_, entries) = try readEntries()
+            let kept = entries.filter { Self.string($0["heard"])?.lowercased() != heard.lowercased() }
+            guard kept.count != entries.count else { return false }
+            try write(Self.render(kept))
+            return true
+        }
     }
 
     static func heardKey(_ text: String) -> String {
@@ -173,71 +183,75 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     }
 
     func save(original: DictionaryRule?, rule: DictionaryRule) throws {
-        let rule = DictionaryRule(
-            heard: rule.heard.split(whereSeparator: \.isWhitespace).joined(separator: " "),
-            written: rule.written.trimmingCharacters(in: .whitespacesAndNewlines), starred: rule.starred)
-        if let message = Self.validationMessage(heard: rule.heard, written: rule.written) { throw WriteError.invalid(message) }
-        var entries = try managedEntries()
-        let index: Int?
-        if let original {
-            guard let found = entries.firstIndex(where: { Self.rule($0) == original }) else { throw WriteError.changed }
-            index = found
-        } else {
-            index = nil
+        try locked {
+            let rule = DictionaryRule(
+                heard: rule.heard.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+                written: rule.written.trimmingCharacters(in: .whitespacesAndNewlines), starred: rule.starred)
+            if let message = Self.validationMessage(heard: rule.heard, written: rule.written) { throw WriteError.invalid(message) }
+            var entries = try managedEntries()
+            let index: Int?
+            if let original {
+                guard let found = entries.firstIndex(where: { Self.rule($0) == original }) else { throw WriteError.changed }
+                index = found
+            } else {
+                index = nil
+            }
+            guard !entries.indices.contains(where: { $0 != index && Self.heardKey(Self.rule(entries[$0]).heard) == Self.heardKey(rule.heard) }) else {
+                throw WriteError.invalid("A spelling for this heard phrase already exists.")
+            }
+            if let index {
+                entries[index]["heard"] = rule.heard
+                entries[index]["written"] = rule.written
+                entries[index]["starred"] = rule.starred
+            } else {
+                entries.append(["heard": rule.heard, "written": rule.written, "starred": rule.starred])
+            }
+            try write(Self.render(entries))
         }
-        guard !entries.indices.contains(where: { $0 != index && Self.heardKey(Self.rule(entries[$0]).heard) == Self.heardKey(rule.heard) }) else {
-            throw WriteError.invalid("A spelling for this heard phrase already exists.")
-        }
-        if let index {
-            entries[index]["heard"] = rule.heard
-            entries[index]["written"] = rule.written
-            entries[index]["starred"] = rule.starred
-        } else {
-            entries.append(["heard": rule.heard, "written": rule.written, "starred": rule.starred])
-        }
-        try write(Self.render(entries))
     }
 
     /// Saves one word, meaning every rule that writes the same spelling, in ONE write. `original` is the word as it was
     /// loaded (empty for a new word) and must still be in the file exactly, or this throws `.changed`. A rule whose heard
     /// phrase survives keeps its place and extra keys, dropped phrases are removed, new ones are appended.
     func saveWord(original: [DictionaryRule], rules: [DictionaryRule]) throws {
-        let rules = rules.map {
-            DictionaryRule(
-                heard: $0.heard.split(whereSeparator: \.isWhitespace).joined(separator: " "),
-                written: $0.written.trimmingCharacters(in: .whitespacesAndNewlines), starred: $0.starred)
-        }
-        for rule in rules {
-            if let message = Self.validationMessage(heard: rule.heard, written: rule.written) { throw WriteError.invalid(message) }
-        }
-        guard Set(rules.map { Self.heardKey($0.heard) }).count == rules.count else {
-            throw WriteError.invalid("Each heard phrase can only be listed once.")
-        }
-        var entries = try managedEntries()
-        var originalIndices: [Int] = []
-        for rule in original {
-            guard let index = entries.firstIndex(where: { Self.rule($0) == rule }) else { throw WriteError.changed }
-            originalIndices.append(index)
-        }
-        let others = entries.indices.filter { !originalIndices.contains($0) }.map { Self.heardKey(Self.rule(entries[$0]).heard) }
-        if let clash = rules.first(where: { others.contains(Self.heardKey($0.heard)) }) {
-            throw WriteError.invalid("A spelling for \u{201C}\(clash.heard)\u{201D} already exists.")
-        }
-        var kept = Set<Int>()
-        var added: [[String: Any]] = []
-        for rule in rules {
-            if let position = original.firstIndex(where: { Self.heardKey($0.heard) == Self.heardKey(rule.heard) }) {
-                let index = originalIndices[position]
-                entries[index]["heard"] = rule.heard
-                entries[index]["written"] = rule.written
-                entries[index]["starred"] = rule.starred
-                kept.insert(index)
-            } else {
-                added.append(["heard": rule.heard, "written": rule.written, "starred": rule.starred])
+        try locked {
+            let rules = rules.map {
+                DictionaryRule(
+                    heard: $0.heard.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+                    written: $0.written.trimmingCharacters(in: .whitespacesAndNewlines), starred: $0.starred)
             }
+            for rule in rules {
+                if let message = Self.validationMessage(heard: rule.heard, written: rule.written) { throw WriteError.invalid(message) }
+            }
+            guard Set(rules.map { Self.heardKey($0.heard) }).count == rules.count else {
+                throw WriteError.invalid("Each heard phrase can only be listed once.")
+            }
+            var entries = try managedEntries()
+            var originalIndices: [Int] = []
+            for rule in original {
+                guard let index = entries.firstIndex(where: { Self.rule($0) == rule }) else { throw WriteError.changed }
+                originalIndices.append(index)
+            }
+            let others = entries.indices.filter { !originalIndices.contains($0) }.map { Self.heardKey(Self.rule(entries[$0]).heard) }
+            if let clash = rules.first(where: { others.contains(Self.heardKey($0.heard)) }) {
+                throw WriteError.invalid("A spelling for \u{201C}\(clash.heard)\u{201D} already exists.")
+            }
+            var kept = Set<Int>()
+            var added: [[String: Any]] = []
+            for rule in rules {
+                if let position = original.firstIndex(where: { Self.heardKey($0.heard) == Self.heardKey(rule.heard) }) {
+                    let index = originalIndices[position]
+                    entries[index]["heard"] = rule.heard
+                    entries[index]["written"] = rule.written
+                    entries[index]["starred"] = rule.starred
+                    kept.insert(index)
+                } else {
+                    added.append(["heard": rule.heard, "written": rule.written, "starred": rule.starred])
+                }
+            }
+            for index in originalIndices.sorted(by: >) where !kept.contains(index) { entries.remove(at: index) }
+            try write(Self.render(entries + added))
         }
-        for index in originalIndices.sorted(by: >) where !kept.contains(index) { entries.remove(at: index) }
-        try write(Self.render(entries + added))
     }
 
     /// An entry taken out of the file: the raw JSON object and the index it had, so it can be put back exactly.
@@ -259,24 +273,26 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     /// without writing when any of them isn't there exactly. Returns the removed entries in file order.
     @discardableResult
     func removeAll(_ rules: [DictionaryRule]) throws -> [RemovedEntry] {
-        var entries = try managedEntries()
-        var indices = Set<Int>()
-        for rule in rules {
-            guard let index = entries.firstIndex(where: { Self.rule($0) == rule }) else { throw WriteError.changed }
-            indices.insert(index)
-        }
-        var removed: [RemovedEntry] = []
-        for index in indices.sorted() {
-            do {
-                let json = try JSONSerialization.data(withJSONObject: entries[index], options: [.sortedKeys, .withoutEscapingSlashes])
-                removed.append(RemovedEntry(rule: Self.rule(entries[index]), index: index, json: json))
-            } catch { throw WriteError.failed(error.localizedDescription) }
-        }
-        for index in indices.sorted(by: >) { entries.remove(at: index) }
-        try write(Self.render(entries))
-        let after = try libraryContents()
-        return removed.map {
-            var entry = $0; entry.contentsAfter = after; return entry
+        try locked {
+            var entries = try managedEntries()
+            var indices = Set<Int>()
+            for rule in rules {
+                guard let index = entries.firstIndex(where: { Self.rule($0) == rule }) else { throw WriteError.changed }
+                indices.insert(index)
+            }
+            var removed: [RemovedEntry] = []
+            for index in indices.sorted() {
+                do {
+                    let json = try JSONSerialization.data(withJSONObject: entries[index], options: [.sortedKeys, .withoutEscapingSlashes])
+                    removed.append(RemovedEntry(rule: Self.rule(entries[index]), index: index, json: json))
+                } catch { throw WriteError.failed(error.localizedDescription) }
+            }
+            for index in indices.sorted(by: >) { entries.remove(at: index) }
+            try write(Self.render(entries))
+            let after = try libraryContents()
+            return removed.map {
+                var entry = $0; entry.contentsAfter = after; return entry
+            }
         }
     }
 
@@ -289,24 +305,26 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     /// the new-entry validation, since they were already in the library. Throws `.staleUndo` when the file isn't
     /// what the removal left, and `.invalid` when a heard phrase has been taken since.
     func restore(_ removed: [RemovedEntry]) throws {
-        guard let first = removed.first else { return }
-        if let expected = first.contentsAfter, try libraryContents() != expected { throw WriteError.staleUndo }
-        var entries = try managedEntries()
-        var taken = Set(entries.map { Self.heardKey(Self.rule($0).heard) })
-        var restored: [(index: Int, entry: [String: Any])] = []
-        for item in removed {
-            guard let entry = try JSONSerialization.jsonObject(with: item.json) as? [String: Any] else {
-                throw WriteError.failed("The removed spelling could not be read back.")
+        try locked {
+            guard let first = removed.first else { return }
+            if let expected = first.contentsAfter, try libraryContents() != expected { throw WriteError.staleUndo }
+            var entries = try managedEntries()
+            var taken = Set(entries.map { Self.heardKey(Self.rule($0).heard) })
+            var restored: [(index: Int, entry: [String: Any])] = []
+            for item in removed {
+                guard let entry = try JSONSerialization.jsonObject(with: item.json) as? [String: Any] else {
+                    throw WriteError.failed("The removed spelling could not be read back.")
+                }
+                guard taken.insert(Self.heardKey(Self.rule(entry).heard)).inserted else {
+                    throw WriteError.invalid("A spelling for this heard phrase already exists.")
+                }
+                restored.append((item.index, entry))
             }
-            guard taken.insert(Self.heardKey(Self.rule(entry).heard)).inserted else {
-                throw WriteError.invalid("A spelling for this heard phrase already exists.")
+            for item in restored.sorted(by: { $0.index < $1.index }) {
+                entries.insert(item.entry, at: min(max(item.index, 0), entries.count))
             }
-            restored.append((item.index, entry))
+            try write(Self.render(entries))
         }
-        for item in restored.sorted(by: { $0.index < $1.index }) {
-            entries.insert(item.entry, at: min(max(item.index, 0), entries.count))
-        }
-        try write(Self.render(entries))
     }
 
     func previewImport(_ data: Data, source: SpellingImportSource = .mouthtype, fileName: String = "") throws -> SpellingImportPreview {
@@ -396,6 +414,11 @@ final class FileVocabulary: VocabularyProviding, Sendable {
     }
 
     func importSpellings(_ preview: SpellingImportPreview) throws {
+        try locked { try importSpellingsHoldingLock(preview) }
+    }
+
+    /// `importSpellings` for a caller that holds the library lock.
+    func importSpellingsHoldingLock(_ preview: SpellingImportPreview) throws {
         guard preview.canImport else { throw WriteError.invalid("Fix the errors in this file before importing.") }
         let contents = try libraryContents()
         guard contents == preview.originalContents else { throw WriteError.changed }
@@ -411,11 +434,26 @@ final class FileVocabulary: VocabularyProviding, Sendable {
 
     /// Puts the file back as `contents()` found it, removing the file when there was none.
     func restore(contents: Data?) throws {
+        try locked { try restoreHoldingLock(contents: contents) }
+    }
+
+    /// `restore(contents:)` for a caller that holds the library lock.
+    func restoreHoldingLock(contents: Data?) throws {
         do {
-            if let contents { try contents.write(to: url, options: .atomic) } else { try FileManager.default.removeItem(at: url) }
+            if let contents {
+                try SyncMarker.noteStart(of: url, kind: .spelling)
+                try contents.write(to: url, options: .atomic)
+            } else {
+                try FileManager.default.removeItem(at: url)
+            }
         } catch { throw WriteError.failed(error.localizedDescription) }
         snapshot.withLock { $0.stamp = nil }
         reloadIfChanged()
+    }
+
+    /// The library lock, around every change.
+    private func locked<T>(_ body: () throws -> T) throws -> T {
+        try LibraryLock.saving(in: url.deletingLastPathComponent(), body)
     }
 
     private func libraryContents() throws -> Data? {
@@ -427,7 +465,7 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         try managedEntries(contents: libraryContents())
     }
 
-    private func managedEntries(contents: Data?) throws -> [[String: Any]] {
+    func managedEntries(contents: Data?) throws -> [[String: Any]] {
         guard let contents else { return [] }
         let (_, entries) = try readEntries(contents: contents)
         do { _ = try JSONDecoder().decode([Entry].self, from: contents) } catch { throw WriteError.malformed(Self.describe(error)) }
@@ -444,7 +482,7 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         return entries
     }
 
-    private static func rule(_ entry: [String: Any]) -> DictionaryRule {
+    static func rule(_ entry: [String: Any]) -> DictionaryRule {
         DictionaryRule(heard: string(entry["heard"]) ?? "", written: string(entry["written"]) ?? "", starred: entry["starred"] as? Bool ?? false)
     }
 
@@ -468,9 +506,11 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         return (String(decoding: data, as: UTF8.self), entries)
     }
 
-    private func write(_ text: String) throws {
+    /// Sync's own writes aren't marked as a fresh start, except when putting a lost file back.
+    func write(_ text: String, marks: Bool = true) throws {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if marks { try SyncMarker.noteStart(of: url, kind: .spelling) }
             try Data(text.utf8).write(to: url, options: .atomic)
         } catch {
             throw WriteError.failed(error.localizedDescription)
@@ -500,22 +540,22 @@ final class FileVocabulary: VocabularyProviding, Sendable {
         return "{ " + parts.joined(separator: ", ") + " }"
     }
 
-    private static func render(_ entries: [[String: Any]]) -> String {
+    static func render(_ entries: [[String: Any]]) -> String {
         guard !entries.isEmpty else { return "[]\n" }
-        let lines = entries.map { entry -> String in
-            var extra = entry
-            for key in ["heard", "written", "starred"] { extra[key] = nil }
-            return "  "
-                + line(
-                    heard: string(entry["heard"]) ?? "", written: string(entry["written"]) ?? "",
-                    starred: (entry["starred"] as? Bool) ?? false, extra: extra
-                )
-        }
-        return "[\n" + lines.joined(separator: ",\n") + "\n]\n"
+        return "[\n" + entries.map { "  " + line($0) }.joined(separator: ",\n") + "\n]\n"
+    }
+
+    /// An entry as its line in the file.
+    static func line(_ entry: [String: Any]) -> String {
+        var extra = entry
+        for key in ["heard", "written", "starred"] { extra[key] = nil }
+        return line(
+            heard: string(entry["heard"]) ?? "", written: string(entry["written"]) ?? "",
+            starred: (entry["starred"] as? Bool) ?? false, extra: extra)
     }
 
     /// `line` added before the closing bracket of `text`, leaving everything else as it was.
-    private static func appending(_ line: String, to text: String) -> String {
+    static func appending(_ line: String, to text: String) -> String {
         guard let close = text.lastIndex(of: "]") else { return render([]) }
         var head = String(text[..<close])
         while let last = head.last, last.isWhitespace { head.removeLast() }

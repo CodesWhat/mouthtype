@@ -128,6 +128,18 @@ import MouthtypeCore
         #expect(transcribed.map(\.path) == [audio.path])
     }
 
+    @Test func addingWhileAnotherProgramHasTheLibrarySaysSo() async throws {
+        try await initialize()
+        try vocabulary.save(heard: "a", written: "A")
+        let held = try HeldLock(vocabulary.url.deletingLastPathComponent())
+        let response = try await request("tools/call", ["name": "add_spelling", "arguments": ["heard": "b", "written": "B"]])
+        held.release()
+        let result = try #require(response["result"] as? Object)
+        #expect(result["isError"] as? Bool == true)
+        #expect((result["content"] as? [Object])?.first?["text"] as? String == "Another program is changing your library. Try again.")
+        #expect(try vocabulary.allRules().map(\.heard) == ["a"])
+    }
+
     @Test(arguments: [false, true])
     func refusesEveryRequestWhenDisabled(afterInitialization: Bool) async throws {
         if afterInitialization { try await initialize() }

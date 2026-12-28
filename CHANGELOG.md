@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
 - On Mac, the words of a failed take could still be copied from Home after they expired, if the window stayed open.
 
 ## [0.14.0] - 2026-12-28

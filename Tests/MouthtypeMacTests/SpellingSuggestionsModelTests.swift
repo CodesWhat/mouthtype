@@ -160,6 +160,24 @@ import Testing
         #expect(model.undo == nil)
     }
 
+    @Test func aSuggestionKeptOutByAnotherProgramAddsNothingAndStays() async throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try seed(f.store)
+        let model = model(f)
+        await model.reload()
+        let suggestion = try #require(model.suggestions.first { $0.written == "Siobhan" && $0.kind == .misheardVariant })
+        let held = try HeldLock(f.dir)
+        model.add(suggestion)
+        held.release()
+        #expect(model.error == "Another program is changing your library. Try again.")
+        #expect(model.suggestions.contains(suggestion) && model.undo == nil)
+        #expect(try f.vocabulary.allRules().map(\.heard) == ["shivon", "win"])
+        model.add(suggestion)
+        #expect(model.error == nil && !model.suggestions.contains(suggestion))
+        #expect(try f.vocabulary.allRules().contains(DictionaryRule(heard: "shaban", written: "Siobhan")))
+    }
+
     @Test func removeDeletesTheHazardRuleAndUndoRestoresIt() async throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(at: f.dir) }
