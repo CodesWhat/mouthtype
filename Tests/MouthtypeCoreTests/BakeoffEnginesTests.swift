@@ -1,4 +1,5 @@
 import FluidAudio
+import MouthtypeCore
 import Testing
 @testable import mouthtype_bench
 
@@ -24,5 +25,18 @@ import Testing
     @Test func cohereNanoRepoMatchesTheRevisionOverrideKey() {
         #expect(CohereNanoEngine.repo.remotePath == "FluidInference/cohere-transcribe-2.0-nano-coreml")
         #expect(CohereNanoEngine.repo.subPath == "q8")
+    }
+
+    @Test func fluidSpeechProIsBenchOnlyPinnedAndKeptInTheBenchCache() throws {
+        #expect(BenchEngines.extraIDs.contains(FluidSpeechProEngine.engineID))
+        let engine = try #require(try BenchEngines.make(id: FluidSpeechProEngine.engineID) as? FluidSpeechProEngine)
+        #expect(FluidSpeechProEngine.revision.count == 40)
+        #expect(engine.modelDirectory.path.hasSuffix("bench-cache/models/fluid-speech-pro-\(FluidSpeechProEngine.revision.prefix(8))"))
+    }
+
+    @Test func rawV3HasItsOwnIDSoTheAppEngineStaysAsItIs() throws {
+        #expect(BenchEngines.extraIDs.contains(ParakeetVariantEngine.rawV3ID))
+        #expect(try BenchEngines.make(id: ParakeetVariantEngine.rawV3ID) is ParakeetVariantEngine)
+        #expect(try BenchEngines.make(id: "parakeet-tdt-v3") is ParakeetEngine)
     }
 }

@@ -935,7 +935,7 @@ struct SyncRuleCase: Sendable, CustomTestStringConvertible {
 
 @Suite struct SyncStorageTests {
     private var memory: SyncMemory {
-        var mac = SimulatedMac("A", records: [.phrase: ["mine": syncValue("m"), "k": syncValue("own")]])
+        let mac = SimulatedMac("A", records: [.phrase: ["mine": syncValue("m"), "k": syncValue("own")]])
         let plan = mac.plan([SyncID(.phrase, "k"): syncRecord("theirs", at: 1, ["t": 1]), SyncID(.phrase, "gone"): syncRecord(nil, at: SyncRecord.distantPast, ["t": 2])], now: syncTime(12.3456789))
         return plan.beforeWriting
     }

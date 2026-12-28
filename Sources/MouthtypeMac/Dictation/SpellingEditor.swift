@@ -24,7 +24,9 @@ import Observation
     var showingImport = false
     /// Called after a save, delete or import changed the library file.
     @ObservationIgnored var onLibraryChanged: @MainActor () -> Void = {}
-    var canImport: Bool { !isDirty && !loadFailed && importError == nil && importPreview?.canImport == true }
+    /// The last import was only kept out by another program, so the same preview can be imported again.
+    private var isImportKeptOut = false
+    var canImport: Bool { !isDirty && !loadFailed && (importError == nil || isImportKeptOut) && importPreview?.canImport == true }
 
     func previewImport(data: Data, fileName: String, source: SpellingImportSource = .mouthtype) {
         guard !isDirty, !loadFailed else { return }
@@ -66,6 +68,7 @@ import Observation
         showingImport = false
         importPreview = nil
         importError = nil
+        isImportKeptOut = false
         importFileName = ""
     }
 
@@ -79,8 +82,12 @@ import Observation
             onLibraryChanged()
             importMessage = "Imported \(count) spelling\(count == 1 ? "" : "s")."
         } catch FileVocabulary.WriteError.changed {
+            isImportKeptOut = false
             importError = "The spelling library changed after this preview. Cancel and choose the file again."
-        } catch { importError = error.localizedDescription }
+        } catch {
+            isImportKeptOut = error is LibraryLock.Busy
+            importError = error.localizedDescription
+        }
     }
 
     /// The saved words, one per spelling, in the order their first rule appears in the library.
