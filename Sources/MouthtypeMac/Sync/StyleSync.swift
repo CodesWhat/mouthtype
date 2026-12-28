@@ -31,20 +31,27 @@ enum StyleSync {
     /// Both saved documents, or nil when either holds anything this version wouldn't save again: then nothing is known about
     /// what's there. The app's own loading is looser.
     static func read(_ defaults: UserDefaults) -> AppCleanupStyles? {
-        var rules: [String: Any] = [:]
+        guard var styles = rules(defaults), let contexts = contexts(defaults) else { return nil }
+        styles.contexts = contexts
+        return styles
+    }
+
+    /// The rules document alone, read the same strict way, with no contexts.
+    private static func rules(_ defaults: UserDefaults) -> AppCleanupStyles? {
+        var saved: [String: Any] = [:]
         guard
             hasOnly(
                 AppCleanupStyles.preferenceKey, in: defaults,
                 check: { document in
-                    rules = document
+                    saved = document
                     let rule: Set = ["appName", "bundleID", "domain", "capitalisation", "endingPunctuation", "cleanupLevel", "excited", "instructions"]
                     return isObject(document, with: ["version", "entries", "websites"])
                         && areObjects(document["entries"], with: rule.subtracting(["domain"]))
                         && areObjects(document["websites"] ?? [Any](), with: rule.subtracting(["appName", "bundleID"]))
                 }),
-            var styles = try? AppCleanupStyles.load(defaults), isAsSaved(rules, styles), let contexts = contexts(defaults)
+            var styles = try? AppCleanupStyles.load(defaults), isAsSaved(saved, styles)
         else { return nil }
-        styles.contexts = contexts
+        styles.contexts = StyleContexts()
         return isCarried(styles) ? styles : nil
     }
 
@@ -92,7 +99,9 @@ enum StyleSync {
                     return true
                 })
         else { return nil }
-        return result
+        var alone = AppCleanupStyles()
+        alone.contexts = result
+        return isCarried(alone) ? result : nil
     }
 
     /// True when nothing is saved, or what is saved is an object that passes.
@@ -209,15 +218,14 @@ enum StyleSync {
         return result
     }
 
-    /// A restore that arrived can bring back an ID that another context lists here. Taking it out again is this Mac's own edit,
-    /// so it's made after the writes have read back, and the next run sends it.
-    static func keepingOutListedElsewhere(after writes: [SyncWrite], in styles: AppCleanupStyles) -> AppCleanupStyles {
+    /// A built-in app's ID that another context lists too is taken out of the built-in's list, as dictation already resolves it.
+    /// A restore that arrives can leave one, and so can a stop before this was saved.
+    static func keepingOutListedElsewhere(in styles: AppCleanupStyles) -> AppCleanupStyles {
         var result = styles
-        for write in writes where write.id.kind == .contextMember && write.value == nil && write.id.key.hasPrefix("removed:") {
-            guard let (id, mark) = removal(String(write.id.key.dropFirst("removed:".count))),
-                let app = StyleContexts.builtIns(id).first(where: { $0.keys.map { "key:" + $0 }.contains(mark) })
-            else { continue }
-            result.contexts.keepOutListedElsewhere(app, from: id)
+        for id in StyleContextID.allCases {
+            for app in styles.contexts.members(id) where app.isBuiltIn && app.kind == .app {
+                result.contexts.keepOutListedElsewhere(app, from: id)
+            }
         }
         return result
     }
@@ -227,13 +235,17 @@ enum StyleSync {
     /// The kinds that were gone when a save made their document whole again, kept until sync has put them back.
     static let lostKey = "syncStylesLost"
 
-    /// Called before a save of the document that holds `kinds`. Once saved over, one that was gone or couldn't be read looks
-    /// whole, and what it held would be sent as deleted. Nothing to note until sync has read these preferences.
+    /// Called before a save of the document that holds `kinds`. Once saved over, one that was gone or that `read` couldn't take
+    /// looks whole, and what it held would be sent as deleted. Nothing to note until sync has read these preferences.
     static func noteLost(_ kinds: Set<SyncKind>, in defaults: UserDefaults) {
-        let gone = missing(in: defaults).intersection(kinds)
-        let earlier = noted(in: defaults)
-        guard defaults.object(forKey: SettingsSync.readKey) != nil, !gone.isSubset(of: earlier) else { return }
-        defaults.set(earlier.union(gone).map(\.rawValue).sorted(), forKey: lostKey)
+        guard defaults.object(forKey: SettingsSync.readKey) != nil else { return }
+        var gone = missing(in: defaults)
+        // The app loads more than `read` does, and saving drops what it didn't understand.
+        if rules(defaults) == nil { gone.formUnion([.appRule, .siteRule]) }
+        if contexts(defaults) == nil { gone.formUnion([.contextStyle, .contextMember]) }
+        let earlier = noted(in: defaults), found = gone.intersection(kinds)
+        guard !found.isSubset(of: earlier) else { return }
+        defaults.set(earlier.union(found).map(\.rawValue).sorted(), forKey: lostKey)
     }
 
     /// Takes the note away, but only once everything memory holds is saved again.
@@ -291,7 +303,7 @@ enum StyleSync {
         }
     }
 
-    /// The kinds whose document, or list in it, isn't there or can't be read, or was saved over while it was like that.
+    /// The kinds whose document, or list in it, isn't there, or was saved over while it was gone or couldn't be read.
     private static func missing(in defaults: UserDefaults) -> Set<SyncKind> {
         var gone = noted(in: defaults)
         if let data = defaults.data(forKey: AppCleanupStyles.preferenceKey) {
@@ -300,7 +312,7 @@ enum StyleSync {
         } else {
             gone.formUnion([.appRule, .siteRule])
         }
-        if !StyleContexts.isSaved(defaults) { gone.formUnion([.contextStyle, .contextMember]) }
+        if defaults.object(forKey: StyleContexts.preferenceKey) == nil { gone.formUnion([.contextStyle, .contextMember]) }
         return gone
     }
 

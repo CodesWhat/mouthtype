@@ -285,19 +285,11 @@ struct StyleContexts: Equatable, Sendable {
         var contexts: [String: StyleContextConfig]
     }
 
-    /// The saved document, or nil when there's none this version can read.
-    private static func stored(in defaults: UserDefaults) -> Document? {
-        guard let data = defaults.data(forKey: preferenceKey),
-            let document = try? JSONDecoder().decode(Document.self, from: data), document.version == 1
-        else { return nil }
-        return document
-    }
-
-    static func isSaved(_ defaults: UserDefaults) -> Bool { stored(in: defaults) != nil }
-
     /// Unreadable data falls back to the built-in contexts rather than blocking dictation.
     static func load(_ defaults: UserDefaults = .standard) -> StyleContexts {
-        guard let document = stored(in: defaults) else { return StyleContexts() }
+        guard let data = defaults.data(forKey: preferenceKey),
+            let document = try? JSONDecoder().decode(Document.self, from: data), document.version == 1
+        else { return StyleContexts() }
         var result = StyleContexts()
         for (key, config) in document.contexts {
             if let id = StyleContextID(rawValue: key), !config.isDefault { result.configs[id] = tidied(config, in: id) }

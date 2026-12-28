@@ -951,6 +951,34 @@ struct RuleParts: Sendable {
         try await expectSettled(a, b)
     }
 
+    /// Each is a document the app loads with entries missing and saves over, and `read` won't take.
+    @Test(
+        arguments: [
+            ("cleanupAppStyles", "{\"version\":1,\"entries\":[],\"websites\":[],\"folders\":[]}", .rule),
+            ("cleanupAppStyles", "{\"version\":1,\"entries\":[],\"websites\":null}", .rule),
+            ("styleContexts", "{\"version\":1,\"contexts\":{},\"groups\":{}}", .context),
+            ("styleContexts", "{\"version\":1,\"contexts\":[]}", .context),
+        ] as [(String, String, StyleEdit)])
+    func aSaveOverWhatSyncCantReadSendsNoDeletes(_ key: String, _ json: String, _ edit: StyleEdit) async throws {
+        let (a, b) = try await sharingEverything()
+        save(json, key, on: a)
+        make(edit, on: a)
+        // Only the document that couldn't be read is noted.
+        let noted = edit == .rule ? ["appRule", "siteRule"] : ["contextMember", "contextStyle"]
+        #expect(a.defaults.stringArray(forKey: StyleSync.lostKey) == noted)
+        try await syncAll(a, b)
+        expectEverythingAnd(edit, on: [a, b])
+        #expect(await styleRecords().values.allSatisfy { $0.value != nil })
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        a.model.removeAppStyle(bundleID: "test.one")
+        a.model.removeContextMember(StyleMember(kind: .site, name: "test.example", keys: ["test.example"], isBuiltIn: false), from: .work)
+        #expect(a.defaults.object(forKey: StyleSync.lostKey) == nil)
+        try await syncAll(a, b)
+        #expect(await styleRecords()[app("test.one")]?.value == nil)
+        #expect(await styleRecords()[member("site:test.example")]?.value == nil)
+        try await expectSettled(a, b)
+    }
+
     // MARK: A first sync that stopped
 
     @Test(arguments: [SyncRunner.Step.savedBeforeWriting, .wrote(.setting), .savedAfterWriting, .sent, .savedAfterSending])
@@ -1016,6 +1044,52 @@ struct RuleParts: Sendable {
             #expect(styles(mac).contexts.members(.personal).allSatisfy { !$0.keys.contains(messages) })
         }
         try await expectSettled(a, b)
+    }
+
+    /// What a restore's save leaves when the app stops before taking the app out again.
+    @Test func aStopBetweenTheTwoSavesIsPutRightAfterRelaunch() async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        a.model.removeContextMember(try builtIn("Messages", in: .personal), from: .personal)
+        try await syncAll(a, b)
+        a.model.addContextApp(.personal, bundleID: messages, appName: "Messages")
+        b.model.addContextApp(.work, bundleID: messages, appName: "Messages")
+        try await a.sync()
+        await b.runner.onStep { if $0 == .savedBeforeWriting { throw Stopped() } }
+        await #expect(throws: Stopped.self) { try await b.sync() }
+        var restored = styles(b)
+        var configs = restored.contexts.configs
+        configs[.personal]?.removed = []
+        restored.contexts.replaceConfigs(configs)
+        try restored.save(to: b.defaults, notingLoss: false)
+        #expect(styles(b).contexts.members(.personal).contains { $0.keys.contains(messages) })
+        b.open(version: "1.0.0")
+        try await syncAll(b, a)
+        try await syncAll(a, b)
+        for mac in [a, b] {
+            #expect(styles(mac).contexts.context(bundleID: messages) == .work)
+            #expect(styles(mac).contexts.members(.personal).allSatisfy { !$0.keys.contains(messages) })
+        }
+        for _ in 0..<3 { try await expectSettled(a, b) }
+    }
+
+    /// Saved in two contexts already, with nothing arriving. A built-in's other ID stays where it is.
+    @Test func anAppSavedInTwoContextsIsTakenOutOfTheBuiltInList() async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        let listed = "{\"removed\":[],\"sites\":[],\"apps\":[{\"bundleID\":\"\(messages)\",\"appName\":\"Messages\"},"
+        let other = "{\"bundleID\":\"\(teams[0])\",\"appName\":\"Teams\"}]}"
+        save("{\"version\":1,\"contexts\":{\"email\":\(listed + other)}}", StyleContexts.preferenceKey, on: a)
+        try await syncAll(a, b)
+        try await syncAll(a, b)
+        for mac in [a, b] {
+            let contexts = styles(mac).contexts
+            #expect(contexts.config(.personal).removed == ["app:\(messages)"])
+            #expect(contexts.config(.work).removed == ["key:\(teams[0])"])
+            #expect(contexts.context(bundleID: messages) == .email && contexts.context(bundleID: teams[0]) == .email)
+            #expect(contexts.context(bundleID: teams[1]) == .work)
+        }
+        for _ in 0..<3 { try await expectSettled(a, b) }
     }
 
     @Test func anAppWithOneIDMovedOnPurposeStillMoves() async throws {

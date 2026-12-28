@@ -77,7 +77,11 @@ import MouthtypeCore
             guard flush() else { throw SyncStop.unconfirmed }
             return .stale(local)
         }
-        if plan.writes.isEmpty { return .wrote([]) }
+        if plan.writes.isEmpty {
+            // Nothing in memory says this was done, so it needs no flush: a later run does it again.
+            keepAppsInOneContext(local)
+            return .wrote([])
+        }
         apply(plan.writes.filter { $0.id.kind == .setting })
         applyStyles(plan.writes.filter { $0.id.kind != .setting })
         // Read back, so what a setter refused is left out and tried again next run.
@@ -92,10 +96,7 @@ import MouthtypeCore
             default: return styles.map { StyleSync.value(write.id, in: $0) == write.value } == true
             }
         }
-        if let styles {
-            let kept = StyleSync.keepingOutListedElsewhere(after: plan.writes.filter(verified.contains), in: styles)
-            if kept != styles { save(kept) }
-        }
+        keepAppsInOneContext(local)
         guard flush() else { throw SyncStop.unconfirmed }
         try step(.wrote(.setting))
         return .wrote(Set(verified.map(\.id)))
@@ -138,6 +139,14 @@ import MouthtypeCore
             records[name] = value
         }
         return records
+    }
+
+    /// Takes an app out of a built-in list when another context lists it too. It's this Mac's own edit, made after anything that
+    /// arrived has read back, and the next run sends it. Not while the contexts are unreadable or something in them was lost.
+    private func keepAppsInOneContext(_ local: SyncLocalState) {
+        guard canApply, local[.contextMember] != .unreadable, let styles = StyleSync.read(model.defaults) else { return }
+        let kept = StyleSync.keepingOutListedElsewhere(in: styles)
+        if kept != styles { save(kept) }
     }
 
     /// Saves the rules and contexts once, with every change that can be kept exactly.
