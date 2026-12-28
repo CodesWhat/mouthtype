@@ -33,9 +33,9 @@ A transcript is unsaved from the moment its file finishes until you use **Copy**
 - **Quitting** asks first while there are unsaved transcripts, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
 - **Installing an update** waits while files are running or waiting, paused ones included, and while any transcript is unsaved. Copy or save the transcripts, and finish or remove the waiting files. The install then goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime. If you quit while an install is still waiting, the update installs as Mouthtype closes and it doesn't reopen.
 
-## From Terminal (unreleased)
+## From Terminal
 
-With a matching build of the [command-line script and app](guides/automation.md), run `mouthtype transcribe recording.wav`. Add `--format srt` or `--format vtt` for subtitles, or `--format json` for structured output. Add `--speakers` to identify speakers for this file.
+With a matching build of the [command-line script and app](guides/automation.md), run `mouthtype transcribe recording.wav`. The script is in the source archive, not the app. It writes plain text unless you ask for another format. Add `--format srt` or `--format vtt` for subtitles, or `--format json` for structured output. Add `--speakers` to identify speakers for this file.
 
 ## Identify speakers
 

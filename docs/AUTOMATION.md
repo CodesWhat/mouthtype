@@ -1,8 +1,8 @@
 # Automation
 
-Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription, an opt-in MCP server over stdio and an opt-in [local API](#local-api-unreleased). The Mouthtype app never opens a port. Only `mouthtype serve` listens on one, on 127.0.0.1, while you run it.
+Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription, an opt-in MCP server over stdio and an opt-in [local API](#local-api). The Mouthtype app never opens a port. Only `mouthtype serve` listens on one, on 127.0.0.1, while you run it.
 
-Mouthtype can also [run your own script](#run-a-script-unreleased) when you dictate.
+Mouthtype can also [run your own script](#run-a-script) when you dictate.
 
 The scheme comes from `CFBundleURLTypes` in the built app.
 
@@ -19,7 +19,7 @@ defaults write com.codeswhat.mouthtype automationEnabled -bool true
 
 Turn it off with `defaults delete com.codeswhat.mouthtype automationEnabled`. A refused URL does nothing, shows "Automation is off" in the pill and is logged (Console, subsystem `com.codeswhat.mouthtype`, category `app`).
 
-## Local MCP server (unreleased)
+## Local MCP server
 
 Only connect a client you trust with your transcripts and local audio. The client receives tool results and may pass them to a remote model. It can also add saved spellings. The server has no HTTP endpoint.
 
@@ -32,13 +32,13 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 | `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
 | `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
 
-History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
+History leaves out password fields Mouthtype can spot. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
 The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
 
 A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
 
-## Local API (unreleased)
+## Local API
 
 `mouthtype serve` is a transcription API in OpenAI's format for programs on this Mac. It runs in the foreground until you press Ctrl-C or close the terminal, and listens on 127.0.0.1 only. There's no option for another address.
 
@@ -153,7 +153,9 @@ While you hold the dictation key, command notices are suppressed so the recordin
 
 ## Command line
 
-`scripts/mouthtype` is a shell wrapper around `open -g mouthtype://...`. A SwiftPM executable would add a build target and a signing step to forward a string to LaunchServices, and `open` already launches the app if it isn't running.
+The app doesn't install a `mouthtype` command, and neither does Homebrew. It's the script `scripts/mouthtype` in a checkout or the [source archive](https://mouthtype.app/source). The app can also run `transcribe`, `mcp` and `serve` itself, for example `/Applications/Mouthtype.app/Contents/MacOS/Mouthtype transcribe recording.wav`.
+
+For app controls, the script is a shell wrapper around `open -g mouthtype://...`. A SwiftPM executable would add a build target and a signing step to forward a string to LaunchServices, and `open` already launches the app if it isn't running.
 
 ```sh
 ln -s "$PWD/scripts/mouthtype" /usr/local/bin/mouthtype
@@ -194,7 +196,7 @@ open -g "mouthtype://toggle"
 
 Or use Raycast's "Open URL" quicklink with `mouthtype://paste-last`.
 
-## Run a script (unreleased)
+## Run a script
 
 Choose a script under **Settings > Advanced > Files and automation** and Mouthtype runs it when a recording starts, stops and finishes. Choosing the file is what turns this on, so it doesn't need the automation switch. No link, command or settings file can choose it.
 
@@ -259,4 +261,6 @@ It resumes after every recording, whether or not music was playing before. That 
 
 ## Privacy
 
-Nothing leaves the Mac. The URL carries a verb and at most a page name, never text or audio. Recordings started this way show the normal pill and play the normal cues.
+A URL carries a verb and at most a page name, never text or audio. Recordings started this way show the normal pill and play the normal cues.
+
+Mouthtype transcribes and cleans up on your Mac. A script you choose or an MCP client you connect can receive transcripts and may send them elsewhere. Pause History only controls what Mouthtype saves.

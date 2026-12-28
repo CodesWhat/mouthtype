@@ -50,7 +50,7 @@ Likely cause: a password field has focus, or an app left Secure Input on.
 
 Settings > Health shows "Hotkey: secure input on" and the menu says "Dictation is paused by Secure Input…". Leave the password field, or quit the app that's holding it, and dictation resumes.
 
-If you start a take and the focus lands in a secure field before it ends, the text isn't pasted. The card says "Secure field, not pasted" and keeps the text so you can copy it. Cleanup also never reads text from secure fields.
+If a take starts or ends in a password field Mouthtype can spot, and never went into a field, the card says "Secure field, not pasted. Nothing was kept" and there's nothing to copy. If the password field only got focus after you finished speaking, the card offers the text to copy. Cleanup also never reads text from secure fields.
 
 ## The speech model won't load, or a download stalls
 

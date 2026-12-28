@@ -13,7 +13,7 @@ defaults write com.codeswhat.mouthtype automationEnabled -bool true
 
 Turn it back off with `defaults delete com.codeswhat.mouthtype automationEnabled`. A refused URL does nothing and shows "Automation is off" in the pill.
 
-## Local MCP server (unreleased)
+## Local MCP server
 
 Only connect a client you trust with your transcripts and local audio. The client receives tool results and may pass them to a remote model. It can also add saved spellings. The server has no HTTP endpoint.
 
@@ -26,19 +26,19 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 | `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
 | `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
 
-History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
+History leaves out password fields Mouthtype can spot. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
 The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
 
 A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
 
-## Local API (unreleased)
+## Local API
 
 `mouthtype serve` is a transcription API in OpenAI's format for programs on this Mac. It listens on 127.0.0.1 only and runs until you press Ctrl-C.
 
 Turn on the automation switch as shown above and run `mouthtype serve`. It prints the address and a key made for this run. Point an OpenAI client at `http://127.0.0.1:8787/v1` with that key. It loads its own copy of the speech model, so the first request takes longer and uses extra memory.
 
-The [local API reference](../AUTOMATION.md#local-api-unreleased) has `curl` and Python examples, the fields it takes and its limits.
+The [local API reference](../AUTOMATION.md#local-api) has `curl` and Python examples, the fields it takes and its limits.
 
 ## URLs
 
@@ -56,7 +56,7 @@ Every command goes through the same code as the menu and the hotkeys, so busy, p
 
 ## The mouthtype command
 
-`scripts/mouthtype` sends app controls through `open -g mouthtype://...`. The `transcribe`, `mcp` and `serve` commands run the app executable directly. `transcribe` writes its result to standard output. Link it somewhere on your path from a checkout or the source archive.
+`scripts/mouthtype` sends app controls through `open -g mouthtype://...`. The `transcribe`, `mcp` and `serve` commands run the app executable directly. `transcribe` writes its result to standard output. The app and Homebrew don't install it, so link it somewhere on your path from a checkout or the [source archive](https://mouthtype.app/source). Or run `transcribe`, `mcp` and `serve` from the app itself, at `/Applications/Mouthtype.app/Contents/MacOS/Mouthtype`.
 
 ```sh
 ln -s "$PWD/scripts/mouthtype" /usr/local/bin/mouthtype
@@ -67,7 +67,7 @@ mouthtype open appearance
 
 `mouthtype --help` prints usage. A bad verb, a bad page or an extra argument prints usage to stderr and exits 64 without opening anything.
 
-### Transcribe a file (unreleased)
+### Transcribe a file
 
 Use the script and app from the same build. The script looks for `/Applications/Mouthtype.app`. Set `MOUTHTYPE_APP` to the full path of the app bundle if you keep it elsewhere. File transcription works without the automation switch and has no URL equivalent.
 
@@ -104,7 +104,9 @@ open -g "mouthtype://toggle"
 
 ## Privacy
 
-Nothing leaves the Mac. A URL carries a command and at most a page name, never text or audio. A recording started this way shows the normal pill and plays the normal cues.
+A URL carries a command and at most a page name, never text or audio. A recording started this way shows the normal pill and plays the normal cues.
+
+Mouthtype transcribes and cleans up on your Mac. A script you choose or an MCP client you connect can receive transcripts and may send them elsewhere. Pause History only controls what Mouthtype saves.
 
 ## Full reference
 

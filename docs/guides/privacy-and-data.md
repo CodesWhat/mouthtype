@@ -68,7 +68,7 @@ Takes from secure fields are never shown and never counted in stats. Audio you i
 
 ## Importing history
 
-**Settings → Advanced → History → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them too: an imported take older than the limit is deleted outright, since there's nothing else to keep it for.
+**Settings → Advanced → History and storage → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them too: an imported take older than the limit is deleted outright, since there's nothing else to keep it for.
 
 To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear History…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
 
@@ -80,19 +80,21 @@ On Home, right-click the take, choose **Delete this take** and confirm on the ro
 
 ## Exporting history
 
-**Export…** on Home writes every take that still has text to a Markdown file you choose, including the text from before cleanup. Nothing is uploaded. The file is plain text, so keep it as private as the database.
+**Manage takes > Export all history…** on Home writes every take that still has text to a Markdown file you choose, including the text from before cleanup. Nothing is uploaded. The file is plain text, so keep it as private as the database.
 
 ## Pausing history
 
-**Pause History** in the menu, or **Settings → Advanced → History → Pause history**, stops new takes from keeping anything they said. The take is still dictated and pasted. Its row keeps the word count, time and app so Stats, streaks and trophies count it, but not the text, the saved audio, the page title or the website. There is no Home entry, no search hit and no export for it, and Mouthtype doesn't offer to learn a spelling from it. A take interrupted while paused can't be recovered, because no audio was saved. Pause stays on, across launches, until you turn it off. It applies to the next take you start and leaves existing history alone. Paste Last Take still has the last text until you quit.
+**Pause History** in the menu, or **Settings → Advanced → History and storage → Pause history**, stops new takes from keeping anything they said. The take is still dictated and pasted. Its row keeps the word count, time and app so Stats, streaks and trophies count it, but not the text, the saved audio, the page title or the website. There is no Home entry, no search hit and no export for it, and Mouthtype doesn't offer to learn a spelling from it. A take interrupted while paused can't be recovered, because no audio was saved. Pause stays on, across launches, until you turn it off. It applies to the next take you start and leaves existing history alone. Paste Last Take still has the last text until you quit.
 
 ## Clearing history
 
-**Settings → Advanced → History → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts count toward nothing and are removed outright. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+**Settings → Advanced → History and storage → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or gave you a remembered spelling. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 
 - **Model downloads.** The speech model and detector on first launch, the optional Fast and Thorough cleanup models when you ask, and a roughly 100 MB extra model the first time you turn on Boost saved words (off by default). These need internet access.
+- **Translation languages.** If you set up Translate a take, macOS downloads the language from Apple when you ask.
+- **Website icons.** When you add a website to a Style list, Mouthtype asks that site, or its subdomains, for its home page and icon. The server sees ordinary request details, including your IP address and the `Mouthtype` User-Agent. Built-in sites make no icon requests.
 - **Update checks.** On by default and switchable in Settings → Mac. They and update downloads go over HTTPS, include no transcripts or recordings, and anonymous system profiling is disabled. Installation is always your choice.
 
 Ordinary request metadata is visible to the hosting providers, like any download.
@@ -101,7 +103,25 @@ Transcription, cleanup, Transform Selection and file transcription don't upload 
 
 ## Secure fields
 
-Mouthtype refuses to paste into secure fields, keeps the text so you can copy it, and cleanup never reads text from them. It doesn't get around macOS Secure Input. See [Troubleshooting](../TROUBLESHOOTING.md).
+Mouthtype doesn't paste into a password field it can spot, and cleanup never reads text from one.
+
+- If a take that didn't go into a field started or ended in that password field, there's nothing to copy. Mouthtype removes its saved text and audio.
+- If the password field only got focus after you finished speaking, a card offers the text to copy, but it isn't saved in History.
+- If macOS Secure Input blocks a paste and Mouthtype can't confirm a password field, the take is kept and you can copy it. Mouthtype doesn't get around Secure Input.
+- Without Accessibility, Mouthtype can't tell which fields are password fields. While Secure Input is on it doesn't copy a take by itself. It saves the take as usual and offers it on a card. Otherwise your words are copied to the clipboard.
+
+Some password prompts, such as `sudo` in a terminal, look like ordinary text to Mouthtype. What you say there can be pasted, copied, saved to History or passed to your script. Don't dictate passwords.
+
+## Scripts and MCP clients
+
+Mouthtype transcribes and cleans up on your Mac, but two things you set up yourself can receive your words, and may send them elsewhere:
+
+- [Run a script](../AUTOMATION.md#run-a-script) gets your words if you turn **Include the text** on. It gets the app name either way. Mouthtype leaves both out when it spots a password field or can't rule one out, but the start event may already have named the app.
+- A connected [MCP client](../AUTOMATION.md#local-mcp-server) gets your saved transcripts and file transcriptions.
+
+**Pause History** only controls what Mouthtype saves. A script with **Include the text** on still gets your words while history is paused.
+
+See [Troubleshooting](../TROUBLESHOOTING.md) for Secure Input problems.
 
 ## More
 
