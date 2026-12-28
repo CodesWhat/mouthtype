@@ -305,3 +305,19 @@ test("support links add no third-party images or scripts", async ({ page }) => {
     expect(await page.locator("script[src^='http'], img[src^='http']").count(), path).toBe(0);
   }
 });
+
+for (const path of footerPaths) {
+  test(`${path} footer says what analytics records and fits a phone and a desktop`, async ({ page }) => {
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      const note = page.locator("footer .analytics-note");
+      await expect(note).toBeVisible();
+      await expect(note).toContainText("This site uses cookieless analytics");
+      await expect(note).toContainText("Do Not Track or Global Privacy Control");
+      const box = await note.boundingBox();
+      expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);
+    }
+  });
+}

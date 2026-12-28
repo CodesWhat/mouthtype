@@ -218,3 +218,27 @@ for (const colorScheme of ["light", "dark"]) {
     });
   });
 }
+
+for (const [width, colorScheme] of [
+  [1360, "light"],
+  [1360, "dark"],
+  [390, "light"],
+  [390, "dark"],
+]) {
+  test.describe(`analytics notice, ${width}px ${colorScheme}`, () => {
+    test.use({ viewport: { width, height: 800 }, colorScheme });
+
+    test("the sidebar footer says what analytics records", async ({ page }) => {
+      await page.goto("/");
+      if (width < 768) {
+        await page.getByRole("button", { name: "Open Sidebar" }).first().click();
+      }
+      const note = page
+        .getByText("This site uses cookieless analytics")
+        .locator("visible=true")
+        .first();
+      await expect(note).toBeInViewport({ ratio: 1 });
+      await expect(note).toContainText("Do Not Track or Global Privacy Control");
+    });
+  });
+}
