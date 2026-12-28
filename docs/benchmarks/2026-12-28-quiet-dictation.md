@@ -230,6 +230,8 @@ The same 1097 clips and both engines with the soft speech fix, commit `8c94a53c`
 
 Two things changed. A take with under 150 ms over the guard's floor is now counted a second time: frames over the trimmer's floor and 1.4 times the take's own quiet level, in runs of 50 ms or more, where the audio around them isn't flat. And the trimmer's 5% threshold is set by the loudest level held for 150 ms, not the loudest frame. Its 0.003 floor didn't move.
 
+The rule was tightened in review after these numbers were measured, and the engines weren't run again. Around a run, 50 ms now has to rise above the 200 ms window's own quiet level, so one spike in a hum no longer counts, and the last window of a long run stays inside it. Where nothing is held for 150 ms, the trimmer goes by the loudest level held for 50 ms before falling back to the loudest frame, and the second count's 20 dB peak term uses that same held level. A take that only passes the second count never sends by itself. See [the check of the tightened rule](#the-tightened-rule).
+
 ### What the app types
 
 | Engine | Level | Real: typed before | after | app WER before | after | Synthetic: typed before | after | app WER before | after |
@@ -328,3 +330,12 @@ This is the cost. Speech at -50 is between soft speech at -49 and at -53, and a 
 ### How it was checked
 
 A Python copy of the new rule and trim gives the same voiced time and the same kept range as the Swift on all 1097 clips. The limits under "Not shown" still apply. The background clips in particular are clean copies of speech, not a TV or a person across a room.
+
+### The tightened rule
+
+A Python copy of the tightened rule, run over the same WAVs, against the Python copy of the measured one (which matches the Swift results on all 1097 clips). It covers the guard's count and the trim range only, not the engines or the Swift.
+
+- No speech clip that passed the guard fails it now, and none newly passes: 738 both times.
+- Noise: the second count passes none of the 25 clips, as before.
+- Background: 7 of 36 pass the guard, down from 8.
+- The kept range changed on 6 clips, all -53 takes behind a click, which now keep the speech as well as the click. No range got shorter.

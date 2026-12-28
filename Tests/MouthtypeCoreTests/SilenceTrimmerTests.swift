@@ -127,4 +127,16 @@ import Testing
             return z ^ (z >> 31)
         }
     }
+
+    /// Nothing here is held for 150 ms, so the bursts set the level, not the click.
+    @Test func aClickDoesNotCutShortSoftBursts() throws {
+        func tone(_ count: Int, rms: Float) -> [Float] {
+            (0..<count).map { rms * Float(2).squareRoot() * sin(Float($0) * 2 * .pi * 220 / 16_000) }
+        }
+        let burst = tone(800, rms: 0.004) + [Float](repeating: 0, count: 1_600)
+        let audio = tone(160, rms: 0.1) + [Float](repeating: 0, count: 16_000) + burst + burst + burst
+        let range = try #require(SilenceTrimmer.voicedRange(audio))
+        #expect(range.lowerBound == 0)
+        #expect(range.upperBound >= audio.count - 1_600)
+    }
 }

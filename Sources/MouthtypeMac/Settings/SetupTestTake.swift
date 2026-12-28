@@ -16,7 +16,7 @@ import Observation
         var micName: String?
         var peakDb: Double
         var kind: SilentTakeKind
-        /// The voiced audio, which is the time Stats measures a dictation by. The trimmed length for a soft take.
+        /// The voiced audio, which is the time Stats measures a dictation by. The whole take for a soft one, as in Stats.
         var speechMs: Int
 
         /// A take with words in it, whatever the level.
@@ -165,13 +165,12 @@ import Observation
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         let kind = SilentTakeKind.classify(features)
         var transcript = ""
-        var speechMs = Int(features.voicedMs.rounded())
+        // A soft take's voiced count is far under the time spoken, so its speed goes by the take's length.
+        let speechMs = Int((features.quiet ? audio.audioMs : features.voicedMs).rounded())
         if SilenceTrimmer.voicedRange(audio.samples) != nil {
             do {
                 let trimmed = SilenceTrimmer.trim(audio.samples)
                 transcript = try await engine.transcribe(samples: trimmed.samples, language: language).text
-                // A soft take's voiced count is far under the time spoken, so its speed goes by the trimmed length.
-                if features.quiet { speechMs = Int((Double(trimmed.samples.count) * 1000 / audio.sampleRate).rounded()) }
             } catch {
                 state = .failed("Recognition failed: \(error.localizedDescription)")
                 return

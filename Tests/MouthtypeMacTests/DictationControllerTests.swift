@@ -871,6 +871,15 @@ private func attachDesktop(to rig: Rig) -> FakeDesktop {
 }
 
 @MainActor
+/// 0.5 s silence, then five 100 ms bursts at about -48 dBFS, which pass only as soft speech.
+private func capturedSoft() -> CapturedAudio {
+    var audio = capturedTone()
+    let burst = (0..<1_600).map { 0.0056 * sin(Float($0) * 2 * .pi * 220 / 16_000) } + [Float](repeating: 0, count: 1_600)
+    audio.samples = [Float](repeating: 0, count: 8_000) + [Float]((0..<5).map { _ in burst }.joined())
+    audio.audioMs = 1_500
+    return audio
+}
+
 private struct Rig {
     let log = CallLog()
     let capture: FakeCapture
@@ -5375,6 +5384,15 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.first?.finalText == "Hello world.")
     }
 
+    /// The controller asks for no Return at all, so an app on the send list gets none.
+    @Test func aSoftTakeIsDeliveredAndAsksForNoReturn() async {
+        #expect(AudioFeatures.compute(samples: capturedSoft().samples).quiet)
+        let rig = Rig(audio: capturedSoft())
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
     @Test func undoNeverAsksForAReturn() async {
         let rig = Rig()
         await rig.controller.handle(.pressed(at: keyDown))
@@ -5551,6 +5569,14 @@ private final class SlowCapture: DictationCapturing {
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Sounds good."])
         #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aSoftTakeKeepsThePhraseAndNeverSends() async {
+        let rig = Rig(audio: capturedSoft(), spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
     }
 
     @Test func aTakeWithoutThePhraseAsksWithNoSendRequest() async {

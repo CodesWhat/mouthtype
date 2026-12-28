@@ -71,6 +71,22 @@ import Testing
         }
     }
 
+    /// The last, short window of a long run used to reach into the silence after it and stop looking flat.
+    @Test func aHumBetweenSilenceDoesNotCount() {
+        #expect(!Self.isQuietSpeech(Self.silence(0.5) + Self.tone(2.15, rms: Self.soft, frequency: 100) + Self.silence(0.5)))
+    }
+
+    @Test func oneSpikeInAHumDoesNotCount() {
+        let audio = Self.silence(0.5) + Self.tone(2, rms: Self.soft, frequency: 100) + Self.silence(0.5)
+        #expect(!Self.isQuietSpeech(Self.add(Self.tone(0.01, rms: 0.02), to: audio)))
+    }
+
+    /// The click is loud enough to have set the floor for the whole take.
+    @Test func aClickDoesNotVetoSoftSpeechInRoomNoise() {
+        let audio = Self.add(Self.bursts(5), to: Self.hiss(3, rms: 0.0015))
+        #expect(Self.isQuietSpeech(Self.add(Self.tone(0.01, rms: 0.1), to: audio, at: 3_200)))
+    }
+
     @Test func clicksDoNotCount() {
         #expect(!Self.isQuietSpeech(Self.silence(0.5) + Self.bursts(10, length: 0.04)))
     }
