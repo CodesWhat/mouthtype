@@ -48,11 +48,12 @@ private struct SpeechStub: Transcriber {
 
     /// Pixels in the danger red. No grey counts.
     private func redPixels(_ bitmap: NSBitmapImageRep) -> Int {
+        let bitmap = SettingsRender.srgb(bitmap)
         var count = 0
         // Every other pixel each way is plenty, and the tall pictures are large.
         for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
             for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
-                guard let colour = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                guard let colour = bitmap.colorAt(x: x, y: y) else { continue }
                 let r = colour.redComponent
                 if r > 0.6, colour.greenComponent < r * 0.48, colour.blueComponent < r * 0.48 { count += 1 }
             }

@@ -1,5 +1,5 @@
 import AppKit
-import MouthtypeCore
+@testable import MouthtypeCore
 import MouthtypeTestSupport
 import SwiftUI
 import Testing
@@ -58,12 +58,13 @@ import os
 
     /// Pixels in the danger red, down to `height` points. The sidebar's paler red doesn't count in dark, and no grey does.
     private func red(_ bitmap: NSBitmapImageRep, width: CGFloat, height: CGFloat? = nil) -> Int {
+        let bitmap = SettingsRender.srgb(bitmap)
         let scale = CGFloat(bitmap.pixelsWide) / width
         let rows = height.map { min(bitmap.pixelsHigh, Int($0 * scale)) } ?? bitmap.pixelsHigh
         var count = 0
         for y in 0..<rows {
             for x in 0..<bitmap.pixelsWide {
-                guard let colour = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                guard let colour = bitmap.colorAt(x: x, y: y) else { continue }
                 let r = colour.redComponent
                 if r > 0.6, colour.greenComponent < r * 0.48, colour.blueComponent < r * 0.48 { count += 1 }
             }
@@ -186,10 +187,10 @@ import os
     @Test(arguments: [false, true]) func aPlainStatsBarHoldsThreeToOne(dark: Bool) throws {
         let size = NSSize(width: 120, height: 76)
         let bars = StatsBars(values: [1, 1], highlight: 1).frame(width: 100).padding(10).background(DesignPalette.panel)
-        let bitmap = try SettingsRender.render(bars, dark: dark, size: size)
+        let bitmap = SettingsRender.srgb(try SettingsRender.render(bars, dark: dark, size: size))
         let scale = CGFloat(bitmap.pixelsWide) / size.width
         func luminance(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
-            let colour = try #require(bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
+            let colour = try #require(bitmap.colorAt(x: Int(x * scale), y: Int(y * scale)))
             let parts = [colour.redComponent, colour.greenComponent, colour.blueComponent].map {
                 $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
             }
@@ -216,7 +217,7 @@ import os
         home.clearSearch()
         await home.loadText()
         #expect(home.searchText.isEmpty && home.query.isEmpty && !home.showsClearSearch)
-        #expect(home.takes.count == 1)
+        #expect(await awaitCondition { home.takes.count == 1 })
         home.deactivate()
     }
 

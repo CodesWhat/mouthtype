@@ -231,9 +231,9 @@ private struct TransformChip: View {
         Text(title).font(DesignFont.sans(12.5, .medium))
             .foregroundStyle(active ? DesignPalette.accentText : DesignPalette.ink2)
             .padding(.horizontal, 12).frame(height: 28)
-            .background(Capsule().fill(active ? DesignPalette.accentSoft : DesignPalette.surface))
-            .overlay(Capsule().strokeBorder(active ? DesignPalette.accentMark : DesignPalette.hair, lineWidth: 1))
-            .contentShape(Capsule())
+            .background(Capsule(style: .circular).fill(active ? DesignPalette.accentSoft : DesignPalette.surface))
+            .overlay(Capsule(style: .circular).strokeBorder(active ? DesignPalette.accentMark : DesignPalette.hair, lineWidth: 1))
+            .contentShape(Capsule(style: .circular))
             .onTapGesture { if enabled { action() } }
             .opacity(enabled || active ? 1 : 0.45)
             .accessibilityElement(children: .ignore).accessibilityLabel(title)
