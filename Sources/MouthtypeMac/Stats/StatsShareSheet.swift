@@ -11,46 +11,106 @@ import UniformTypeIdentifiers
 
     let content: StatsShareContent
     private(set) var error: String?
-    /// The renderer, save panel and writer. Replaceable so a test shows no panel and can make either step fail.
+    /// True while the panel is open or the file is being written.
+    private(set) var isSaving = false
+    /// The preview's own window, which the panel belongs to.
+    @ObservationIgnored weak var window: NSWindow?
+    /// The renderer, save panel and writer. Replaceable so a test shows no panel and can hold or fail either step.
+    /// The panel answers with nil when cancelled, and returns how to close it.
     @ObservationIgnored var render: @MainActor (StatsShareContent) -> Data? = { StatsShareCard.png($0) }
-    @ObservationIgnored var choose: @MainActor (@escaping (URL) -> Void) -> Void = { StatsPictureModel.savePanel($0) }
-    @ObservationIgnored var write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    @ObservationIgnored var choose: @MainActor (NSWindow?, @escaping (URL?) -> Void) -> @MainActor () -> Void = {
+        StatsPictureModel.savePanel(on: $0, answer: $1)
+    }
+    @ObservationIgnored var write: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    /// The write in progress or last finished, so a test can wait for it.
+    @ObservationIgnored private(set) var writing: Task<Void, Never>?
+    @ObservationIgnored private var closePanel: (@MainActor () -> Void)?
+    /// Goes up each time the preview goes away, so whatever it asked for before is ignored.
+    @ObservationIgnored private var closes = 0
 
     init(content: StatsShareContent) { self.content = content }
 
-    /// `saved` runs once the file is written. A cancelled panel does nothing.
+    /// `saved` runs once the file is written and the preview is still there. A second call while saving does nothing.
     func save(saved: @escaping () -> Void) {
+        guard !isSaving else { return }
         error = nil
         guard let data = render(content) else {
             error = Self.renderFailure
             return
         }
-        choose { url in
-            do {
-                try self.write(data, url)
-                saved()
-            } catch {
-                self.error = "Couldn’t save the picture: \(error.localizedDescription)"
+        isSaving = true
+        let asked = closes
+        closePanel = choose(window) { url in
+            guard asked == self.closes else { return }
+            guard let url else {
+                self.isSaving = false
+                return
             }
+            self.finish(data, to: url, asked: asked, saved: saved)
         }
     }
 
-    private static func savePanel(_ chosen: @escaping (URL) -> Void) {
+    /// The preview went away: close its panel. A write already running finishes without reporting back.
+    func close() {
+        closes += 1
+        isSaving = false
+        closePanel?()
+        closePanel = nil
+    }
+
+    private func finish(_ data: Data, to url: URL, asked: Int, saved: @escaping () -> Void) {
+        let write = write
+        writing = Task {
+            var failure: String?
+            do {
+                try await OffPool.run { try write(data, url) }
+            } catch {
+                failure = "Couldn’t save the picture: \(error.localizedDescription)"
+            }
+            guard asked == closes else { return }
+            isSaving = false
+            error = failure
+            if failure == nil { saved() }
+        }
+    }
+
+    private static func savePanel(on window: NSWindow?, answer: @escaping (URL?) -> Void) -> @MainActor () -> Void {
+        guard let window else {
+            answer(nil)
+            return {}
+        }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = fileName
         let handle: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            chosen(url)
+            answer(response == .OK ? panel.url : nil)
         }
-        // The picture sheet is open on the window, so the panel goes on top of it.
-        var window: NSWindow? = SettingsNSWindow.existing
-        while let sheet = window?.attachedSheet { window = sheet }
-        if let window {
-            panel.beginSheetModal(for: window, completionHandler: handle)
-        } else {
-            panel.begin(completionHandler: handle)
+        panel.beginSheetModal(for: window, completionHandler: handle)
+        return { if panel.isVisible { panel.cancel(nil) } }
+    }
+}
+
+/// Reports the window a view is in.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    final class Reader: NSView {
+        var found: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found?(window)
         }
+    }
+
+    func makeNSView(context: Context) -> Reader {
+        let view = Reader()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: Reader, context: Context) {
+        view.found = found
     }
 }
 
@@ -89,9 +149,11 @@ struct StatsPictureSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(.designSecondary).keyboardShortcut(.cancelAction).fixedSize()
                 Button("Save\u{2026}") { model.save { dismiss() } }.buttonStyle(.designPrimary).keyboardShortcut(.defaultAction)
-                    .fixedSize().accessibilityIdentifier("stats-picture-save")
+                    .disabled(model.isSaving).fixedSize().accessibilityIdentifier("stats-picture-save")
             }
         }
         .padding(24).frame(width: StatsShareCard.size.width + 48).background(DesignPalette.bg)
+        .background(WindowReader { model.window = $0 })
+        .onDisappear { model.close() }
     }
 }

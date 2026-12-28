@@ -292,6 +292,11 @@ enum SidebarMark {
         {
             return tile(of: NSApp.applicationIconImage)
         }
+        return art
+    }
+
+    /// The exported art clipped to the icon's shape. The Mac's Dark and Tinted icon styles don't change it.
+    static var art: NSImage? {
         guard let url = Bundle.module.url(forResource: "mouthtype", withExtension: "png", subdirectory: "Settings"),
             let art = NSImage(contentsOf: url)
         else { return nil }

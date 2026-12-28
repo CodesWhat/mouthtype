@@ -93,7 +93,7 @@ struct StatsShareCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                if let mark = SidebarMark.image {
+                if let mark = SidebarMark.art {
                     Image(nsImage: mark).resizable().interpolation(.high).frame(width: SidebarMark.size, height: SidebarMark.size)
                 }
                 Text("mouthtype").font(DesignFont.serif(24)).foregroundStyle(Self.ink)
@@ -140,19 +140,32 @@ struct StatsShareCard: View {
         }
     }
 
-    /// The picture as PNG data at 2x. No image properties are passed, so nothing about this Mac or the time is written.
+    /// The picture as PNG data at 2x, with no EXIF, text or time chunk.
     static func png(_ content: StatsShareContent) -> Data? {
         let renderer = ImageRenderer(content: StatsShareCard(content: content))
         renderer.scale = scale
         renderer.isOpaque = true
-        var image: CGImage?
-        // The app icon can follow the appearance, so draw it light whatever the app is set to.
-        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance { image = renderer.cgImage }
         let data = NSMutableData()
-        guard let image,
+        guard let image = renderer.cgImage,
             let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(destination, image, nil)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        return CGImageDestinationFinalize(destination) ? withoutMetadata(data as Data) : nil
+    }
+
+    /// ImageIO can add chunks of its own, so the ones that carry metadata are dropped. Nil for a malformed PNG.
+    private static func withoutMetadata(_ png: Data) -> Data? {
+        let bytes = [UInt8](png)
+        var kept = Data(bytes.prefix(8))
+        var at = 8
+        while at + 12 <= bytes.count {
+            let length = bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+            let end = at + 12 + length
+            guard end <= bytes.count else { return nil }
+            let type = String(decoding: bytes[at + 4..<at + 8], as: UTF8.self)
+            if !["eXIf", "tEXt", "zTXt", "iTXt", "tIME"].contains(type) { kept.append(contentsOf: bytes[at..<end]) }
+            at = end
+        }
+        return at == bytes.count ? kept : nil
     }
 }

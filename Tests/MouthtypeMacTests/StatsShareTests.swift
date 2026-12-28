@@ -101,8 +101,9 @@ import Testing
         #expect(bitmap.pixelsWide == 1_200 && bitmap.pixelsHigh == 630)
         let found = chunks(data)
         #expect(found.first?.type == "IHDR" && found.last?.type == "IEND")
-        // Only what draws the picture: no text or time chunks.
-        #expect(Set(found.map(\.type)).isSubset(of: ["IHDR", "sRGB", "gAMA", "cHRM", "iCCP", "pHYs", "sBIT", "eXIf", "IDAT", "IEND"]))
+        // Only what draws the picture: no EXIF, text or time chunk.
+        #expect(Set(found.map(\.type)).isDisjoint(with: ["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]))
+        #expect(Set(found.map(\.type)).isSubset(of: ["IHDR", "sRGB", "gAMA", "cHRM", "iCCP", "pHYs", "sBIT", "IDAT", "IEND"]))
         // Outside the pixel data, nothing names the user, the computer or a folder.
         let extra = String(decoding: found.filter { $0.type != "IDAT" }.reduce(into: Data()) { $0.append($1.body) }, as: UTF8.self)
         for secret in [NSUserName(), NSFullUserName(), ProcessInfo.processInfo.hostName, NSHomeDirectory()] where secret.count > 2 {
@@ -162,21 +163,41 @@ import Testing
         #expect(bitmap.pixelsWide == 1_200 && bitmap.pixelsHigh == 630)
     }
 
-    @Test func saveWritesTheFileAndNothingElse() throws {
+    /// The test runner has no bundle icon, so it can't show a Dark or Tinted one. This holds the card to the bundled art.
+    @Test func theIconIsTheBundledArt() throws {
+        #expect(SidebarMark.art != nil)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/Stats/StatsShareCard.swift"), encoding: .utf8)
+        #expect(source.contains("SidebarMark.art"))
+        #expect(!source.contains("SidebarMark.image") && !source.contains("applicationIconImage"))
+    }
+
+    /// A model whose panel answers at once with `url`.
+    private func saving(to url: URL) -> StatsPictureModel {
+        let model = StatsPictureModel(content: StatsShareContent(report: report()))
+        model.choose = { _, answer in
+            answer(url)
+            return {}
+        }
+        return model
+    }
+
+    @Test func saveWritesTheFileAndNothingElse() async throws {
         let directory = TestScratch.folder("mouthtype-stats-save")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent(StatsPictureModel.fileName)
-        let model = StatsPictureModel(content: StatsShareContent(report: report()))
-        model.choose = { $0(url) }
+        let model = saving(to: url)
         var saved = false
         model.save { saved = true }
-        #expect(saved && model.error == nil)
+        await model.writing?.value
+        #expect(saved && model.error == nil && !model.isSaving)
         #expect(NSBitmapImageRep(data: try Data(contentsOf: url))?.pixelsWide == 1_200)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["Mouthtype stats.png"])
     }
 
-    @Test func aFailedWriteKeepsTheOldFileAndSaysSo() throws {
+    @Test func aFailedWriteKeepsTheOldFileAndSaysSo() async throws {
         let directory = TestScratch.folder("mouthtype-stats-locked")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(StatsPictureModel.fileName)
@@ -187,27 +208,110 @@ import Testing
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
             try? FileManager.default.removeItem(at: directory)
         }
-        let model = StatsPictureModel(content: StatsShareContent(report: report()))
-        model.choose = { $0(url) }
+        let model = saving(to: url)
         var saved = false
         model.save { saved = true }
-        #expect(!saved)
+        await model.writing?.value
+        #expect(!saved && !model.isSaving)
         #expect(model.error?.hasPrefix("Couldn’t save the picture:") == true)
         #expect(try Data(contentsOf: url) == Data("old".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["Mouthtype stats.png"])
     }
 
+    @Test func aSecondSaveDoesNothingWhileThePanelIsOpenOrTheFileIsBeingWritten() async {
+        let model = StatsPictureModel(content: StatsShareContent(report: report()))
+        var answers: [(URL?) -> Void] = []
+        let writes = TestCell(0)
+        let gate = DispatchSemaphore(value: 0)
+        model.render = { _ in Data() }
+        model.choose = { _, answer in
+            answers.append(answer)
+            return {}
+        }
+        model.write = { _, _ in
+            writes.value += 1
+            _ = gate.wait(timeout: .now() + 10)
+        }
+        model.save {}
+        model.save {}
+        #expect(answers.count == 1 && model.isSaving)
+        answers.first?(URL(fileURLWithPath: "/unused"))
+        model.save {}
+        #expect(answers.count == 1 && model.isSaving)
+        gate.signal()
+        await model.writing?.value
+        #expect(writes.value == 1 && !model.isSaving)
+    }
+
+    @Test func aHeldWriteLeavesTheMainActorFree() async {
+        let model = saving(to: URL(fileURLWithPath: "/unused"))
+        let started = TestCell(false)
+        let onMain = TestCell(true)
+        let timedOut = TestCell(false)
+        let gate = DispatchSemaphore(value: 0)
+        model.render = { _ in Data() }
+        model.write = { _, _ in
+            onMain.value = Thread.isMainThread
+            started.value = true
+            timedOut.value = gate.wait(timeout: .now() + 10) == .timedOut
+        }
+        var saved = false
+        model.save { saved = true }
+        // Getting here and polling while the write is held is the main actor running.
+        await pollUntil { started.value }
+        #expect(model.isSaving && !saved)
+        gate.signal()
+        await model.writing?.value
+        #expect(!onMain.value && !timedOut.value && saved)
+    }
+
+    @Test func aPreviewClosedBeforeTheAnswerClosesThePanelAndWritesNothing() {
+        let model = StatsPictureModel(content: StatsShareContent(report: report()))
+        var answer: ((URL?) -> Void)?
+        var closed = 0
+        model.render = { _ in Data() }
+        model.choose = { _, reply in
+            answer = reply
+            return { closed += 1 }
+        }
+        model.save {}
+        model.close()
+        #expect(closed == 1 && !model.isSaving)
+        answer?(URL(fileURLWithPath: "/unused"))
+        #expect(model.writing == nil && model.error == nil)
+    }
+
+    @Test func aPreviewClosedDuringTheWriteHearsNothing() async {
+        let model = saving(to: URL(fileURLWithPath: "/unused"))
+        let finished = TestCell(false)
+        let gate = DispatchSemaphore(value: 0)
+        model.render = { _ in Data() }
+        model.write = { _, _ in
+            _ = gate.wait(timeout: .now() + 10)
+            finished.value = true
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        var saved = false
+        model.save { saved = true }
+        model.close()
+        gate.signal()
+        await model.writing?.value
+        #expect(finished.value && !saved && model.error == nil)
+    }
+
     @Test func aFailedRenderOpensNoPanelAndACancelledPanelWritesNothing() {
         let model = StatsPictureModel(content: StatsShareContent(report: report()))
         var panels = 0
-        var writes = 0
-        model.choose = { _ in panels += 1 }
-        model.write = { _, _ in writes += 1 }
+        model.choose = { _, answer in
+            panels += 1
+            answer(nil)
+            return {}
+        }
         model.render = { _ in nil }
         model.save {}
-        #expect(model.error == StatsPictureModel.renderFailure && panels == 0)
+        #expect(model.error == StatsPictureModel.renderFailure && panels == 0 && !model.isSaving)
         model.render = { _ in Data() }
         model.save {}
-        #expect(model.error == nil && panels == 1 && writes == 0)
+        #expect(model.error == nil && panels == 1 && model.writing == nil && !model.isSaving)
     }
 }

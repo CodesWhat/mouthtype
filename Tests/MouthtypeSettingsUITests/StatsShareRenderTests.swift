@@ -145,6 +145,48 @@ import MouthtypeCore
         #expect((420...480).contains(size.height), "\(size)")
     }
 
+    @Test func thePanelBelongsToThePreviewAndClosesWithIt() async {
+        let model = StatsPictureModel(content: StatsShareContent(report: StatsPagesRenderTests.snapshot.report))
+        var asked: NSWindow?
+        var answer: ((URL?) -> Void)?
+        var closed = 0
+        model.render = { _ in Data() }
+        model.choose = { window, reply in
+            asked = window
+            answer = reply
+            return { closed += 1 }
+        }
+        let (view, window) = SettingsRender.host(StatsPictureSheet(model: model), dark: false, size: NSSize(width: 648, height: 460))
+        let attached = await awaitCondition { model.window === window }
+        #expect(attached)
+        model.save {}
+        #expect(asked === window)
+        view.rootView = AnyView(EmptyView())
+        let dropped = await awaitCondition { closed == 1 }
+        #expect(dropped)
+        answer?(URL(fileURLWithPath: "/unused"))
+        #expect(model.writing == nil)
+    }
+
+    @Test func aFailedWriteShowsInTheSheet() async throws {
+        FontRegistry.registerBundledFonts()
+        let model = StatsPictureModel(content: StatsShareContent(report: StatsPagesRenderTests.snapshot.report))
+        model.render = { _ in Data() }
+        model.choose = { _, answer in
+            answer(URL(fileURLWithPath: "/unused"))
+            return {}
+        }
+        model.write = { _, _ in throw CocoaError(.fileWriteNoPermission) }
+        // Measured on the sheet by itself, which is as tall as what it shows.
+        let before = NSHostingView(rootView: StatsPictureSheet(model: model)).fittingSize.height
+        model.save {}
+        await model.writing?.value
+        #expect(model.error != nil)
+        #expect(NSHostingView(rootView: StatsPictureSheet(model: model)).fittingSize.height > before)
+        let bitmap = try SettingsRender.render(StatsPictureSheet(model: model), dark: false, size: NSSize(width: 648, height: 500))
+        try SettingsRender.save(bitmap, name: "stats-picture-sheet-failed")
+    }
+
     @Test func theSmallPictureRenders() throws {
         let small = content(words: 1, takes: 1, streak: 1, minutes: 0)
         let data = try #require(StatsShareCard.png(small))
