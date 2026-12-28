@@ -313,8 +313,9 @@ for (const path of footerPaths) {
       await page.goto(path);
       const note = page.locator("footer .analytics-note");
       await expect(note).toBeVisible();
-      await expect(note).toContainText("This site uses cookieless analytics");
+      await expect(note).toContainText("This site uses cookieless PostHog analytics");
       await expect(note).toContainText("Do Not Track or Global Privacy Control");
+      await expect(note).toContainText("PostHog hashes your IP address");
       const box = await note.boundingBox();
       expect(box.x, `${width}px`).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width, `${width}px`).toBeLessThanOrEqual(width);

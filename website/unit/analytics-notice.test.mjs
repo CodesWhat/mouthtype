@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 
 const NOTICE =
-  "This site uses cookieless analytics to record page views and exits with the referring domain, selected link clicks, brew command copies and page performance. It's off if your browser sends Do Not Track or Global Privacy Control.";
+  "This site uses cookieless PostHog analytics to record page views and exits with the referring domain, selected link clicks, brew command copies and page performance. It's off if your browser sends Do Not Track or Global Privacy Control. To count daily visitors, PostHog hashes your IP address and browser's user agent with a salt that changes every day, and doesn't keep either one with the event.";
 
 const PAGES = [
   "index.html",

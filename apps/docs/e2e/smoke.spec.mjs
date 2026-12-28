@@ -182,8 +182,8 @@ for (const colorScheme of ["light", "dark"]) {
         "table of contents link": page.locator('#nd-toc a[href^="#"]'),
         "code copy button": article.getByRole("button", { name: "Copy Text" }),
         "code block": article.locator("figure [tabindex='0']"),
-        "previous card": article.locator(':scope > div:last-child a:has-text("Automation")'),
-        "next card": article.locator(':scope > div:last-child a:has-text("Editor hints")'),
+        "previous card": article.locator(':scope > div.grid a:has-text("Automation")'),
+        "next card": article.locator(':scope > div.grid a:has-text("Editor hints")'),
       });
       await page.goto("/dictating/", { waitUntil: "networkidle" });
       await check(page, { "link in body text": page.locator(".prose p a") });
@@ -219,6 +219,9 @@ for (const colorScheme of ["light", "dark"]) {
   });
 }
 
+const NOTICE =
+  "This site uses cookieless PostHog analytics to record page views and exits with the referring domain, download, source and GitHub link clicks, and page performance. It's off if your browser sends Do Not Track or Global Privacy Control. To count daily visitors, PostHog hashes your IP address and browser's user agent with a salt that changes every day, and doesn't keep either one with the event.";
+
 for (const [width, colorScheme] of [
   [1360, "light"],
   [1360, "dark"],
@@ -228,17 +231,36 @@ for (const [width, colorScheme] of [
   test.describe(`analytics notice, ${width}px ${colorScheme}`, () => {
     test.use({ viewport: { width, height: 800 }, colorScheme });
 
+    const notices = (page) => page.getByText("PostHog analytics").locator("visible=true");
+    const fitsWidth = (page) =>
+      page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+    test("a docs page shows the notice once at the bottom or in the sidebar", async ({ page }) => {
+      await page.goto(GUIDE);
+      await expect(notices(page)).toHaveCount(1);
+      await notices(page).scrollIntoViewIfNeeded();
+      await expect(notices(page)).toBeInViewport({ ratio: 1 });
+      await expect(notices(page)).toHaveText(NOTICE);
+      expect(await fitsWidth(page)).toBe(true);
+    });
+
+    test("the 404 page shows the notice", async ({ page }) => {
+      await page.goto("/404.html");
+      await expect(notices(page)).toHaveCount(1);
+      await expect(notices(page)).toHaveText(NOTICE);
+      expect(await fitsWidth(page)).toBe(true);
+    });
+
     test("the sidebar footer says what analytics records", async ({ page }) => {
       await page.goto("/");
+      let sidebar = page.locator("#nd-sidebar");
       if (width < 768) {
         await page.getByRole("button", { name: "Open Sidebar" }).first().click();
+        sidebar = page.locator("#nd-sidebar-mobile");
       }
-      const note = page
-        .getByText("This site uses cookieless analytics")
-        .locator("visible=true")
-        .first();
+      const note = sidebar.getByText("PostHog analytics");
       await expect(note).toBeInViewport({ ratio: 1 });
-      await expect(note).toContainText("Do Not Track or Global Privacy Control");
+      await expect(note).toHaveText(NOTICE);
     });
   });
 }
