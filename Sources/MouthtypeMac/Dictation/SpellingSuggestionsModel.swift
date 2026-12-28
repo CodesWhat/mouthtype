@@ -179,20 +179,15 @@ struct DismissedSuggestions: Codable, Equatable {
         if next != suggestions { suggestions = next }
     }
 
-    /// Saves each heard form through the editor's save path. All or nothing: a failure rolls back what was added.
+    /// Saves every heard form through the editor's save path, in one write, so a failure leaves nothing to roll back.
     func add(_ suggestion: SpellingSuggestion) {
         guard suggestion.kind != .removeHazard else { return }
-        var added: [DictionaryRule] = []
-        do {
-            for heard in suggestion.heardForms {
-                let rule = DictionaryRule(
-                    heard: heard.split(whereSeparator: \.isWhitespace).joined(separator: " "),
-                    written: suggestion.written.trimmingCharacters(in: .whitespacesAndNewlines))
-                try vocabulary.save(original: nil, rule: rule)
-                added.append(rule)
-            }
-        } catch {
-            for rule in added { _ = try? vocabulary.remove(rule) }
+        let added = suggestion.heardForms.map {
+            DictionaryRule(
+                heard: $0.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+                written: suggestion.written.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        do { try vocabulary.saveWord(original: [], rules: added) } catch {
             self.error = error.localizedDescription
             return
         }
