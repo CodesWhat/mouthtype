@@ -1,3 +1,4 @@
+import AppKit
 import MouthtypeCore
 import Observation
 import SwiftUI
@@ -42,11 +43,13 @@ struct SpeakerNamesSheet: View {
     @Bindable var naming: SpeakerNaming
     var close: () -> Void
     @FocusState private var focused: Int?
+    /// The field editor while an input method has marked text in it. Command-Return, Escape and Tab are the input method's then.
+    @State private var composing: NSTextView?
 
     var body: some View {
         let blocker = queue.namingBlocker(naming)
         WordsSheet(
-            title: "Name speakers", unsaved: naming.isDirty, closeIdentifier: "speaker-names-close", escapeCloses: true, close: close
+            title: "Name speakers", unsaved: naming.isDirty, closeIdentifier: "speaker-names-close", escapeCloses: composing == nil, close: close
         ) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(naming.filename).font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink)
@@ -66,12 +69,27 @@ struct SpeakerNamesSheet: View {
             }
             if let blocker { WordsErrorLine(text: blocker).accessibilityIdentifier("speaker-names-blocked") }
             WordsSheetFooter(cancel: close) {
-                Button("Save") { if queue.apply(naming) { close() } }
-                    .disabled(blocker != nil).keyboardShortcut(.return, modifiers: .command)
+                Button("Save", action: save)
+                    .disabled(blocker != nil).keyboardShortcut(composing == nil ? KeyboardShortcut(.return, modifiers: .command) : nil)
                     .accessibilityLabel("Save speaker names").accessibilityIdentifier("speaker-names-save")
             }
         }
         .onAppear { focused = naming.speakers.first?.number }
+        // Marking text and committing it both move the selection.
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            let editor = note.object as? NSTextView
+            composing = editor?.hasMarkedText() == true ? editor : nil
+        }
+    }
+
+    private func save() {
+        // A click on Save can land while text is still marked. Commit it, so what shows in the field is what is saved.
+        if let composing, composing.hasMarkedText() {
+            composing.unmarkText()
+            composing.inputContext?.discardMarkedText()
+            composing.didChangeText()
+        }
+        if queue.apply(naming) { close() }
     }
 
     private func row(_ speaker: TranscriptSpeaker) -> some View {
@@ -85,7 +103,9 @@ struct SpeakerNamesSheet: View {
                     .wordsField(focused: focused == number, minHeight: 30)
                     .accessibilityLabel("Name for Speaker \(number)").accessibilityHint("First line: \(speaker.firstLine)")
                     .accessibilityIdentifier("speaker-name-\(number)")
-                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { step(from: number, back: $0.modifiers.contains(.shift)) }
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) {
+                        composing == nil ? step(from: number, back: $0.modifiers.contains(.shift)) : .ignored
+                    }
             }
             Text(speaker.firstLine).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.ink2)
                 .lineLimit(1).truncationMode(.tail).help(speaker.firstLine)

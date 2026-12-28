@@ -56,7 +56,7 @@ private final class KeyProbeWindow: NSWindow {
 
     private func page(_ queue: FileTranscriptionQueue, name: String, size: NSSize) throws {
         for dark in [false, true] {
-            let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+            let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {}, remove: { _ in })
             let bitmap = try SettingsRender.render(view, dark: dark, size: size)
             try SettingsRender.save(bitmap, name: "\(name)-\(dark ? "dark" : "light")")
         }
@@ -209,23 +209,33 @@ private final class KeyProbeWindow: NSWindow {
         #expect(!window.isVisible)
     }
 
+    private func render(_ alert: NSAlert, name: String, dark: Bool) throws {
+        alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        alert.layout()
+        let view = try #require(alert.window.contentView)
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        alert.window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            NSColor.windowBackgroundColor.setFill()
+            NSRect(origin: .zero, size: view.bounds.size).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        #expect(!alert.window.isVisible)
+        try SettingsRender.save(bitmap, name: "\(name)-\(dark ? "dark" : "light")")
+    }
+
     @Test func theRunAgainQuestionRenders() throws {
         for dark in [false, true] {
-            let alert = FileTranscriptionPanels.replaceAlert(["standup.m4a"])
-            alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            alert.layout()
-            let view = try #require(alert.window.contentView)
-            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            alert.window.effectiveAppearance.performAsCurrentDrawingAppearance {
-                NSColor.windowBackgroundColor.setFill()
-                NSRect(origin: .zero, size: view.bounds.size).fill()
-            }
-            NSGraphicsContext.restoreGraphicsState()
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            #expect(!alert.window.isVisible)
-            try SettingsRender.save(bitmap, name: "run-again-question-\(dark ? "dark" : "light")")
+            try render(FileTranscriptionPanels.replaceAlert(["standup.m4a"]), name: "run-again-question", dark: dark)
+        }
+    }
+
+    @Test func theQuitQuestionAboutNamesRenders() throws {
+        for dark in [false, true] {
+            let losses = FileTranscriptionQueue.QuitLosses(unsaved: 1, unsavedNames: true)
+            try render(FileTranscriptionPanels.quitAlert(losses), name: "quit-question-names", dark: dark)
         }
     }
 }

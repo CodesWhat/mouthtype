@@ -37,22 +37,55 @@ public enum SpeakerName {
     public static let maximumCharacters = 60
     /// Subtitle markup: tags and the arrow of a time line, and the override codes and `\N` breaks some players read in SRT.
     private static let markup: Set<Unicode.Scalar> = ["<", ">", "{", "}", "\\"]
+    /// The zero width non-joiner and joiner, which Persian and Indic names and joined emoji are spelled with.
+    private static let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
 
-    /// `raw` as one trimmed line of at most 60 characters with nothing invisible in it, or nil when nothing is left.
+    /// `raw` as one trimmed line of at most 60 characters with nothing invisible in it, or nil when nothing is left. A joiner
+    /// stays between two letters or emoji, as does the selector that draws an emoji as one.
     public static func clean(_ raw: String) -> String? {
-        var kept = String.UnicodeScalarView()
+        var kept: [Unicode.Scalar] = []
         for scalar in raw.unicodeScalars {
             // Line breaks, tabs and the line and paragraph separators all count as whitespace.
             if scalar.properties.isWhitespace {
                 kept.append(" ")
+            } else if joiners.contains(scalar) || (scalar == "\u{FE0F}" && kept.last.map(isEmoji) == true) {
+                kept.append(scalar)
             } else if isVisible(scalar), !markup.contains(scalar) {
                 kept.append(scalar)
             }
         }
-        let line = String(kept).split(separator: " ").joined(separator: " ")
-        let cut = String(line.prefix(maximumCharacters)).trimmingCharacters(in: .whitespaces)
+        let line = withoutStrayJoiners(kept).split(separator: " ").joined(separator: " ")
+        // Again, as the cut can leave one at the end.
+        let cut = withoutStrayJoiners(line.prefix(maximumCharacters).unicodeScalars).trimmingCharacters(in: .whitespaces)
         return cut.isEmpty ? nil : cut
     }
+
+    private static func withoutStrayJoiners(_ scalars: some Sequence<Unicode.Scalar>) -> String {
+        let scalars = Array(scalars)
+        var result = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            if joiners.contains(scalar) {
+                guard let before = result.last, isJoinable(before),
+                    let after = scalars[(index + 1)...].first(where: { !joiners.contains($0) }), isJoinable(after)
+                else { continue }
+            }
+            result.append(scalar)
+        }
+        return String(result)
+    }
+
+    /// A letter, a mark such as a virama, or an emoji.
+    private static func isJoinable(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .nonspacingMark, .spacingMark,
+            .enclosingMark:
+            true
+        default: isEmoji(scalar)
+        }
+    }
+
+    /// Digits, `#` and `*` carry the emoji property too, and are not what is meant here.
+    private static func isEmoji(_ scalar: Unicode.Scalar) -> Bool { scalar.properties.isEmoji && scalar.value >= 0x2000 }
 
     private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
         // The blank Braille cell is a symbol that draws nothing.

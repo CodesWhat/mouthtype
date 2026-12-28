@@ -5,6 +5,8 @@ import SwiftUI
 /// Closing it cancels the running file and pauses the queue; the choose and save panels and the clear question attach to it.
 @MainActor final class FileTranscriptionWindow: NSWindowController, NSWindowDelegate {
     let queue: FileTranscriptionQueue
+    /// The replace questions that are up, or waiting for another sheet to go.
+    private var questions: [NSWindow] = []
 
     init(queue: FileTranscriptionQueue) {
         self.queue = queue
@@ -27,15 +29,22 @@ import SwiftUI
                     FileTranscriptionPanels.saveText(model: model, over: self?.window)
                 },
                 saveAll: { [weak self] in FileTranscriptionPanels.saveAll(queue: queue, over: self?.window) },
-                clearFinished: { [weak self] in FileTranscriptionPanels.clearFinished(queue: queue, over: self?.window) }))
+                clearFinished: { [weak self] in FileTranscriptionPanels.clearFinished(queue: queue, over: self?.window) },
+                remove: { [weak self] id in FileTranscriptionPanels.remove(id, queue: queue, over: self?.window) }))
         hosting.sizingOptions = []
         window.contentView = hosting
         window.setContentSize(FileTranscriptionView.size)
         window.delegate = self
         window.center()
         queue.askToReplace = { [weak self] filenames, answer in
-            guard let window = self?.window else { return answer(false) }
-            FileTranscriptionPanels.replaceAlert(filenames).beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+            guard let self, let window = self.window else { return answer(false) }
+            let alert = FileTranscriptionPanels.replaceAlert(filenames)
+            questions.append(alert.window)
+            // AppKit holds it back while another sheet is up.
+            alert.beginSheetModal(for: window) { [weak self] response in
+                self?.questions.removeAll { $0 === alert.window }
+                answer(response == .alertSecondButtonReturn)
+            }
         }
     }
 
@@ -48,7 +57,11 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { queue.cancel() }
+    func windowWillClose(_ notification: Notification) {
+        // An open question counts as Cancel, one still waiting for another sheet included.
+        for question in questions { window?.endSheet(question, returnCode: .alertFirstButtonReturn) }
+        queue.cancel()
+    }
 }
 
 /// The app runs without a main menu, so nothing supplies Cmd-W; handle it here.

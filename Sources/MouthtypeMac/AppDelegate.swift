@@ -78,7 +78,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
     }
     var updateInstallHold: UpdateInstallHold {
-        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+        UpdateInstallHold(
+            waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0,
+            unsavedNames: fileTranscriptionQueue.hasUnsavedNames)
     }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
@@ -1010,9 +1012,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let named = fileTranscriptionQueue.quitLosses
         guard named != FileTranscriptionQueue.QuitLosses() else { return true }
         guard confirmQuitWithFiles(named) else { return false }
-        // Files keep finishing under the question. A transcript it didn't count is asked about, once.
+        // Files keep finishing under the question. A transcript or typed names it didn't count are asked about, once.
         let now = fileTranscriptionQueue.quitLosses
-        return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
+        return now.unsaved <= named.unsaved && (named.unsavedNames || !now.unsavedNames) || confirmQuitWithFiles(now)
     }
 
     static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {

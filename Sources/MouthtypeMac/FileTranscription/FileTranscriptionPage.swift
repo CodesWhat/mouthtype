@@ -39,6 +39,24 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Takes one file off the list, asking first when its transcript hasn't been copied or saved.
+    static func remove(_ id: FileTranscriptionQueue.Item.ID, queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard let window else { return }
+        remove(id, queue: queue) { answer in
+            clearAlert(unsaved: 1).beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+        }
+    }
+
+    static func remove(_ id: FileTranscriptionQueue.Item.ID, queue: FileTranscriptionQueue, ask: (@escaping @MainActor (Bool) -> Void) -> Void) {
+        guard let model = queue.items.first(where: { $0.id == id })?.model else { return }
+        guard model.isUnsaved else { return queue.remove(id) }
+        let revision = model.revision
+        ask { remove in
+            // A transcript that changed under the question isn't the one that was asked about.
+            if remove, model.revision == revision { queue.remove(id) }
+        }
+    }
+
     static func clearAlert(unsaved: Int) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = unsaved == 1 ? "Clear 1 unsaved transcript?" : "Clear \(unsaved) unsaved transcripts?"
@@ -69,28 +87,34 @@ import UniformTypeIdentifiers
         func files(_ count: Int) -> String { "\(count) \(count == 1 ? "file" : "files")" }
         var named: [String] = []
         if losses.unsaved > 0 { named.append("\(losses.unsaved) unsaved \(losses.unsaved == 1 ? "transcript" : "transcripts")") }
+        if losses.unsavedNames { named.append("unsaved speaker names") }
         if losses.transcribing > 0 { named.append("\(files(losses.transcribing)) still being transcribed") }
         if losses.waiting > 0 { named.append("\(files(losses.waiting)) waiting") }
         let last = named.removeLast()
         let alert = NSAlert()
         alert.messageText = "Quit with " + (named.isEmpty ? last : named.joined(separator: ", ") + " and " + last) + "?"
         let unfinished = losses.transcribing + losses.waiting
-        if losses.unsaved == 0 {
+        if losses.unsaved == 0, !losses.unsavedNames {
             alert.informativeText =
                 unfinished == 1
                 ? "It won\u{2019}t be transcribed. Your original file stays unchanged."
                 : "They won\u{2019}t be transcribed. Your original files stay unchanged."
         } else {
-            var detail =
-                losses.unsaved == 1 ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost."
-            if losses.transcribing > 0, losses.waiting > 0 {
-                detail += " Unfinished files won\u{2019}t be transcribed."
-            } else if losses.transcribing > 0 {
-                detail += " The file being transcribed won\u{2019}t be finished."
-            } else if losses.waiting > 0 {
-                detail += " Waiting files won\u{2019}t be transcribed."
+            var detail: [String] = []
+            if losses.unsaved > 0 {
+                detail.append(
+                    losses.unsaved == 1
+                        ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost.")
             }
-            alert.informativeText = detail
+            if losses.unsavedNames { detail.append("Speaker names you haven\u{2019}t saved are lost.") }
+            if losses.transcribing > 0, losses.waiting > 0 {
+                detail.append("Unfinished files won\u{2019}t be transcribed.")
+            } else if losses.transcribing > 0 {
+                detail.append("The file being transcribed won\u{2019}t be finished.")
+            } else if losses.waiting > 0 {
+                detail.append("Waiting files won\u{2019}t be transcribed.")
+            }
+            alert.informativeText = detail.joined(separator: " ")
         }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit")
@@ -214,8 +238,7 @@ struct FileTranscriptionView: View {
     var save: () -> Void
     var saveAll: () -> Void
     var clearFinished: () -> Void
-    /// Set while the "Name speakers" sheet is up. It stays with the file and transcript it was opened for.
-    @State private var naming: SpeakerNaming?
+    var remove: (FileTranscriptionQueue.Item.ID) -> Void
 
     private var model: FileTranscriptionModel? { queue.shown?.model }
     /// With one file the window has no list.
@@ -233,7 +256,7 @@ struct FileTranscriptionView: View {
             fileCard
             speakersRow
             // The list takes its rows before the transcript takes the rest.
-            if listed { FileTranscriptionList(queue: queue, clearFinished: clearFinished).layoutPriority(1) }
+            if listed { FileTranscriptionList(queue: queue, clearFinished: clearFinished, remove: remove).layoutPriority(1) }
             transcriptCard
             HStack(spacing: 8) {
                 Button("Copy") { model?.copy() }.buttonStyle(.designSecondary)
@@ -263,7 +286,8 @@ struct FileTranscriptionView: View {
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
         .dropDestination(for: URL.self) { urls, _ in queue.add(urls) }
-        .sheet(item: $naming) { draft in SpeakerNamesSheet(queue: queue, naming: draft) { naming = nil } }
+        // The sheet stays with the file and transcript it was opened for. The queue holds it, so quit and update can see it.
+        .sheet(item: Bindable(queue).openNaming) { draft in SpeakerNamesSheet(queue: queue, naming: draft) { queue.openNaming = nil } }
     }
 
     // MARK: File row
@@ -334,7 +358,7 @@ struct FileTranscriptionView: View {
                 }
                 // The list has a remove button on each row. A single waiting file has no row.
                 if !listed, item.model.state == .idle {
-                    Button("Remove") { queue.remove(item.id) }.buttonStyle(.designSecondary)
+                    Button("Remove") { remove(item.id) }.buttonStyle(.designSecondary)
                         .accessibilityLabel("Remove \(item.model.filename)").accessibilityIdentifier("file-remove")
                 }
             }
@@ -396,7 +420,7 @@ struct FileTranscriptionView: View {
                 Spacer(minLength: 8)
                 Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8)
                 if named, let item = queue.shown {
-                    Button("Name speakers") { naming = queue.speakerNaming(item.id) }.buttonStyle(.designSecondary).fixedSize()
+                    Button("Name speakers") { queue.openNaming = queue.speakerNaming(item.id) }.buttonStyle(.designSecondary).fixedSize()
                         .disabled(!item.model.canNameSpeakers).accessibilityIdentifier("file-name-speakers")
                         .padding(.leading, 4)
                 }

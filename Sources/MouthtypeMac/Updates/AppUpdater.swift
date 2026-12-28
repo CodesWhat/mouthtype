@@ -22,10 +22,13 @@ import Observation
 struct UpdateInstallHold: Equatable {
     var waitingFiles = false
     var unsavedTranscripts = false
+    var unsavedNames = false
 
     /// What the user has to do before the install can go. Nil when nothing holds it.
     var advice: String? {
-        switch (waitingFiles, unsavedTranscripts) {
+        // The sheet they are in is on top, so it comes first.
+        if unsavedNames { return "Save or close the speaker names before the update installs." }
+        return switch (waitingFiles, unsavedTranscripts) {
         case (true, true): "Finish or remove the waiting files, and copy or save the transcripts, before the update installs."
         case (true, false): "Finish or remove the waiting files before the update installs."
         case (false, true): "Copy or save the transcripts before the update installs."

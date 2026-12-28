@@ -56,9 +56,15 @@ final class FileTranscriptionQueue {
         let unsavedCount: Int
     }
 
+    /// A replace question that hasn't been answered, with the transcript of each file it is about.
+    private final class ReplaceQuestion {
+        var revisions: [Item.ID: Int] = [:]
+    }
+
     /// What quitting now would lose from the list.
     struct QuitLosses: Equatable {
         var unsaved = 0
+        var unsavedNames = false
         var transcribing = 0
         var waiting = 0
     }
@@ -68,6 +74,8 @@ final class FileTranscriptionQueue {
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
 
     private(set) var items: [Item] = []
+    /// What the window's "Name speakers" sheet holds while it is up.
+    var openNaming: SpeakerNaming?
     /// Set while the queue holds back its waiting files.
     private(set) var isPaused = false
     /// Why the queue paused itself. Nil for a pause the user asked for.
@@ -79,6 +87,8 @@ final class FileTranscriptionQueue {
     /// The row the user picked. Until then the shown file follows the running one.
     private var picked: Item.ID?
     private var latest: Item.ID?
+    /// The open question about each file, so it is asked once.
+    @ObservationIgnored private var asking: [Item.ID: ReplaceQuestion] = [:]
     /// Asks before a run replaces transcripts that haven't been copied or saved, given their file names. The window sets it,
     /// since it has somewhere to put the question. With no one to ask, the run goes ahead.
     @ObservationIgnored var askToReplace: (@MainActor ([String], @escaping @MainActor (Bool) -> Void) -> Void)?
@@ -118,10 +128,13 @@ final class FileTranscriptionQueue {
     /// The files whose transcript hasn't been copied or saved.
     var unsavedCount: Int { items.count { $0.model.isUnsaved } }
     var waitingCount: Int { items.count { $0.model.state == .idle } }
+    /// Names typed in the sheet and not saved yet.
+    var hasUnsavedNames: Bool { openNaming?.isDirty == true }
     /// A run that is only cancelling has nothing left to lose.
     var quitLosses: QuitLosses {
         QuitLosses(
-            unsaved: unsavedCount, transcribing: items.count { $0.model.isBusy && $0.model.state != .cancelling }, waiting: waitingCount)
+            unsaved: unsavedCount, unsavedNames: hasUnsavedNames,
+            transcribing: items.count { $0.model.isBusy && $0.model.state != .cancelling }, waiting: waitingCount)
     }
     var finishedFiles: FinishedFiles {
         let done = items.filter(Self.isDone)
@@ -247,7 +260,10 @@ final class FileTranscriptionQueue {
     @discardableResult
     func apply(_ naming: SpeakerNaming) -> Bool {
         guard namingBlocker(naming) == nil, let item = item(naming.itemID) else { return false }
-        return item.model.nameSpeakers(naming.names, revision: naming.revision)
+        guard item.model.nameSpeakers(naming.names, revision: naming.revision) else { return false }
+        // A replace question for this file is still behind the sheet, so it is about these names too when it is seen.
+        if asking[item.id]?.revisions[item.id] == naming.revision { asking[item.id]?.revisions[item.id] = item.model.revision }
+        return true
     }
 
     /// Writes every ready transcript into `folder` as `<source name>.<ext>`. An existing name gets " 2", " 3" and so on,
@@ -286,22 +302,26 @@ final class FileTranscriptionQueue {
     private func wantsAnotherRun(_ item: Item) -> Bool { item.canRetry || canRunAgain(item) }
 
     /// Puts files back in line. Those holding a transcript that hasn't been copied or saved are asked about first, and the
-    /// answer only counts for the transcript the question was about.
+    /// answer only counts for the transcript the question was about. A file already asked about joins that question.
     private func runAgain(_ again: [Item]) {
+        let question = ReplaceQuestion()
         var unsaved: [Item] = []
         for item in again {
             if askToReplace == nil || !item.model.isUnsaved {
                 item.model.requeue()
-            } else if !unsaved.contains(where: { $0.id == item.id }) {
+            } else if asking[item.id]?.revisions[item.id] != item.model.revision {
+                asking[item.id] = question
+                question.revisions[item.id] = item.model.revision
                 unsaved.append(item)
             }
         }
         guard !unsaved.isEmpty else { return }
-        let revisions = Dictionary(uniqueKeysWithValues: unsaved.map { ($0.id, $0.model.revision) })
         askToReplace?(unsaved.map(\.model.filename)) { [weak self] replace in
-            guard let self, replace else { return }
-            for item in self.items where revisions[item.id] == item.model.revision { item.model.requeue() }
-            self.startNext()
+            guard let self else { return }
+            for id in question.revisions.keys where asking[id] === question { asking[id] = nil }
+            guard replace else { return }
+            for item in items where question.revisions[item.id] == item.model.revision { item.model.requeue() }
+            startNext()
         }
     }
 

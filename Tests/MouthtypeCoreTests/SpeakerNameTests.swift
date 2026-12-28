@@ -15,13 +15,46 @@ import Testing
     }
 
     @Test(arguments: [
-        "\u{0}", "\u{1B}", "\u{7F}", "\u{9F}", "\u{200B}", "\u{200D}", "\u{200E}", "\u{202E}", "\u{2066}", "\u{FEFF}", "\u{AD}", "\u{34F}", "\u{3164}",
+        "\u{0}", "\u{1B}", "\u{7F}", "\u{9F}", "\u{200B}", "\u{200E}", "\u{202E}", "\u{2066}", "\u{FEFF}", "\u{AD}", "\u{34F}", "\u{3164}",
         "\u{2800}", "\u{E000}", "\u{E0041}",
     ])
     func controlAndInvisibleCharactersAreDropped(character: String) {
         #expect(SpeakerName.clean("A\(character)na") == "Ana")
         #expect(SpeakerName.clean(character) == nil)
     }
+
+    @Test(arguments: [
+        // Persian, with a non-joiner between two letters.
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}",
+        // Devanagari and Sinhala, with a joiner after the virama.
+        "\u{0915}\u{094D}\u{200D}\u{0937}", "\u{0DC1}\u{0DCA}\u{200D}\u{0DBB}\u{0DD3}",
+        // Joined emoji, one of them through a variation selector.
+        "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
+        "\u{1F469}\u{1F3FD}\u{200D}\u{2695}\u{FE0F}",
+    ])
+    func joinersBetweenLettersStay(name: String) {
+        #expect(scalars(SpeakerName.clean(name)) == scalars(name))
+        #expect(scalars(SpeakerName.clean("  \(name)\n")) == scalars(name))
+    }
+
+    @Test(arguments: ["\u{200C}", "\u{200D}"])
+    func joinersAtTheEndsOrOnTheirOwnAreDropped(joiner: String) {
+        func cleaned(_ typed: String) -> [UInt32] { scalars(SpeakerName.clean(typed)) }
+        #expect(SpeakerName.clean(joiner) == nil && SpeakerName.clean("\(joiner)\(joiner) \(joiner)") == nil)
+        #expect(cleaned("\(joiner)Ana\(joiner)") == scalars("Ana"))
+        #expect(cleaned("A \(joiner) B") == scalars("A B"))
+        #expect(cleaned("A\(joiner) B\(joiner)") == scalars("A B"))
+        #expect(cleaned("A \(joiner)B") == scalars("A B"))
+        #expect(cleaned("A\(joiner)\(joiner)B") == scalars("A\(joiner)B"))
+        #expect(cleaned("A\(joiner)\u{200B}") == scalars("A"))
+        #expect(cleaned("A\u{200B}\(joiner)B") == scalars("A\(joiner)B"))
+        #expect(cleaned("1\(joiner)2") == scalars("12"))
+        #expect(cleaned("a\(joiner)-b") == scalars("a-b"))
+        // A cut that would leave one at the end drops it.
+        #expect(cleaned(String(repeating: "a", count: 60) + "\(joiner)b") == scalars(String(repeating: "a", count: 60)))
+    }
+
+    private func scalars(_ text: String?) -> [UInt32] { (text ?? "").unicodeScalars.map(\.value) }
 
     @Test(arguments: [
         ("Ana --> Bo", "Ana -- Bo"), ("<v Bob>Ana", "v BobAna"), ("<b>Ana</b>", "bAna/b"), ("{\\an8}Ana", "an8Ana"), ("Ana\\NBo", "AnaNBo"),

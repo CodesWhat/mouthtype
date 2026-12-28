@@ -46,6 +46,15 @@ private struct NamingSpeakers: SpeakerDiarizing {
     }
 }
 
+@MainActor private final class NamingDriver: UpdateDriving {
+    weak var delegate: (any UpdateDriverDelegate)?
+    var onChange: (() -> Void)?
+    var canCheckForUpdates = true
+    var automaticallyChecksForUpdates = false
+    func start() throws {}
+    func checkForUpdates() {}
+}
+
 @MainActor private final class Questions {
     var asked: [[String]] = []
     var answers: [@MainActor (Bool) -> Void] = []
@@ -383,19 +392,6 @@ private struct NamingSpeakers: SpeakerDiarizing {
         #expect(models.map(\.text) == [NamingEngine.text, NamingEngine.text, NamingEngine.text])
     }
 
-    @Test func anAnswerDoesNotReplaceATranscriptThatChangedUnderTheQuestion() async throws {
-        let queue = queue()
-        let model = await done(queue, "talk.wav")[0]
-        let naming = try draft(queue, [1: "Ana", 2: "Bo"])
-        let questions = asking(queue)
-        queue.setIdentifySpeakers(false)
-        queue.retry(queue.items[0].id)
-        #expect(queue.apply(naming))
-        questions.answer(0, true)
-        await idle(queue)
-        #expect(model.state == .finished && model.text == Self.named)
-    }
-
     @Test func theRunAgainQuestionDefaultsToCancel() {
         let one = FileTranscriptionPanels.replaceAlert(["talk.wav"]), two = FileTranscriptionPanels.replaceAlert(["a.wav", "b.wav"])
         #expect(one.messageText == "Replace 1 unsaved transcript?")
@@ -437,5 +433,275 @@ private struct NamingSpeakers: SpeakerDiarizing {
         let json = try FileTranscriptionCommand.render(result, format: .json)
         #expect(!json.contains("Ana") && !json.contains("\"name\""))
         #expect(json.contains("\"speaker\":1"))
+    }
+
+    // MARK: Joiners
+
+    @Test func joinersReachTheTranscriptAndEveryExportScalarForScalar() async throws {
+        let persian = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}", emoji = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        var copied: [String] = []
+        let queue = queue(copy: { copied.append($0) })
+        let model = await done(queue, "one.wav", "two.wav")[0]
+        #expect(queue.apply(try draft(queue, [1: persian, 2: emoji])))
+        #expect(model.speakers.map { Array(($0.name ?? "").utf8) } == [Array(persian.utf8), Array(emoji.utf8)])
+        let root = try temporaryFolder()
+        func holds(_ data: Data, _ name: String) -> Bool { data.range(of: Data(name.utf8)) != nil }
+        model.copy()
+        for name in [persian, emoji] {
+            #expect(holds(Data(model.text.utf8), name) && holds(Data(copied[0].utf8), name))
+        }
+        for format in TranscriptFormat.allCases {
+            let file = root.appendingPathComponent("saved.\(format.fileExtension)")
+            try model.save(to: file, as: format)
+            let all = root.appendingPathComponent(format.fileExtension, isDirectory: true)
+            try FileManager.default.createDirectory(at: all, withIntermediateDirectories: true)
+            #expect(queue.saveAll(to: all, as: format).saved.count == 2)
+            let saved = try [Data(contentsOf: file), Data(contentsOf: all.appendingPathComponent("one.\(format.fileExtension)"))]
+            for data in saved { #expect(holds(data, persian) && holds(data, emoji), "\(format)") }
+        }
+    }
+
+    // MARK: Quit and update install
+
+    private func saved(_ queue: FileTranscriptionQueue) async -> FileTranscriptionModel {
+        let model = await done(queue, "talk.wav")[0]
+        model.copy()
+        return model
+    }
+
+    private func delegate(_ queue: FileTranscriptionQueue) -> AppDelegate {
+        let delegate = AppDelegate.forTesting()
+        delegate.fileTranscriptionQueue = queue
+        delegate.replyToTermination = { _, _ in }
+        return delegate
+    }
+
+    @Test func quitAsksAboutNamesStillInTheSheet() async throws {
+        let queue = queue()
+        _ = await saved(queue)
+        let delegate = delegate(queue)
+        var asked: [FileTranscriptionQueue.QuitLosses] = []
+        delegate.confirmQuitWithFiles = {
+            asked.append($0)
+            return false
+        }
+        let naming = try draft(queue, [:])
+        queue.openNaming = naming
+        #expect(!queue.hasUnsavedNames && queue.quitLosses == FileTranscriptionQueue.QuitLosses())
+        naming.names[1] = "Ana"
+        #expect(queue.hasUnsavedNames && queue.quitLosses == FileTranscriptionQueue.QuitLosses(unsavedNames: true))
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(asked == [FileTranscriptionQueue.QuitLosses(unsavedNames: true)])
+        // Dropped with the sheet, there is nothing left to lose.
+        queue.openNaming = nil
+        #expect(!queue.hasUnsavedNames && queue.quitLosses == FileTranscriptionQueue.QuitLosses())
+    }
+
+    @Test func namesTypedUnderTheQuitQuestionAreAskedAbout() async throws {
+        let queue = queue()
+        _ = await done(queue, "talk.wav")
+        let naming = try draft(queue, [:])
+        queue.openNaming = naming
+        let delegate = delegate(queue)
+        var asked: [FileTranscriptionQueue.QuitLosses] = []
+        delegate.confirmQuitWithFiles = {
+            asked.append($0)
+            naming.names[1] = "Ana"
+            return asked.count < 2
+        }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        #expect(asked.map(\.unsavedNames) == [false, true])
+    }
+
+    @Test(arguments: [false, true])
+    func anInstallWaitsForTheDraftToBeSavedOrDropped(save: Bool) async throws {
+        let queue = queue()
+        let model = await saved(queue)
+        let delegate = delegate(queue)
+        delegate.appUpdater = delegate.makeUpdater(driver: NamingDriver(), phase: { .idle })
+        let updater: AppUpdater = delegate.appUpdater
+        updater.start()
+        let naming = try draft(queue, [1: "Ana"])
+        queue.openNaming = naming
+        #expect(delegate.updateInstallHold == UpdateInstallHold(unsavedNames: true))
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        #expect(updater.statusText == "Save or close the speaker names before the update installs.")
+        updater.refreshActivity()
+        #expect(installed == 0)
+        if save {
+            #expect(queue.apply(naming))
+            queue.openNaming = nil
+            // Saved names make the transcript unsaved, which holds the install as any other does.
+            #expect(delegate.updateInstallHold == UpdateInstallHold(unsavedTranscripts: true))
+            for _ in 0..<50 { await Task.yield() }
+            #expect(installed == 0)
+            model.copy()
+        } else {
+            queue.openNaming = nil
+        }
+        // Nothing refreshes the updater here: it watches the queue.
+        await pollUntil { installed == 1 }
+        #expect(installed == 1 && updater.blocksNewWork)
+    }
+
+    @Test func emptyingTheFieldsAgainLetsAnInstallGo() async throws {
+        let queue = queue()
+        _ = await saved(queue)
+        let delegate = delegate(queue)
+        delegate.appUpdater = delegate.makeUpdater(driver: NamingDriver(), phase: { .idle })
+        let updater: AppUpdater = delegate.appUpdater
+        updater.start()
+        let naming = try draft(queue, [1: "Ana"])
+        queue.openNaming = naming
+        var installed = 0
+        #expect(updater.postponeInstallation { installed += 1 })
+        naming.names[1] = ""
+        await pollUntil { installed == 1 }
+        #expect(installed == 1)
+    }
+
+    @Test(arguments: [
+        (0, 0, "unsaved speaker names", "Speaker names you haven\u{2019}t saved are lost."),
+        (
+            1, 0, "1 unsaved transcript and unsaved speaker names",
+            "Copy or save it before quitting, or it\u{2019}s lost. Speaker names you haven\u{2019}t saved are lost."
+        ),
+        (
+            0, 2, "unsaved speaker names and 2 files waiting",
+            "Speaker names you haven\u{2019}t saved are lost. Waiting files won\u{2019}t be transcribed."
+        ),
+    ])
+    func theQuitQuestionNamesTheUnsavedSpeakerNames(unsaved: Int, waiting: Int, named: String, detail: String) {
+        let alert = FileTranscriptionPanels.quitAlert(
+            FileTranscriptionQueue.QuitLosses(unsaved: unsaved, unsavedNames: true, waiting: waiting))
+        #expect(alert.messageText == "Quit with \(named)?")
+        #expect(alert.informativeText == detail)
+    }
+
+    // MARK: Removing one file
+
+    private func remove(_ queue: FileTranscriptionQueue, _ index: Int = 0) -> Removal {
+        let removal = Removal()
+        FileTranscriptionPanels.remove(queue.items[index].id, queue: queue) { removal.answers.append($0) }
+        return removal
+    }
+
+    @Test func removingAnUnsavedTranscriptAsksAndCancelKeepsIt() async {
+        let queue = queue()
+        _ = await done(queue, "one.wav", "two.wav")
+        let cancelled = remove(queue)
+        #expect(cancelled.answers.count == 1 && queue.items.count == 2)
+        cancelled.answer(false)
+        #expect(queue.items.count == 2)
+        remove(queue).answer(true)
+        #expect(queue.items.map(\.model.filename) == ["two.wav"])
+    }
+
+    @Test func removingASavedOneDoesNotAsk() async {
+        let queue = queue()
+        let models = await done(queue, "one.wav", "two.wav")
+        models[0].copy()
+        #expect(remove(queue).answers.isEmpty)
+        #expect(queue.items.map(\.model.filename) == ["two.wav"])
+    }
+
+    @Test func aFileThatChangedUnderTheRemoveQuestionStays() async throws {
+        let queue = queue()
+        let model = await done(queue, "one.wav", "two.wav")[0]
+        let removal = remove(queue)
+        #expect(queue.apply(try draft(queue, [1: "Ana"])))
+        removal.answer(true)
+        #expect(queue.items.count == 2 && model.text.hasPrefix("Ana:"))
+    }
+
+    @Test func aWaitingFileStillHoldingAnUnsavedTranscriptAsksToo() async {
+        let gate = NamingGate()
+        let queue = queue(gate: gate)
+        _ = await done(queue, "one.wav")
+        await gate.hold()
+        queue.add([url("two.wav")])
+        queue.items[0].model.requeue()
+        #expect(queue.items[0].model.state == .idle && queue.items[0].model.isUnsaved)
+        #expect(remove(queue).answers.count == 1 && queue.items.count == 2)
+        await gate.release()
+        await idle(queue)
+    }
+
+    // MARK: One replace question per file and result
+
+    /// Changes "Identify speakers", which is what makes a done file worth running again.
+    private func rerun(_ queue: FileTranscriptionQueue) {
+        queue.setIdentifySpeakers(false)
+        queue.retry(queue.items[0].id)
+    }
+
+    @Test func aSecondRequestJoinsTheOpenQuestion() async {
+        let queue = queue()
+        let model = await done(queue, "talk.wav")[0]
+        let questions = asking(queue)
+        rerun(queue)
+        queue.retry(queue.items[0].id)
+        queue.add([url("talk.wav"), url("talk.wav")])
+        #expect(questions.asked == [["talk.wav"]])
+        questions.answer(0, true)
+        await idle(queue)
+        #expect(model.completedWithSpeakers == false)
+    }
+
+    @Test func aCancelledQuestionCanBeAskedAgain() async {
+        let queue = queue()
+        _ = await done(queue, "talk.wav")
+        let questions = asking(queue)
+        rerun(queue)
+        questions.answer(0, false)
+        queue.retry(queue.items[0].id)
+        #expect(questions.asked.count == 2)
+    }
+
+    @Test func aNewResultIsAskedAboutOnItsOwnAndTheOldAnswerLeavesIt() async {
+        let queue = queue()
+        let model = await done(queue, "talk.wav")[0]
+        let questions = asking(queue)
+        rerun(queue)
+        // Copied, so it runs again without a question, and the new result is unsaved once more.
+        model.copy()
+        queue.retry(queue.items[0].id)
+        await idle(queue)
+        #expect(model.isUnsaved && model.completedWithSpeakers == false)
+        queue.setIdentifySpeakers(true)
+        queue.retry(queue.items[0].id)
+        #expect(questions.asked.count == 2)
+        questions.answer(0, true)
+        #expect(model.state == .finished && !queue.isBusy)
+        queue.retry(queue.items[0].id)
+        #expect(questions.asked.count == 2)
+        questions.answer(1, true)
+        await idle(queue)
+        #expect(model.completedWithSpeakers == true)
+    }
+
+    @Test func namesSavedWhileTheQuestionWaitsDoNotVoidItsAnswer() async throws {
+        let queue = queue()
+        let model = await done(queue, "talk.wav")[0]
+        let naming = try draft(queue, [1: "Ana"])
+        let questions = asking(queue)
+        rerun(queue)
+        // The question is still behind the sheet, so it is about the named transcript by the time it is seen.
+        #expect(queue.apply(naming))
+        questions.answer(0, true)
+        await idle(queue)
+        #expect(model.completedWithSpeakers == false && model.speakerTurns.isEmpty)
+    }
+}
+
+@MainActor private final class Removal {
+    var answers: [@MainActor (Bool) -> Void] = []
+    func answer(_ remove: Bool) {
+        guard let answer = answers.first else {
+            Issue.record("Nothing was asked")
+            return
+        }
+        answer(remove)
     }
 }
