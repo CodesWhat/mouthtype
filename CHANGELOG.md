@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript.
 
+### Fixed
+
+- On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added

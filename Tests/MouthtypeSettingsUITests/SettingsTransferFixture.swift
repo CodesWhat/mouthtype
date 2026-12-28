@@ -41,11 +41,12 @@ private final class OffLoginService: LoginItemService {
     let model: SettingsModel
     let calls = AppCalls()
 
-    init() throws {
+    /// The app keeps both libraries in one folder, so they share its lock.
+    init(sharingFolder: Bool = false) throws {
         suite = TestDefaults.name("SettingsTransferTests")
         defaults = try #require(TestDefaults.suite(suite))
         dictionaryFolder = directory.appendingPathComponent("dictionary", isDirectory: true)
-        phrasesFolder = directory.appendingPathComponent("phrases", isDirectory: true)
+        phrasesFolder = sharingFolder ? dictionaryFolder : directory.appendingPathComponent("phrases", isDirectory: true)
         try FileManager.default.createDirectory(at: dictionaryFolder, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: phrasesFolder, withIntermediateDirectories: true)
         vocabulary = FileVocabulary(url: dictionaryFolder.appendingPathComponent("dictionary.json"))

@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import MouthtypeCore
 import Testing
@@ -68,6 +69,24 @@ import Testing
         #expect(again.isEmpty)
         #expect(again.alreadySaved == 3)
         #expect(!target.model.transfer.canImport)
+    }
+
+    @Test func anImportWhileAnotherProgramHasTheLibraryChangesNothing() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try fixture.vocabulary.save(heard: "a", written: "A")
+        fixture.preview(try Fixture.file(settings: ["pill.size": "large"], dictionary: [["heard": "b", "written": "B"]]))
+        let size = fixture.model.pillSize
+        let folder = fixture.vocabulary.url.deletingLastPathComponent()
+        let descriptor = open(folder.appendingPathComponent(LibraryLock.fileName).path, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR)
+        #expect(flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+        fixture.model.transfer.confirmImport()
+        close(descriptor)
+        #expect(fixture.model.transfer.error == "Your settings weren't changed. Another program is changing your library. Try again.")
+        #expect(fixture.model.transfer.result == nil && fixture.model.pillSize == size)
+        #expect(try fixture.vocabulary.allRules().map(\.heard) == ["a"])
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.spellings == 1 && fixture.model.pillSize == .large)
     }
 
     @Test func pillSizeImportsSmallAndStillReadsOlderFiles() throws {
@@ -317,6 +336,27 @@ import Testing
         #expect(!fixture.model.easyReader)
         #expect((try? Data(contentsOf: url)) == contents)
         #expect(try fixture.vocabulary.allRules().count == (hadDictionary ? 1 : 0))
+    }
+
+    /// The rollback runs under the lock the import already holds. Taking it again would wait it out and leave the spellings.
+    @Test(arguments: [true, false]) func oneFolderRollsBackTheSpellingsUnderItsOneLock(hadDictionary: Bool) throws {
+        let fixture = try Fixture(sharingFolder: true)
+        defer { fixture.tearDown() }
+        if hadDictionary { try fixture.vocabulary.save(heard: "priya", written: "Priya") }
+        try fixture.phraseStore.save(original: nil, phrase: Snippet(trigger: "kept", expansion: "K"))
+        let contents = try? Data(contentsOf: fixture.vocabulary.url)
+        fixture.preview(
+            try Fixture.file(dictionary: [["heard": "new", "written": "New"]], phrases: [["trigger": "sign off", "expansion": "Thanks"]]))
+        // Read but not replaced, while the folder still takes the spellings.
+        let phrases = fixture.phraseStore.url.path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: phrases)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: phrases) }
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result == nil)
+        let error = try #require(fixture.model.transfer.error)
+        #expect(!error.contains("but the new spellings were"), "\(error)")
+        #expect((try? Data(contentsOf: fixture.vocabulary.url)) == contents)
+        #expect(try fixture.phraseStore.all().map(\.trigger) == ["kept"])
     }
 
     @Test func anUnreadableDictionaryBlocksTheWholeImport() throws {

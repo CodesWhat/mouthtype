@@ -140,8 +140,11 @@ typealias CtcModelStore = ModelStore<CtcModels>
 
 /// Whether the Names (CTC) model is already on disk.
 public enum VocabularyBoostModel {
-    public static var isCached: Bool {
-        CtcModels.modelsExist(at: CtcModels.defaultCacheDirectory(for: .ctc110m))
+    public static var isCached: Bool { isCached(in: CtcModels.defaultCacheDirectory(for: .ctc110m)) }
+
+    /// A clone still waiting counts: the next load puts it back. Views read this while drawing, so nothing is hashed here.
+    static func isCached(in folder: URL) -> Bool {
+        CtcModels.modelsExist(at: folder) || FileManager.default.fileExists(atPath: ModelKeeper.cloneURL(of: folder).path)
     }
 }
 
@@ -149,10 +152,14 @@ extension ModelStore where Model == CtcModels {
     init() {
         self.init(loader: { report in
             ModelPins.installFluidAudioRevisions()
+            let folder = ModelCacheAdoption.cacheFolder(for: .parakeetCtc110m)
+            ModelKeeper.recover(folder, pin: ModelPins.ctc110m)
             await ModelCacheAdoption.adoptCache(of: .parakeetCtc110m, pin: ModelPins.ctc110m)
             let directory = CtcModels.defaultCacheDirectory(for: .ctc110m)
             report(CtcModels.modelsExist(at: directory) ? .preparing : .downloading(fraction: nil))
-            return try await CtcModels.downloadAndLoad(variant: .ctc110m)
+            return try await ModelKeeper.keeping(folder, pin: ModelPins.ctc110m) {
+                try await CtcModels.downloadAndLoad(variant: .ctc110m)
+            }
         })
     }
 }
