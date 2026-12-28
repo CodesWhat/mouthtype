@@ -26,7 +26,7 @@ public actor ParakeetEngine: MeasuredTranscriber, PreparationReporting, SpeechPr
     private var loadedModels: AsrModels?
     private var previewManager: AsrManager?
     private let inference = ParakeetInferenceGate()
-    private var speechDetector: VadManager?
+    private(set) var speechDetector: VadManager?
     private let booster: VocabularyBooster
 
     init(version: AsrModelVersion) {

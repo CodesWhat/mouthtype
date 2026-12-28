@@ -875,6 +875,24 @@ private func attachDesktop(to rig: Rig) -> FakeDesktop {
     return desktop
 }
 
+/// 0.5 s silence, then five 100 ms bursts at about -48 dBFS, which pass only as soft speech.
+private func capturedSoft() -> CapturedAudio {
+    var audio = capturedTone()
+    let burst = (0..<1_600).map { 0.0056 * sin(Float($0) * 2 * .pi * 220 / 16_000) } + [Float](repeating: 0, count: 1_600)
+    audio.samples = [Float](repeating: 0, count: 8_000) + [Float]((0..<5).map { _ in burst }.joined())
+    audio.audioMs = 1_500
+    return audio
+}
+
+/// Four 10 ms clicks 100 ms apart, then `capturedSoft` with its speech 1.5 s later. The clicks pass the guard on their own.
+private func capturedClicksThenSoft() -> CapturedAudio {
+    var audio = capturedSoft()
+    let click = [Float](repeating: 0.5, count: 160) + [Float](repeating: 0, count: 1_440)
+    audio.samples = [Float]((0..<4).map { _ in click }.joined()) + [Float](repeating: 0, count: 16_000) + audio.samples
+    audio.audioMs = Double(audio.samples.count) / 16
+    return audio
+}
+
 @MainActor
 private struct Rig {
     let log = CallLog()
@@ -5394,6 +5412,21 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.first?.finalText == "Hello world.")
     }
 
+    /// The controller asks for no Return at all, so an app on the send list gets none.
+    @Test func aSoftTakeIsDeliveredAndAsksForNoReturn() async {
+        #expect(AudioFeatures.compute(samples: capturedSoft().samples).quiet)
+        let rig = Rig(audio: capturedSoft())
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func softSpeechBehindClicksIsDelivered() async {
+        let rig = Rig(audio: capturedClicksThenSoft())
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
     @Test func undoNeverAsksForAReturn() async {
         let rig = Rig()
         await rig.controller.handle(.pressed(at: keyDown))
@@ -5566,6 +5599,23 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func aTakeEndingInThePhraseIsCutAndAsksForASend() async {
         let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good."])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aSoftTakeKeepsThePhraseAndNeverSends() async {
+        let rig = Rig(audio: capturedSoft(), spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    /// The clicks pass the guard on their own, so the take isn't `quiet` and the phrase works as it did before.
+    @Test func softSpeechBehindClicksStillSendsOnThePhrase() async {
+        let rig = Rig(audio: capturedClicksThenSoft(), spokenSend: phrases)
         rig.engine.texts = ["Sounds good, send it."]
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Sounds good."])

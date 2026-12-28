@@ -4,11 +4,14 @@ import Foundation
 /// Method: 10 ms frame RMS in dBFS; noise floor is the 10th percentile of frame levels; a frame is voiced
 /// when it is above max(-45 dBFS, min(floor + 12 dB, loudest frame - 20 dB)), and each voiced frame holds the state
 /// for 3 more frames. The loudest-frame term keeps a steady loud signal with no quiet frames from reading as unvoiced.
+/// A take with too little voiced audio by that rule is asked about again, by `QuietSpeech`.
 public struct AudioFeatures: Equatable, Sendable {
     public var rmsDb: Double
     public var peakDb: Double
     public var noiseFloorDb: Double
     public var voicedMs: Double
+    /// The take only passes as soft speech: `voicedMs` is `QuietSpeech`'s count, well under the time spoken.
+    public var quiet = false
 
     public static let silenceDb = -120.0
     static let marginDb = 12.0
@@ -54,11 +57,21 @@ public struct AudioFeatures: Equatable, Sendable {
                 hold -= 1
             }
         }
+        var voicedMs = Double(voiced * frameLength) * 1000 / Double(sampleRate)
+        var quiet = false
+        if voicedMs < TranscriptGuard.minVoicedMs, sampleRate == SilenceTrimmer.sampleRate {
+            let soft = QuietSpeech.voicedMs(samples: samples, frameDb: frameDb, floorDb: floorDb)
+            if soft >= TranscriptGuard.minVoicedMs {
+                voicedMs = soft
+                quiet = true
+            }
+        }
         return AudioFeatures(
             rmsDb: db(rms),
             peakDb: db(Double(peak)),
             noiseFloorDb: floorDb,
-            voicedMs: Double(voiced * frameLength) * 1000 / Double(sampleRate)
+            voicedMs: voicedMs,
+            quiet: quiet
         )
     }
 

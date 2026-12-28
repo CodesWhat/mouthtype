@@ -15,8 +15,8 @@ public actor WhisperEngine: MeasuredTranscriber, VocabularyBiasing {
     public nonisolated let displayName: String
     public nonisolated let modelDirectory: URL
 
-    private let variant: String
-    private var kit: WhisperKit?
+    let variant: String
+    private(set) var kit: WhisperKit?
     private var bias: VocabularyBias?
 
     init(id: String, displayName: String, variant: String) {
