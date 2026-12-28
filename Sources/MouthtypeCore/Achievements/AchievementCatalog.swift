@@ -88,7 +88,7 @@ public enum AchievementCatalog {
 
     private static let craft: [AchievementDefinition] = [
         entry("honest_baseline", .full, "Honest Baseline", "You timed your typing. Now the comparison is fair.") { input in
-            reading(input.extras.calibrated ? 1 : 0, 1, "Take the typing test at the bottom of this page", day: nil)
+            reading(input.extras.calibrated ? 1 : 0, 1, "Calibrate your typing speed on this page", day: nil)
         },
         entry("second_draft", .bronze, "Second Draft", "You said what to fix and it got fixed. No cursor involved.", trophy: "voice") {
             input in
