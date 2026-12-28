@@ -289,7 +289,8 @@ struct FileTranscriptionView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            chip
+            // With two or more files each row of the list carries its status.
+            if !listed, let model { chip(model) }
             // Only a window with one file ever has more than one.
             if stacked, !listed { VStack(alignment: .trailing, spacing: 6) { cardButtons } } else { cardButtons }
         }.padding(.horizontal, 16).padding(.vertical, listed ? 8 : 12)
@@ -351,11 +352,11 @@ struct FileTranscriptionView: View {
         return whole >= 60 ? "\(whole / 60) min \(whole % 60) s" : "\(whole) s"
     }
 
-    private var chip: some View {
-        let tone = Self.tone(model?.state ?? .idle)
+    private func chip(_ model: FileTranscriptionModel) -> some View {
+        let tone = Self.tone(model.state)
         return HStack(spacing: 6) {
             Circle().fill(tone.dot).frame(width: 6, height: 6)
-            Text(model?.statusText ?? "No file")
+            Text(model.statusText)
         }
         .font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8).textCase(.uppercase).foregroundStyle(tone.text)
         .fixedSize().accessibilityElement(children: .combine).accessibilityIdentifier("file-status")
@@ -377,7 +378,7 @@ struct FileTranscriptionView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(wordsTitle).designEyebrow().accessibilityIdentifier("file-count")
                 Spacer(minLength: 8)
-                Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8)
+                if hasResult { Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8) }
             }.padding(.horizontal, 16).padding(.vertical, 10)
             DesignHairline()
             ScrollView {
@@ -419,7 +420,7 @@ struct FileTranscriptionView: View {
     }
 
     private var placeholder: String {
-        guard let model else { return "Your transcript appears here. Nothing is pasted automatically." }
+        guard let model else { return "Your transcript appears here." }
         if model.isBusy { return "Your transcript appears here when it\u{2019}s done. Dictation waits until then." }
         return queue.isPaused ? "This file is waiting. Resume to transcribe it." : "This file is waiting for its turn."
     }

@@ -71,30 +71,44 @@ import MouthtypeCore
         static func minor(_ text: String) -> Attention { Attention(text: text, severity: .minor) }
     }
 
-    var attention: Attention? {
-        if microphoneStatus != .authorized { return .serious("Microphone access needed…") }
+    /// What a problem is about, so a page can ask how bad the trouble behind one of its rows is.
+    enum Subject { case microphone, accessibility, speech, input, history, library, cleanup }
+
+    var attention: Attention? { problems.first?.attention }
+
+    /// Whether something about `subject` stops dictation or saving it, by the same judgement as `attention`.
+    func isSerious(_ subject: Subject) -> Bool {
+        problems.contains { $0.subject == subject && $0.attention.severity == .serious }
+    }
+
+    /// Everything wrong right now, serious first.
+    private var problems: [(subject: Subject, attention: Attention)] {
+        var found: [(subject: Subject, attention: Attention)] = []
+        if microphoneStatus != .authorized { found.append((.microphone, .serious("Microphone access needed…"))) }
         // A held hot key still dictates without the grant, so that is worth a look and not an outage.
         if !accessibilityGranted, hotkeyHealth != .listening {
-            return .serious(copyOnly ? "Dictation input is off…" : "Accessibility access needed…")
+            // Going without the grant was the user's choice, so then it is the input that is off.
+            let subject: Subject = copyOnly ? .input : .accessibility
+            found.append((subject, .serious(copyOnly ? "Dictation input is off…" : "Accessibility access needed…")))
         }
-        if engineFailed { return .serious("Speech model needs attention…") }
-        if hotkeyHealth == .off { return .serious("Dictation input is off…") }
-        if historyOpenFailure != nil { return .serious("History couldn't be opened…") }
-        if historyWriteFailure { return .serious("History isn't saving…") }
-        if !accessibilityGranted, !copyOnly { return .minor("Accessibility access needed…") }
+        if engineFailed { found.append((.speech, .serious("Speech model needs attention…"))) }
+        if hotkeyHealth == .off { found.append((.input, .serious("Dictation input is off…"))) }
+        if historyOpenFailure != nil { found.append((.history, .serious("History couldn't be opened…"))) }
+        if historyWriteFailure { found.append((.history, .serious("History isn't saving…"))) }
+        if !accessibilityGranted, !copyOnly { found.append((.accessibility, .minor("Accessibility access needed…"))) }
         switch hotkeyHealth {
-        case .recovering: return .minor("Dictation input is recovering…")
-        case .secureInputOn: return .minor("Dictation is paused by Secure Input…")
+        case .recovering: found.append((.input, .minor("Dictation input is recovering…")))
+        case .secureInputOn: found.append((.input, .minor("Dictation is paused by Secure Input…")))
         case .off, .listening: break
         }
-        if canRemapFn, remapConflict { return .minor("Another app keeps changing the Fn key mapping…") }
-        if canRemapFn, !remapChecked, globe?.hasConflict == true { return .minor("Globe key conflicts with dictation…") }
-        if cleanupNeedsAttention { return .minor("Cleanup model needs attention…") }
-        if dictionaryError != nil { return .minor("Saved spellings need attention…") }
-        if phrasesError != nil { return .minor("Phrase replacements need attention…") }
-        if historyError != nil { return .minor("Recent takes unavailable…") }
-        if historyNotice != nil { return .minor("History was reset after damage…") }
-        return nil
+        if canRemapFn, remapConflict { found.append((.input, .minor("Another app keeps changing the Fn key mapping…"))) }
+        if canRemapFn, !remapChecked, globe?.hasConflict == true { found.append((.input, .minor("Globe key conflicts with dictation…"))) }
+        if cleanupNeedsAttention { found.append((.cleanup, .minor("Cleanup model needs attention…"))) }
+        if dictionaryError != nil { found.append((.library, .minor("Saved spellings need attention…"))) }
+        if phrasesError != nil { found.append((.library, .minor("Phrase replacements need attention…"))) }
+        if historyError != nil { found.append((.library, .minor("Recent takes unavailable…"))) }
+        if historyNotice != nil { found.append((.library, .minor("History was reset after damage…"))) }
+        return found
     }
 
     var attentionText: String? { attention?.text }
