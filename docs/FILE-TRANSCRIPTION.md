@@ -31,13 +31,12 @@ The list is kept while Mouthtype is running, and quitting clears it.
 A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save All…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save All skips. Naming speakers makes a transcript unsaved again. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
 
 - **Running again** asks first when it would replace an unsaved transcript, whether you press **Run Again** or **Try Again** or add the file again. Cancel keeps the transcript you have, and so does closing the window. Mouthtype asks once for each file, after any other sheet has closed.
-
 - **Quitting** asks first while there are unsaved transcripts, speaker names you've typed and not saved, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
-- **Installing an update** waits while files are running or waiting, paused ones included, and while any transcript or typed speaker name is unsaved. Save or close **Name speakers**, copy or save the transcripts, and finish or remove the waiting files. The install then goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime. If you quit while an install is still waiting, the update installs as Mouthtype closes and it doesn't reopen.
+- **Installing an update.** While Mouthtype stays open, installation waits for running or queued files, for transcripts you haven't copied or saved, and for speaker names you've typed and not saved. If you confirm quitting, the queue, unsaved transcripts and typed names are lost and a pending update can install as Mouthtype closes, without reopening it. Once the list is clear, the install goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime.
 
-## From Terminal (unreleased)
+## From Terminal
 
-With a matching build of the [command-line script and app](guides/automation.md), run `mouthtype transcribe recording.wav`. Add `--format srt` or `--format vtt` for subtitles, or `--format json` for structured output. Add `--speakers` to identify speakers for this file.
+With a matching build of the [command-line script and app](guides/automation.md), run `mouthtype transcribe recording.wav`. The script is in the source archive, not the app. It writes plain text unless you ask for another format. Add `--format srt` or `--format vtt` for subtitles, or `--format json` for structured output. Add `--speakers` to identify speakers for this file.
 
 ## Identify speakers
 
