@@ -168,6 +168,25 @@ import Testing
             }
         }
 
+        /// Presses a rendered control, as VoiceOver would.
+        func press(_ identifier: String) async throws -> Bool {
+            // SwiftUI builds its accessibility tree only once something asks for one.
+            let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+            NSApp.accessibilitySetValue(true, forAttribute: enhanced)
+            defer { NSApp.accessibilitySetValue(false, forAttribute: enhanced) }
+            func search(_ element: AnyObject) -> Bool {
+                if element.accessibilityIdentifier?() == identifier, element.accessibilityPerformPress?() == true { return true }
+                let children: [Any] = element.accessibilityChildren?() ?? []
+                return children.contains { search($0 as AnyObject) }
+            }
+            // Not `settle`, which goes on asking after the answer is yes and would press again.
+            for _ in 0..<400 {
+                if search(host) { return true }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            return false
+        }
+
         /// Types over the phrases field, which keeps the focus.
         func type(_ text: String) async throws {
             func fields(_ view: NSView) -> [NSTextField] { (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields) }
@@ -198,8 +217,8 @@ import Testing
         let section = try Hosted()
         defer { section.window.close() }
         try await section.type("ship it")
-        section.model.switchSpokenSend(false)
-        try await section.settle()
+        #expect(try await section.press("settings-spoken-send"))
+        try await section.settle { !section.model.spokenSendEnabled }
         #expect(!section.model.spokenSendEnabled && section.model.spokenSendDraft == nil)
         #expect(section.saved == ["ship it"])
     }

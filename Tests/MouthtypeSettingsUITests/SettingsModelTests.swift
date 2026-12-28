@@ -3,6 +3,7 @@ import Foundation
 import MouthtypeTestSupport
 import SwiftUI
 import Testing
+import os
 @testable import MouthtypeCore
 @testable import MouthtypeMac
 
@@ -83,6 +84,33 @@ import Testing
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(!transforms.isEditing && !phrases.isEditing)
+    }
+
+    /// The Transforms page keeps the binding, so a list left open would show its sheet again on coming back.
+    @Test func aTransformsListThatGoesBeforeItsSheetIsUpShutsIt() async throws {
+        let folder = TestScratch.folder("list-without-sheet")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let transforms = CustomTransformEditor(store: CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json")))
+        let open = OSAllocatedUnfairLock(initialState: false)
+        let list = CustomTransformsList(
+            editor: transforms, sheetOpen: Binding(get: { open.withLock { $0 } }, set: { value in open.withLock { $0 = value } }))
+        let host = NSHostingView(rootView: AnyView(list))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        // All in one turn, so the list goes before the sheet can show.
+        transforms.newTransform()
+        open.withLock { $0 = true }
+        host.rootView = AnyView(EmptyView())
+        for _ in 0..<400 where transforms.isEditing {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!transforms.isEditing)
+        #expect(!open.withLock { $0 })
     }
 
     @Test func anOpenOrUnsavedLibraryEditorCountsAsEditing() throws {

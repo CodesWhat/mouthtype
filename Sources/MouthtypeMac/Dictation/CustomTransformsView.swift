@@ -46,8 +46,13 @@ struct CustomTransformsList: View {
                     editor.endEditing()
                 }
         }
-        // A list that goes before its sheet is up gets no `onDisappear` from the sheet.
-        .onDisappear { if !sheetUp { editor.endEditing() } }
+        // A list that goes before its sheet is up gets no `onDisappear` from the sheet. The parent keeps `sheetOpen`, so it's shut
+        // too, or coming back would open a sheet over an editor that isn't editing.
+        .onDisappear {
+            guard !sheetUp else { return }
+            sheetOpen = false
+            editor.endEditing()
+        }
         .confirmationDialog(
             "Delete this transform?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible, presenting: deleting
