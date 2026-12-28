@@ -354,7 +354,7 @@ final class UntrustedSystem: HotkeySystem {
         let rig = Rig(.shortcut(Self.commandD), mode: from)
         defer { rig.service.stop() }
         // Start Dictation from the menu or automation.
-        rig.service.adoptLockedRecording()
+        rig.service.adoptLockedRecording(startedAt: 0)
         try rig.service.switchRecordingMode(to)
         try rig.service.start()
         // The key still ends the take, so nothing was cancelled ahead of it.
@@ -366,7 +366,7 @@ final class UntrustedSystem: HotkeySystem {
         let mouse = try #require(MouseTrigger.allCases.first { $0 != .none })
         let rig = Rig(.shortcut(Self.commandD))
         defer { rig.service.stop() }
-        rig.service.adoptLockedRecording()
+        rig.service.adoptLockedRecording(startedAt: 0)
         try rig.service.switchMouseTrigger(mouse)
         try rig.service.start()
         rig.press()
@@ -597,7 +597,7 @@ final class UntrustedSystem: HotkeySystem {
             let service = try #require(rig.services.first)
             var events = service.events.makeAsyncIterator()
             // Start Dictation, or a tone shortcut.
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 0)
             rig.grant(true)
             #expect(service.isRunning)
             #expect(service.keyTapInstalled)
@@ -620,7 +620,7 @@ final class UntrustedSystem: HotkeySystem {
                 preferences: preferences)
             rig.grant(false)
             let service = try #require(rig.services.first)
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 0)
             rig.grant(true)
             #expect(service.source == .fnFlag)
             #expect(service.isRunning)
@@ -732,7 +732,7 @@ final class UntrustedSystem: HotkeySystem {
                 let rig = Rig()
                 defer { rig.services.forEach { $0.stop() } }
                 rig.grant(trusted)
-                rig.services.first?.adoptLockedRecording()
+                rig.services.first?.adoptLockedRecording(startedAt: 0)
                 let model = model(over: rig.delegate)
                 if changesMode { model.setRecordingMode(mode) } else { model.setMouseTrigger(mouse) }
                 #expect(model.recordingModeError == nil && model.mouseTriggerError == nil)
@@ -752,7 +752,7 @@ final class UntrustedSystem: HotkeySystem {
             defer { rig.services.forEach { $0.stop() } }
             rig.grant(false)
             let service = try #require(rig.services.first)
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 0)
             rig.system.isProcessTrusted = true
             rig.system.refusesTaps = true
             #expect(rig.delegate.activateRecordingMode(mode).error != nil)

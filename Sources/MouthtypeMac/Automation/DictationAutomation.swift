@@ -74,7 +74,9 @@ extension DictationController {
         defer { release() }
         pendingShortcutTone = tone
         pendingTranslationTarget = translation
-        await handle(.pressed(at: DispatchTime.now().uptimeNanoseconds))
+        // The session takes its key-down time from this press, and the lock names the take by it.
+        let keyDownAt = DispatchTime.now().uptimeNanoseconds
+        await handle(.pressed(at: keyDownAt))
         pendingShortcutTone = nil
         pendingTranslationTarget = nil
         guard phase == .recording else { return }
@@ -88,8 +90,8 @@ extension DictationController {
             return
         }
         release()
-        await handle(.locked(at: DispatchTime.now().uptimeNanoseconds, trigger: .toggle))
-        if isHandsFree { onAutomationLock?() }
+        await handle(.locked(at: keyDownAt, trigger: .toggle))
+        if isHandsFree { onAutomationLock?(keyDownAt) }
     }
 
     /// Stops a hands-free recording, or starts one when idle. A held-key recording is left alone, same as start.

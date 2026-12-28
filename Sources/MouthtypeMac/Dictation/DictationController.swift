@@ -60,7 +60,6 @@ final class DictationController {
     /// Fired when a lock ends or is refused, so the hotkey side can drop its own lock state. Carries the press time of that
     /// take, since a newer one may be locked by then.
     @ObservationIgnored var onLockEnded: (@MainActor (UInt64) -> Void)?
-    @ObservationIgnored private var lastPressAt: UInt64 = 0
     @ObservationIgnored private var handsFreeStart: UInt64 = 0
     /// Whether the user chose to go on without Accessibility, for the card that says a take was copied.
     @ObservationIgnored var copyOnly: @MainActor () -> Bool = { false }
@@ -123,7 +122,7 @@ final class DictationController {
     /// How long a queued URL command waits for the one before it. A start that never returns must not hold up a later stop.
     @ObservationIgnored var automationWaitLimit: @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(10)) }
     /// Fired when an automation start has become a hands-free recording, so the hotkey side can adopt the lock.
-    @ObservationIgnored var onAutomationLock: (@MainActor () -> Void)?
+    @ObservationIgnored var onAutomationLock: (@MainActor (UInt64) -> Void)?
     /// Called with the focus a recording starts in, so a press-Return app can be readied while the user talks.
     @ObservationIgnored private let prepareSendTarget: @MainActor (FocusSnapshot) -> SendTargetReadiness?
     /// The spoken send phrases to look for at the end of a take, nil while "Say a phrase at the end to send" is off.
@@ -294,10 +293,8 @@ final class DictationController {
     func handle(_ event: HotkeyEvent) async {
         guard !shuttingDown else { return }
         switch event {
-        case let .pressed(nanos):
-            lastPressAt = nanos
-            await pressed(at: nanos)
-        case let .locked(_, trigger): await locked(trigger)
+        case let .pressed(nanos): await pressed(at: nanos)
+        case let .locked(start, trigger): await locked(trigger, takeAt: start)
         case let .released(nanos): released(at: nanos)
         case .discarded: await discarded()
         case let .cancelled(reason):
@@ -692,10 +689,11 @@ final class DictationController {
 
     // MARK: Hands-free
 
-    private func locked(_ trigger: LockTrigger) async {
-        guard phase == .recording, let current = session else {
-            // The press never became a recording (engine loading, no mic), so the lock has nothing to hold.
-            onLockEnded?(lastPressAt)
+    private func locked(_ trigger: LockTrigger, takeAt start: UInt64) async {
+        guard phase == .recording, let current = session, current.keyDownAt == start else {
+            // That press never became the recording (engine loading, no mic, another take already running), so its lock
+            // has nothing to hold.
+            onLockEnded?(start)
             return
         }
         guard !isHandsFree else { return }

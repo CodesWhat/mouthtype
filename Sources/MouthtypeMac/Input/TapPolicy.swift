@@ -13,8 +13,8 @@ enum TapRole: Hashable, Sendable {
 enum TapMessage: Sendable {
     case sample(TapRole, TapSample)
     case mouse(MouseSample)
-    /// From Carbon, not a tap, stamped when it arrived.
-    case triggerKey(down: Bool, timestamp: UInt64)
+    /// From Carbon, not a tap, stamped when it arrived and with the registration it came from.
+    case triggerKey(down: Bool, timestamp: UInt64, registration: Int)
     case disabled(TapRole)
 }
 
