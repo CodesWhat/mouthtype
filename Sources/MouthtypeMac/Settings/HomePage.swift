@@ -241,6 +241,10 @@ struct HomePage: View {
             selectedTakeIDs.removeAll()
             confirmingSelectionDelete = false
         }
+        .onChange(of: model.range) { _, _ in
+            selectedTakeIDs.removeAll()
+            confirmingSelectionDelete = false
+        }
         .onChange(of: model.takes.map(\.id)) { _, ids in
             selectedTakeIDs.formIntersection(ids)
             if selectedTakeIDs.isEmpty { confirmingSelectionDelete = false }
@@ -280,19 +284,26 @@ struct HomePage: View {
                 }
                 .padding(.top, 20)
             }
-            HStack(spacing: 12) {
+            HomeSearchRow {
                 HomeSearchField(text: $model.searchText)
-                Spacer(minLength: 0)
-                if isSelectingTakes {
-                    selectionControls
-                } else {
-                    manageMenu
+                HomeDateMenu(model: model)
+                Group {
+                    if isSelectingTakes {
+                        selectionControls
+                    } else {
+                        manageMenu
+                    }
                 }
             }
             .padding(.top, DesignFrame.headerGap).padding(.bottom, 14)
             ForEach([model.exportError, model.playbackError, model.deleteError].compactMap { $0 }, id: \.self) { error in
                 Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.sideGlyph)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
+            }
+            if let line = model.plainWordsLine {
+                Text(line).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                    .accessibilityIdentifier("home-plain-words")
             }
         }
     }
@@ -382,7 +393,9 @@ struct HomePage: View {
 
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            HomeEmptyList(message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline)
+            HomeEmptyList(
+                message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline,
+                showAnyTime: model.range == .anyTime ? nil : { model.range = .anyTime })
         } else {
             let items = HomeListItem.items(HomeDayGroup.group(model.takes))
             VStack(alignment: .leading, spacing: 20) {
@@ -466,15 +479,23 @@ private struct HomeOutlineBar: View {
 private struct HomeEmptyList: View {
     let message: String
     let showsOutline: Bool
+    /// Set while a date range is on.
+    var showAnyTime: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(message)
-                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .frame(minHeight: 53, alignment: .top)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(message)
+                    .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let showAnyTime {
+                    Button("Show Any Time", action: showAnyTime).buttonStyle(.designSecondary)
+                        .accessibilityIdentifier("home-empty-any-time")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(minHeight: 53, alignment: .top)
             if showsOutline {
                 ForEach(Array([0.9, 0.65, 0.8].enumerated()), id: \.offset) { _, share in
                     row(share)
@@ -536,6 +557,150 @@ private struct HomeHeading: View {
 
     private func text(_ value: String) -> some View {
         Text(value).font(DesignFont.serif(DesignFont.headline)).foregroundStyle(DesignPalette.ink).fixedSize()
+    }
+}
+
+/// The search field and the date menu, with the takes controls on the right, or under them when the list is too narrow for
+/// all three. A layout rather than a choice of stacks, so the field keeps its focus when the row wraps.
+struct HomeSearchRow: Layout {
+    static let spacing: CGFloat = 12
+    static let dateSpacing: CGFloat = 8
+    static let searchWidth: ClosedRange<CGFloat> = 200...320
+
+    static func place(width: CGFloat, date: CGFloat, controls: CGFloat) -> (oneRow: Bool, search: CGFloat) {
+        let oneRow = searchWidth.lowerBound + dateSpacing + date + spacing + controls <= width
+        let taken = dateSpacing + date + (oneRow ? spacing + controls : 0)
+        return (oneRow, min(searchWidth.upperBound, max(0, width - taken)))
+    }
+
+    private func frames(width: CGFloat, _ subviews: Subviews) -> [CGRect] {
+        let date = subviews[1].sizeThatFits(.unspecified), controls = subviews[2].sizeThatFits(.unspecified)
+        let place = Self.place(width: width, date: date.width, controls: controls.width)
+        let search = CGSize(
+            width: place.search, height: subviews[0].sizeThatFits(ProposedViewSize(width: place.search, height: nil)).height)
+        let first = max(search.height, date.height, place.oneRow ? controls.height : 0)
+        func centred(_ x: CGFloat, _ size: CGSize) -> CGRect {
+            CGRect(origin: CGPoint(x: x, y: (first - size.height) / 2), size: size)
+        }
+        let right = width - controls.width
+        return [
+            centred(0, search), centred(search.width + Self.dateSpacing, date),
+            place.oneRow ? centred(right, controls) : CGRect(origin: CGPoint(x: right, y: first + Self.dateSpacing), size: controls),
+        ]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? Self.searchWidth.upperBound * 2
+        return CGSize(width: width, height: frames(width: width, subviews).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, frames(width: bounds.width, subviews)) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+}
+
+/// The date menu beside the search: the chosen range is its label, with a button back to Any Time while a range is on.
+struct HomeDateMenu: View {
+    var model: HomeLogModel
+    @State private var choosing = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Menu {
+                actions
+            } label: {
+                HStack(spacing: 7) {
+                    Text(model.rangeLabel)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
+                }
+                .font(DesignFont.sans(13.5, .medium)).foregroundStyle(model.range == .anyTime ? DesignPalette.sideGlyph : DesignPalette.ink)
+                .padding(.horizontal, 11).frame(minHeight: 34)
+                .background(RoundedRectangle(cornerRadius: 8).fill(DesignPalette.surface))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel("Date range")
+            .accessibilityValue(model.rangeLabel)
+            .accessibilityIdentifier("home-date-range")
+            .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                HomeDatesForm(
+                    range: model.range, now: model.now(), calendar: model.calendar(),
+                    show: { from, to in
+                        choosing = false
+                        model.range = .dates(from, to)
+                    }, cancel: { choosing = false })
+            }
+            if model.range != .anyTime {
+                Button {
+                    model.range = .anyTime
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 10, height: 16)
+                }
+                .buttonStyle(HomeQuietButtonStyle())
+                .help("Show takes from any time")
+                .accessibilityLabel("Show takes from any time")
+                .accessibilityIdentifier("home-date-clear")
+            }
+        }
+        .fixedSize()
+    }
+
+    /// What the date menu holds.
+    @ViewBuilder var actions: some View {
+        ForEach(HistoryRange.presets, id: \.menuTitle) { preset in
+            Toggle(preset.menuTitle, isOn: Binding(get: { model.range == preset }, set: { _ in model.range = preset }))
+        }
+        Divider()
+        Button("Choose Dates\u{2026}") { choosing = true }
+    }
+}
+
+/// The from and to days behind Choose Dates. Either may be the earlier one.
+struct HomeDatesForm: View {
+    @State private var from: Date
+    @State private var to: Date
+    private let calendar: Calendar
+    private let show: (Date, Date) -> Void
+    private let cancel: () -> Void
+
+    init(range: HistoryRange, now: Date, calendar: Calendar, show: @escaping (Date, Date) -> Void, cancel: @escaping () -> Void) {
+        // Reopened, it starts from the days already picked.
+        let (first, last) = if case .dates(let one, let other) = range { (min(one, other), max(one, other)) } else { (now, now) }
+        _from = State(initialValue: first)
+        _to = State(initialValue: last)
+        self.calendar = calendar
+        self.show = show
+        self.cancel = cancel
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // A grid, so the two fields line up under each other. The hidden labels still name them for VoiceOver.
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                GridRow {
+                    Text("From").accessibilityHidden(true)
+                    DatePicker("From", selection: $from, displayedComponents: .date).labelsHidden()
+                }
+                GridRow {
+                    Text("To").accessibilityHidden(true)
+                    DatePicker("To", selection: $to, displayedComponents: .date).labelsHidden()
+                }
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: cancel).buttonStyle(.designSecondary).keyboardShortcut(.cancelAction)
+                Button("Show") { show(from, to) }.buttonStyle(.designPrimary).keyboardShortcut(.defaultAction)
+            }
+        }
+        .datePickerStyle(.stepperField)
+        .font(DesignFont.sans(13.5)).foregroundStyle(DesignPalette.ink)
+        .padding(14).frame(width: 230)
+        .environment(\.calendar, calendar)
+        .environment(\.timeZone, calendar.timeZone)
     }
 }
 

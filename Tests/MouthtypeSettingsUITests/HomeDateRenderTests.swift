@@ -1,0 +1,158 @@
+import AppKit
+import MouthtypeTestSupport
+import SwiftUI
+import Testing
+
+@testable import MouthtypeCore
+@testable import MouthtypeMac
+
+/// The date menu, a set range, both empty states and the plain words line, on made-up takes.
+/// Set MOUTHTYPE_SETTINGS_PREVIEWS to look at them.
+@MainActor @Suite(.serialized) struct HomeDateRenderTests {
+    private func store(_ name: String) throws -> TranscriptStore {
+        let store = try TranscriptStore(url: TestScratch.folder(name).appendingPathComponent("history.sqlite"))
+        let samples: [(Double, String, String)] = [
+            (0, "Can you move the review to Thursday afternoon? I have the planning call until two.", "Slack"),
+            (7, "The budget for the spring release is due Friday, so send me your numbers before then.", "Mail"),
+            (8, "Budget review went fine. We keep the same split and look again in March.", "Notes"),
+        ]
+        for (days, text, app) in samples {
+            let start = DictationStart(startedAt: Date().addingTimeInterval(-days * 86_400), target: DictationTarget(appName: app))
+            let id = try store.begin(start)
+            try store.recordInsertion(id, InsertionRecord(finalText: text))
+        }
+        return store
+    }
+
+    private func home(_ store: TranscriptStore, range: HistoryRange, query: String = "") async -> HomeLogModel {
+        let model = HomeLogModel(store: store, observing: false)
+        model.calendar = {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = Locale(identifier: "en_US")
+            calendar.firstWeekday = 1
+            return calendar
+        }
+        model.range = range
+        model.query = query
+        model.searchText = query
+        await model.loadText()
+        return model
+    }
+
+    /// Two days in different years, the longest label the menu can show.
+    private var longRange: HistoryRange {
+        let calendar = Calendar(identifier: .gregorian)
+        return .dates(
+            calendar.date(from: DateComponents(year: 2025, month: 12, day: 28))!,
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 30))!)
+    }
+
+    /// Identifier to what VoiceOver reads, for every element of the page drawn offscreen.
+    private func elements(_ element: Any, depth: Int = 0) -> [String: String] {
+        guard depth < 40, let object = element as? NSObject else { return [:] }
+        func string(_ name: String) -> String? {
+            object.responds(to: NSSelectorFromString(name)) ? object.value(forKey: name) as? String : nil
+        }
+        var found: [String: String] = [:]
+        if let id = string("accessibilityIdentifier"), !id.isEmpty {
+            found[id] = [string("accessibilityLabel"), string("accessibilityValue")].compactMap { $0 }.joined(separator: " | ")
+        }
+        guard object.responds(to: NSSelectorFromString("accessibilityChildren")) else { return found }
+        for child in (object.value(forKey: "accessibilityChildren") as? [Any]) ?? [] {
+            found.merge(elements(child, depth: depth + 1)) { first, _ in first }
+        }
+        return found
+    }
+
+    private func drawn(_ model: HomeLogModel) async throws -> [String: String] {
+        _ = NSApplication.shared
+        // SwiftUI only builds its accessibility tree for a process that says an assistive client is there.
+        NSApp.perform(
+            NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
+        let (view, window) = SettingsRender.host(HomeScreen(page: HomePage(model: model)), dark: false, size: NSSize(width: 684, height: 700))
+        defer { withExtendedLifetime(window) {} }
+        #expect(await awaitCondition { self.elements(view)["home-date-range"] != nil })
+        #expect(!window.isVisible)
+        return elements(view)
+    }
+
+    @Test func theDateControlsAndTheLineReachVoiceOver() async throws {
+        let store = try store("home-date-voiceover")
+        let plain = try await drawn(await home(store, range: .anyTime))
+        // A menu button's name isn't in the offscreen tree (nor is Manage takes'), so only its value is read here.
+        #expect(plain["home-date-range"]?.contains("Any Time") == true, "\(plain)")
+        #expect(plain["home-date-clear"] == nil && plain["home-plain-words"] == nil && plain["home-empty-any-time"] == nil)
+
+        let ranged = try await drawn(await home(store, range: .lastWeek, query: "what did I say about the budget"))
+        #expect(ranged["home-date-range"]?.contains("Last Week") == true, "\(ranged)")
+        #expect(ranged["home-date-clear"]?.contains("Show takes from any time") == true, "\(ranged)")
+        #expect(ranged["home-plain-words"] != nil && ranged["home-empty-any-time"] == nil)
+
+        let empty = try await drawn(await home(store, range: .yesterday))
+        #expect(empty["home-empty-any-time"] != nil, "\(empty)")
+    }
+
+    @Test func theDateMenuListsEveryRange() async throws {
+        let model = await home(try store("home-date-menu"), range: .lastWeek)
+        let (view, window) = SettingsRender.host(
+            Color.white.contextMenu { HomeDateMenu(model: model).actions }, dark: false, size: NSSize(width: 100, height: 100))
+        defer { withExtendedLifetime(window) {} }
+        let point = view.convert(NSPoint(x: 50, y: 50), to: nil)
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+        var hit = view.hitTest(point)
+        var menu: NSMenu?
+        while menu == nil, let current = hit {
+            menu = current.menu(for: event)
+            hit = current.superview
+        }
+        let items = try #require(menu?.items.filter { !$0.isSeparatorItem })
+        #expect(
+            items.map(\.title) == [
+                "Any Time", "Today", "Yesterday", "This Week", "Last Week", "This Month", "Last Month", "Choose Dates\u{2026}",
+            ])
+        #expect(items.filter { $0.state == .on }.map(\.title) == ["Last Week"])
+    }
+
+    @Test(arguments: [false, true]) func theDateStatesRender(dark: Bool) async throws {
+        FontRegistry.registerBundledFonts()
+        let store = try store("home-date-render")
+        let defaults = TestDefaults.make("HomeDateRender")
+        let theme = dark ? "dark" : "light"
+        // The narrowest window, and the narrowest one that still has the stats card, where the list is narrower yet.
+        let narrow = SettingsTheme.minimumSize
+        // The sidebar and the panel's margins take what the narrowest window leaves of the narrow panel's 676 pt.
+        let carded = NSSize(width: narrow.width - 676 + HomeScreen.wideWidth, height: narrow.height)
+        let states: [(String, HistoryRange, String)] = [
+            ("menu-any-time", .anyTime, ""), ("set-range", .lastWeek, ""), ("long-range", longRange, ""),
+            ("empty-range", .yesterday, ""), ("empty-search", .yesterday, "zebra"),
+            ("plain-words", .lastWeek, "what did I say about the budget"),
+        ]
+        for (name, range, query) in states {
+            for (size, label) in [(narrow, "min"), (carded, "card")] {
+                let model = SettingsModel(defaults: defaults, home: await home(store, range: range, query: query))
+                model.page = .home
+                let bitmap = try SettingsRender.render(model: model, actions: SettingsActions(), dark: dark, size: size)
+                try SettingsRender.save(bitmap, name: "\(name)-\(label)-\(theme)")
+            }
+        }
+        for (size, label) in [(NSSize(width: 684, height: 620), "min"), (NSSize(width: HomeScreen.wideWidth, height: 620), "card")] {
+            var page = HomePage(model: await home(store, range: longRange))
+            page.startsSelecting = true
+            let (view, window) = SettingsRender.host(HomeScreen(page: page), dark: dark, size: size)
+            try await Task.sleep(for: .milliseconds(150))
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try SettingsRender.save(bitmap, name: "selecting-long-range-\(label)-\(theme)")
+            withExtendedLifetime(window) {}
+        }
+        let form = HomeDatesForm(range: longRange, now: Date(), calendar: .current, show: { _, _ in }, cancel: {})
+        try SettingsRender.save(
+            try SettingsRender.render(
+                form.background(DesignPalette.panel), dark: dark, size: NSSize(width: 230, height: 130)),
+            name: "choose-dates-\(theme)")
+    }
+}

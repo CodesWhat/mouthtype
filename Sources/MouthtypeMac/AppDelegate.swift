@@ -233,6 +233,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private func wireSettingsModels(_ model: SettingsModel) {
         model.home.store = settingsStore
         model.home.archive = settingsArchive
+        if model.home.screen == nil { model.home.screen = ScreenInterruptionObserver() }
         model.home.isInserting = { [weak self] id in self?.dictation?.isInserting(id) == true }
         model.home.beforeDelete = { [weak self] id in self?.dictation?.discardPending(for: id) }
         model.home.deleteFailed = { [weak self] id in self?.dictation?.restoreDiscarded(id) }

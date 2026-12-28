@@ -125,8 +125,8 @@ import Testing
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
         let pageStops = stops.dropFirst(sidebar.count).filter { $0.isProxy && $0.x >= SettingsTheme.sidebarWidth }
         #expect(
-            pageStops.count == 6,
-            "Home: \(pageStops.count) button stops, expected Transcribe a file, Manage takes, Play, Recover, Copy, Copy")
+            pageStops.count == 7,
+            "Home: \(pageStops.count) button stops, expected Transcribe a file, the date menu, Manage takes, Play, Recover, Copy, Copy")
         let chain = try keyViewChain(window)
         for (current, next) in zip(chain, chain.dropFirst()) {
             #expect(next.previousKeyView === current, "previousKeyView of \(type(of: next)) does not mirror nextKeyView")
@@ -149,12 +149,12 @@ import Testing
         // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
         guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
         let content = try #require(window.contentView)
-        // Transcribe a file, Manage takes, then the row's Play, Recover and Copy.
+        // Transcribe a file, the date menu, Manage takes, then the row's Play, Recover and Copy.
         let proxies = try keyViewChain(window).filter {
             String(describing: type(of: $0)) == "KeyViewProxy" && $0.convert($0.bounds, to: nil).minX >= SettingsTheme.sidebarWidth
         }
-        try #require(proxies.count == 5)
-        let play = proxies[2], recover = proxies[3]
+        try #require(proxies.count == 6)
+        let play = proxies[3], recover = proxies[4]
         func inked() throws -> Bool {
             content.layoutSubtreeIfNeeded()
             let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))

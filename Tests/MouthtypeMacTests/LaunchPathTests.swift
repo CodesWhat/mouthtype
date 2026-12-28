@@ -71,6 +71,7 @@ import os
         #expect(window.model.home.store === store)
         #expect(window.model.stats.store === store)
         #expect(window.model.spellingSuggestions?.store === store)
+        #expect(window.model.home.screen != nil, "Home hears of a lock or sleep")
     }
 
     @Test func aURLDuringLaunchIsQueuedThenReplayedAndALateWindowIsRewired() throws {

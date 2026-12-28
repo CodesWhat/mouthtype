@@ -20,11 +20,23 @@ extension TranscriptStoreError: LocalizedError {
     }
 }
 
-/// Stops a `TranscriptStore.observeRecentTakes` observation when cancelled or released.
+/// Stops a `TranscriptStore.observeHistory` observation when cancelled or released.
 public final class TakesObservation: @unchecked Sendable {
     private let cancellable: AnyDatabaseCancellable
     init(_ cancellable: AnyDatabaseCancellable) { self.cancellable = cancellable }
     public func cancel() { cancellable.cancel() }
+}
+
+/// What a history search found.
+public struct HistoryMatches: Equatable, Sendable {
+    public var takes: [TakeRecord]
+    /// The words a plain question was cut down to, when the search as typed found nothing. Empty otherwise.
+    public var plainWords: [String]
+
+    public init(takes: [TakeRecord], plainWords: [String] = []) {
+        self.takes = takes
+        self.plainWords = plainWords
+    }
 }
 
 public final class TranscriptStore: Sendable {
@@ -677,8 +689,53 @@ public final class TranscriptStore: Sendable {
         }
     }
 
+    /// Home's search: `recentTakes` kept to `days`. An English question that finds nothing is tried once more on the words
+    /// that are left without its question and filler words.
+    public func historyMatches(
+        limit: Int, query: String = "", days: HistoryDays? = nil, includingAudioOnly: Bool = false
+    ) throws -> HistoryMatches {
+        let fetch = { (db: Database) in
+            try Self.fetchHistory(db, limit: limit, query: query, days: days, includingAudioOnly: includingAudioOnly)
+        }
+        do {
+            return try pool.read(fetch)
+        } catch  where Self.isCorrupt(error) && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try repairSearchIndex()
+            return try pool.read(fetch)
+        }
+    }
+
+    private static func fetchHistory(
+        _ db: Database, limit: Int, query: String, days: HistoryDays?, includingAudioOnly: Bool
+    ) throws -> HistoryMatches {
+        let takes = try fetchRecentTakes(db, limit: limit, query: query, days: days, includingAudioOnly: includingAudioOnly)
+        guard takes.isEmpty, let words = PlainQuestion.keywords(in: query) else { return HistoryMatches(takes: takes) }
+        let again = try fetchRecentTakes(
+            db, limit: limit, query: words.joined(separator: " "), days: days, includingAudioOnly: includingAudioOnly)
+        return HistoryMatches(takes: again, plainWords: again.isEmpty ? [] : words)
+    }
+
+    /// The `local_day` of each of `ids` that has a row.
+    public func localDays(among ids: [String]) throws -> [String: String] {
+        try pool.read { db in
+            var days: [String: String] = [:]
+            // Well under SQLite's variable limit.
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = Array(ids[start..<min(start + 500, ids.count)])
+                let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                for row in try Row.fetchAll(
+                    db, sql: "SELECT id, local_day FROM dictation WHERE id IN (\(marks))", arguments: StatementArguments(chunk))
+                {
+                    days[row["id"]] = row["local_day"]
+                }
+            }
+            return days
+        }
+    }
+
     private static func fetchRecentTakes(
-        _ db: Database, limit: Int, query: String = "", includingAudioOnly: Bool = false, includingImported: Bool = true
+        _ db: Database, limit: Int, query: String = "", days: HistoryDays? = nil, includingAudioOnly: Bool = false,
+        includingImported: Bool = true
     ) throws -> [TakeRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var search = ""
@@ -710,6 +767,12 @@ public final class TranscriptStore: Sendable {
                 arguments += [term, term, term]
             }
         }
+        // In the query itself, so the limit counts rows inside the range.
+        var range = ""
+        if let days {
+            range = " AND local_day BETWEEN ? AND ?"
+            arguments += [days.first, days.last]
+        }
         arguments += [limit]
         return try TakeRecord.fetchAll(
             db,
@@ -717,19 +780,19 @@ public final class TranscriptStore: Sendable {
                 SELECT \(TakeRecord.columns) FROM dictation
                 WHERE \(usable) AND COALESCE(is_secure, 0) = 0
                 \(includingImported ? "" : " AND imported_from IS NULL")
-                \(search)
+                \(search)\(range)
                 ORDER BY started_at DESC, id DESC LIMIT ?
                 """, arguments: arguments)
     }
 
-    /// Calls `onChange` on the main queue now and again whenever the dictation table changes: a new take, a status
-    /// change, or audio saved, expired or purged. Reads happen off the main thread.
-    public func observeRecentTakes(
-        limit: Int, query: String = "", includingAudioOnly: Bool = false, onError: @escaping @Sendable (Error) -> Void,
-        onChange: @escaping @Sendable ([TakeRecord]) -> Void
+    /// Calls `onChange` on the main queue with `historyMatches` now and again whenever the dictation table changes: a new take, a
+    /// status change, or audio saved, expired or purged. Reads happen off the main thread.
+    public func observeHistory(
+        limit: Int, query: String = "", days: HistoryDays? = nil, includingAudioOnly: Bool = false,
+        onError: @escaping @Sendable (Error) -> Void, onChange: @escaping @Sendable (HistoryMatches) -> Void
     ) -> TakesObservation {
         let observation = ValueObservation.tracking { db in
-            try Self.fetchRecentTakes(db, limit: limit, query: query, includingAudioOnly: includingAudioOnly)
+            try Self.fetchHistory(db, limit: limit, query: query, days: days, includingAudioOnly: includingAudioOnly)
         }
         let cancellable = observation.start(in: pool, scheduling: .async(onQueue: .main), onError: onError, onChange: onChange)
         return TakesObservation(cancellable)
