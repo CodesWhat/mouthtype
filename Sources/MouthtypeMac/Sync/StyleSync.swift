@@ -1,0 +1,285 @@
+import Foundation
+import MouthtypeCore
+
+/// The app and website rules and the Style contexts as sync records: a rule per app and per domain, the tone and level of each
+/// context, and one record per app, site or taken-out built-in in a context's lists. List order isn't synced.
+enum StyleSync {
+    /// The contexts' records work like settings, never deleted. The rest are the user's lists, where a missing record is a delete.
+    static let kinds: [SyncKind] = [.appRule, .siteRule, .contextStyle, .contextMember]
+
+    private struct Rule: Codable {
+        var appName: String?
+        var capitalisation: String?
+        var endingPunctuation: String?
+        var excited: Bool?
+        var level: String?
+        var instructions: String?
+    }
+
+    private struct Style: Codable {
+        var tone: String?
+        var level: String?
+    }
+
+    private struct Member: Codable {
+        var context: String?
+        var appName: String?
+    }
+
+    // MARK: Reading
+
+    /// Both saved documents, or nil when either holds anything this version wouldn't save again: then nothing is known about
+    /// what's there. The app's own loading is looser, and skips the contexts when there are no rules.
+    static func read(_ defaults: UserDefaults) -> AppCleanupStyles? {
+        var rules: [String: Any] = [:]
+        guard
+            hasOnly(
+                AppCleanupStyles.preferenceKey, in: defaults,
+                check: { document in
+                    rules = document
+                    let rule: Set = ["appName", "bundleID", "domain", "capitalisation", "endingPunctuation", "cleanupLevel", "excited", "instructions"]
+                    return isObject(document, with: ["version", "entries", "websites"])
+                        && areObjects(document["entries"], with: rule.subtracting(["domain"]))
+                        && areObjects(document["websites"] ?? [Any](), with: rule.subtracting(["appName", "bundleID"]))
+                }),
+            var styles = try? AppCleanupStyles.load(defaults), isAsSaved(rules, styles), let contexts = contexts(defaults)
+        else { return nil }
+        styles.contexts = contexts
+        return isCarried(styles) ? styles : nil
+    }
+
+    /// Loading cuts long instructions and tidies domains without saying, so every saved rule has to have loaded as written.
+    private static func isAsSaved(_ document: [String: Any], _ styles: AppCleanupStyles) -> Bool {
+        func matches(_ saved: Any?, by name: String, _ loaded: [(String, String?)]) -> Bool {
+            let saved = saved as? [[String: Any]] ?? []
+            let instructions = Dictionary(loaded) { first, _ in first }
+            return saved.count == loaded.count
+                && saved.allSatisfy { rule in
+                    (rule[name] as? String).flatMap { instructions[$0] } == .some(rule["instructions"] as? String)
+                }
+        }
+        return matches(document["entries"], by: "bundleID", styles.entries.map { ($0.bundleID, $0.instructions) })
+            && matches(document["websites"], by: "domain", styles.websites.map { ($0.domain, $0.instructions) })
+    }
+
+    /// The records of what was read have to make the same records from nothing, or a list holds what couldn't be saved again.
+    private static func isCarried(_ styles: AppCleanupStyles) -> Bool {
+        let held = records(styles)
+        let writes = held.flatMap { kind, values in values.map { SyncWrite(id: SyncID(kind, $0.key), value: $0.value) } }
+        return records(applying(writes, to: AppCleanupStyles())) == held
+    }
+
+    private static func contexts(_ defaults: UserDefaults) -> StyleContexts? {
+        var result = StyleContexts()
+        guard
+            hasOnly(
+                StyleContexts.preferenceKey, in: defaults,
+                check: { document in
+                    guard isObject(document, with: ["version", "contexts"]), document["version"] as? Int == 1,
+                        let contexts = document["contexts"] as? [String: Any]
+                    else { return false }
+                    var configs: [StyleContextID: StyleContextConfig] = [:]
+                    for (key, config) in contexts {
+                        guard let id = StyleContextID(rawValue: key), let object = config as? [String: Any],
+                            isObject(object, with: ["tone", "level", "removed", "apps", "sites"]),
+                            areObjects(object["apps"], with: ["bundleID", "appName"]),
+                            let data = try? JSONSerialization.data(withJSONObject: object),
+                            let decoded = try? JSONDecoder().decode(StyleContextConfig.self, from: data), isKnown(decoded, in: id)
+                        else { return false }
+                        configs[id] = decoded
+                    }
+                    result.replaceConfigs(configs)
+                    return true
+                })
+        else { return nil }
+        return result
+    }
+
+    /// True when nothing is saved, or what is saved is an object that passes.
+    private static func hasOnly(_ key: String, in defaults: UserDefaults, check: ([String: Any]) -> Bool) -> Bool {
+        guard let stored = defaults.object(forKey: key) else { return true }
+        guard let data = stored as? Data, let document = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return check(document)
+    }
+
+    private static func isObject(_ object: [String: Any], with keys: Set<String>) -> Bool { keys.isSuperset(of: object.keys) }
+
+    private static func areObjects(_ list: Any?, with keys: Set<String>) -> Bool {
+        (list as? [[String: Any]])?.allSatisfy { isObject($0, with: keys) } == true
+    }
+
+    private static func isKnown(_ config: StyleContextConfig, in id: StyleContextID) -> Bool {
+        config.tone.map { StylePreset(rawValue: $0) != nil } != false && config.level.map { CleanupLevel(rawValue: $0) != nil } != false
+            // Other has no lists and follows the default tone, so the app saves neither for it.
+            && (id.hasList || config.tone == nil && config.removed.isEmpty && config.apps.isEmpty && config.sites.isEmpty)
+    }
+
+    /// Every record `styles` holds, the contexts' own at their defaults included.
+    static func records(_ styles: AppCleanupStyles) -> [SyncKind: [String: SyncValue]] {
+        var keys: [SyncKind: [String]] = [
+            .appRule: styles.entries.map(\.bundleID), .siteRule: styles.websites.map(\.domain),
+            .contextStyle: StyleContextID.allCases.map(\.rawValue), .contextMember: [],
+        ]
+        for id in StyleContextID.allCases {
+            let config = styles.contexts.config(id)
+            keys[.contextMember, default: []] +=
+                config.apps.map { "app:" + $0.bundleID } + config.sites.map { "site:" + $0 } + config.removed.map { "removed:\(id.rawValue):\($0)" }
+        }
+        return Dictionary(
+            uniqueKeysWithValues: keys.map { kind, keys in
+                let records = keys.compactMap { key in value(SyncID(kind, key), in: styles).map { (key, $0) } }
+                return (kind, Dictionary(records) { first, _ in first })
+            })
+    }
+
+    /// What `styles` holds for `id`. An app or site listed in two contexts is in the first, as dictation resolves it.
+    static func value(_ id: SyncID, in styles: AppCleanupStyles) -> SyncValue? {
+        switch id.kind {
+        case .appRule:
+            styles.entries.first { $0.bundleID == id.key }.flatMap {
+                record(appName: $0.appName, style: $0.style, level: $0.level, instructions: $0.instructions)
+            }
+        case .siteRule:
+            styles.websites.first { $0.domain == id.key }.flatMap {
+                record(appName: nil, style: $0.style, level: $0.level, instructions: $0.instructions)
+            }
+        case .contextStyle:
+            StyleContextID(rawValue: id.key).flatMap {
+                SyncFile.encode(Style(tone: styles.contexts.config($0).tone, level: styles.contexts.config($0).level))
+            }
+        case .contextMember: member(id.key, in: styles.contexts)
+        default: nil
+        }
+    }
+
+    private static func record(appName: String?, style: StyleOptions?, level: CleanupLevel?, instructions: String?) -> SyncValue? {
+        SyncFile.encode(
+            Rule(
+                appName: appName?.precomposedStringWithCanonicalMapping, capitalisation: style?.capitalisation.rawValue,
+                endingPunctuation: style?.endingPunctuation.rawValue, excited: style?.excited == true ? true : nil,
+                level: level?.rawValue, instructions: instructions?.precomposedStringWithCanonicalMapping))
+    }
+
+    private static func member(_ key: String, in contexts: StyleContexts) -> SyncValue? {
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        let name = parts[1]
+        switch parts[0] {
+        case "app":
+            for id in StyleContextID.allCases {
+                guard let app = contexts.config(id).apps.first(where: { $0.bundleID == name }) else { continue }
+                return SyncFile.encode(Member(context: id.rawValue, appName: app.appName.precomposedStringWithCanonicalMapping))
+            }
+        case "site":
+            if let id = StyleContextID.allCases.first(where: { contexts.config($0).sites.contains(name) }) {
+                return SyncFile.encode(Member(context: id.rawValue))
+            }
+        case "removed":
+            if let (id, mark) = removal(name), contexts.config(id).removed.contains(mark) { return SyncFile.encode(Member()) }
+        default: break
+        }
+        return nil
+    }
+
+    /// `<context>:<mark>`, for a context that has a list to take from.
+    private static func removal(_ name: String) -> (StyleContextID, String)? {
+        let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let id = StyleContextID(rawValue: parts[0]), id.hasList else { return nil }
+        return (id, parts[1])
+    }
+
+    // MARK: Writing
+
+    /// `styles` with every write it can keep exactly. One it can't, from a newer version or a damaged record, is left out alone.
+    static func applying(_ writes: [SyncWrite], to styles: AppCleanupStyles) -> AppCleanupStyles {
+        var result = styles
+        for write in writes {
+            var next = result
+            apply(write, to: &next)
+            if value(write.id, in: next) == write.value { result = next }
+        }
+        return result
+    }
+
+    private static func apply(_ write: SyncWrite, to styles: inout AppCleanupStyles) {
+        let key = write.id.key
+        func decoded<Value: Decodable>(_ type: Value.Type) -> Value? { write.value.flatMap { try? JSONDecoder().decode(type, from: $0.bytes) } }
+        switch write.id.kind {
+        case .appRule:
+            guard write.value != nil else { return styles.remove(bundleID: key) }
+            guard let rule = decoded(Rule.self), let appName = rule.appName else { return }
+            try? styles.set(
+                bundleID: key, appName: appName, style: style(rule), level: rule.level.flatMap(CleanupLevel.init(rawValue:)),
+                instructions: rule.instructions)
+        case .siteRule:
+            guard write.value != nil else { return styles.removeWebsite(domain: key) }
+            guard let rule = decoded(Rule.self) else { return }
+            try? styles.setWebsite(
+                domain: key, style: style(rule), level: rule.level.flatMap(CleanupLevel.init(rawValue:)), instructions: rule.instructions)
+        case .contextStyle:
+            guard let id = StyleContextID(rawValue: key), let new = decoded(Style.self) else { return }
+            var configs = styles.contexts.configs
+            var config = styles.contexts.config(id)
+            config.tone = new.tone
+            config.level = new.level
+            guard isKnown(config, in: id) else { return }
+            configs[id] = config
+            styles.contexts.replaceConfigs(configs)
+        case .contextMember:
+            let new = decoded(Member.self)
+            guard write.value == nil || new != nil else { return }
+            apply(key, new, to: &styles.contexts)
+        default: break
+        }
+    }
+
+    /// A tone needs both its parts; a value with one reads back differently and is left out.
+    private static func style(_ rule: Rule) -> StyleOptions? {
+        guard let capitalisation = rule.capitalisation.flatMap(Capitalisation.init(rawValue:)),
+            let ending = rule.endingPunctuation.flatMap(EndingPunctuation.init(rawValue:))
+        else { return nil }
+        return StyleOptions(capitalisation: capitalisation, endingPunctuation: ending, excited: rule.excited ?? false)
+    }
+
+    /// Nil takes the record out.
+    private static func apply(_ key: String, _ new: Member?, to contexts: inout StyleContexts) {
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return }
+        let name = parts[1]
+        var configs = contexts.configs
+        let target = new?.context.flatMap(StyleContextID.init(rawValue:))
+        switch parts[0] {
+        case "app", "site":
+            if new != nil, target?.hasList != true { return }
+            // One place for it, keeping the one it has where the context is the same.
+            for id in StyleContextID.allCases where id != target {
+                configs[id]?.apps.removeAll { parts[0] == "app" && $0.bundleID == name }
+                configs[id]?.sites.removeAll { parts[0] == "site" && $0 == name }
+            }
+            guard let target else { break }
+            var config = configs[target] ?? StyleContextConfig()
+            if parts[0] == "site" {
+                if !config.sites.contains(name), AppCleanupStyles.normalizedDomain(name) == name { config.sites.append(name) }
+            } else if let appName = new?.appName {
+                let added = StyleContextConfig.AddedApp(bundleID: name, appName: appName)
+                if let index = config.apps.firstIndex(where: { $0.bundleID == name }) {
+                    config.apps[index] = added
+                } else {
+                    config.apps.append(added)
+                }
+            }
+            configs[target] = config
+        case "removed":
+            guard let (id, mark) = removal(name) else { return }
+            var config = configs[id] ?? StyleContextConfig()
+            if new == nil {
+                config.removed.removeAll { $0 == mark }
+            } else if !config.removed.contains(mark) {
+                config.removed.append(mark)
+            }
+            configs[id] = config
+        default: return
+        }
+        contexts.replaceConfigs(configs)
+    }
+}

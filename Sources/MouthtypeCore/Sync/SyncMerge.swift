@@ -5,6 +5,11 @@ public struct SyncWrite: Sendable, Equatable {
     public var id: SyncID
     /// Nil deletes the record.
     public var value: SyncValue?
+
+    public init(id: SyncID, value: SyncValue?) {
+        self.id = id
+        self.value = value
+    }
 }
 
 /// A record to save in iCloud. It may only go through while iCloud still holds `expected`. Nothing is ever removed: a delete
