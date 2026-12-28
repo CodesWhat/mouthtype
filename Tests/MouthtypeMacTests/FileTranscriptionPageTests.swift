@@ -113,7 +113,7 @@ private struct PageEngine: Transcriber {
 
     @Test func theTranscribeWindowIsItsOwnTitledWindow() {
         let controller = FileTranscriptionWindow(queue: FileTranscriptionQueue(makeJob: { throw CocoaError(.featureUnsupported) }, copy: { _ in }))
-        #expect(controller.window?.title == "Transcribe Audio File")
+        #expect(controller.window?.title == "Transcribe File")
         #expect(controller.window?.styleMask.contains(.closable) == true)
         #expect(controller.window?.contentLayoutRect.size.width == FileTranscriptionView.size.width)
         controller.window?.delegate = nil

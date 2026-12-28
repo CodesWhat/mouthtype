@@ -56,14 +56,14 @@ struct PhraseEditorView: View {
             PhraseFormSheet(editor: editor) { sheetOpen = false }
         }
         .confirmationDialog(
-            "Delete this transform?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            "Delete this phrase?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible, presenting: deleting
         ) { phrase in
-            Button("Delete Transform", role: .destructive) {
+            Button("Delete Phrase", role: .destructive) {
                 editor.delete(phrase)
             }
         } message: { _ in
-            Text("Your other saved transforms will stay in the library.")
+            Text("Your other saved phrases will stay in the library.")
         }
     }
 
@@ -77,10 +77,10 @@ struct PhraseEditorView: View {
             Button {
                 editor.newPhrase(); sheetOpen = true
             } label: {
-                Label("New transform", systemImage: "plus")
+                Label("New phrase", systemImage: "plus")
             }
             .buttonStyle(.designPrimaryLarge).fixedSize().disabled(editor.isDirty || editor.loadFailed)
-            .accessibilityLabel("New transform").accessibilityIdentifier("phrase-new")
+            .accessibilityLabel("New phrase").accessibilityIdentifier("phrase-new")
         case .selected:
             EmptyView()
         case .yours:
@@ -88,11 +88,11 @@ struct PhraseEditorView: View {
                 Button {
                     customTransforms.newTransform(); customSheetOpen = true
                 } label: {
-                    Label("New custom transform", systemImage: "plus")
+                    Label("New transform", systemImage: "plus")
                 }
                 .buttonStyle(.designPrimaryLarge).fixedSize()
                 .disabled(customTransforms.isDirty || customTransforms.loadFailed || customTransforms.atLimit)
-                .accessibilityLabel("New custom transform").accessibilityIdentifier("custom-transform-new")
+                .accessibilityLabel("New transform").accessibilityIdentifier("custom-transform-new")
             }
         }
     }
@@ -126,7 +126,7 @@ struct PhraseEditorView: View {
         if let error = editor.error, !sheetOpen {
             HStack(alignment: .center, spacing: 10) {
                 WordsErrorLine(text: error).frame(maxWidth: .infinity, alignment: .leading)
-                Button("Reload") { editor.reload() }.buttonStyle(.designSecondary).accessibilityLabel("Reload transform library")
+                Button("Reload phrases") { editor.reload() }.buttonStyle(.designSecondary)
             }
             .padding(.bottom, 12)
         }
@@ -169,12 +169,12 @@ struct PhraseEditorView: View {
             }
             .buttonStyle(.plain).focused(focus, equals: 1).disabled(editor.isDirty)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Edit transform \(phrase.trigger), \(kind.lowercased())")
+            .accessibilityLabel("Edit phrase \(phrase.trigger), \(kind.lowercased())")
             .accessibilityHint(phrase.expansion)
             .accessibilityAddTraits(.isButton)
             WordsRowActions(
                 shown: shown, focus: focus, disabled: editor.isDirty || editor.loadFailed,
-                deleteLabel: "Delete transform \(phrase.trigger)", edit: edit, delete: { deleting = phrase })
+                deleteLabel: "Delete phrase \(phrase.trigger)", edit: edit, delete: { deleting = phrase })
         }
     }
 
@@ -282,7 +282,7 @@ struct PhraseEditorView: View {
     }
 }
 
-/// The New transform and Edit transform sheet.
+/// The New phrase and Edit phrase sheet.
 struct PhraseFormSheet: View {
     @Bindable var editor: PhraseEditor
     var close: () -> Void
@@ -293,7 +293,7 @@ struct PhraseFormSheet: View {
 
     var body: some View {
         WordsSheet(
-            title: editor.original == nil ? "New transform" : "Edit transform", unsaved: editor.isDirty,
+            title: editor.original == nil ? "New phrase" : "Edit phrase", unsaved: editor.isDirty,
             closeIdentifier: "phrase-close", escapeCloses: true, close: cancel
         ) {
             WordsField(label: "When you say", note: "Matches the whole phrase, any capitalization.") {
@@ -330,12 +330,12 @@ struct PhraseFormSheet: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .confirmationDialog("Delete this transform?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Transform", role: .destructive) {
+        .confirmationDialog("Delete this phrase?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete Phrase", role: .destructive) {
                 editor.delete(); if editor.error == nil { close() }
             }
         } message: {
-            Text("Your other saved transforms will stay in the library.")
+            Text("Your other saved phrases will stay in the library.")
         }
     }
 

@@ -589,6 +589,11 @@ private final class FakePill: DictationPill {
         onShowProcessing?()
     }
     private(set) var cancellableMessages: [PillMessage] = []
+    private(set) var clickActions: [@MainActor () -> Void] = []
+    func showClickableMessage(_ message: PillMessage, duration: TimeInterval, onClick: @escaping @MainActor () -> Void) {
+        clickActions.append(onClick)
+        showMessage(message, duration: duration)
+    }
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
         cancellableMessages.append(message)
         showMessage(message, duration: duration)
@@ -3570,6 +3575,20 @@ private final class FakeCorrections: CorrectionObserving {
         let idle = Rig()
         idle.controller.showNotice(PillMessage("Copied"))
         #expect(idle.pill.messages.map(\.headline) == ["Copied"])
+    }
+
+    @Test func aNoticeKeepsItsClickOnlyWhenItGetsThePill() async {
+        var opened = 0
+        let idle = Rig()
+        idle.controller.showNotice(AppDelegate.automationOffNotice) { opened += 1 }
+        #expect(idle.pill.messages == [AppDelegate.automationOffNotice])
+        idle.pill.clickActions.last?()
+        #expect(opened == 1)
+
+        let hands = Rig()
+        await hands.lockIn()
+        hands.controller.showNotice(AppDelegate.automationOffNotice) { opened += 1 }
+        #expect(hands.pill.clickActions.isEmpty && hands.pill.notices == ["Automation is off"])
     }
 
     @Test(arguments: [true, false])

@@ -83,13 +83,13 @@ Open **Dictionary** in the Mouthtype window sidebar to add, edit or delete words
 
 Open **Transforms** in the Mouthtype window sidebar to save a spoken phrase and the exact text to insert. Each row shows the phrase, what gets typed on up to two lines, and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
 
-- **New transform** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
+- **New phrase** and each row open a sheet with **When you say** and **Type instead**, plus **+ Date** and **+ Clipboard** buttons that add `{date}` and `{clipboard}`. <kbd>Command</kbd>+<kbd>Return</kbd> saves and <kbd>Esc</kbd> cancels.
 - The **On selected text** tab lists the menu bar transforms and whether the Thorough model they need is ready.
 - The **Your transforms** tab saves your own instructions for Transform Selection. **On selected text** has the optional **Edit by voice shortcut**. **Edit Selection by Voice** in the menu bar takes one spoken instruction for the selected text and shows the result to accept or cancel. It needs the Thorough model. See the [Transforms guide](guides/transforms.md#edit-selection-by-voice).
 - To revise your last take, leave the cursor at its end and choose **Edit Last Take by Voice**. To start from an empty field, choose **Draft by Voice**. Both menu commands show a preview. Only **Accept** changes the field.
 - For example, set “my work email” to your email address, then say it alone or inside a sentence. Matching ignores capitalization, uses whole phrases, and picks the longest match.
 - The library starts empty and is stored locally in `~/Library/Application Support/Mouthtype/phrases.json`.
-- Add, edit, or delete transforms in the sheet; save or cancel a draft before changing selection. Duplicate triggers are rejected.
+- Add, edit, or delete phrases in the sheet; save or cancel a draft before changing selection. Duplicate triggers are rejected.
 - A malformed file keeps the last good library in use and must be repaired before editing.
 
 Replacements expand after cleanup, so their spelling, capitalization, spaces, and line breaks survive Basic, Fast, Thorough, and every tone. A model that changes the spoken triggers falls back to Basic text.
@@ -182,7 +182,7 @@ To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual 
 
 **Live words** is optional and off by default. It shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
-Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT. It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear Finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
+Choose **Transcribe File…** from the menu, which opens the **Transcribe File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT. It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear Finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
 
 ## Experimental Linux source
 

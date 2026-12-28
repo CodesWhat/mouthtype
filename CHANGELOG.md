@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
 - `mouthtype --help` says which commands need automation on and how to turn it on.
 - The website has its own page-not-found page, and the docs one links to the docs home and search.
+- On Mac, saved spoken phrases are now called phrases (New phrase, Edit phrase, Delete phrase, Reload phrases) and New transform makes an AI one. Transcribe Audio File is now Transcribe File, and clicking the "Automation is off" notice opens the automation guide.
 
 ### Fixed
 

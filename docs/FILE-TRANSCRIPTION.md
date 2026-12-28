@@ -4,7 +4,7 @@ Mouthtype can turn audio and video files into raw transcripts using the speech m
 
 ## Transcribe a file
 
-1. Choose **Transcribe Audio File…** in Mouthtype's menu, or the **Transcribe a file…** button on Home. The window opens even when no Mouthtype window is up.
+1. Choose **Transcribe File…** in Mouthtype's menu, or the **Transcribe a file…** button on Home. The window opens even when no Mouthtype window is up.
 2. Choose WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, or drop them on the window. Several files are transcribed one at a time, in order.
 3. Wait for the status chip to finish. Mouthtype reads and resamples the file in small chunks and shows preparation, transcription and cancellation states.
 4. Use **Copy** to put the transcript on the clipboard, or **Save…** to write a UTF-8 file. The save panel has a Format menu: Text, SRT or WebVTT. SRT and WebVTT are built from the speech model’s word timings (cues break at sentence ends, pauses over 0.6 s, 84 characters or 7 seconds) and are greyed out when the model gave no timings. Times are measured from the start of the file. Neither action runs automatically.
@@ -78,6 +78,6 @@ For the file shown, the window has its name, length and size with a status chip,
 Cancel stops further work when the current recognition operation returns. A file that fails to import, or a run you cancel, never touches the transcripts of other files. A failure also says which file failed.
 
 > [!NOTE]
-> Closing the Transcribe Audio File window also cancels the running file and pauses the rest. Finished transcripts are there when you reopen it. Closing or switching the Mouthtype window cancels nothing.
+> Closing the Transcribe File window also cancels the running file and pauses the rest. Finished transcripts are there when you reopen it. Closing or switching the Mouthtype window cancels nothing.
 
 Dictation and saved-recording recovery wait while a file is running or cancelling, and through the whole list unless you pause it. Update installation waits longer, as described under Unsaved transcripts. Finish any dictation, selected-text editing or recovery before importing a file.

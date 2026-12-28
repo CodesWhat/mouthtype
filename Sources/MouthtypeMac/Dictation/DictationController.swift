@@ -730,9 +730,13 @@ final class DictationController {
 
     static let clipboardKeptNotice = PillMessage("Dictation left on the clipboard", detail: "The copied file couldn't be put back")
 
-    func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5) {
+    func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5, onClick: (@MainActor () -> Void)? = nil) {
         guard phase == .recording, !captureStarting || recordingLive else {
-            pill.showMessage(message, duration: duration)
+            if let onClick {
+                pill.showClickableMessage(message, duration: duration, onClick: onClick)
+            } else {
+                pill.showMessage(message, duration: duration)
+            }
             return
         }
         if isHandsFree { pill.showHandsFreeNotice(message.headline, duration: duration) }

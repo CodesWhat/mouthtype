@@ -211,7 +211,7 @@ struct FileTranscriptionView: View {
         VStack(alignment: .leading, spacing: listed ? 10 : 16) {
             // The list needs the height the summary takes.
             DesignPageHeader(
-                title: "Transcribe an audio file.",
+                title: "Transcribe a file.",
                 summary: listed ? nil : Self.summary,
                 titleSize: 26)
             fileCard

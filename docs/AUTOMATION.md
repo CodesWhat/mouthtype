@@ -137,7 +137,7 @@ The old page names keep working.
 | `style` | Style | `writing` |
 | `stats` | Stats | `records` |
 | `appearance` | Appearance | n/a |
-| `transcribe` | Opens or focuses the Transcribe Audio File window, which is its own window and leaves the Mouthtype window where it is | n/a |
+| `transcribe` | Opens or focuses the Transcribe File window, which is its own window and leaves the Mouthtype window where it is | n/a |
 | `settings` | The window on whatever page it's on | n/a |
 | `general` | The Settings modal on General | n/a |
 | `microphone` | The Settings modal on Microphone | n/a |

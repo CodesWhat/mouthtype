@@ -36,7 +36,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Switch tone by voice | Off | Style > Cleanup |
 | Tone shortcuts (Formal, Casual, Very casual) | Off | Style > Cleanup |
 | Translate to, Translate shortcut | Not set, Off | Style > Cleanup |
-| Identify speakers | Off | Transcribe Audio File window |
+| Identify speakers | Off | Transcribe File window |
 | Override individual fonts | Off | Appearance |
 
 ## The menu
@@ -55,7 +55,7 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | Edit Selection by Voice | Records one spoken instruction for the selected text and shows the replacement to accept or cancel. Needs the Thorough model and Accessibility. See [transforms](guides/transforms.md#edit-selection-by-voice) |
 | Edit Last Take by Voice | Put the cursor immediately after your most recent take or select its exact text. Review the edit before choosing **Accept**. |
 | Draft by Voice | Click an empty text field, describe the draft and review it before choosing **Accept**. Both commands need Accessibility and the Thorough model. |
-| Transcribe Audio File… | Opens the Transcribe Audio File window |
+| Transcribe File… | Opens the Transcribe File window |
 | Saved Recordings | Interrupted or failed recordings |
 | Check for Updates… | Checks for a new version |
 | How to Use Mouthtype… | Opens the how-to window with the quick start for your current shortcut |
@@ -73,12 +73,12 @@ While the Mouthtype window is in front, the menu bar at the top of the screen al
 
 VoiceOver reads the menu bar icon's state ("Mouthtype", "recording", "processing" or "needs attention"), announces pill error messages and reads the header of a delivery card when it appears. None of this has been checked with VoiceOver on a Mac (see [known limits](KNOWN-LIMITS.md)).
 
-### Transcribe Audio File
+### Transcribe File
 
-**Transcribe Audio File…** in the menu opens the Transcribe Audio File window. Home also has a Transcribe a file button. Choose or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, which are transcribed one at a time, then explicitly Copy, Save or Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT.
+**Transcribe File…** in the menu opens the Transcribe File window. Home also has a Transcribe a file button. Choose or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, which are transcribed one at a time, then explicitly Copy, Save or Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT.
 
 > [!NOTE]
-> Closing the Transcribe Audio File window cancels the running file and pauses the rest. The Mouthtype window can close without affecting it.
+> Closing the Transcribe File window cancels the running file and pauses the rest. The Mouthtype window can close without affecting it.
 
 See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation behavior.
 
@@ -212,7 +212,7 @@ A device that was already muted is left alone. If you or something else changes 
 | Mode | `dockIconMode` value | Behavior |
 | --- | --- | --- |
 | Never | `never` | Keeps Mouthtype out of the Dock, as before. |
-| While a window is open (the default, including for existing users) | `whileWindowOpen` | Shows the Dock icon while the Mouthtype window, Transcribe Audio File or Set Up Mouthtype is open, and drops it when the last one closes. A minimized window still counts. The Transform Selection panel never brings the icon up. Opening a window activates the app and keeps that window key; closing the last one doesn't take focus from the app in front. |
+| While a window is open (the default, including for existing users) | `whileWindowOpen` | Shows the Dock icon while the Mouthtype window, Transcribe File or Set Up Mouthtype is open, and drops it when the last one closes. A minimized window still counts. The Transform Selection panel never brings the icon up. Opening a window activates the app and keeps that window key; closing the last one doesn't take focus from the app in front. |
 | Always | `always` | Keeps the icon in the Dock from launch. Clicking it with no window open opens the Mouthtype window, and the Dock menu has Open Mouthtype above the standard Quit. |
 
 The choice applies as soon as you change it. A missing value means While a window is open. Mouthtype still launches as a menu bar app (`LSUIElement`) and switches at runtime.
@@ -579,7 +579,7 @@ While you have no words yet and there's nothing to offer, it shows one line sayi
 
 **Edit by voice shortcut** on the **On selected text** tab sets an optional global shortcut for Edit Selection by Voice: Off (the default), ⌃⌥E or ⌃⌥⌘E. The same command is in the menu. It records an instruction up to 20 seconds, works on up to 8,000 selected characters and uses the Thorough model. See [transforms](guides/transforms.md#edit-selection-by-voice).
 
-**Your transforms** is the tab for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the tab and never overwritten. The four built-in transforms can't be edited or removed.
+**Your transforms** is the tab for custom transforms. **New transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the tab and never overwritten. The four built-in transforms can't be edited or removed.
 
 ## First-run setup
 

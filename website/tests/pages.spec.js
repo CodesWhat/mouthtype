@@ -92,7 +92,7 @@ test("start describes the current release features", async ({ page }) => {
   await expect(page.locator("#permissions")).toContainText("Accessibility");
   await expect(page.locator("#first-take")).toContainText("release");
   await expect(page.locator("#your-build")).toContainText("Settings");
-  await expect(page.locator("#your-build")).toContainText("Transcribe Audio File…");
+  await expect(page.locator("#your-build")).toContainText("Transcribe File…");
   await expect(page.locator('#your-build a[href="https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md"]')).toBeVisible();
   await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/transcribe-audio-files/"]')).toBeVisible();
   await page.getByRole("link", { name: "If something gets stuck" }).click();

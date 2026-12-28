@@ -77,6 +77,9 @@ final class PillController {
     private var processingCancellable = false
     /// The message on screen takes a click that cancels the take (the model-loading line).
     private var messageCancellable = false
+    /// What a click on the notice on screen does.
+    private var messageAction: (@MainActor () -> Void)?
+    private var messageClickable: Bool { messageCancellable || messageAction != nil }
     /// When the current recording began; nil outside a recording and its notices.
     private var recordingStart: CFTimeInterval?
     private var pauseAvailable = false
@@ -163,7 +166,7 @@ final class PillController {
         host.wantsLayer = true
         host.controlAt = { [weak self] point in self?.control(at: point) }
         host.onPress = { [weak self] control in self?.press(control) }
-        host.onActivate = { [weak self] control in self?.onControl?(control) }
+        host.onActivate = { [weak self] control in self?.activate(control) }
         install(skin)
         GlassBackdropCache.shared.startObserving(defaults: defaults)
         host.addSubview(previewView)
@@ -347,6 +350,14 @@ final class PillController {
         updateInteractivity(pointer: NSEvent.mouseLocation)
     }
 
+    /// A notice with the same click target as the model-loading line. The click runs `onClick` and puts the pill down.
+    func showClickableMessage(_ message: PillMessage, duration: TimeInterval, onClick: @escaping @MainActor () -> Void) {
+        showMessage(message, duration: duration)
+        messageAction = onClick
+        startLink()
+        updateInteractivity(pointer: NSEvent.mouseLocation)
+    }
+
     func showMessage(_ text: String, isError: Bool = false, duration: TimeInterval = 2.5) {
         showMessage(PillMessage(text, isError: isError), duration: duration)
     }
@@ -359,6 +370,7 @@ final class PillController {
             // The card outlives whatever the pill was doing: the pill goes back to being its readout row.
             generation += 1
             messageCancellable = false
+            messageAction = nil
             state = .hidden
             recordingStart = nil
             skin.showCardReadout(cardReadout)
@@ -370,6 +382,7 @@ final class PillController {
         guard state != .hidden else { return }
         generation += 1
         messageCancellable = false
+        messageAction = nil
         state = .hidden
         recordingStart = nil
         stopLink()
@@ -430,6 +443,7 @@ final class PillController {
     private func enter(_ next: State) {
         generation += 1
         messageCancellable = false
+        messageAction = nil
         let wasShown = isShown
         state = next
         layoutPauseButton()
@@ -707,7 +721,7 @@ final class PillController {
             skin.setHovered(pressedControl == nil ? control : nil)
             return
         }
-        if state == .processing || messageCancellable {
+        if state == .processing || messageClickable {
             panel.ignoresMouseEvents = control(at: local) == nil && pressedControl == nil
             return
         }
@@ -723,11 +737,20 @@ final class PillController {
 
     /// The control under `point`: cancel or stop on a locked pill, the whole pill while a take is processing.
     private func control(at point: CGPoint) -> PillControl? {
-        if state == .processing || messageCancellable {
-            guard processingCancellable || messageCancellable else { return nil }
+        if state == .processing || messageClickable {
+            guard processingCancellable || messageClickable else { return nil }
             return PillHit.target(for: skin.bodyFrame).contains(point) ? .pill : nil
         }
         return PillHit.control(at: point, frames: skin.controlFrames)
+    }
+
+    private func activate(_ control: PillControl) {
+        guard control == .pill, let action = messageAction else {
+            onControl?(control)
+            return
+        }
+        hide()
+        action()
     }
 
     private func refreshInteractivity() {
@@ -791,8 +814,8 @@ final class PillController {
                 skin.setMessageOffset(Marquee.offset(distance: distance, window: window, at: elapsed, speed: speed, reduceMotion: reduce))
             }
             updateChrome(now: now)
-            if isGrown || messageCancellable { updateInteractivity(pointer: NSEvent.mouseLocation) }
-            if recordingStart == nil, !isGrown, !messageCancellable,
+            if isGrown || messageClickable { updateInteractivity(pointer: NSEvent.mouseLocation) }
+            if recordingStart == nil, !isGrown, !messageClickable,
                 distance == 0 || elapsed > Marquee.duration(distance: distance, window: window, speed: speed, reduceMotion: reduce)
             {
                 stopLink()
