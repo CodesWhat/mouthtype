@@ -115,6 +115,8 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 | Trophies | 18 trophies. Most level up from bronze to silver, gold and full color; a few go straight to full color. Your three latest levels sit beside the high scores, and every trophy is at the bottom with its highest level, the day, and how far the next one is. Point at one, or Tab to it, to read what it's for |
 | Your typing speed | The speed time saved is measured against, with **Calibrate** to measure it |
 
+Once there's history, **Save picture…** under the page saves a 1200 by 630 PNG with your time saved, words, takes, current and longest streak and fastest speaking. It has only those numbers, the Mouthtype name and icon and "On this Mac", with no dates, app names or dictated words. You see it first, and it's saved only where you choose.
+
 ## General
 
 **General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).

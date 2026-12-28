@@ -106,6 +106,7 @@ struct StatsPage: View {
                 .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
                 .help("Everything here is worked out on this Mac from your own log. Nothing is shared or sent anywhere, and takes from password fields are never counted.")
+            if snapshot.hasHistory { StatsPictureButton(report: report).padding(.top, 10) }
             if let achievements { AchievementShelfCard(model: achievements, today: today).padding(.top, 72) }
         }
     }
