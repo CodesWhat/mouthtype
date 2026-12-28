@@ -12,18 +12,24 @@ private actor Cloud: SyncTransport {
 
     var records: [SyncID: SyncRecord] = [:]
     var fetches = 0
+    var sends = 0
     var isDown = false
+    var duringFetch: (@Sendable () async throws -> Void)?
+
+    func during(fetch: @escaping @Sendable () async throws -> Void) { duringFetch = fetch }
 
     func set(isDown: Bool) { self.isDown = isDown }
     func put(_ record: SyncRecord, at id: SyncID) { records[id] = record }
 
     func fetch() async throws -> [SyncID: SyncRecord] {
         fetches += 1
+        try await duringFetch?()
         if isDown { throw Offline() }
         return records
     }
 
     func send(_ sends: [SyncSend]) async throws -> Set<SyncID> {
+        self.sends += 1
         var accepted: Set<SyncID> = []
         for send in sends where records[send.id] == send.expected {
             records[send.id] = send.record
@@ -89,16 +95,26 @@ private struct Hooked: SyncArea {
     let hooks = Hooks()
     var isFileQueueBusy = false
     var isFlushing = true
-    let runner: SyncRunner
+    private(set) var runner: SyncRunner!
+    private let cloud: Cloud
+    private let clock: Clock
     private let hardware: String
 
-    init(_ cloud: Cloud, _ clock: Clock, _ hardware: String = UUID().uuidString) throws {
+    init(_ cloud: Cloud, _ clock: Clock, _ hardware: String = UUID().uuidString, version: String = "1.0.0") throws {
         let fixture = try SettingsTransferFixture()
         self.fixture = fixture
+        self.cloud = cloud
+        self.clock = clock
         self.hardware = hardware
+        open(version: version)
+    }
+
+    /// As launching `version` of the app over the same preferences and memory does.
+    func open(version: String) {
+        let clock = clock
         let busy = OSAllocatedUnfairLock<(@MainActor () -> (Bool, Bool))?>(initialState: nil)
         let sync = SettingsSync(
-            model: fixture.model, isFileQueueBusy: { busy.withLock { $0 }?().0 ?? false },
+            model: fixture.model, isFileQueueBusy: { busy.withLock { $0 }?().0 ?? false }, appVersion: version,
             flush: { busy.withLock { $0 }?().1 ?? true })
         runner = SyncRunner(
             area: Hooked(base: sync, hooks: hooks), memoryFolder: folder, transport: cloud, hardwareID: hardware, now: { clock.now() },
@@ -180,12 +196,13 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
 
     /// Nothing more is applied or sent once two Macs agree.
     private func expectSettled(_ macs: Mac...) async throws {
-        let records = await cloud.records
+        let records = await cloud.records, sends = await cloud.sends
         for mac in macs {
             let report = try await mac.sync()
-            #expect(report.applied.isEmpty && report.unsent.isEmpty && report.held.isEmpty)
+            #expect(report == SyncReport())
         }
         #expect(await cloud.records == records)
+        #expect(await cloud.sends == sends)
     }
 
     /// Over every entry there is, so a new one is covered as soon as `changeEverything` changes it.
@@ -395,26 +412,238 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         for (name, record) in records { #expect(await cloud.records[name] == record) }
     }
 
-    /// The app was newer, and then an older one opened the same memory and preferences.
-    @Test func aDowngradeKeepsWhatTheNewerAppSynced() async throws {
+    @Test func aNameFromANewerMacIsntDeleted() async throws {
         let a = try mac("a")
         try await a.sync()
-        let unknown = newer("true"), value = newer("\"hologram\"")
+        let unknown = newer("true")
         await cloud.put(unknown, at: id("future.switch"))
-        await cloud.put(value, at: id("pill.style"))
         try a.remember(unknown, at: id("future.switch"))
-        try a.remember(value, at: id("pill.style"))
-        a.defaults.set("hologram", forKey: PillSkinPreference.key)
-        try await a.sync()
-        try await a.runner.notice()
+        a.model.setFillers(false)
         try await a.sync()
         #expect(await cloud.records[id("future.switch")] == unknown)
-        #expect(await cloud.records[id("pill.style")] == value)
         #expect(a.memory?.entries[id("future.switch")]?.record == unknown)
-        // A choice made on this version is still an edit.
-        a.model.setSkin(.hifi)
+    }
+
+    @Test func anOlderAppStopsAndAnUpgradeChangesNothing() async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.fixture.changeEverything()
+        try await syncAll(a, b)
+        let records = await cloud.records, memory = a.memory, fetched = a.values(), other = b.values()
+        // The older app can't read some of what the newer one saved, and shows its default.
+        a.defaults.set("hologram", forKey: PillSkinPreference.key)
+        a.open(version: "0.9.9")
+        await #expect(throws: SyncStop.newerMemory(SyncMemory.currentFormat)) { try await a.sync() }
+        await #expect(throws: SyncStop.newerMemory(SyncMemory.currentFormat)) { try await a.runner.notice() }
+        #expect(a.memory == memory)
+        #expect(await cloud.records == records)
+        // The newer app wrote this one, and it reads again.
+        a.defaults.set(PillSkinPreference.current(b.defaults).rawValue, forKey: PillSkinPreference.key)
+        a.open(version: "1.0.0")
+        try await expectSettled(a, b)
+        #expect(a.values() == fetched && b.values() == other)
+    }
+
+    @Test(arguments: [
+        ("1.0.0", "1.0.0", false), ("0.9.0", "0.14.0", false), ("0.14.0", "0.9.0", true), ("1.0.0", "1.0.0-rc.1", true),
+        ("1.0.0-rc.1", "1.0.0", false), ("1.0.0-rc.10", "1.0.0-rc.2", true), ("1.0.0-beta.1", "1.0.0-alpha.3", true),
+        ("1.0.0", "dev", true), ("dev", "1.0.0", false),
+    ])
+    func syncStopsOnlyForAnOlderApp(synced: String, app: String, isStopped: Bool) async throws {
+        let a = try Mac(cloud, clock, version: synced)
         try await a.sync()
-        #expect(await cloud.records[id("pill.style")]?.value == SyncValue(Data("\"hifi\"".utf8)))
+        a.open(version: app)
+        if isStopped {
+            await #expect(throws: SyncStop.newerMemory(SyncMemory.currentFormat)) { try await a.sync() }
+        } else {
+            try await a.sync()
+        }
+    }
+
+    @Test func theNewestVersionThatHasSyncedIsTheOneKept() async throws {
+        let a = try Mac(cloud, clock, version: "0.9.0")
+        for version in ["0.9.0", "1.0.0"] {
+            a.open(version: version)
+            try await a.sync()
+        }
+        a.open(version: "0.9.0")
+        await #expect(throws: SyncStop.newerMemory(SyncMemory.currentFormat)) { try await a.sync() }
+    }
+
+    /// The setter refuses iCloud's first value, so the name is only in memory's note of that.
+    @Test func goingBackToTheDefaultAfterARefusedFirstSyncBeatsICloud() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try b.shortcut(96, name: "F5")
+        try await b.sync()
+        try a.shortcut(97, name: "F6")
+        let allow = a.model.applyImportedShortcut
+        a.model.applyImportedShortcut = { _ in "Finish changing the shortcut first." }
+        #expect(try await a.sync().refused == [id("shortcut.dictation")])
+        a.model.applyImportedShortcut = allow
+        #expect(allow(nil) == nil)
+        try await syncAll(a, b)
+        #expect(ShortcutSettings.load(a.defaults) == nil && ShortcutSettings.load(b.defaults) == nil)
+    }
+
+    /// The notice can't save while the run waits, and both fetches fail. The edit still keeps the time it was noticed.
+    @Test func aNoticeDuringAFailingRunKeepsTheEditsTime() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try await syncAll(a, b)
+        a.model.setLevel(.medium)
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let runner = a.runner!
+        await cloud.during(fetch: {
+            guard
+                calls.withLock({
+                    $0 += 1; return $0
+                }) == 1
+            else { return }
+            try await runner.notice()
+        })
+        await cloud.set(isDown: true)
+        await #expect(throws: Cloud.Offline.self) { try await a.sync() }
+        #expect(calls.withLock { $0 } == 2)
+        #expect(a.memory?.entries[id("cleanup.level")]?.record.value == SyncValue(Data("\"medium\"".utf8)))
+        await cloud.set(isDown: false)
+        b.model.setLevel(.off)
+        try await b.sync()
+        try await syncAll(a, b)
+        #expect(CleanupSettings.load(a.defaults).level == .off && CleanupSettings.load(b.defaults).level == .off)
+    }
+
+    @Test(arguments: Ending.allCases)
+    private func aNoticeDueIsDroppedWhenTheRunIsEnded(_ ending: Ending) async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.setFillers(false)
+        let saved = OSAllocatedUnfairLock<SyncMemory?>(initialState: nil)
+        a.hooks.on(.beforeRead) {
+            try await a.runner.notice()
+            if ending == .turnOff { await a.runner.turnOff() } else { try await a.runner.reset() }
+            let memory = a.memory
+            saved.withLock { $0 = memory }
+        }
+        try await a.sync()
+        #expect(a.memory == saved.withLock { $0 })
+        guard ending == .reset else { return }
+        await cloud.set(isDown: true)
+        await #expect(throws: Cloud.Offline.self) { try await a.sync() }
+        #expect(a.memory == nil)
+    }
+
+    /// Set, and not on the disk: the key that says so has to be there before memory is.
+    @Test func nothingIsSavedUntilTheDefaultsAreFlushed() async throws {
+        let a = try mac("a")
+        a.isFlushing = false
+        for _ in 0..<2 {
+            await #expect(throws: SyncStop.unconfirmed) { try await a.sync() }
+            #expect(a.memory == nil)
+        }
+        a.isFlushing = true
+        try await a.sync()
+        #expect(a.memory != nil)
+    }
+
+    @Test func twoSpellingsOfAnAccentAreTheSameRecord() async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.model.setInstructions("Cafe\u{301}")
+        b.model.setInstructions("Caf\u{E9}")
+        try await syncAll(a, b)
+        let value = try #require(await cloud.records[id("cleanup.instructions")]?.value)
+        #expect(value.bytes == Data("\"Caf\u{E9}\"".utf8))
+        try await expectSettled(a, b)
+    }
+
+    @Test(arguments: [
+        ("text.font", "{\"choice\":\"custom\",\"family\":\" Menlo \"}"), ("text.roleFonts", "{\"heading\":\"Menlo \"}"),
+    ])
+    func aFontFamilyWithSpacesAroundItIsRefused(_ name: String, _ json: String) async throws {
+        let a = try mac("a")
+        await cloud.put(newer(json), at: id(name))
+        #expect(try await a.sync().refused == [id(name)])
+        #expect(TextFontPreference.current(a.defaults) == .systema && TextFontOverrides.load(a.defaults).families.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("send.byVoicePhrases", "[\"a,b\"]", "send.byVoice", "true"),
+        ("send.shortcut", "\"hyperReturn\"", "send.apps", "[\"test.send\"]"),
+    ])
+    func aSettingDoesntTurnOnWithoutTheOneItNeeds(_ needed: String, _ unfit: String, _ name: String, _ json: String) async throws {
+        let a = try mac("a")
+        try await a.sync()
+        let unset = try #require(a.value(name))
+        await cloud.put(newer(unfit), at: id(needed))
+        await cloud.put(newer(json), at: id(name))
+        for _ in 0..<2 { #expect(try await a.sync().refused == [id(needed), id(name)]) }
+        #expect(a.value(name) == unset)
+    }
+
+    /// Turning one off needs nothing.
+    @Test func aSettingStillTurnsOffWithoutTheOneItNeeds() async throws {
+        let a = try mac("a")
+        a.model.setSpokenSendEnabled(true)
+        a.model.addSendAfterInsert(bundleID: "test.send")
+        try await a.sync()
+        let records = await cloud.records
+        for (name, json) in [("send.byVoicePhrases", "[\"a,b\"]"), ("send.byVoice", "false"), ("send.shortcut", "\"hyperReturn\""), ("send.apps", "[]")] {
+            await cloud.put(newer(json, than: records[id(name)]), at: id(name))
+        }
+        try await a.sync()
+        #expect(a.value("send.byVoice") == .bool(false) && a.value("send.apps") == .array([]))
+    }
+
+    @Test func nothingToChangeTouchesNothing() async throws {
+        let a = try mac("a")
+        try await a.sync()
+        a.model.keepInstructions(StyleInstructionsEditor.global, "x ", saved: "x")
+        let refreshes = a.model.refreshCount
+        await cloud.put(newer("true"), at: id("future.switch"))
+        await cloud.put(newer("\"hologram\""), at: id("pill.style"))
+        try await a.sync()
+        #expect(a.model.refreshCount == refreshes && !a.model.instructionDrafts.isEmpty)
+    }
+
+    @Test func macsWithDifferentLanguagesSettleOnOneList() async throws {
+        let a = try mac("a"), b = try mac("b")
+        // What each app saves at its first launch.
+        a.model.setAutoDetectLanguages(DictationLanguageSetting.macCandidates(preferredLanguages: ["fr-FR"]))
+        b.model.setAutoDetectLanguages(DictationLanguageSetting.macCandidates(preferredLanguages: ["de-DE", "ja-JP"]))
+        try await syncAll(a, b)
+        #expect(DictationLanguageSetting.candidates(defaults: a.defaults) == [.french, .english])
+        #expect(DictationLanguageSetting.candidates(defaults: b.defaults) == [.french, .english])
+        try await expectSettled(a, b)
+    }
+
+    /// As Migration Assistant leaves it: the same preferences and memory on other hardware.
+    @Test func aCopiedMacTakesANewIDForItsSettings() async throws {
+        let a = try mac("a")
+        a.model.setFillers(false)
+        try await a.sync()
+        let copy = try mac("copy")
+        try FileManager.default.createDirectory(at: copy.folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: a.folder.appendingPathComponent(SettingsSync.fileName), to: copy.folder.appendingPathComponent(SettingsSync.fileName))
+        copy.defaults.setPersistentDomain(try #require(a.defaults.persistentDomain(forName: a.fixture.suite)), forName: copy.fixture.suite)
+        copy.model.refresh()
+        try await copy.sync()
+        #expect(copy.memory?.macID != a.memory?.macID)
+        copy.model.setNumbers(false)
+        a.model.setSounds(false)
+        try await syncAll(copy, a)
+        try await expectSettled(a, copy)
+        #expect(!CleanupSettings.load(a.defaults).numbers && !SoundPreference.isEnabled(copy.defaults))
+    }
+
+    @Test func whatStaysOnTheMacChangesNoRecord() async throws {
+        let a = try mac("a")
+        a.fixture.changeEverything()
+        try await a.sync()
+        let records = await cloud.records
+        for key in PortableSettings.excluded.keys where key != SettingsSync.readKey { a.defaults.set("1", forKey: key) }
+        a.model.refresh()
+        try await expectSettled(a)
+        for key in PortableSettings.excluded.keys where key != SettingsSync.readKey { a.defaults.set(true, forKey: key) }
+        a.model.refresh()
+        try await expectSettled(a)
+        #expect(await cloud.records == records)
     }
 
     @Test(arguments: ["cleanup.removeFillers", "future.switch"])
@@ -514,7 +743,8 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         try await a.sync()
         b.model.setNumbers(false)
         let records = await cloud.records
-        b.isFlushing = false
+        // It stops flushing between the read and the write.
+        b.hooks.on(.beforeWrite) { b.isFlushing = false }
         await #expect(throws: SyncStop.unconfirmed) { try await b.sync() }
         #expect(b.memory?.writing.isEmpty == false)
         // Still pending, so it's flushed before it's used.
@@ -544,6 +774,19 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         a.hooks.on(.beforeWrite) { a.model.setFillers(true) }
         try await a.sync()
         #expect(await cloud.records[id("cleanup.removeFillers")]?.value == SyncValue(Data("true".utf8)))
+    }
+
+    /// The value is already iCloud's, so no note of a write or a send holds the name while another setting is being sent.
+    @Test func goingBackToTheDefaultFromICloudsOwnValueDuringAFirstSyncIsAnEdit() async throws {
+        let a = try mac("a"), b = try mac("b")
+        b.model.setLevel(.medium)
+        try await b.sync()
+        a.model.setLevel(.medium)
+        a.model.setNumbers(false)
+        a.hooks.on(.beforeWrite) { a.model.setLevel(.light) }
+        try await a.sync()
+        try await syncAll(a, b)
+        #expect(CleanupSettings.load(a.defaults).level == .light && CleanupSettings.load(b.defaults).level == .light)
     }
 
     /// iCloud's value is about to replace the one read, which first-sync noticing hasn't put in memory.

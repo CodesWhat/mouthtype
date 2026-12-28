@@ -5,17 +5,20 @@ import MouthtypeCore
 /// deleted: at its default with nothing in memory it has no record, so a new Mac takes what the others have, and once memory
 /// holds it, it's always reported. It's all on the main actor, so nothing comes between the check and the writes.
 @MainActor final class SettingsSync: SyncArea {
-    /// In defaults once sync has read them. Memory without it is about preferences that have since been erased.
+    /// The newest app version that has synced these preferences. Memory without it is about preferences that have since been erased.
     nonisolated static let readKey = "syncSettingsRead"
     nonisolated static let fileName = "sync-memory-settings.json"
     /// Their default comes from the Mac itself, so they always have a record.
     private static let alwaysRecorded: Set<String> = ["language.autoDetect"]
     /// Synced as kinds of their own.
     private static let separate: Set<String> = ["style.appRules", "style.contexts"]
+    /// A setting that isn't turned on when the one it needs came with it and didn't take.
+    private static let needs = ["send.byVoice": "send.byVoicePhrases", "send.apps": "send.shortcut"]
 
     static var settings: [PortableSetting] { PortableSettings.all.filter { !separate.contains($0.name) } }
 
     private let model: SettingsModel
+    private let appVersion: String
     private let isFileQueueBusy: @MainActor () -> Bool
     private let flush: @MainActor () -> Bool
     /// What each setting reads as with nothing saved. The suite is never written.
@@ -24,8 +27,12 @@ import MouthtypeCore
         return Dictionary(uniqueKeysWithValues: Self.settings.compactMap { setting in Self.value(setting, in: empty).map { (setting.name, $0) } })
     }()
 
-    init(model: SettingsModel, isFileQueueBusy: @escaping @MainActor () -> Bool, flush: (@MainActor () -> Bool)? = nil) {
+    init(
+        model: SettingsModel, isFileQueueBusy: @escaping @MainActor () -> Bool, appVersion: String = AppInfo.version,
+        flush: (@MainActor () -> Bool)? = nil
+    ) {
         self.model = model
+        self.appVersion = appVersion
         self.isFileQueueBusy = isFileQueueBusy
         let defaults = model.defaults
         self.flush = flush ?? { defaults.synchronize() }
@@ -45,12 +52,14 @@ import MouthtypeCore
     nonisolated var memoryFileName: String { Self.fileName }
 
     @MainActor func read(_ memory: SyncMemory, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncLocalState? {
-        let isMarked = model.defaults.bool(forKey: Self.readKey)
+        let mark = model.defaults.object(forKey: Self.readKey) as? String
+        // An older app can't read all a newer one saved, and the default it shows instead would be sent as the user's choice.
+        if let mark, Self.isNewer(mark, than: appVersion) { throw SyncStop.newerMemory(SyncMemory.currentFormat) }
         // Nothing is lost elsewhere by starting over, since a first sync only adds.
-        if !isMarked, memory != SyncMemory(macID: memory.macID) { return nil }
-        if !isMarked { model.defaults.set(true, forKey: Self.readKey) }
-        // A value that was applied reads the same whether or not it reached the disk.
-        if !isMarked || memory.isWriting, !flush() { throw SyncStop.unconfirmed }
+        if mark == nil, memory != SyncMemory(macID: memory.macID) { return nil }
+        if mark != appVersion { model.defaults.set(appVersion, forKey: Self.readKey) }
+        // A value that was set reads the same whether or not it reached the disk.
+        if !flush() { throw SyncStop.unconfirmed }
         return [.setting: .records(records(memory))]
     }
 
@@ -79,14 +88,14 @@ import MouthtypeCore
         var records: [String: SyncValue] = [:]
         // A name this version doesn't know is reported as memory holds it, so an older app never deletes a newer app's setting.
         for (id, entry) in memory.entries where id.kind == .setting { records[id.key] = entry.record.value }
+        // A value chosen here that a refused or unconfirmed write would have replaced is only in memory's note of that write.
+        let chosen = read.union(memory.replacing.filter { $0.kind == .setting }.map(\.key))
         for setting in Self.settings {
             let name = setting.name
             let held = records[name]
             // Saved values that can't be read leave what memory holds.
             guard let current = Self.value(setting, in: model.defaults) else { continue }
-            // So does a default that only stands in for a newer app's value, saved here before a downgrade.
-            if current == unset[name], let held, !Self.isValid(held, for: setting) { continue }
-            if held != nil || current != unset[name] || read.contains(name) || Self.alwaysRecorded.contains(name) {
+            if held != nil || current != unset[name] || chosen.contains(name) || Self.alwaysRecorded.contains(name) {
                 records[name] = current
             }
         }
@@ -103,14 +112,38 @@ import MouthtypeCore
             else { continue }
             file.settings[setting.name] = decoded
         }
+        let changes = SettingsTransferEngine.plan(file, for: model).changes
+        if changes.isEmpty { return }
         // The setters compare with what the model holds, so it has to match what is saved.
         model.dropUnchangedDrafts()
         model.refresh()
         var isShortcutRefused = false
-        for change in SettingsTransferEngine.plan(file, for: model).changes {
-            guard let setting = PortableSettings.named(change.name), !(isShortcutRefused && change.name.hasPrefix("shortcut.")) else { continue }
+        for change in changes {
+            guard let setting = PortableSettings.named(change.name), !(isShortcutRefused && change.name.hasPrefix("shortcut.")),
+                !isMissingWhatItNeeds(change.name, from: writes)
+            else { continue }
             if setting.apply(change.value, model) != nil, change.name == PortableSettings.dictationShortcutName { isShortcutRefused = true }
         }
+    }
+
+    private func isMissingWhatItNeeds(_ name: String, from writes: [SyncWrite]) -> Bool {
+        guard let needed = Self.needs[name], let setting = Self.settings.first(where: { $0.name == needed }),
+            let incoming = writes.first(where: { $0.id.key == needed }), Self.value(setting, in: model.defaults) != incoming.value
+        else { return false }
+        return writes.first { $0.id.key == name }?.value != unset[name]
+    }
+
+    /// Whether `version` comes after `other`: by the numbers, and then a release after its own prereleases. A build with no
+    /// number is the oldest.
+    private static func isNewer(_ version: String, than other: String) -> Bool {
+        let a = version.split(separator: "-", maxSplits: 1), b = other.split(separator: "-", maxSplits: 1)
+        var x = (a.first ?? "").split(separator: ".").map { Int($0) ?? 0 }, y = (b.first ?? "").split(separator: ".").map { Int($0) ?? 0 }
+        let count = max(x.count, y.count)
+        x += repeatElement(0, count: count - x.count)
+        y += repeatElement(0, count: count - y.count)
+        if x != y { return y.lexicographicallyPrecedes(x) }
+        if a.count == 2, b.count == 2 { return a[1].compare(b[1], options: .numeric) == .orderedDescending }
+        return a.count < b.count
     }
 
     /// The value as a settings file would carry it. Nil when this version wouldn't save it as the same bytes.
@@ -127,25 +160,29 @@ import MouthtypeCore
         return decoded
     }
 
-    private static func isValid(_ value: SyncValue, for setting: PortableSetting) -> Bool {
-        // A shortcut's record has no key name to check it with, so it's always taken as one this version knows.
-        if setting.name == PortableSettings.dictationShortcutName { return true }
-        guard let decoded = try? JSONDecoder().decode(SettingsValue.self, from: value.bytes), let valid = setting.validate(decoded)
-        else { return false }
-        return SyncFile.encode(valid) == value
-    }
-
     private static func value(_ setting: PortableSetting, in defaults: UserDefaults) -> SyncValue? {
         setting.read(defaults).flatMap { syncValue($0, for: setting) }
     }
 
-    /// The dictation shortcut is only its keys: what they're called depends on the keyboard.
+    /// The dictation shortcut is only its keys: what they're called depends on the keyboard. Text is composed, so two spellings
+    /// of one accent are the same record.
     private static func syncValue(_ value: SettingsValue, for setting: PortableSetting) -> SyncValue? {
         var value = value
         if setting.name == PortableSettings.dictationShortcutName, case .object(var fields) = value {
             fields["keyName"] = nil
             value = .object(fields)
         }
-        return SyncFile.encode(value)
+        return SyncFile.encode(composed(value))
+    }
+
+    private static func composed(_ value: SettingsValue) -> SettingsValue {
+        switch value {
+        case .string(let text): .string(text.precomposedStringWithCanonicalMapping)
+        case .array(let values): .array(values.map(composed))
+        case .object(let fields):
+            .object(
+                Dictionary(fields.map { ($0.key.precomposedStringWithCanonicalMapping, composed($0.value)) }) { first, _ in first })
+        default: value
+        }
     }
 }

@@ -48,6 +48,7 @@ public actor SyncRunner {
     private var approved: Set<SyncID> = []
     private var isRunning = false
     private var isAskedAgain = false
+    private var isNoticeDue = false
     private var isOff = false
     /// Goes up when what a run started from no longer holds, and that run ends at its next step.
     private var generation = 0
@@ -103,19 +104,14 @@ public actor SyncRunner {
     public func notice(approved: Set<SyncID> = []) async throws {
         guard !isOff else { return }
         self.approved.formUnion(approved)
+        isNoticeDue = true
         if isRunning {
             isAskedAgain = true
             return
         }
         isRunning = true
         defer { isRunning = false }
-        let started = generation
-        do {
-            var memory = try file.load()
-            if let local = try await read(&memory, since: started) {
-                try file.save(memory.noticing(local, now: now(), approved: self.approved))
-            }
-        } catch { if !isAskedAgain { throw error } }
+        do { try await takeNotice() } catch { if !isAskedAgain { throw error } }
         if isAskedAgain { _ = try await runWhileAsked() }
     }
 
@@ -123,9 +119,24 @@ public actor SyncRunner {
         var report = SyncReport()
         while isAskedAgain {
             isAskedAgain = false
-            do { report = try await run() } catch { if !isAskedAgain { throw error } }
+            do {
+                // A notice that came during a run is taken in before the next one goes to iCloud, so a fetch that fails there
+                // too can't leave the edit to be timed by a later one.
+                try await takeNotice()
+                report = try await run()
+            } catch { if !isAskedAgain { throw error } }
         }
         return report
+    }
+
+    private func takeNotice() async throws {
+        guard isNoticeDue else { return }
+        isNoticeDue = false
+        let started = generation
+        var memory = try file.load()
+        if let local = try await read(&memory, since: started) {
+            try file.save(memory.noticing(local, now: now(), approved: approved))
+        }
     }
 
     /// Nothing runs until `turnOn()`, and a run in progress ends at its next step. The memory stays, so what's deleted while
@@ -147,6 +158,7 @@ public actor SyncRunner {
     private func endRun() {
         generation += 1
         isAskedAgain = false
+        isNoticeDue = false
         approved = []
     }
 

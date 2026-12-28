@@ -683,6 +683,8 @@ import MouthtypeCore
 
     nonisolated private static func isFamilyName(_ name: String) -> Bool {
         !name.isEmpty && name.count <= 200 && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            // Saving trims it, so it wouldn't be kept as it is.
+            && name == name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static var appearance: [PortableSetting] {

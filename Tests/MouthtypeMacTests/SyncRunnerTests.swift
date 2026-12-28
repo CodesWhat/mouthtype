@@ -1210,6 +1210,50 @@ extension SyncRunnerTests {
         }
     }
 
+    /// The notice can't save while the run waits, and both fetches fail. The edit still keeps the time it was noticed.
+    @Test func aNoticeDuringAFailingRunKeepsTheEditsTime() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try await syncAll(a, b)
+        try a.word("w", "from a")
+        let calls = Calls(initialState: 0)
+        await cloud.during(fetch: {
+            guard calls.next() == 1 else { throw FakeCloud.Offline() }
+            try await a.runner.notice()
+            throw FakeCloud.Offline()
+        })
+        await #expect(throws: FakeCloud.Offline.self) { try await a.sync() }
+        #expect(calls.withLock { $0 } == 2)
+        await cloud.during()
+        try b.word("w", "from b, later")
+        try await b.sync()
+        try await syncAll(a, b)
+        expectSame(a, b, words: ["w": "from b, later"])
+    }
+
+    /// A store told the plan's records leaves a different file alone, bytes and all.
+    @Test(arguments: Library.allCases)
+    private func aFileReplacedJustBeforeItsWriteKeepsItsBytes(_ library: Library) throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.add("one", to: library)
+        try b.add("other", to: library)
+        let store: any SyncStore =
+            switch library {
+            case .spellings: a.words
+            case .phrases: a.phrases
+            case .transforms: a.transforms
+            }
+        guard case .records(let expected) = store.syncState() else {
+            Issue.record("The library couldn't be read.")
+            return
+        }
+        let replacement = try Data(contentsOf: b.url(of: library))
+        try replacement.write(to: a.url(of: library))
+        let write = SyncWrite(id: SyncID(store.syncKind, try #require(expected.keys.first)), value: nil)
+        #expect(throws: SyncStop.changed) { try store.syncApply([write], over: expected, restoring: false) }
+        #expect(try Data(contentsOf: a.url(of: library)) == replacement)
+    }
+
     @Test(arguments: Library.allCases)
     private func aMarkerThatCantBeWrittenOverIsUsedAsItIs(_ library: Library) async throws {
         let a = try mac("a")
