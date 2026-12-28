@@ -115,7 +115,7 @@ enum SilentSpans {
     }
 
     /// The RMS of each frame of `x[i] - preEmphasis * x[i - 1]`. The first sample counts as its own predecessor.
-    private static func levels(of audio: [Float], preEmphasis: Float) -> [Float] {
+    static func levels(of audio: [Float], preEmphasis: Float) -> [Float] {
         let length = SilenceTrimmer.frameLength
         return audio.withUnsafeBufferPointer { samples in
             (0..<(samples.count + length - 1) / length).map { f in
