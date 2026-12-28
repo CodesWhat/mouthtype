@@ -28,11 +28,11 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `search_history` | `query` | Up to 20 matching transcripts, newest first |
-| `last_take` | None | Last delivered text still in history |
+| `last_take` | None | Latest dictated transcript still saved in History, even if it didn't paste |
 | `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
 | `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
 
-History leaves out password fields Mouthtype can spot. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
+Takes discarded for detected password fields are excluded. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
 The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
 
@@ -123,8 +123,8 @@ Errors use OpenAI's shape, `{"error":{"message","type","param","code"}}`.
 | `mouthtype://stop` | Stops a hands-free recording and delivers it. | Stop Dictation in the menu |
 | `mouthtype://toggle` | Stops a hands-free recording, or starts one when idle. | The toggle shortcut |
 | `mouthtype://cancel` | Cancels a hands-free recording. | Cancel Dictation in the menu |
-| `mouthtype://copy-last` | Copies the last delivered text. | Copy Last Take in the menu |
-| `mouthtype://paste-last` | Pastes the last delivered text. | Paste Last Take in the menu |
+| `mouthtype://copy-last` | Copies the latest take, even if it didn't paste. | Copy Last Take in the menu |
+| `mouthtype://paste-last` | Pastes the latest take. | Paste Last Take in the menu |
 | `mouthtype://open?page=<page>` | Shows that page in the Mouthtype window. `settings` or no page shows the window on whatever page it's on. | Settings in the menu |
 
 ### Pages
@@ -226,7 +226,9 @@ A quick tap, and the first tap of a double-tap, is a take too: it sends `started
 | `outcome` | On `finished`: `inserted` (Mouthtype sent the text to the app, not that it checked it landed), `kept` (the text waits on a card, or only part of it went in), `empty`, `cancelled` or `failed` |
 | `text` | On `finished`, for `inserted` and `kept`, and only with **Include the text** on |
 
-For a take that started in, was released in or was discarded for a password field, `app` is `null`, `text` is never sent and `outcome` is `empty`. The same goes for a take cancelled or cut off by a lost microphone while you were in one, and for an **Undo** or **Insert** pressed or delivered there. A take that starts or ends with the screen locked or asleep, or is run again then, sends no app and no text either. When Mouthtype can't tell whether a password field was involved, it also sends no app and no text. With macOS Secure Input on, that's any take where it can't see that you started and released in an ordinary text field. `started` only knows the field you started in, so it can name the app of a take that's later released in a password field.
+Once Mouthtype spots a password field, or can't read a field well enough to check, later events send `app` as `null` and leave out `text`. Earlier events may already have named the app: `started` only knows the field you started in, and `stopped` can go out before Mouthtype checks where the words will go.
+
+For a take that started in, was released in or was discarded for a password field, `finished` has `outcome: empty`. The same goes for a take cancelled or cut off by a lost microphone while you were in one, and for an **Undo** or **Insert** pressed or delivered there. A take that starts or ends with the screen locked or asleep, or is run again then, sends no app and no text either. If the screen locks after you release the shortcut, an opted-in script may still receive the finished transcript. With macOS Secure Input on, Mouthtype only counts a field as checked when it can see it's ordinary text.
 
 A terminal's `sudo` password prompt can look like ordinary text, even with Secure Input on. A dictation there can send the script the terminal as `app`, even with **Include the text** off, and the words too when it's on.
 
@@ -263,4 +265,4 @@ It resumes after every recording, whether or not music was playing before. That 
 
 A URL carries a verb and at most a page name, never text or audio. Recordings started this way show the normal pill and play the normal cues.
 
-Mouthtype transcribes and cleans up on your Mac. A script you choose or an MCP client you connect can receive transcripts and may send them elsewhere. Pause History only controls what Mouthtype saves.
+Mouthtype transcribes and cleans up on your Mac. A script or MCP client you choose can receive transcripts and send them elsewhere. Programs using the optional local transcription API can receive transcripts of files they submit. That API only accepts connections from this Mac. Pause History only controls what Mouthtype saves.

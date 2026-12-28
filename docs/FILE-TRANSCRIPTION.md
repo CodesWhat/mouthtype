@@ -31,7 +31,7 @@ The list is kept while Mouthtype is running, and quitting clears it.
 A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save All…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save All skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
 
 - **Quitting** asks first while there are unsaved transcripts, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
-- **Installing an update** waits while files are running or waiting, paused ones included, and while any transcript is unsaved. Copy or save the transcripts, and finish or remove the waiting files. The install then goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime. If you quit while an install is still waiting, the update installs as Mouthtype closes and it doesn't reopen.
+- **Installing an update.** While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes, without reopening it. Once the list is clear, the install goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime.
 
 ## From Terminal
 

@@ -104,16 +104,16 @@ Turn on **Settings → Advanced → Say a phrase at the end to send** and end a 
 
 ## When a paste doesn't land
 
-Mouthtype keeps your text when delivery goes wrong.
+If delivery fails, check the card for a Copy button.
 
 | What you see | What to do |
 | --- | --- |
 | "Nothing to paste into" (nothing has focus) | Your text is kept. Focus a field and use Paste Last Take |
 | "Paste didn't land" (the field didn't change after a paste), with the transcript offered to copy | Look at the field before pasting again. Some apps don't report a change even when text arrived |
-| "Secure field, not pasted" (a secure field, like a password box, gets nothing pasted) | If the take started or ended there, the card says "Nothing was kept". If the field only got focus after you finished speaking, the card offers the text to copy |
+| "Secure field, not pasted" (Mouthtype spotted a password field) | Nothing is pasted. Check the card for a Copy button. "Nothing was kept" means there's nothing to copy |
 | "Screen locked or asleep" (the screen locked or the Mac slept during or just after the take) | The text waits on the card and isn't pasted or typed. Copy it. A take Mouthtype knows was meant for a password field isn't kept at all |
 | "Typing stopped" (typing was cut short, for example by a screen lock partway through a take) | Some of the text may already be in the field, and the card offers only the rest. Check the field before you copy it |
-| The microphone disconnects mid-take | What was captured is saved. **Insert** or **Discard** it. Dismissing the card releases the microphone and leaves the take in Saved Recordings |
+| The microphone disconnects mid-take | **Insert** or **Discard** what was captured. Dismissing the card releases the microphone. The take stays in Saved Recordings only if its audio was saved, which it isn't with History paused |
 | "Recover your last dictation?" after a crash or force-quit | Accept the offer on the next launch |
 | Older interrupted or failed recordings | Open **Saved Recordings** in the menu. Recovery pauses new recordings until it finishes. Audio with no history entry is listed too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Recover and Discard stay done |
 | You need an earlier take's text | On Home, click the copy icon at the right of the take. For the original text, right-click the take and choose **Copy before cleanup**. If the audio is still saved, **Recover** transcribes it again. |

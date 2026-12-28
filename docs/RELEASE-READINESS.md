@@ -2,7 +2,7 @@
 
 What each stable release added:
 
-- Stable 0.14.0 (build 42) redraws Settings, Setup and the main windows, makes Accessibility optional, takes a Parakeet take up to 60 minutes, adds pause and resume, translation, voice edits to the last take and drafts, several long audio and video files at once, ten more Beta languages, history, word list and settings import, paste with formatting and local automation (command-line transcription, MCP, a local API and your own script).
+- Stable 0.14.0 (build 42) redraws Settings, Setup and the main windows, makes Accessibility optional, raises the recording limit to 60 minutes, or 20 if Whisper is selected or filling in when the take starts, adds pause and resume, translation, voice edits to the last take and drafts, several long audio and video files at once, ten more Beta languages, history, word list and settings import, paste with formatting and local automation (command-line transcription, MCP, a local API and your own script).
 - Stable 0.13.8 (build 41) adds Easy Reader, shortcuts to sections in Advanced, a reminder when history is paused and more room for app names in Style.
 - Stable 0.13.7 (build 40) keeps the spoken send phrase when the screen locks during a slow focus check after part of a take has been typed. The hosted smoke suite also checks that dictation reaches a real TextEdit document.
 - Stable 0.13.6 (build 39) counts links from browser web apps as coming from a browser, keeps a spoken punctuation word out of the text after a spoken line break, keeps the send phrase on the Copy card when the screen locks mid-typing, checks spoken tone and send phrases against dictionary rules the way the dictionary applies them, and holds a paste when you moved to another field in a slow app.

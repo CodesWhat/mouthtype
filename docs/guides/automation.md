@@ -22,11 +22,11 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `search_history` | `query` | Up to 20 matching transcripts, newest first |
-| `last_take` | None | Last delivered text still in history |
+| `last_take` | None | Latest dictated transcript still saved in History, even if it didn't paste |
 | `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
 | `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
 
-History leaves out password fields Mouthtype can spot. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
+Takes discarded for detected password fields are excluded. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
 The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
 
@@ -48,8 +48,8 @@ The [local API reference](../AUTOMATION.md#local-api) has `curl` and Python exam
 | `mouthtype://stop` | Stops a hands-free recording and delivers it |
 | `mouthtype://toggle` | Stops a hands-free recording, or starts one when idle |
 | `mouthtype://cancel` | Cancels a hands-free recording |
-| `mouthtype://copy-last` | Copies the last delivered text |
-| `mouthtype://paste-last` | Pastes the last delivered text |
+| `mouthtype://copy-last` | Copies the latest take, even if it didn't paste |
+| `mouthtype://paste-last` | Pastes the latest take |
 | `mouthtype://open?page=<page>` | Shows a page in the Mouthtype window |
 
 Every command goes through the same code as the menu and the hotkeys, so busy, permission, model-readiness and secure-field checks still apply. Anything unrecognized is ignored. URLs can't return a value, so there's no status command.
@@ -106,7 +106,7 @@ open -g "mouthtype://toggle"
 
 A URL carries a command and at most a page name, never text or audio. A recording started this way shows the normal pill and plays the normal cues.
 
-Mouthtype transcribes and cleans up on your Mac. A script you choose or an MCP client you connect can receive transcripts and may send them elsewhere. Pause History only controls what Mouthtype saves.
+Mouthtype transcribes and cleans up on your Mac. A script or MCP client you choose can receive transcripts and send them elsewhere. Programs using the optional local transcription API can receive transcripts of files they submit. That API only accepts connections from this Mac. Pause History only controls what Mouthtype saves.
 
 ## Full reference
 

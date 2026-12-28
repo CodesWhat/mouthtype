@@ -43,7 +43,7 @@ On the first launch with either one missing, **Set Up Mouthtype** opens and walk
 
 A permission step moves on once it's granted, and Mouthtype checks Accessibility about once a second, so you don't need to relaunch.
 
-To go on without Accessibility, choose **Continue without it**. Mouthtype copies your words and you press ⌘V. Voice editing, learned corrections and nearby-text hints stay off, and Mouthtype can't tell which fields are password fields, so don't dictate passwords. While macOS Secure Input is on it doesn't copy a take by itself and offers it on a card. Your shortcut then has to be a key with ⌘, ⌥ or ⌃, or a function key.
+To go on without Accessibility, choose **Continue without it**. Mouthtype normally copies your dictation for you to paste with ⌘V. It can't identify password fields in this mode, so don't dictate passwords. See [secure fields](privacy-and-data.md#secure-fields). Voice editing, learned corrections and nearby-text hints stay off. Your shortcut then has to be a key with ⌘, ⌥ or ⌃, or a function key.
 
 > [!TIP]
 > If you close setup, it doesn't nag again on the next launch. Reopen it any time from **Settings → Health → Set Up Mouthtype**.
@@ -52,7 +52,7 @@ To go on without Accessibility, choose **Continue without it**. Mouthtype copies
 
 The speech model and a small speech detector download on first launch. Setup shows the progress. Downloads need internet access. After that, recognition runs on your Mac.
 
-Choose **Try a test take** in Setup to see what Mouthtype hears. Speak for up to 15 seconds and press Stop when you're done. Setup then compares how fast you spoke with typing, if the take was long enough to measure and you spoke faster. The result stays in Setup, and Mouthtype saves neither the audio nor the transcript. You can skip the test.
+Choose **Try a test take** in Setup to see what Mouthtype hears. Speak for up to 15 seconds and press Stop when you're done. Setup then compares how fast you spoke with typing, if the take was long enough to measure and you spoke at least 10% faster than you type, or than an average typing speed. The result stays in Setup, and Mouthtype saves neither the audio nor the transcript. You can skip the test.
 
 Basic cleanup works with no extra download. The optional Fast and Thorough cleanup models download only when you ask for them. Until the one you picked is ready, Mouthtype uses Basic. See [Cleanup and Style](cleanup-and-style.md).
 

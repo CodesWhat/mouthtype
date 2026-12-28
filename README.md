@@ -92,12 +92,12 @@ The Mac app is at 0.14.0, a stable release. It supports **Apple Silicon and macO
 
 1. Download the signed, notarized DMG from [mouthtype.app/download](https://mouthtype.app/download).
 2. Open the DMG, drag Mouthtype to Applications and open it.
-3. Grant Microphone and Accessibility access when prompted. You can go on without Accessibility, and then Mouthtype copies your words for you to paste with ⌘V. Wait for the speech model and speech detector to finish downloading. Setup shows the progress. You can try a test take in Setup without saving or pasting anything.
+3. Grant Microphone and Accessibility access when prompted. You can go on without Accessibility, and then Mouthtype normally copies your dictation for you to paste with ⌘V. Wait for the speech model and speech detector to finish downloading. Setup shows the progress. You can try a test take in Setup without saving or pasting anything.
 4. Click an ordinary text field, hold **Fn**, speak, then release. Without Accessibility, use the key you picked in Setup (with ⌘, ⌥ or ⌃, or a function key), then press ⌘V.
 
 Prefer Homebrew? `brew install --cask codeswhat/tap/mouthtype` installs the same signed DMG build from the CodesWhat tap. The app still updates itself.
 
-Hold Fn, double-tap Fn, or use Fn+Space. **Control+Command+V** pastes the last delivered take and **Control+Command+C** copies it. A single recording stops after 60 minutes of active recording, or 20 if Whisper is selected or filling in when it starts, with a warning a minute before.
+Hold Fn, double-tap Fn, or use Fn+Space. **Control+Command+V** pastes the latest take and **Control+Command+C** copies it. A single recording stops after 60 minutes of active recording, or 20 if Whisper is selected or filling in when it starts, with a warning a minute before.
 
 See the [install notes](https://docs.mouthtype.app/getting-started/install-notes/) and the [getting-started guide](https://docs.mouthtype.app/getting-started/) for the full walkthrough. What changed in each release is in [`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt).
 
@@ -133,7 +133,7 @@ See the [install notes](https://docs.mouthtype.app/getting-started/install-notes
 
 You already know what you mean, and sometimes saying it is the easier way in. Mouthtype is a small tool for that: hold your shortcut, speak, release, and the text lands in the app you were using.
 
-It runs on your machine. Recognition and cleanup are local once the models have downloaded, you don't need a Mouthtype account to dictate, and your recordings and history are saved on your Mac. A script or MCP client you connect can pass your words on. Cleanup aims to remove the rough edges while keeping your wording, and you pick how much of it you want. If delivery fails, the take is still saved, so you can copy or retry it.
+It runs on your machine. Recognition and cleanup are local once the models have downloaded, you don't need a Mouthtype account to dictate, and your recordings and history are saved on your Mac. A script or MCP client you connect can pass your words on. Cleanup aims to remove the rough edges while keeping your wording, and you pick how much of it you want. If delivery fails, check the card for a Copy button.
 
 It's early days. App compatibility, clipboard behavior and fresh-install setup still need wider testing. Read [why Mouthtype](https://mouthtype.app/why-mouthtype/) for the longer version.
 
@@ -152,12 +152,12 @@ It's early days. App compatibility, clipboard behavior and fresh-install setup s
 | 📁 | **File Transcription** | Choose or drop audio and video files, several at once, up to 2 hours and 4 GB each, then explicitly copy a transcript or save it as text, SRT or WebVTT. Optionally label who is talking as Speaker 1, Speaker 2 and so on. |
 | 🎤 | **Microphone Selection** | Follow System Default, choose a named input, or opt into an ordered priority list. |
 | 🛟 | **Recovery** | Copy or retry saved text after a failed paste. Interrupted audio remains recoverable, and Recover works on any take whose audio is still saved. |
-| 🏠 | **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Takes from secure fields are never counted. |
+| 🏠 | **Home and Stats** | Your recent takes on Home (50 at a time, with search, Copy, Delete and Export), and words, speed and streaks on Stats, all worked out on your Mac. Stats exclude takes Mouthtype discards for a detected password field. |
 | 🗂️ | **History and sending** | Delete several takes at once on Home. In Advanced, set separate one-day or seven-day limits for text and audio, and choose Return, Command–Return or Control–Return to send. |
 | 🎙️ | **Run again** | Right-click a saved recording on Home to try a different tone, cleanup level, language or model. Compare and copy the original and the latest result. |
 | 💊 | **Pill Styles** | A small recording pill in Classic, Hi-Fi, Glass, Matrix, Minimal or Notch, with Light and Dark previews and Small, Standard or Large size. |
 | 🖥️ | **Editor Hints** | Optional. With Boost saved words on, Mouthtype can add up to 40 code names from VS Code, Cursor, Xcode and Terminal to the boost for one take. Nothing is kept after the take. |
-| 🤖 | **Local MCP** | With automation enabled, run `mouthtype mcp` to search saved takes, read the last take, add a spelling or transcribe a file over standard input and output. The client gets the results and may send them elsewhere. |
+| 🤖 | **Local MCP** | With automation enabled, run `mouthtype mcp` to search saved takes, read the latest saved take, add a spelling or transcribe a file over standard input and output. The client gets the results and may send them elsewhere. |
 | 🤖 | **Automation** | `mouthtype://` URLs and a `mouthtype` script (in the source archive, not the app) can start, stop, toggle, cancel, copy and paste the last take, and open a page. Dictation commands are off until you turn on the automation switch. |
 | 🔄 | **Built-in Updates** | Signed update checks through Sparkle, with optional automatic checking. |
 
@@ -169,7 +169,7 @@ See [the usage reference](https://docs.mouthtype.app/reference/usage-overview/) 
 
 Audio, transcripts, settings, spellings and phrases are stored on this Mac. A script you choose or an MCP client you connect can receive your transcripts and may send them elsewhere. The default data directory is `~/Library/Application Support/Mouthtype/`. Text history is retained forever unless you set **Keep text for** in Settings → Advanced. Completed audio defaults to 90 days and 2 GB; recovery audio is kept 30 days, then follows the same age and size limit. The local database and recordings aren't encrypted by Mouthtype, so protect the Mac and its backups accordingly.
 
-Microphone access records a take. Accessibility access handles the Fn key and other keys macOS can't hold for an app, examines the destination and inserts text. Without it, takes are copied instead of inserted, and Mouthtype can't spot password fields, so don't dictate passwords. Cleanup can read a small amount of nearby text for formatting and spelling hints, excluding secure fields. Phrase rules can explicitly insert the clipboard's text. These are powerful permissions; grant them only to a build you trust.
+Microphone access records a take. Accessibility access handles the Fn key and other keys macOS can't hold for an app, examines the destination and inserts text. Without Accessibility, Mouthtype normally copies your dictation for you to paste with ⌘V. It can't identify password fields in this mode, so don't dictate passwords. Cleanup can read a small amount of nearby text for formatting and spelling hints, excluding secure fields. Phrase rules can explicitly insert the clipboard's text. These are powerful permissions; grant them only to a build you trust.
 
 Model downloads, translation language downloads from Apple, optional update checks, and an icon request to each website you add to a Style list (only to that site or its subdomains) use the network. Dictation and cleanup run locally. The [security policy](SECURITY.md) and [security controls and limits](https://docs.mouthtype.app/reference/security/) describe reporting, distribution integrity and the boundaries of those claims.
 

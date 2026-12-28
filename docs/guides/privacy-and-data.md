@@ -4,7 +4,7 @@ Mouthtype is built to keep your voice and text on your Mac. This page covers whe
 
 ## What stays on your Mac
 
-Recognition, cleanup, your history, your dictionary, your settings and your recordings. Automation URLs carry a command and a page name, never text or audio.
+Recognition and cleanup run on your Mac, and your history, dictionary, settings and recordings are stored there. [Scripts and other programs you connect](#scripts-and-mcp-clients) can receive transcripts. Automation URLs carry a command and a page name, never text or audio.
 
 ## Where the data lives
 
@@ -48,23 +48,23 @@ If you set `HF_HUB_CACHE` or `HF_HOME`, the cleanup models may be in that locati
 
 ## Retention
 
-Text history is kept forever unless you choose a limit. Completed recordings are pruned by the rules under **Settings → Advanced → History and storage**.
+Text history is kept forever unless you choose a limit. Recordings are pruned by the rules under **Settings → Advanced → History and storage**.
 
 - **Keep text for:** Forever (the default), 1 year, 90 days, 30 days, 7 days or 1 day. A take older than the limit loses its text, the text from before cleanup, its search entry, word timings, page title and website, and the words in its edit and correction records.
-- The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. It no longer appears on Home, in search or in an export. An [imported take](#importing-history) counts in none of those, so its row is deleted.
-- The limit applies at launch and again every six hours while Mouthtype is idle, the same pass that applies the audio limits. Picking a shorter limit clears text at the next pass, not at the moment you choose it, and cleared text can't be restored.
+- The take itself stays as a row with its date, app and word counts, so Stats, streaks and trophies keep their totals. When text expires, it disappears from search and exports. The take can stay on Home while its audio is saved. An [imported take](#importing-history) counts in none of those, so its row is deleted.
+- The limit applies at launch and about every six hours while Mouthtype is idle, the same pass that applies the audio limits. Picking a shorter limit clears text at the next pass, not at the moment you choose it, and cleared text can't be restored.
 - Recordings aren't touched by this setting. They follow the audio limits below.
 
 - Age: 1, 7, 14, 30 or 90 days, or No age limit.
 - Size: 2 GB or 10 GB.
 - Defaults are 90 days and 2 GB.
-- Limits apply at launch and again every six hours while Mouthtype is idle, to completed recordings only. The text and word timings stay.
-- Unfinished recordings, crash-recovery audio, failed takes and audio with no history row are exempt for their first 30 days, so they can use extra space.
+- Mouthtype applies the current limits at launch and about every six hours while idle. The text and word timings stay.
+- Recovery recordings (unfinished, crashed or failed takes) and recordings without a History row follow the same limits after 30 days, so until then they can use extra space.
 - Removed audio can't be restored.
 
 Details are in [saved audio](../AUDIO-RETENTION.md).
 
-Takes from secure fields are never shown and never counted in stats. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
+Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
 
 ## Importing history
 
@@ -88,7 +88,7 @@ On Home, right-click the take, choose **Delete this take** and confirm on the ro
 
 ## Clearing history
 
-**Settings → Advanced → History and storage → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or gave you a remembered spelling. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+**Settings → Advanced → History and storage → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 
@@ -106,18 +106,20 @@ Transcription, cleanup, Transform Selection and file transcription don't upload 
 Mouthtype doesn't paste into a password field it can spot, and cleanup never reads text from one.
 
 - If a take that didn't go into a field started or ended in that password field, there's nothing to copy. Mouthtype removes its saved text and audio.
-- If the password field only got focus after you finished speaking, a card offers the text to copy, but it isn't saved in History.
+- If you move to a password field after releasing the shortcut, the take can still appear on a Copy card and in History.
+- When Mouthtype refuses delivery because it detects a secure field, it removes the saved text and audio. Check the card to see whether you can still copy the text.
 - If macOS Secure Input blocks a paste and Mouthtype can't confirm a password field, the take is kept and you can copy it. Mouthtype doesn't get around Secure Input.
-- Without Accessibility, Mouthtype can't tell which fields are password fields. While Secure Input is on it doesn't copy a take by itself. It saves the take as usual and offers it on a card. Otherwise your words are copied to the clipboard.
+- Without Accessibility, Mouthtype normally copies your dictation for you to paste with ⌘V. It can't identify password fields in this mode, so don't dictate passwords. Secure Input at the start or end of a take, or a screen lock, can leave the text on a Copy card. An undetected password take can reach the shared clipboard and be saved if History is on.
 
 Some password prompts, such as `sudo` in a terminal, look like ordinary text to Mouthtype. What you say there can be pasted, copied, saved to History or passed to your script. Don't dictate passwords.
 
 ## Scripts and MCP clients
 
-Mouthtype transcribes and cleans up on your Mac, but two things you set up yourself can receive your words, and may send them elsewhere:
+Mouthtype transcribes and cleans up on your Mac. A script or MCP client you choose can receive transcripts and send them elsewhere. Programs using the optional local transcription API can receive transcripts of files they submit. That API only accepts connections from this Mac.
 
-- [Run a script](../AUTOMATION.md#run-a-script) gets your words if you turn **Include the text** on. It gets the app name either way. Mouthtype leaves both out when it spots a password field or can't rule one out, but the start event may already have named the app.
-- A connected [MCP client](../AUTOMATION.md#local-mcp-server) gets your saved transcripts and file transcriptions.
+- [Run a script](../AUTOMATION.md#run-a-script) gets the app name, and your words if you turn **Include the text** on. That page says what it leaves out around password fields, and where that can miss.
+- A connected [MCP client](../AUTOMATION.md#local-mcp-server) can search your saved transcripts, read the latest one and transcribe files.
+- The [local API](../AUTOMATION.md#local-api) runs only while you run `mouthtype serve`.
 
 **Pause History** only controls what Mouthtype saves. A script with **Include the text** on still gets your words while history is paused.
 
