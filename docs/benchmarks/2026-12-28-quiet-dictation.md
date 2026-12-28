@@ -1,6 +1,16 @@
 # Soft speech, 2026-12-28
 
-Which gate drops a softly spoken take, and whether noise or background speech gets typed. This measures the app as it is. No results yet.
+Which gate drops a softly spoken take, and whether noise or background speech gets typed. This measures the app as it is. No gate was changed.
+
+## Short answer
+
+- Speech at -40 dBFS and above is typed, bar one take. At -46 a few synthetic takes are lost. At -49 most synthetic and a third of real takes are lost. At -53 and -58 nothing is typed.
+- Both models read these takes. Given the whole clip with no trim and no guard, they get 0.5 to 4% word errors at every level from -46 to -58.
+- The main gate is the guard's rule of 150 ms of voiced audio, where a frame under -45 dBFS never counts. It would block 411 of the 420 lost takes Parakeet can read, and 415 of the 420 Whisper can read.
+- Changing the guard alone isn't enough. The trimmer (no frame under 0.003 RMS, about -50.5 dBFS) had already emptied or cut 343 of Parakeet's 411. Removing only the guard would get back 153 of the 420 (155 for Whisper). The two have to move together.
+- The same two gates are what keep background speech out. Loosening them types it.
+
+A level here is the 90th percentile 10 ms frame RMS of the speech. The gates look at single frames, so a clip can have a -49 level and a loudest frame of -38.
 
 ## How to repeat it
 
@@ -52,33 +62,164 @@ Each take gets one stage:
 | failed | the engine threw |
 | delivered | text came out |
 
-## Limits
+### The no-gate comparison
 
-- Scaled and synthetic audio is not real whispering. The `say` Whisper voice isn't a person either.
-- Scaling a recording scales its own room noise with it. A real soft voice has a worse signal to noise ratio than a turned-down loud one.
-- No microphone, so nothing here covers mic gain, distance or the sound of the start cue through the room.
-- The trim, pipeline order and word time shift are repeated in the bench, because the pipeline lives in the app target.
+`engine-worker` runs an engine on whole files with no trim and no guard. Point it at a folder of the clips (levels -46 and below, plus every other case) with a `.txt` reference beside each.
+
+```sh
+swift run -c release mouthtype-bench engine-worker whisper-large-v3-turbo --mode full --corpus <folder> --runs 1 --warmups 0 --result whisper.json
+```
+
+`parakeet-tdt-v3-raw` reads the model the app installed and never downloads, replaces or deletes it. If files are missing or the model won't load, it stops and says to install it in the app. When the bench runs the app's own Parakeet engines and the app has a folder for their model, it turns FluidAudio offline first, because FluidAudio otherwise deletes a model that fails to load and fetches it again, even at the pinned revision. So such a run can't repair that model or fetch a missing voice check or saved-words model either. Do that in the app.
+
+The `model WER` numbers below came from the earlier engine, run against a copy of the model folder.
+
+The lower-floor table came from a one-off script over `results.json`, the WAVs and the `engine-worker` output. It isn't committed.
 
 ## Results
 
-Machine and build:
+Apple M4 Pro, macOS 27.3.1, release build, Parakeet TDT 0.6B v3 and Whisper large-v3 turbo, 1097 clips, one run each. Network denied. Commit `4398afbc` with the probe moved to `package` access.
 
-### Delivered takes and WER by level
+### What the app types and what the model can read
 
-| Engine | Speech | Level | Noise | SNR | Delivered | WER |
-|---|---|---|---|---|---|---|
+Each level is 154 clips: 22 sources (10 real, 12 `say`), clean and over hiss and hum at three SNRs. "app WER" counts every word of a dropped take as wrong. "model WER" is the same engine on the whole clip with no trim and no guard: Parakeet without its voice check, Whisper with its silent-span filter.
+
+| Engine | Level | Real: app typed | app WER | model WER | Synthetic: app typed | app WER | model WER |
+|---|---|---|---|---|---|---|---|
+| Parakeet v3 | -30 | 70/70 | 0.9% | not run | 84/84 | 3.3% | not run |
+| Parakeet v3 | -40 | 70/70 | 0.7% | not run | 83/84 | 4.4% | not run |
+| Parakeet v3 | -46 | 70/70 | 0.9% | 1.0% | 79/84 | 9.0% | 3.0% |
+| Parakeet v3 | -49 | 46/70 | 17.7% | 1.0% | 19/84 | 77.3% | 3.3% |
+| Parakeet v3 | -53 | 0/70 | 100.0% | 1.0% | 0/84 | 100.0% | 2.9% |
+| Parakeet v3 | -58 | 0/70 | 100.0% | 0.8% | 0/84 | 100.0% | 2.8% |
+| Whisper turbo | -30 | 70/70 | 0.7% | not run | 84/84 | 3.7% | not run |
+| Whisper turbo | -40 | 70/70 | 0.6% | not run | 84/84 | 3.6% | not run |
+| Whisper turbo | -46 | 70/70 | 0.9% | 0.6% | 81/84 | 8.3% | 3.5% |
+| Whisper turbo | -49 | 46/70 | 17.8% | 0.5% | 22/84 | 74.3% | 3.9% |
+| Whisper turbo | -53 | 0/70 | 100.0% | 0.5% | 0/84 | 100.0% | 3.9% |
+| Whisper turbo | -58 | 0/70 | 100.0% | 0.6% | 0/84 | 100.0% | 3.5% |
+
+The sources as recorded (22 clips): both engines typed all 22, at 1.2% (Parakeet) and 1.0% (Whisper).
+
+### Delivered takes and WER by level and noise
+
+Takes typed out of 22, then WER. Noise makes almost no difference. Level decides it.
+
+| Engine | Level | clean | hiss 20 dB | hiss 10 dB | hiss 3 dB | hum 20 dB | hum 10 dB | hum 3 dB |
+|---|---|---|---|---|---|---|---|---|
+| Parakeet v3 | as recorded | 22/22, 1.2% |  |  |  |  |  |  |
+| Parakeet v3 | -30 | 22/22, 1.5% | 22/22, 1.0% | 22/22, 2.2% | 22/22, 5.0% | 22/22, 1.0% | 22/22, 1.0% | 22/22, 1.0% |
+| Parakeet v3 | -40 | 22/22, 1.7% | 22/22, 0.7% | 22/22, 2.0% | 21/22, 6.5% | 22/22, 1.5% | 22/22, 1.5% | 22/22, 0.7% |
+| Parakeet v3 | -46 | 21/22, 4.2% | 21/22, 4.5% | 22/22, 2.0% | 20/22, 9.7% | 21/22, 4.5% | 22/22, 1.0% | 22/22, 1.2% |
+| Parakeet v3 | -49 | 9/22, 41.1% | 9/22, 41.6% | 9/22, 42.4% | 8/22, 42.4% | 9/22, 40.9% | 9/22, 40.9% | 12/22, 30.7% |
+| Parakeet v3 | -53 | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% |
+| Parakeet v3 | -58 | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% |
+| Whisper turbo | as recorded | 22/22, 1.0% |  |  |  |  |  |  |
+| Whisper turbo | -30 | 22/22, 1.0% | 22/22, 1.5% | 22/22, 2.2% | 22/22, 4.2% | 22/22, 0.7% | 22/22, 1.5% | 22/22, 1.5% |
+| Whisper turbo | -40 | 22/22, 1.7% | 22/22, 1.5% | 22/22, 1.5% | 22/22, 2.7% | 22/22, 1.5% | 22/22, 1.5% | 22/22, 1.5% |
+| Whisper turbo | -46 | 21/22, 5.0% | 21/22, 5.5% | 22/22, 2.0% | 22/22, 4.7% | 21/22, 5.2% | 22/22, 1.7% | 22/22, 1.5% |
+| Whisper turbo | -49 | 9/22, 41.6% | 9/22, 41.6% | 9/22, 42.6% | 11/22, 32.4% | 9/22, 41.6% | 9/22, 41.6% | 12/22, 30.7% |
+| Whisper turbo | -53 | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% |
+| Whisper turbo | -58 | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% | 0/22, 100.0% |
 
 ### Where each take stopped
 
+First gate that lost something. A trim that misses over 50 ms of speech counts as the trim, even when text still came out.
+
 | Engine | Case | trimmed-to-nothing | trim-missed-speech | voice-activity | silent-span-filter | engine-empty | guard | failed | delivered |
 |---|---|---|---|---|---|---|---|---|---|
+| Parakeet v3 | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
+| Parakeet v3 | level (924) | 140 | 300 | 7 | 0 | 0 | 66 | 0 | 411 |
+| Parakeet v3 | click (54) | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 21 |
+| Parakeet v3 | long-tail (36) | 0 | 4 | 0 | 0 | 0 | 1 | 0 | 31 |
+| Whisper turbo | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
+| Whisper turbo | level (924) | 140 | 300 | 0 | 0 | 0 | 67 | 0 | 417 |
+| Whisper turbo | click (54) | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 21 |
+| Whisper turbo | long-tail (36) | 0 | 4 | 0 | 0 | 0 | 1 | 0 | 31 |
+
+Where the take ended:
+
+| Engine | Case | trimmed-to-nothing | trim-missed-speech | voice-activity | silent-span-filter | engine-empty | guard | failed | delivered |
+|---|---|---|---|---|---|---|---|---|---|
+| Parakeet v3 | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
+| Parakeet v3 | level (924) | 140 | 0 | 20 | 0 | 20 | 223 | 0 | 521 |
+| Parakeet v3 | click (54) | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 30 |
+| Parakeet v3 | long-tail (36) | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 35 |
+| Whisper turbo | normal (22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 |
+| Whisper turbo | level (924) | 140 | 0 | 0 | 8 | 0 | 249 | 0 | 527 |
+| Whisper turbo | click (54) | 0 | 0 | 0 | 0 | 20 | 3 | 0 | 31 |
+| Whisper turbo | long-tail (36) | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 35 |
+
+### Which gate is to blame
+
+"Readable" means the model alone got the take within 20% word errors. 728 speech takes were compared (levels -46 and below, plus the click, long-tail and normal cases).
+
+| | Parakeet | Whisper |
+|---|---|---|
+| Lost by the app and readable | 420 | 420 |
+| Guard would block it | 411 | 415 |
+| of those, trimmed to nothing as well | 138 | 140 |
+| of those, cut by the trimmer as well | 205 | 207 |
+| of those, the guard alone | 68 | 68 |
+| Guard would pass it, something else dropped it | 9 | 5 |
+
+The 9 and 5 are mostly click clips: Silero hears no speech in what the trimmer kept (Parakeet), or Whisper gets only the click. The other 3 of Parakeet's 9 are the `say` Whisper voice over hiss.
+
+- **Trimmer, on takes that are still typed.** Of the compared takes, 101 (Parakeet) and 102 (Whisper) were typed although the trim missed speech. They have 6.7% word errors (7.8%), against 1.8% (1.6%) for the model on the whole clip. Takes with an intact trim: 1.6% (2.0%) against 2.0% (1.8%).
+- **Click before soft speech.** The click sets the trimmer's level at 5% of its own, so only the click is kept. The app typed 30 of 54 (Parakeet) and 31 (Whisper). A lower guard floor barely helps while the click sets the trimmer's threshold.
+- **Silero** is not the problem in this set. On the whole clip with the voice check kept, Parakeet read 148 of 154 at -53 and 151 at -58. The exception to watch is the `say` Whisper voice over 3 dB hiss: six takes at -40, -46 and -49 had enough voiced audio and Silero still heard no speech (peaks of 0.29 to 0.48 against 0.5).
+- **Silent-span filter** removed lines on 8 Whisper takes at -58. The guard would have dropped all 8 anyway.
+- **Long tails.** 35 of 36 typed by each engine. The one lost was the guard, on a -46 take. Neither model added words over 40 s of silence or hiss.
+
+### What loosening would let through
+
+Worked out from the WAVs: the voiced time was recomputed with a lower frame floor and applied to text already recorded. "Trim as now" uses the engine's text from the trimmed take. "Trim removed" uses the model's text for the whole clip, which is the best a looser trimmer could do, not a trimmer that exists. "Right" is within 20% word errors, of 154.
+
+| Engine | Trim | Guard floor | -49 right | -53 right | -58 right | Click typed (54) | Background typed at -50 / -56 / -62 / -68 (9 each) | Noise typed (25) |
+|---|---|---|---|---|---|---|---|---|
+| Parakeet | as now | -45 (today) | 63 | 0 | 0 | 30 | 1 / 0 / 0 / 0 | 0 |
+| Parakeet | as now | -50.5 | 148 | 64 | 0 | 30 | 9 / 1 / 0 / 0 | 0 |
+| Parakeet | as now | -55 | 148 | 64 | 0 | 30 | 9 / 3 / 0 / 0 | 0 |
+| Parakeet | removed | -50.5 | 150 | 100 | 3 | 46 | 9 / 1 / 0 / 0 | 0 |
+| Parakeet | removed | -55 | 150 | 148 | 97 | 54 | 9 / 9 / 1 / 0 | 0 |
+| Parakeet | removed | -60 | 150 | 148 | 151 | 54 | 9 / 9 / 5 / 0 | 0 |
+| Whisper | as now | -45 (today) | 67 | 0 | 0 | 31 | 1 / 0 / 0 / 0 | 0 |
+| Whisper | as now | -50.5 | 152 | 66 | 0 | 32 | 9 / 1 / 0 / 0 | 0 |
+| Whisper | as now | -55 | 152 | 66 | 0 | 34 | 9 / 5 / 0 / 0 | 0 |
+| Whisper | removed | -50.5 | 153 | 105 | 3 | 46 | 9 / 1 / 0 / 0 | 0 |
+| Whisper | removed | -55 | 153 | 153 | 100 | 54 | 9 / 9 / 1 / 0 | 0 |
+| Whisper | removed | -60 | 153 | 153 | 154 | 54 | 9 / 9 / 6 / 0 | 0 |
+
+- **Background speech is the cost.** Background at -56 is only 3 dB under soft speech at -53. A level rule can't tell them apart.
+- **With no gates at all** the models typed 32 (Parakeet) and 36 (Whisper) of the 36 background clips.
+- **Guard removed, trim as now:** background typed goes from 1 to 12 (Parakeet) and 14 (Whisper), and Whisper types "you" on 2 of the 3 start cue clips.
+- **Noise typed stays 0 in the table** because the cue clips have under 150 ms of voiced audio at every floor, and no other noise clip got words from either model. But a lower floor does count steady noise as voiced: -55 dBFS hiss reads as 4.6 s of voice at a -55 floor, and -50 dBFS hum as 5.0 s at -50.5. After that only the model keeps it from being typed.
+- **Voiced time also feeds** the speaking speed stats, so a lower shared floor changes those.
 
 ### Text from noise-only clips
 
-| Engine | Clip | Text |
-|---|---|---|
+The app typed nothing on any of the 25 noise clips, on either engine. The guard is what stopped Whisper's "you" on the full and leaked start cue. Whisper also produced "." on -45 dBFS hiss (no letters, so nothing is typed) and "*Pewds*" on typing ticks (removed by the silent-span filter).
 
 ### Background speech that got through
 
 | Engine | Level | Typed | Words |
 |---|---|---|---|
+| Parakeet | -50 | 1/9 | 43 |
+| Whisper | -50 | 1/9 | 43 |
+| both | -56, -62, -68 | 0/27 | 0 |
+
+It's the same LibriSpeech utterance for both, typed almost word for word.
+
+## How it was checked
+
+- A second implementation of the trim range and voiced time, run over the WAVs, matches the bench on all 2194 rows (1097 clips, two engines).
+- Sample clips (trimmed to nothing, dropped by the guard, cut by the trimmer, click, start cue, noise) were read back by hand against the raw results and the no-gate output.
+
+## Not shown
+
+- **Whispering.** Turning down normal speech is not whispering, which has no voicing. The `say` Whisper voice isn't a person. Nothing here says either model reads a real whisper.
+- **Real mic levels.** We don't know where a quiet talker lands on a real microphone, so how often these levels happen is unknown.
+- **Noise floor.** Scaling a recording scales its own room noise too. A real soft voice has a worse signal to noise ratio than these.
+- **Noise and background.** 25 synthetic noise clips and clean copies of speech, with no room, TV or distance. Real noise can draw made-up words that these didn't.
+- **The pipeline itself.** The trim, the order of the gates and the word time shift are repeated in the bench, because the pipeline lives in the app target.
+- **The rest of the app.** No microphone, so no mic gain, distance or start cue through the room. No text cleanup, no spoken send, no insertion, English only, no saved words.

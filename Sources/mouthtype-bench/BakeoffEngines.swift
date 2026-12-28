@@ -26,9 +26,39 @@ enum BenchEngines {
         default: return try EngineCatalog.make(id: id)
         }
     }
+
+    /// The app's Parakeet engines delete a model that fails to load and download it again, pins or not. If the app has a
+    /// model folder, even a broken one, call this before preparing the engine: offline, FluidAudio does neither.
+    static func protectInstalledModel(for id: String) {
+        if hasModelFolder(id) { ModelHub.offlineMode = true }
+    }
+
+    static func hasModelFolder(_ id: String, directory: URL? = nil) -> Bool {
+        let version: AsrModelVersion
+        switch id {
+        case "parakeet-tdt-v3": version = .v3
+        case "parakeet-tdt-v2": version = .v2
+        default: return false
+        }
+        return FileManager.default.fileExists(atPath: (directory ?? AsrModels.defaultCacheDirectory(for: version)).path)
+    }
+}
+
+enum ParakeetVariantError: Error, LocalizedError {
+    case appModelUnusable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .appModelUnusable(reason):
+            return "Parakeet v3: \(reason). Install the model in Mouthtype; the bench never downloads or deletes it."
+        }
+    }
 }
 
 /// A Parakeet TDT checkpoint FluidAudio loads through `AsrModelVersion`, transcribed like the app's engine does.
+///
+/// Raw v3 reads the model the app installed, so it only uses `loadLocal`. `AsrModels.download` and `AsrModels.load` can
+/// both delete a cache, the second after any failed load, pinned or not. Ultra has its own folder, which the app never uses.
 actor ParakeetVariantEngine: MeasuredTranscriber {
     static let ultraID = "parakeet-ultra"
     /// v3 without the app's VAD gate, so the silence test compares model with model.
@@ -40,11 +70,13 @@ actor ParakeetVariantEngine: MeasuredTranscriber {
     private let version: AsrModelVersion
     private var manager: AsrManager?
 
-    init(version: AsrModelVersion, id: String, displayName: String) {
+    /// `modelDirectory` is for tests.
+    init(version: AsrModelVersion, id: String, displayName: String, modelDirectory: URL? = nil) {
+        ModelPins.installFluidAudioRevisions()
         self.version = version
         self.id = id
         self.displayName = displayName
-        modelDirectory = AsrModels.defaultCacheDirectory(for: version)
+        self.modelDirectory = modelDirectory ?? AsrModels.defaultCacheDirectory(for: version)
     }
 
     func prepare() async throws { _ = try await prepareMeasured() }
@@ -52,12 +84,27 @@ actor ParakeetVariantEngine: MeasuredTranscriber {
     func prepareMeasured() async throws -> PrepareTimings {
         if manager != nil { return PrepareTimings(downloadSeconds: 0, loadSeconds: 0, downloaded: false) }
         let clock = ContinuousClock()
+        let isAppModel = version == .v3
         let alreadyPresent = AsrModels.modelsExist(at: modelDirectory, version: version)
+        if isAppModel && !alreadyPresent {
+            throw ParakeetVariantError.appModelUnusable("the files in \(modelDirectory.path) are missing or incomplete")
+        }
         var directory = modelDirectory
-        let downloadTime = try await clock.measure { directory = try await AsrModels.download(version: version) }
+        let downloadTime = try await clock.measure {
+            if !isAppModel { directory = try await AsrModels.download(version: version) }
+        }
         let next = AsrManager(config: .default)
         let loadTime = try await clock.measure {
-            let models = try await AsrModels.load(from: directory, version: version)
+            let models: AsrModels
+            if isAppModel {
+                do {
+                    models = try AsrModels.loadLocal(from: directory, version: version)
+                } catch {
+                    throw ParakeetVariantError.appModelUnusable("the model didn't load (\(error.localizedDescription))")
+                }
+            } else {
+                models = try await AsrModels.load(from: directory, version: version)
+            }
             try await next.loadModels(models)
             var state = TdtDecoderState.make(decoderLayers: await next.decoderLayerCount)
             _ = try await next.transcribe([Float](repeating: 0, count: 16_000), decoderState: &state, language: nil)

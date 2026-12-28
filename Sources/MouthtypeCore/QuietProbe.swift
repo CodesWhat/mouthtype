@@ -5,48 +5,48 @@ import WhisperKit
 
 /// What one engine did with a take, and the numbers its gates compared, for `mouthtype-bench quiet-eval`. The app never
 /// calls this. Every verdict comes from the engine's own functions.
-public struct QuietHearing: Sendable, Equatable {
+package struct QuietHearing: Sendable, Equatable {
     /// Parakeet's voice activity check.
-    public struct SpeechCheck: Sendable, Codable, Equatable {
-        public var heard: Bool
+    package struct SpeechCheck: Sendable, Codable, Equatable {
+        package var heard: Bool
         /// The highest chunk probability among the audio the check looked at.
-        public var maxProbability: Float
-        public var threshold: Float
+        package var maxProbability: Float
+        package var threshold: Float
     }
 
     /// One Whisper segment as the silent-span filter saw it.
-    public struct Span: Sendable, Codable, Equatable {
-        public var start: Double
-        public var end: Double
-        public var text: String
-        public var silent: Bool
+    package struct Span: Sendable, Codable, Equatable {
+        package var start: Double
+        package var end: Double
+        package var text: String
+        package var silent: Bool
         /// Frame RMS, over the span and `SilentSpans.margin` on each side.
-        public var loudestFrame: Float
-        public var threshold: Float
+        package var loudestFrame: Float
+        package var threshold: Float
         /// Loudest frame over the 10th percentile frame, as recorded and filtered. Nil when that percentile is zero.
-        public var flatRatio: Float?
-        public var filteredFlatRatio: Float?
+        package var flatRatio: Float?
+        package var filteredFlatRatio: Float?
         /// What WhisperKit's own no-speech and low-probability checks read.
-        public var noSpeechProbability: Float
-        public var averageLogProbability: Float
+        package var noSpeechProbability: Float
+        package var averageLogProbability: Float
     }
 
     /// What the app's engine returns for the take.
-    public var transcription: Transcription
-    public var speechCheck: SpeechCheck?
+    package var transcription: Transcription
+    package var speechCheck: SpeechCheck?
     /// Whisper's text before the silent-span filter. Nil for other engines.
-    public var decodedText: String?
-    public var spans: [Span] = []
+    package var decodedText: String?
+    package var spans: [Span] = []
 }
 
 /// The frame levels the trimmer and the voiced count compare. For reporting: the verdicts come from those two.
-public struct QuietLevels: Sendable, Codable, Equatable {
+package struct QuietLevels: Sendable, Codable, Equatable {
     /// RMS of the loudest whole 10 ms frame.
-    public var loudestFrame: Float
-    public var trimThreshold: Float
-    public var voicedThresholdDb: Double
+    package var loudestFrame: Float
+    package var trimThreshold: Float
+    package var voicedThresholdDb: Double
 
-    public static func of(_ samples: [Float], features: AudioFeatures) -> QuietLevels {
+    package static func of(_ samples: [Float], features: AudioFeatures) -> QuietLevels {
         let loudest = SilentSpans.levels(of: samples, preEmphasis: 0).prefix(samples.count / SilenceTrimmer.frameLength).max() ?? 0
         let loudestDb = max(AudioFeatures.silenceDb, 20 * log10(max(Double(loudest), 1e-9)))
         return QuietLevels(
@@ -58,9 +58,9 @@ public struct QuietLevels: Sendable, Codable, Equatable {
     }
 }
 
-public enum QuietProbe {
+package enum QuietProbe {
     /// Runs `engine` on an already trimmed take, in English with no saved words.
-    public static func hear(_ samples: [Float], engine: any Transcriber) async throws -> QuietHearing {
+    package static func hear(_ samples: [Float], engine: any Transcriber) async throws -> QuietHearing {
         if let parakeet = engine as? ParakeetEngine { return try await parakeet.quietHearing(samples) }
         if let whisper = engine as? WhisperEngine { return try await whisper.quietHearing(samples) }
         return QuietHearing(transcription: try await engine.transcribe(samples: samples, language: .english))

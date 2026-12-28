@@ -181,6 +181,7 @@ struct QuietEvalCommand: AsyncParsableCommand {
 
         var outcomes: [QuietOutcome] = []
         for id in engines.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            BenchEngines.protectInstalledModel(for: id)
             let engine = try EngineCatalog.make(id: id)
             try await engine.prepare()
             for (index, clip) in chosen.enumerated() {
