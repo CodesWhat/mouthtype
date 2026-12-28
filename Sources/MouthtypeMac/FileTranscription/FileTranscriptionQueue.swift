@@ -79,6 +79,9 @@ final class FileTranscriptionQueue {
     /// The row the user picked. Until then the shown file follows the running one.
     private var picked: Item.ID?
     private var latest: Item.ID?
+    /// Asks before a run replaces transcripts that haven't been copied or saved, given their file names. The window sets it,
+    /// since it has somewhere to put the question. With no one to ask, the run goes ahead.
+    @ObservationIgnored var askToReplace: (@MainActor ([String], @escaping @MainActor (Bool) -> Void) -> Void)?
     @ObservationIgnored private let makeJob: @MainActor () throws -> AudioFileTranscription
     @ObservationIgnored private let canBegin: @MainActor () -> Bool
     @ObservationIgnored private let activityChanged: @MainActor () -> Void
@@ -148,6 +151,7 @@ final class FileTranscriptionQueue {
     @discardableResult
     func add(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty else { return false }
+        var again: [Item] = []
         for url in urls {
             let key = url.isFileURL ? url.standardizedFileURL.resolvingSymlinksInPath().path : url.absoluteString
             let isFolder = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == false
@@ -155,11 +159,8 @@ final class FileTranscriptionQueue {
             if let index = items.firstIndex(where: { $0.key == key }) {
                 if isSupported {
                     items[index].isSupported = true
-                    if Self.isDone(items[index]), items[index].model.changedOnDisk {
-                        items[index].model.requeue()
-                    } else {
-                        requeue(items[index])
-                    }
+                    let item = items[index]
+                    if Self.isDone(item) && item.model.changedOnDisk || wantsAnotherRun(item) { again.append(item) }
                 }
                 continue
             }
@@ -167,6 +168,7 @@ final class FileTranscriptionQueue {
             if !isSupported { model.reject() }
             items.append(Item(key: key, isSupported: isSupported, model: model))
         }
+        runAgain(again)
         startNext()
         return true
     }
@@ -192,8 +194,8 @@ final class FileTranscriptionQueue {
     }
 
     func retry(_ id: Item.ID) {
-        guard let item = item(id) else { return }
-        requeue(item)
+        guard let item = item(id), wantsAnotherRun(item) else { return }
+        runAgain([item])
         startNext()
     }
 
@@ -222,6 +224,30 @@ final class FileTranscriptionQueue {
     func moveSelection(by offset: Int) {
         guard let index = items.firstIndex(where: { $0.id == shown?.id }) else { return }
         picked = items[min(max(index + offset, 0), items.count - 1)].id
+    }
+
+    /// What the "Name speakers" sheet opens with, or nil when the file has nothing to name. The window stays on that file.
+    func speakerNaming(_ id: Item.ID) -> SpeakerNaming? {
+        guard let item = item(id), item.model.canNameSpeakers else { return nil }
+        select(id)
+        return SpeakerNaming(itemID: id, filename: item.model.filename, revision: item.model.revision, speakers: item.model.speakers)
+    }
+
+    /// Why the sheet's names can't go on the transcript it was opened for. Nil when they can.
+    func namingBlocker(_ naming: SpeakerNaming) -> String? {
+        guard let item = item(naming.itemID) else { return "This file is no longer in the list, so these names can\u{2019}t be saved." }
+        if item.model.revision != naming.revision {
+            return "This transcript changed while this was open, so these names can\u{2019}t be saved to it. Copy any you want to keep."
+        }
+        if !item.model.canNameSpeakers { return "This file is being transcribed again, so these names can\u{2019}t be saved now." }
+        return nil
+    }
+
+    /// Puts the sheet's names on the transcript it was opened for, whichever file is shown. False when that can't be done.
+    @discardableResult
+    func apply(_ naming: SpeakerNaming) -> Bool {
+        guard namingBlocker(naming) == nil, let item = item(naming.itemID) else { return false }
+        return item.model.nameSpeakers(naming.names, revision: naming.revision)
     }
 
     /// Writes every ready transcript into `folder` as `<source name>.<ext>`. An existing name gets " 2", " 3" and so on,
@@ -257,8 +283,26 @@ final class FileTranscriptionQueue {
         }
     }
 
-    private func requeue(_ item: Item) {
-        if item.canRetry || canRunAgain(item) { item.model.requeue() }
+    private func wantsAnotherRun(_ item: Item) -> Bool { item.canRetry || canRunAgain(item) }
+
+    /// Puts files back in line. Those holding a transcript that hasn't been copied or saved are asked about first, and the
+    /// answer only counts for the transcript the question was about.
+    private func runAgain(_ again: [Item]) {
+        var unsaved: [Item] = []
+        for item in again {
+            if askToReplace == nil || !item.model.isUnsaved {
+                item.model.requeue()
+            } else if !unsaved.contains(where: { $0.id == item.id }) {
+                unsaved.append(item)
+            }
+        }
+        guard !unsaved.isEmpty else { return }
+        let revisions = Dictionary(uniqueKeysWithValues: unsaved.map { ($0.id, $0.model.revision) })
+        askToReplace?(unsaved.map(\.model.filename)) { [weak self] replace in
+            guard let self, replace else { return }
+            for item in self.items where revisions[item.id] == item.model.revision { item.model.requeue() }
+            self.startNext()
+        }
     }
 
     private static func isDone(_ item: Item) -> Bool { item.model.state == .finished || item.model.state == .empty }

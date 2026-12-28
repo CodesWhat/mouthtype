@@ -23,8 +23,45 @@ public struct SpeakerTurn: Sendable, Equatable {
         self.words = words
     }
 
-    public var label: String { "Speaker \(speaker)" }
+    /// What this person was called after the run. It is only ever set through `rename`, so it is always clean.
+    public private(set) var name: String?
+    public var label: String { name ?? "Speaker \(speaker)" }
     public var text: String { SubtitleFormatter.joined(words) }
+
+    /// Calls the speaker `raw`, cleaned by `SpeakerName`. A name with nothing left goes back to the number.
+    public mutating func rename(_ raw: String) { name = SpeakerName.clean(raw) }
+}
+
+/// What a typed speaker name may hold before it goes into a transcript or a subtitle file.
+public enum SpeakerName {
+    public static let maximumCharacters = 60
+    /// Subtitle markup: tags and the arrow of a time line, and the override codes and `\N` breaks some players read in SRT.
+    private static let markup: Set<Unicode.Scalar> = ["<", ">", "{", "}", "\\"]
+
+    /// `raw` as one trimmed line of at most 60 characters with nothing invisible in it, or nil when nothing is left.
+    public static func clean(_ raw: String) -> String? {
+        var kept = String.UnicodeScalarView()
+        for scalar in raw.unicodeScalars {
+            // Line breaks, tabs and the line and paragraph separators all count as whitespace.
+            if scalar.properties.isWhitespace {
+                kept.append(" ")
+            } else if isVisible(scalar), !markup.contains(scalar) {
+                kept.append(scalar)
+            }
+        }
+        let line = String(kept).split(separator: " ").joined(separator: " ")
+        let cut = String(line.prefix(maximumCharacters)).trimmingCharacters(in: .whitespaces)
+        return cut.isEmpty ? nil : cut
+    }
+
+    private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
+        // The blank Braille cell is a symbol that draws nothing.
+        if scalar.properties.isDefaultIgnorableCodePoint || scalar == "\u{2800}" { return false }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .surrogate, .privateUse, .unassigned: return false
+        default: return true
+        }
+    }
 }
 
 /// Matches transcript words to the speaker spans a diarizer found, and turns the result into labeled text.

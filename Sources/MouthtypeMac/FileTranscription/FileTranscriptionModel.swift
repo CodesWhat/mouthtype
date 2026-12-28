@@ -41,9 +41,9 @@ final class FileTranscriptionModel {
     /// Word timings behind `text`, in seconds from the start of the file. Empty when the engine gave none.
     private(set) var words: [WordTiming] = []
     private(set) var errorMessage: String?
-    /// True from a run that completed with text until that text has been copied or saved.
+    /// True from a run that completed with text, or a speaker rename, until that text has been copied or saved.
     private(set) var isUnsaved = false
-    /// Counts the completed runs, so saving an older snapshot doesn't settle a newer transcript.
+    /// Counts the completed runs and speaker renames, so saving an older snapshot doesn't settle a newer transcript.
     private(set) var revision = 0
     /// The "Identify speakers" setting of the last run that completed. Nil until one has.
     private(set) var completedWithSpeakers: Bool?
@@ -191,6 +191,37 @@ final class FileTranscriptionModel {
         guard isBusy else { return }
         state = .cancelling
         task?.cancel()
+    }
+
+    /// The people in the transcript, in number order.
+    var speakers: [TranscriptSpeaker] {
+        var first: [Int: SpeakerTurn] = [:]
+        for turn in speakerTurns where first[turn.speaker] == nil { first[turn.speaker] = turn }
+        return first.keys.sorted().compactMap { number in
+            first[number].map {
+                TranscriptSpeaker(number: number, name: $0.name, firstLine: SubtitleFormatter.cues(from: $0.words).first?.text ?? "")
+            }
+        }
+    }
+
+    /// Naming needs a labeled transcript that no run is about to replace.
+    var canNameSpeakers: Bool { !speakerTurns.isEmpty && !isBusy && state != .idle }
+
+    /// Calls the speakers of the transcript `revision` by `names`, keyed by speaker number. Only the labels change. Returns
+    /// false, changing nothing, when that transcript has been replaced or is about to be.
+    @discardableResult
+    func nameSpeakers(_ names: [Int: String], revision: Int) -> Bool {
+        guard revision == self.revision, canNameSpeakers else { return false }
+        var turns = speakerTurns
+        for index in turns.indices {
+            if let name = names[turns[index].speaker] { turns[index].rename(name) }
+        }
+        guard turns != speakerTurns else { return true }
+        speakerTurns = turns
+        text = SpeakerLabeling.text(turns)
+        self.revision += 1
+        isUnsaved = true
+        return true
     }
 
     func copy() {

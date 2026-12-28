@@ -33,6 +33,10 @@ import SwiftUI
         window.setContentSize(FileTranscriptionView.size)
         window.delegate = self
         window.center()
+        queue.askToReplace = { [weak self] filenames, answer in
+            guard let window = self?.window else { return answer(false) }
+            FileTranscriptionPanels.replaceAlert(filenames).beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+        }
     }
 
     required init?(coder: NSCoder) { nil }

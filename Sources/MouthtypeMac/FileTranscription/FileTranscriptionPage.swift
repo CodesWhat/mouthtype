@@ -50,6 +50,20 @@ import UniformTypeIdentifiers
         return alert
     }
 
+    /// Asked before a run replaces transcripts that haven't been copied or saved.
+    static func replaceAlert(_ filenames: [String]) -> NSAlert {
+        let alert = NSAlert()
+        let one = filenames.count == 1
+        alert.messageText = "Replace \(filenames.count) unsaved \(one ? "transcript" : "transcripts")?"
+        alert.informativeText =
+            "\(filenames.joined(separator: ", ")) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
+            + "Running again replaces \(one ? "it" : "them"), including any speaker names."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Run Again").hasDestructiveAction = true
+        makeCancelDefault(alert)
+        return alert
+    }
+
     /// Asked when quitting would lose transcripts or unfinished files. At least one count is above zero.
     static func quitAlert(_ losses: FileTranscriptionQueue.QuitLosses) -> NSAlert {
         func files(_ count: Int) -> String { "\(count) \(count == 1 ? "file" : "files")" }
@@ -200,6 +214,8 @@ struct FileTranscriptionView: View {
     var save: () -> Void
     var saveAll: () -> Void
     var clearFinished: () -> Void
+    /// Set while the "Name speakers" sheet is up. It stays with the file and transcript it was opened for.
+    @State private var naming: SpeakerNaming?
 
     private var model: FileTranscriptionModel? { queue.shown?.model }
     /// With one file the window has no list.
@@ -247,6 +263,7 @@ struct FileTranscriptionView: View {
         .foregroundStyle(DesignPalette.ink)
         .tint(SettingsTheme.control)
         .dropDestination(for: URL.self) { urls, _ in queue.add(urls) }
+        .sheet(item: $naming) { draft in SpeakerNamesSheet(queue: queue, naming: draft) { naming = nil } }
     }
 
     // MARK: File row
@@ -378,7 +395,14 @@ struct FileTranscriptionView: View {
                 Text(wordsTitle).designEyebrow().accessibilityIdentifier("file-count")
                 Spacer(minLength: 8)
                 Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8)
-            }.padding(.horizontal, 16).padding(.vertical, 10)
+                if named, let item = queue.shown {
+                    Button("Name speakers") { naming = queue.speakerNaming(item.id) }.buttonStyle(.designSecondary).fixedSize()
+                        .disabled(!item.model.canNameSpeakers).accessibilityIdentifier("file-name-speakers")
+                        .padding(.leading, 4)
+                }
+            }
+            // The button is taller than the line, so the header gives up padding rather than the transcript losing height.
+            .padding(.leading, 16).padding(.trailing, named ? 8 : 16).padding(.vertical, named ? 4 : 10)
             DesignHairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -407,6 +431,9 @@ struct FileTranscriptionView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
     }
+
+    /// Whether the shown transcript has speakers to name.
+    private var named: Bool { model?.speakerTurns.isEmpty == false }
 
     private var wordsTitle: String {
         guard let model, model.hasResult else { return "Transcript" }

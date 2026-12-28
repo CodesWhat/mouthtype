@@ -17,7 +17,7 @@ With two or more files, the window lists them with a status for each. You can ad
 - **Pause** lets the running file finish and then stops, so you can dictate. **Resume** carries on with the next waiting file.
 - **Cancel** stops the running file and pauses the rest.
 - **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting or running does nothing.
-- **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays.
+- **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays. If the transcript you have is unsaved, Mouthtype asks before it starts, because the new one replaces it.
 - **Unsupported files** and folders in a drop are listed as Failed, with the reason.
 - **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. A single waiting file has no list, so it has a **Remove** button beside it. **Clear Finished** removes the files that are done, and asks first if that would drop a transcript you haven't copied or saved. Neither touches anything on disk.
 - **Save All…** appears once two or more transcripts are ready. Pick a folder and one format, and each transcript is written as the source file's name with `.txt`, `.srt` or `.vtt`. Nothing is overwritten: a name that is taken gets " 2", " 3" and so on. SRT and WebVTT skip files with no word timings and say which.
@@ -28,7 +28,9 @@ The list is kept while Mouthtype is running, and quitting clears it.
 
 ## Unsaved transcripts
 
-A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save All…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save All skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
+A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save All…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save All skips. Naming speakers makes a transcript unsaved again. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
+
+- **Running again** asks first when it would replace an unsaved transcript, whether you press **Run Again** or **Try Again** or add the file again. Cancel keeps the transcript you have.
 
 - **Quitting** asks first while there are unsaved transcripts, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
 - **Installing an update** waits while files are running or waiting, paused ones included, and while any transcript is unsaved. Copy or save the transcripts, and finish or remove the waiting files. The install then goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime. If you quit while an install is still waiting, the update installs as Mouthtype closes and it doesn't reopen.
@@ -50,6 +52,18 @@ Turn on **Identify speakers** in the window to label who is talking. It is off b
 - **Off means unchanged.** With the checkbox off, the text and every export are exactly what they were before.
 
 The 2-hour and 4 GB limits apply as usual. The model comes from `FluidInference/speaker-diarization-coreml` at a pinned commit in `ModelPins`.
+
+## Name speakers (unreleased)
+
+When a transcript has speaker labels, **Name speakers** appears above it. It opens a sheet that lists each speaker with the first thing they said and a box for their name. Press **Save**, or <kbd>Command</kbd>+<kbd>Return</kbd>. <kbd>Escape</kbd> or **Cancel** closes it without changing anything.
+
+- **Where names show.** The transcript, **Copy**, the Text, SRT and WebVTT saves and **Save All…** use them. The words and their timings stay as they were.
+- **Saving again.** A transcript you had already copied or saved counts as unsaved once you name someone. Copy or save it again to get the names.
+- **What a name can hold.** One line of up to 60 characters. Line breaks become spaces, and invisible characters and `< > { } \` are dropped, so a name can't break a subtitle file. An empty box goes back to `Speaker 1`.
+- **Same name twice.** Two speakers with the same name stay two speakers in the sheet, so you can tell them apart again later.
+- **This transcript only.** Names aren't remembered for other files, and nothing is stored beyond the transcript in the window. Running the file again starts over with `Speaker 1`.
+- **If the transcript changes** while the sheet is open, or the file is being transcribed again, the sheet says so and won't save. What you typed stays in the boxes.
+- **Not in Terminal or automation.** `mouthtype transcribe`, the local API and MCP keep the numbered labels, and JSON output is the same as before.
 
 ## Limits
 
