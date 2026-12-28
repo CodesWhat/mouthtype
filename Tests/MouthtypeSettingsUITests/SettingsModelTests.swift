@@ -40,4 +40,68 @@ import Testing
         diagnostics.latency = nil
         #expect(withRow > height(), "the Speed row only shows with a summary")
     }
+
+    @Test func refreshReloadsTheAutoDetectList() throws {
+        let fixture = try SettingsTransferFixture()
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        model.setAutoDetectLanguages([.english])
+        DictationLanguageSetting.setAutoDetectLanguages([.french], in: fixture.defaults)
+        let told = fixture.calls.languages.count
+        model.refresh()
+        #expect(model.autoDetectLanguages == [.french] && fixture.calls.languages.count == told + 1)
+        // Picking the old list again is a change.
+        model.setAutoDetectLanguages([.english])
+        #expect(DictationLanguageSetting.savedAutoDetectLanguages(fixture.defaults) == [.english])
+    }
+
+    @Test func anOpenOrUnsavedLibraryEditorCountsAsEditing() throws {
+        let folder = TestScratch.folder("library-editing")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let spellings = SpellingEditor(store: FileVocabulary(url: folder.appendingPathComponent("dictionary.json")))
+        let phrases = PhraseEditor(store: FilePhrases(url: folder.appendingPathComponent("phrases.json")))
+        let transforms = CustomTransformEditor(store: CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json")))
+        let model = SettingsModel(
+            defaults: TestDefaults.make("SettingsModelEditing"), spellings: spellings, phrases: phrases, customTransforms: transforms)
+        #expect(!model.isEditingLibrary)
+
+        spellings.newSpelling()
+        #expect(model.isEditingLibrary)
+        spellings.written = "Sean"
+        spellings.save()
+        #expect(!model.isEditingLibrary)
+        spellings.select(try #require(spellings.words.first))
+        #expect(model.isEditingLibrary && !spellings.isDirty)
+        spellings.cancel()
+
+        phrases.newPhrase()
+        #expect(model.isEditingLibrary)
+        phrases.trigger = "sig"
+        phrases.expansion = "Regards"
+        phrases.save()
+        phrases.cancel()
+        #expect(!model.isEditingLibrary)
+        phrases.select(try #require(phrases.items.first))
+        #expect(model.isEditingLibrary && !phrases.isDirty)
+        phrases.endEditing()
+        #expect(!model.isEditingLibrary)
+        phrases.expansion = "Best"
+        #expect(model.isEditingLibrary, "unsaved with no sheet")
+        phrases.cancel()
+
+        transforms.newTransform()
+        #expect(model.isEditingLibrary)
+        transforms.name = "Bullets"
+        transforms.instruction = "Make a list"
+        transforms.save()
+        transforms.cancel()
+        #expect(!model.isEditingLibrary)
+        transforms.select(try #require(transforms.items.first))
+        #expect(model.isEditingLibrary && !transforms.isDirty)
+        transforms.endEditing()
+        transforms.name = "Numbered"
+        #expect(model.isEditingLibrary, "unsaved with no sheet")
+        transforms.cancel()
+        #expect(!model.isEditingLibrary)
+    }
 }

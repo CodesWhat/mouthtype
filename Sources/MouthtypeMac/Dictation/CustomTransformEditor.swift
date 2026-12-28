@@ -12,6 +12,8 @@ import Observation
     var instruction = ""
     private(set) var error: String?
     private(set) var loadFailed = false
+    /// True while its New or Edit sheet is up.
+    private(set) var isEditing = false
     /// Called after the saved list changes, so a menu built from it can refresh.
     @ObservationIgnored var onChanged: () -> Void = {}
 
@@ -43,19 +45,25 @@ import Observation
     func select(_ transform: CustomTransform) {
         guard !isDirty else { return }
         setDraft(transform)
+        isEditing = true
         error = nil
     }
 
     func newTransform() {
         guard !isDirty else { return }
         setDraft(nil)
+        isEditing = true
         error = nil
     }
 
     func cancel() {
         setDraft(original)
         error = nil
+        isEditing = false
     }
+
+    /// The sheet went away with its page, which keeps the draft.
+    func endEditing() { isEditing = false }
 
     func save() {
         guard canSave else { return }

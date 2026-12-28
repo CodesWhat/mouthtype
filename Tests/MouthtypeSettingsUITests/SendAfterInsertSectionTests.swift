@@ -121,4 +121,43 @@ import Testing
             _ = try SettingsRender.render(SendAfterInsertSection(model: model).panelRows(model).padding(20), dark: false, size: NSSize(width: 720, height: 420))
         }
     }
+
+    @Test func anUnsavedSpokenPhraseDraftHoldsBackImportAndSync() throws {
+        try throwaway { defaults in
+            let model = SettingsModel(defaults: defaults)
+            model.setSpokenSendEnabled(true)
+            model.spokenSendDraft = "send it, send message,"
+            #expect(model.transfer.blockReason == nil)
+            model.dropUnchangedDrafts()
+            #expect(model.spokenSendDraft == nil)
+            model.spokenSendDraft = "ship it"
+            model.dropUnchangedDrafts()
+            #expect(model.spokenSendDraft == "ship it")
+            #expect(model.transfer.blockReason == "Save or discard the phrase you're editing first.")
+            model.setSpokenSendEnabled(false)
+            #expect(model.transfer.blockReason == nil, "the field isn't shown")
+        }
+    }
+
+    @Test func theSpokenPhraseDraftGoesWithTheSection() async throws {
+        let name = TestDefaults.name("SendAfterInsertSectionTests")
+        let defaults = try #require(TestDefaults.suite(name))
+        let model = SettingsModel(defaults: defaults)
+        model.setSpokenSendEnabled(true)
+        let host = NSHostingView(rootView: AnyView(SendAfterInsertSection(model: model)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        model.spokenSendDraft = "ship it"
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.spokenSendDraft == "ship it")
+        host.rootView = AnyView(EmptyView())
+        for _ in 0..<400 where model.spokenSendDraft != nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.spokenSendDraft == nil)
+    }
 }

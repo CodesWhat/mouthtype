@@ -405,6 +405,7 @@ private struct Rig {
         #expect(rig.state.notices == ["Couldn't update the dictionary"])
         await rig.settle { rig.store.accepted == [nil] && rig.traces.contains("offer ended: replaced") }
         #expect(try String(contentsOf: rig.ledger.url, encoding: .utf8).contains(#""declines" : 0"#))
+        #expect(rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"), "no hour's wait to be asked again")
     }
 
     @Test func notNowSavesNothingAndCountsAgainstThePair() async throws {

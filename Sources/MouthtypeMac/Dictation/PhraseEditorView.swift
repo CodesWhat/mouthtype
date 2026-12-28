@@ -54,6 +54,8 @@ struct PhraseEditorView: View {
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             PhraseFormSheet(editor: editor) { sheetOpen = false }
+                // `onDismiss` doesn't run when the page goes from under the sheet.
+                .onDisappear { editor.endEditing() }
         }
         .confirmationDialog(
             "Delete this phrase?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

@@ -10,6 +10,8 @@ import Observation
     var expansion = ""
     private(set) var error: String?
     private(set) var loadFailed = false
+    /// True while its New or Edit sheet is up.
+    private(set) var isEditing = false
 
     var isDirty: Bool { trigger != (original?.trigger ?? "") || expansion != (original?.expansion ?? "") }
     var canSave: Bool {
@@ -50,19 +52,25 @@ import Observation
     func select(_ phrase: Snippet) {
         guard !isDirty else { return }
         setDraft(phrase)
+        isEditing = true
         error = nil
     }
 
     func newPhrase() {
         guard !isDirty else { return }
         setDraft(nil)
+        isEditing = true
         error = nil
     }
 
     func cancel() {
         setDraft(original)
         error = nil
+        isEditing = false
     }
+
+    /// The sheet went away with its page, which keeps the draft.
+    func endEditing() { isEditing = false }
 
     func save() {
         guard canSave else { return }

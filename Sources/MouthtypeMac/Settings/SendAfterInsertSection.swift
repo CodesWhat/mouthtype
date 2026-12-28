@@ -5,7 +5,6 @@ import SwiftUI
 struct SendAfterInsertSection: View {
     @Environment(\.designReading) private var reading
     @Bindable var model: SettingsModel
-    @State private var phraseDraft: String?
     @FocusState private var phrasesFocused: Bool
 
     var body: some View {
@@ -40,16 +39,18 @@ struct SendAfterInsertSection: View {
                 }
             }
         }.id(AdvancedSection.voice)
+            // What was typed and not saved goes with the view, or it would keep holding imports and sync back.
+            .onDisappear { model.spokenSendDraft = nil }
     }
 
     private var phraseBinding: Binding<String> {
-        Binding(get: { phraseDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { phraseDraft = $0 })
+        Binding(get: { model.spokenSendDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { model.spokenSendDraft = $0 })
     }
 
     private func commitPhrases() {
-        guard let draft = phraseDraft else { return }
+        guard let draft = model.spokenSendDraft else { return }
         model.setSpokenSendPhrases(draft)
-        phraseDraft = nil
+        model.spokenSendDraft = nil
     }
 
     private var addButton: some View {

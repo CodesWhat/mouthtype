@@ -39,6 +39,7 @@ struct CustomTransformsList: View {
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             CustomTransformSheet(editor: editor) { sheetOpen = false }
+                .onDisappear { editor.endEditing() }
         }
         .confirmationDialog(
             "Delete this transform?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
