@@ -667,6 +667,35 @@ import Testing
         #expect(await rig.events(4) == ["pressed", "locked", "pressed", "locked"])
     }
 
+    @Test func changingAKeyStillDownLeavesAnotherSourcesHoldAlone() async throws {
+        let rig = try makeRig()
+        defer { rig.service.stop() }
+        await rig.down(.key)
+        rig.send(.keyDown, 49)
+        // The menu stops the take the key locked, with the key still down.
+        rig.service.releaseLock()
+        rig.wait(1)
+        await rig.down(.shortcut)
+        rig.wait(1)
+        rig.service.switchTriggerKey(.f14)
+        #expect(await rig.events(3) == ["pressed", "locked", "pressed"])
+        #expect(rig.recording)
+    }
+
+    /// A stale press would read the new registration's held key as one whose release was lost.
+    @Test func aPressQueuedBeforeTheTapsCameDownDoesntEndTheNextOne() async throws {
+        let rig = try makeRig(.shortcut(Self.commandD))
+        defer { rig.service.stop() }
+        await rig.drain()
+        rig.trigger.press()
+        rig.system.isProcessTrusted = false
+        rig.service.accessibilityChanged(false)
+        // Handled at once, ahead of what the taps' consumer still has.
+        rig.trigger.press()
+        #expect(await rig.events(1) == ["pressed"])
+        #expect(rig.recording)
+    }
+
     @Test func aButtonStopsALockedTakeWhateverElseIsHeld() async throws {
         let rig = try makeRig(.shortcut(Self.commandD))
         defer { rig.service.stop() }

@@ -354,9 +354,10 @@ final class UntrustedSystem: HotkeySystem {
         let rig = Rig(.shortcut(Self.commandD), mode: from)
         defer { rig.service.stop() }
         // Start Dictation from the menu or automation.
-        rig.service.adoptLockedRecording(startedAt: 0)
+        rig.service.adoptLockedRecording(startedAt: 7)
         try rig.service.switchRecordingMode(to)
         try rig.service.start()
+        #expect(rig.service.lockedTakeStart == 7)
         // The key still ends the take, so nothing was cancelled ahead of it.
         rig.press()
         #expect(await rig.next() == "released")
@@ -366,9 +367,10 @@ final class UntrustedSystem: HotkeySystem {
         let mouse = try #require(MouseTrigger.allCases.first { $0 != .none })
         let rig = Rig(.shortcut(Self.commandD))
         defer { rig.service.stop() }
-        rig.service.adoptLockedRecording(startedAt: 0)
+        rig.service.adoptLockedRecording(startedAt: 7)
         try rig.service.switchMouseTrigger(mouse)
         try rig.service.start()
+        #expect(rig.service.lockedTakeStart == 7)
         rig.press()
         #expect(await rig.next() == "released")
     }
@@ -597,8 +599,9 @@ final class UntrustedSystem: HotkeySystem {
             let service = try #require(rig.services.first)
             var events = service.events.makeAsyncIterator()
             // Start Dictation, or a tone shortcut.
-            service.adoptLockedRecording(startedAt: 0)
+            service.adoptLockedRecording(startedAt: 7)
             rig.grant(true)
+            #expect(service.lockedTakeStart == 7)
             #expect(service.isRunning)
             #expect(service.keyTapInstalled)
             // The remapped key ends the take, so nothing was cancelled ahead of it.
@@ -752,11 +755,11 @@ final class UntrustedSystem: HotkeySystem {
             defer { rig.services.forEach { $0.stop() } }
             rig.grant(false)
             let service = try #require(rig.services.first)
-            service.adoptLockedRecording(startedAt: 0)
+            service.adoptLockedRecording(startedAt: 7)
             rig.system.isProcessTrusted = true
             rig.system.refusesTaps = true
             #expect(rig.delegate.activateRecordingMode(mode).error != nil)
-            #expect(service.holdsLockedTake)
+            #expect(service.lockedTakeStart == 7)
         }
     }
 
