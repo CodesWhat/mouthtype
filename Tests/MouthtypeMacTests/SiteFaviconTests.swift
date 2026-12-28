@@ -137,7 +137,9 @@ private func store(
 @Suite(.serialized) @MainActor struct StyleMemberIconFetchTests {
     private func fetches(for members: [StyleMember]) async -> [String] {
         let calls = Calls()
-        let store = store(tempDirectory(), calls: calls) { _ in nil }
+        let directory = tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = store(directory, calls: calls) { _ in nil }
         for member in members {
             let host = NSHostingView(rootView: StyleMemberIcon(member: member).environment(\.siteFavicons, store))
             host.frame = NSRect(x: 0, y: 0, width: 40, height: 40)
@@ -146,6 +148,10 @@ private func store(
             host.layoutSubtreeIfNeeded()
             try? await Task.sleep(nanoseconds: 400_000_000)
             withExtendedLifetime(window) {}
+        }
+        // A row's fetch outlives the wait above and writes its miss when it ends, so it is joined before the folder goes.
+        if !calls.all.isEmpty {
+            for domain in members.flatMap(\.keys) { _ = await store.image(for: domain) }
         }
         return calls.all
     }

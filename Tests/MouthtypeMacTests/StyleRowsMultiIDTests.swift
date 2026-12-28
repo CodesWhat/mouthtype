@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -12,7 +13,7 @@ import MouthtypeCore
     }
 
     private func model() -> SettingsModel {
-        SettingsModel(defaults: UserDefaults(suiteName: "mouthtype.style-rows.\(UUID().uuidString)")!)
+        SettingsModel(defaults: TestDefaults.make("mouthtype.style-rows"))
     }
 
     @Test func oneInstalledIDGetsTheOnlyRowAndEditsOnlyThatID() {

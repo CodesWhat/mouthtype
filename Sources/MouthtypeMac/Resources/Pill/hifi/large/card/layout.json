@@ -1,0 +1,114 @@
+{
+ "version": 1,
+ "sprites": {
+  "frame": {
+   "file": "frame.png",
+   "w": 48,
+   "h": 48,
+   "slices": {
+    "left": 8,
+    "top": 8,
+    "right": 8,
+    "bottom": 8
+   }
+  },
+  "close_up": {
+   "file": "close_up.png",
+   "w": 25,
+   "h": 25
+  },
+  "close_down": {
+   "file": "close_down.png",
+   "w": 25,
+   "h": 25
+  },
+  "button_up": {
+   "file": "button_up.png",
+   "w": 16,
+   "h": 16,
+   "slices": {
+    "left": 4,
+    "top": 4,
+    "right": 4,
+    "bottom": 4
+   }
+  },
+  "button_down": {
+   "file": "button_down.png",
+   "w": 16,
+   "h": 16,
+   "slices": {
+    "left": 4,
+    "top": 4,
+    "right": 4,
+    "bottom": 4
+   }
+  },
+  "vfd": {
+   "file": "vfd.png",
+   "w": 16,
+   "h": 16,
+   "slices": {
+    "left": 4,
+    "top": 4,
+    "right": 4,
+    "bottom": 4
+   }
+  }
+ },
+ "metrics": {
+  "width": 448,
+  "titleBar": 48,
+  "margin": 12,
+  "plate": {
+   "x": 25,
+   "y": 16
+  },
+  "close": {
+   "right": 12,
+   "y": 11,
+   "hitW": 48,
+   "hitH": 48
+  },
+  "vfd": {
+   "gapTop": 0,
+   "ring": 5,
+   "padX": 8,
+   "padY": 9,
+   "lineGap": 8,
+   "barGap": 9,
+   "barH": 5,
+   "barSegW": 7,
+   "barSegGap": 3
+  },
+  "button": {
+   "h": 37,
+   "minW": 96,
+   "padX": 18,
+   "gap": 11,
+   "gapTop": 12,
+   "labelPressedDy": 1
+  },
+  "bottomPad": 12,
+  "warnGap": 9,
+  "maxLines": 5
+ },
+ "colors": {
+  "metal": "#2c2e33",
+  "metal_hi": "#5c6068",
+  "metal_lo": "#0b0c0e",
+  "metal_edge": "#050506",
+  "engrave": "#9aa0aa",
+  "engrave_dim": "#5d616a",
+  "cap": "#3a3d43",
+  "cap_hi": "#6a6e76",
+  "cap_lo": "#141518",
+  "ink": "#d0d4dc",
+  "vfd_bg": "#080b0a",
+  "vfd": "#ffb02e",
+  "led_on": "#ff3b2e",
+  "led_hi": "#ffa090",
+  "seg_off": "#2e2008",
+  "engrave_hi": "#f4f5f7"
+ }
+}

@@ -9,22 +9,41 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         level: { SmartTestOptions.modelLevel(in: CommandLine.arguments, saved: CleanupSettings.load().level) },
         budget: SmartTestOptions.budget(in: CommandLine.arguments)
     )
-    private let dictionary = FileVocabulary()
-    private let phrases = FilePhrases()
-    private let customTransformStore = CustomTransformStore()
+    /// Variables so tests can point them at their own files before first use.
+    lazy var dictionary = FileVocabulary()
+    lazy var phrases = FilePhrases()
+    lazy var customTransformStore = CustomTransformStore()
     private let diagnostics = SettingsDiagnostics()
+    /// One for the app: the controller sends it take events and Settings chooses its script.
+    private lazy var dictationHook = DictationHook()
     private lazy var setupModel = SetupModel(
-        diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake,
+        diagnostics: diagnostics, engine: engineHost, microphone: micCapture.preparation, cleanup: cleanerHost, testTake: setupTestTake, micCheck: setupMicCheck,
         onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() })
     private lazy var setupTestTake: SetupTestTake = {
         let take = SetupTestTake(
             capture: micCapture.owned(by: .setupTest), engine: HostEngine(host: engineHost), readLevel: { [micCapture] in micCapture.capture.reading.db },
             canStart: { [weak self] in
                 guard let self else { return true }
-                return Self.testTakeAdmitted(dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest))
+                return Self.testTakeAdmitted(
+                    dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupTest),
+                    transcribingFile: self.fileTranscriptionQueue.isBusy)
             })
         take.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
         return take
+    }()
+    private lazy var setupMicCheck: SetupMicCheck = {
+        let check = SetupMicCheck(
+            capture: micCapture.owned(by: .setupCheck), readLevel: { [micCapture] in micCapture.capture.reading.db },
+            canStart: { [weak self] in
+                // A smoke run has no real microphone to listen with.
+                guard let self, UISmoke.usesRealMicrophone() else { return false }
+                return Self.testTakeAdmitted(
+                    dictationPhase: self.dictation?.phase, microphoneHeldElsewhere: self.microphoneHeld(byOtherThan: .setupCheck),
+                    transcribingFile: self.fileTranscriptionQueue.isBusy)
+            },
+            inputLine: { MicrophoneSettingsModel().status })
+        check.onCaptureReleased = { [weak self] in self?.testTakeReleasedMicrophone() }
+        return check
     }()
     private lazy var setupWindow = SetupWindow(
         model: setupModel,
@@ -39,52 +58,66 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.accessibility.start()
                 NSWorkspace.shared.open(AccessibilityAccess.settingsURL)
             }, retrySpeech: { [weak self] in self?.engineHost.start() },
+            microphoneSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.microphone)) },
             inputSettings: { [weak self] in self?.settingsWindow.present(destination: .settings(.health)) }))
     private let fontChooser = TextFontMenuSection()
-    lazy var appUpdater: AppUpdater = AppUpdater(
+    lazy var appUpdater: AppUpdater = makeUpdater(
         driver: UpdateLaunchPolicy.allows(
             arguments: CommandLine.arguments, bundleURL: Bundle.main.bundleURL,
             info: Bundle.main.infoDictionary ?? [:]) ? SparkleDriver() : nil,
-        activity: { [weak self] in
-            .resolve(
-                phase: self?.dictation?.phase, recovering: self?.recovery?.isRecovering == true,
-                transcribingFile: self?.fileTranscriptionModel.isBusy == true, editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
-        })
+        phase: { [weak self] in self?.dictation?.phase })
+    /// The updater wired to the app's work. Tests pass their own driver and dictation phase, which only a launched app has.
+    func makeUpdater(driver: (any UpdateDriving)?, phase: @escaping @MainActor () -> DictationController.Phase?) -> AppUpdater {
+        AppUpdater(
+            driver: driver,
+            activity: { [weak self] in
+                .resolve(
+                    phase: phase(), recovering: self?.recovery?.isRecovering == true,
+                    transcribingFile: self?.fileTranscriptionQueue.isBusy == true,
+                    editingSelection: self?.selectionCleanupModel.hasPreview == true || self?.voiceEditModel.phase.isActive == true)
+            }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
+    }
+    var updateInstallHold: UpdateInstallHold {
+        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
+    }
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
-    private lazy var selectionCleanupModel: SelectionCleanupModel = SelectionCleanupModel(
-        // Only an AI transform the app took counts. Basic cleanup is not a rewrite.
-        editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .transforms) { [weak self] in
-            self?.selectionCleanupModel.isAITransform == true
-        }, transformer: cleanerHost,
-        busy: { [weak self] in
-            guard let self else { return true }
-            return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionModel.isBusy || self.recovery?.isRecovering == true || self.appUpdater.blocksNewWork
-        }, changed: { [weak self] in self?.appUpdater.refreshActivity() },
-        styleFor: { selection in
-            let styles = (try? AppCleanupStyles.load()) ?? AppCleanupStyles()
-            return await SelectionCleanupStyle.resolve(
-                selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
-                styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
-        },
-        languageResolver: LanguageResolver(detector: NLLanguageDetector()),
-        primaryLanguage: {
-            switch DictationLanguageSetting.load() {
-            case let .explicit(language): language
-            case .auto: DictationLanguageSetting.candidates().first ?? .english
-            }
-        },
-        customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] })
+    private lazy var selectionCleanupModel: SelectionCleanupModel = remember(\.builtSelectionCleanupModel, makeSelectionCleanupModel())
+    private func makeSelectionCleanupModel() -> SelectionCleanupModel {
+        SelectionCleanupModel(
+            // Only an AI transform the app took counts. Basic cleanup is not a rewrite.
+            editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .transforms) { [weak self] in
+                self?.selectionCleanupModel.isAITransform == true
+            }, transformer: cleanerHost,
+            busy: { [weak self] in
+                guard let self else { return true }
+                return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionQueue.isBusy || self.recovery?.isRecovering == true || self.appUpdater.blocksNewWork
+            }, changed: { [weak self] in self?.appUpdater.refreshActivity() },
+            styleFor: { selection in
+                let styles = (try? AppCleanupStyles.load()) ?? AppCleanupStyles()
+                return await SelectionCleanupStyle.resolve(
+                    selection, bundleID: NSRunningApplication(processIdentifier: selection.pid)?.bundleIdentifier,
+                    styles: styles, fallback: CleanupSettings.load().style, focus: AccessibilityFocusReader())
+            },
+            languageResolver: LanguageResolver(detector: NLLanguageDetector()),
+            primaryLanguage: {
+                switch DictationLanguageSetting.load() {
+                case let .explicit(language): language
+                case .auto: DictationLanguageSetting.candidates().first ?? .english
+                }
+            },
+            customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] })
+    }
     private lazy var selectionCleanupWindow = SelectionCleanupWindow(model: selectionCleanupModel)
     private lazy var voiceEditModel = remember(
         \.builtVoiceEditModel,
         VoiceEditCoordinator(
             editor: achievementCounting.counting(AccessibilitySelectionEditor(), as: .voiceEdits),
             recorder: VoiceInstructionRecorder(capture: micCapture.owned(by: .voiceEdit), engine: HostEngine(host: engineHost)),
-            engine: cleanerHost,
+            engine: cleanerHost, lastTake: { [weak self] in self?.inserter?.currentTake },
             busy: { [weak self] in
                 guard let self else { return true }
-                return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionModel.isBusy || self.recovery?.isRecovering == true
+                return self.isTerminating || self.dictation?.phase != .idle || self.fileTranscriptionQueue.isBusy || self.recovery?.isRecovering == true
                     || self.appUpdater.blocksNewWork || self.selectionCleanupModel.hasPreview || self.microphoneHeld(byOtherThan: .voiceEdit)
             },
             secureContext: { AccessibilityFocusReader().isSecureInputEnabled || AccessibilityFocusReader().snapshotApplication().isSecure },
@@ -95,12 +128,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set by the lazy accessors above, so a check for "is a voice edit up" reads these and never builds the panel.
     private var builtVoiceEditModel: VoiceEditCoordinator?
     private var builtVoiceEditWindow: VoiceEditWindow?
+    private var builtSelectionCleanupModel: SelectionCleanupModel?
 
     private func remember<T>(_ slot: ReferenceWritableKeyPath<AppDelegate, T?>, _ value: T) -> T {
         self[keyPath: slot] = value
         return value
     }
-    private lazy var fileTranscriptionModel: FileTranscriptionModel = FileTranscriptionModel(
+    lazy var fileTranscriptionQueue: FileTranscriptionQueue = FileTranscriptionQueue(
         makeJob: { [weak self] in
             guard let self, case .ready = self.engineHost.state, let engine = self.engineHost.engine else {
                 throw CocoaError(.featureUnsupported)
@@ -115,8 +149,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }, language: { language })
         },
         canBegin: { [weak self] in
-            guard let self, !self.isTerminating else { return false }
-            return self.dictation?.phase == .idle && self.recovery?.isRecovering != true && !self.appUpdater.blocksNewWork
+            guard let self else { return false }
+            return FileRunConditions(
+                dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
+                recovering: self.recovery?.isRecovering == true, updating: self.appUpdater.blocksNewWork, terminating: self.isTerminating,
+                voiceEditActive: self.builtVoiceEditModel?.phase.isActive == true,
+                selectionPreview: self.builtSelectionCleanupModel?.holdsFiles == true, microphoneHeld: self.micCapture.holder != nil
+            ).admitsFileRun
         },
         activityChanged: { [weak self] in
             self?.appUpdater.refreshActivity()
@@ -127,7 +166,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         copy: { SystemClipboard().write($0) })
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
-    private lazy var fileTranscriptionWindow = FileTranscriptionWindow(model: fileTranscriptionModel)
+    private lazy var fileTranscriptionWindow = FileTranscriptionWindow(queue: fileTranscriptionQueue)
+    /// Shared by dictation, which notes a missing translation language, and Settings, which offers it.
+    private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
     /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
@@ -139,8 +180,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.cleanerHost.levelChanged(); self?.refreshDiagnosticModels()
                 },
                 onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
-                onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) },
-                onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) },
+                onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
+                onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
                 onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
                 isRecording: { [weak self] in self?.dictation?.phase == .recording },
                 isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
@@ -149,17 +190,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                         || self?.selectionCleanupModel.hasPreview == true
                 },
                 playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
+                dictationHook: dictationHook,
                 onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
-                onQuietOtherAudioChanged: { [weak self] enabled in if !enabled { self?.audioQuiet.end() } },
+                onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
+                onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
                 onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
                 onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
                 onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
                 onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+                translationAvailability: .apple,
+                missingTranslationSources: missingTranslationSources,
+                onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
                 spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
                 customTransforms: CustomTransformEditor(store: customTransformStore),
                 openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
             actions: SettingsActions(
-                openSetup: { [weak self] in self?.showSetup() }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
+                openSetup: { [weak self] in self?.showSetup(welcome: true) }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
                 cleaner: cleanerHost,
                 diagnostics: diagnostics, retrySpeech: { [weak self] in self?.engineHost.start() },
                 refreshDiagnostics: { [weak self] in self?.refreshDiagnostics() },
@@ -170,7 +216,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 editDictionary: { [weak self] in self?.editDictionary() },
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
                 chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
-    private(set) var settingsWindowBuilt = false
+    var settingsWindowBuilt = false
     var settingsStore: TranscriptStore?
     var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
@@ -197,9 +243,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         model.home.canClear = { [weak self] in
             guard let self else { return false }
             return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
-                && !self.isTerminating
+                && !self.isTerminating && !self.historyImporting
         }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
+        model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }
+        model.historyImport.blocker = { [weak self] in
+            guard let self else { return "Mouthtype is closing." }
+            return Self.importBlockReason(
+                dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
+                voiceEditActive: false, recovering: self.recovery?.isRecovering == true, recordingShortcut: false,
+                terminating: self.isTerminating)
+        }
         model.home.afterClear = { [weak self] in
             self?.recovery?.forgetOffer()
             // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
@@ -208,13 +262,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.inserter?.forgetLast(from: self?.settingsStore)
             self?.correctionLedger?.forgetOffers()
         }
+        model.importBlocker = { [weak self] in
+            guard let self else { return "Mouthtype is closing." }
+            return Self.importBlockReason(
+                dictationPhase: self.dictation?.phase, startReserved: self.dictation?.isStartReserved == true,
+                voiceEditActive: self.builtVoiceEditModel?.phase.isActive == true, recovering: self.recovery?.isRecovering == true,
+                recordingShortcut: self.shortcutSheet != nil, terminating: self.isTerminating)
+        }
+        model.applyImportedShortcut = { [weak self] shortcut in
+            guard let self else { return "Mouthtype is closing." }
+            return self.applyImportedShortcut(shortcut)
+        }
+        model.applyImportedSpeakers = { [weak self] value in
+            guard let self else { return "Mouthtype is closing." }
+            self.fileTranscriptionQueue.setIdentifySpeakers(value)
+            return self.fileTranscriptionQueue.identifySpeakers == value ? nil : "Finish the file transcription first."
+        }
         model.microphone.testTake = setupTestTake
         model.stats.store = settingsStore
         model.spellingSuggestions?.store = settingsStore
         model.home.canPlay = { [weak self] in
             guard let self else { return false }
             return self.dictation?.phase == .idle && self.recovery?.isRecovering != true
-                && !self.fileTranscriptionModel.isBusy && !self.isTerminating && !self.appUpdater.blocksNewWork
+                && !self.fileTranscriptionQueue.isBusy && !self.isTerminating && !self.appUpdater.blocksNewWork
         }
         if let recovery {
             let home = model.home
@@ -222,6 +292,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             home.completedAudio = { [weak recovery] rows in await recovery?.loadCompletedRecordings(for: rows) ?? [] }
             home.observeSaved = { [weak recovery] onChange, onError in recovery?.observeSavedRecordings(onChange: onChange, onError: onError) }
             home.canRecover = recovery.canRecover
+            home.rerunAudio = { [weak recovery] item, options in
+                guard let recovery else { throw HomeLogModel.RerunError.busy }
+                return try await recovery.rerun(item, options: options)
+            }
             home.isRecovering = { [weak recovery] id in recovery?.recoveringID == id }
             home.recoverTake = { [weak recovery] item in recovery?.offerSaved(item) }
         }
@@ -291,27 +365,53 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private let micCapture = MicCapture()
+    /// A test puts its own capture here before anything uses it.
+    var micCapture = MicCapture()
+    private var micReadyInterruptions: MicReadyInterruptions?
     private let audioQuiet = RecordingAudioQuiet(
-        output: CoreAudioQuietOutput(), enabled: { QuietAudioPreference.isEnabled() }, marker: DefaultsQuietMuteMarker())
+        output: CoreAudioQuietOutput(), mode: { QuietAudioPreference.mode() }, marker: DefaultsQuietMuteMarker())
     private let microphoneSection = MicrophoneMenuSection()
     private let systemSection = SystemAccessMenuSection()
-    private let accessibility = AccessibilityAccess()
+    /// Tests replace it, as the real one reads the grant.
+    lazy var accessibility = AccessibilityAccess()
     private let fnRemap = FnRemap()
-    private var signalShutdown = false
+    var signalShutdown = false
+    /// Keeps the recording in progress before a quit goes ahead. Tests replace it.
+    lazy var preserveForQuit: @MainActor () async -> Bool = { [weak self] in await self?.dictation?.prepareForTermination() ?? true }
+    /// Says why a quit was stopped. Tests replace it.
+    lazy var reportUnsavedRecording: @MainActor () -> Void = {
+        let alert = NSAlert()
+        alert.messageText = "Couldn't finish saving the recording"
+        alert.informativeText = "Mouthtype stayed open because the recording hasn't been fully saved. Resolve the storage or microphone problem, then try Quit again."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+    /// Asks about the unsaved transcripts and unfinished files a quit would lose. Shows the list first, as the draft question
+    /// shows its page. Tests replace it.
+    lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in
+        self?.fileTranscriptionWindow.present()
+        return FileTranscriptionPanels.quitAlert(losses).runModal() == .alertSecondButtonReturn
+    }
+    /// Set while a quit question is up, so a second quit doesn't put another one on top of it.
+    private var askingToQuit = false
     private var wakeObserver: NSObjectProtocol?
-    private lazy var remapCoordinator = FnRemapCoordinator(
+    /// Tests replace it, as the real one rewrites the keyboard mapping.
+    lazy var remapCoordinator = FnRemapCoordinator(
         remap: fnRemap, guardian: FnGuardLauncher(),
         requestTermination: { [unowned self] in
             // A signal can't wait on a person: no unsaved-draft prompt and no failure alert on this path.
             signalShutdown = true
             FnRemap.requestQuit { NSApp.terminate(nil) }
         })
-    private let shortcuts = GlobalShortcuts()
+    /// Tests replace it, as the real one holds system-wide keys.
+    lazy var shortcuts = GlobalShortcuts()
     private var menuBar: MenuBarController?
     private var historySection: HistoryMenuSection?
     private var hotkeyService: HotkeyService?
-    private var shortcutSheet: ShortcutRecorderSheet?
+    /// Whether the input listener may use taps. Tests replace these two, as the real ones read the grant and hold real keys.
+    lazy var inputTrusted: @MainActor () -> Bool = { [unowned self] in accessibility.isGranted }
+    lazy var makeHotkeyService: @MainActor (HotkeyService.Options) -> HotkeyService = { HotkeyService(options: $0) }
+    var shortcutSheet: ShortcutRecorderSheet?
     private var hotkeyLogTask: Task<Void, Never>?
     private var pill: PillController?
     private var cardController: DeliveryCardController?
@@ -319,7 +419,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var inserter: TextInserter?
     private var correctionWatcher: CorrectionWatcher?
     private var correctionLedger: CorrectionLedger?
-    private var dictation: DictationController?
+    var dictation: DictationController?
     /// The same Click cues the dictation path plays, kept for the trophy toast.
     private var cueSounds: ClickSoundPlayer?
     private var recovery: CrashRecovery?
@@ -330,6 +430,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isTerminating = false
     /// True while Clear History runs. Dictation and recovery don't start then, so no row opens under the bulk delete.
     private var historyClearing = false
+    /// True while imported history is being written or removed.
+    private var historyImporting = false
+    /// Dictation and recovery don't start then: their first write would wait, with the microphone open.
+    var isWritingHistory: Bool { historyClearing || historyImporting }
     private var instanceLease: AppInstanceLease?
     private var launchRefused = false
     private let termination = AppTermination()
@@ -345,7 +449,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             let pill = PillController(level: { .silence })
             if let skin = demo.skin { pill.setSkin(skin) }
             let cards = DeliveryCardController()
-            cards.anchor = { [weak pill] in pill?.cardAnchor() }
+            cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
             let presenter = DeliveryCardPresenter(surface: cards, clipboard: SystemClipboard(), clock: SystemDictationClock())
             cards.onAction = { [weak presenter] action in presenter?.perform(action) }
             cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }
@@ -525,11 +629,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let pill = PillController(level: { level.reading })
         let inserter = TextInserter(
             syntheticStamp: SyntheticEvents.stamp, inputGeneration: { [weak self] in self?.hotkeyService?.userInputGeneration },
-            focus: UISmoke.focus())
+            focus: UISmoke.focus(), isTrusted: UISmoke.trust())
         let screenObserver = ScreenInterruptionObserver()
         inserter.screenAway = { screenObserver.isAway }
         inserter.screenEpoch = { screenObserver.awayEpoch }
         inserter.liveScreenAway = { screenObserver.liveIsAway() }
+        watchForMicInterruptions()
         if let store {
             // The launch's audio purge prunes text past its limit, off the main thread and ahead of the audio sweep. A Paste
             // Last restored before it finishes is checked against the same cutoff when it does.
@@ -541,7 +646,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let sounds = ClickSoundPlayer()
         cueSounds = sounds
         let cards = DeliveryCardController()
-        cards.anchor = { [weak pill] in pill?.cardAnchor() }
+        cards.anchor = { [weak pill] in pill?.cardAnchor(keeping: $0) }
         let presenter = DeliveryCardPresenter(surface: cards, clipboard: SystemClipboard(), clock: SystemDictationClock())
         cards.onAction = { [weak presenter] action in presenter?.perform(action) }
         cards.onDismiss = { [weak presenter] in presenter?.userDismissed() }
@@ -560,9 +665,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let dictation = DictationController(
             capture: smokeFakes?.capture ?? micCapture, engine: engine, pipeline: pipeline,
             inserter: inserter, pill: pill, sounds: sounds, clock: SystemDictationClock(), cards: presenter,
-            audioQuiet: audioQuiet, previewEnabled: { LivePreviewPreference.isEnabled() },
+            audioQuiet: audioQuiet, activity: ProcessRecordingActivity(), previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
-            keyboardLanguage: { KeyboardLanguageMatcher().language() }
+            keyboardLanguage: { KeyboardLanguageMatcher().language() },
+            missingTranslationSources: missingTranslationSources
         )
         self.pill = pill
         self.inserter = inserter
@@ -591,16 +697,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         history.onItemsChanged = { [weak menuBar] in menuBar?.relayout() }
         settingsStore = store
         settingsArchive = archive
+        let showHelp: @MainActor () -> Void = { [weak self] in HelpMenuSection.showGuide(copyOnly: self?.diagnostics.copyOnly == true) }
         let settingsSection = SettingsMenuSection(
             open: { [weak self] in self?.settingsWindow.present(destination: .settings(.general)) },
-            openHome: { [weak self] in self?.settingsWindow.present(page: .home) })
+            openHome: { [weak self] in self?.settingsWindow.present(page: .home) }, showHelp: showHelp)
         menuBar.add(
             section: AttentionMenuSection(
                 diagnostics: diagnostics,
                 open: { [weak self] in
                     guard let self else { return }
-                    if self.diagnostics.microphoneStatus != .authorized || !self.diagnostics.accessibilityGranted {
-                        self.showSetup()
+                    if self.diagnostics.microphoneStatus != .authorized
+                        || (!self.diagnostics.accessibilityGranted && !self.diagnostics.copyOnly)
+                    {
+                        self.showSetup(welcome: false)
                     } else {
                         self.settingsWindow.present(destination: .settings(.health))
                     }
@@ -641,13 +750,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 customTransforms: { [store = customTransformStore] in (try? store.all()) ?? [] },
                 openCustom: { [weak self] in self?.selectionCleanupWindow.present(custom: $0) }))
         menuBar.add(
-            section: VoiceEditMenuSection { [weak self] in self?.openVoiceEdit() }, startsGroup: false)
+            section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
-                guard self?.isTerminating != true, self?.historyClearing != true, self?.appUpdater.blocksNewWork != true,
-                    self?.fileTranscriptionModel.isBusy != true
+                guard self?.isTerminating != true, self?.isWritingHistory != true, self?.appUpdater.blocksNewWork != true,
+                    self?.fileTranscriptionQueue.isBusy != true
                 else { return false }
                 if case .ready = engineHost.state { return true }
                 return false
@@ -662,15 +771,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         dictation.canStartRecording = { [weak self] in
-            guard self?.isTerminating != true, self?.historyClearing != true, self?.recovery?.isRecovering != true,
-                self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionModel.isBusy != true,
+            guard self?.isTerminating != true, self?.isWritingHistory != true, self?.recovery?.isRecovering != true,
+                self?.appUpdater.blocksNewWork != true, self?.fileTranscriptionQueue.isBusy != true,
                 self?.voiceEditModel.phase.holdsMicrophone != true, self?.microphoneHeld(byOtherThan: .dictation) != true
             else { return false }
             self?.builtSettingsWindow?.model.home.stopPlayback()
             return true
         }
         menuBar.add(section: UpdateMenuSection(updater: appUpdater), isFooter: true)
-        menuBar.add(section: HelpMenuSection(), isFooter: true)
+        menuBar.add(section: HelpMenuSection(onShow: showHelp), isFooter: true)
         self.menuBar = menuBar
         menuBar.onRefresh = { [weak self] in self?.refreshDiagnostics() }
         microphoneSection.onStatusChanged = { [weak self] status in
@@ -684,9 +793,31 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             if self?.builtSettingsWindow != nil { self?.refreshLatency() }
         }
         dictation.onHandsFreeChanged = { [weak menuBar] active in menuBar?.setHandsFree(active) }
+        dictation.onPauseChanged = { [weak self, weak pill] paused in
+            self?.setPauseShortcut(active: paused != nil)
+            pill?.setRecordingPaused(paused)
+        }
+        dictation.interceptHotkey = { [weak self, weak dictation] event in
+            guard let self,
+                self.setupModel.interceptShortcut(
+                    event, recording: dictation?.phase == .recording, fromMouse: self.hotkeyService?.pressFromMouse == true)
+            else { return false }
+            // A lock taken here has no take to end it.
+            if case .locked = event { self.hotkeyService?.releaseLock() }
+            return true
+        }
         dictation.onProcessingChanged = { [weak self] on in self?.hotkeyService?.setProcessing(on) }
+        dictation.onTakeEvent = { [dictationHook] event in dictationHook.send(event) }
+        dictation.wantsTakeEvents = { [dictationHook] in dictationHook.isChosen }
         dictation.onLockEnded = { [weak self] in self?.hotkeyService?.releaseLock() }
+        dictation.copyOnly = { [weak self] in self?.diagnostics.copyOnly == true }
+        diagnostics.onCopyOnlyChange = { [weak self] in
+            guard let self else { return }
+            systemSection.update(accessibilityGranted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly)
+        }
+        dictation.onTakeEnded = { [weak self] in self?.hotkeyService?.takeEnded(startedAt: $0) }
         dictation.onAutomationLock = { [weak self] in self?.hotkeyService?.adoptLockedRecording() }
+        menuBar.onStartDictation = { [weak dictation] in dictation?.enqueueAutomation(.toggle) }
         menuBar.onStopDictation = { [weak dictation] in dictation?.stopHandsFree() }
         menuBar.onCancelDictation = { [weak dictation] in
             guard let dictation else { return }
@@ -718,7 +849,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         accessibility.onChange = { [weak self] granted in self?.accessibilityChanged(granted) }
         accessibility.start(prompt: diagnosticLaunch)
-        if showFirstSetup { showSetup() }
+        if showFirstSetup { showSetup(welcome: true) }
         appUpdater.start()
         finishLaunch()
     }
@@ -827,15 +958,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             holdQuitForStore(sender: sender)
             return .terminateLater
         }
-        guard Self.mayQuit(allowsTermination: appUpdater.allowsTermination, resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) }) else {
+        guard !askingToQuit || signalShutdown else {
             appUpdater.installWasDeferred()
             return .terminateCancel
         }
+        askingToQuit = true
+        appUpdater.quitBegan()
+        let mayQuit = Self.mayQuit(
+            allowsTermination: appUpdater.allowsTermination,
+            resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) },
+            resolveFiles: { signalShutdown || resolveFilesForQuit() })
+        askingToQuit = false
+        guard mayQuit else {
+            appUpdater.installWasDeferred()
+            // A signal can quit while a question is up, and that quit is still going ahead.
+            if !isTerminating { appUpdater.quitWasCancelled() }
+            return .terminateCancel
+        }
+        // Again, as a signal quit that failed under the question has cleared it.
+        appUpdater.quitBegan()
         isTerminating = true
         termination.begin(
-            preserve: { [self] in
-                await dictation?.prepareForTermination() ?? true
-            },
+            preserve: preserveForQuit,
             settleClipboard: { [self] in
                 await inserter?.prepareForTermination()
             },
@@ -844,13 +988,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 // The draft the user agreed to discard goes only once the quit is certain; a delayed quit keeps it.
                 if ready, !signalShutdown { builtSettingsWindow?.discardDraftForQuit() }
                 replyToTermination(sender, ready)
-                if !ready, !signalShutdown {
-                    let alert = NSAlert()
-                    alert.messageText = "Couldn't finish saving the recording"
-                    alert.informativeText = "Mouthtype stayed open because the recording hasn't been fully saved. Resolve the storage or microphone problem, then try Quit again."
-                    alert.addButton(withTitle: "OK")
-                    alert.runModal()
-                }
+                if !ready, !signalShutdown { reportUnsavedRecording() }
+                // After the alert, so a pending install doesn't ask for another quit under it. A second quit agreed to
+                // meanwhile is still going ahead.
+                if !ready, !isTerminating { appUpdater.quitWasCancelled() }
             })
         return .terminateLater
     }
@@ -864,16 +1005,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool) -> Bool {
-        allowsTermination && resolveDraft()
+    /// The file list is only in memory, so a quit that would lose part of it asks. A signal can't, and nothing is written for it.
+    private func resolveFilesForQuit() -> Bool {
+        let named = fileTranscriptionQueue.quitLosses
+        guard named != FileTranscriptionQueue.QuitLosses() else { return true }
+        guard confirmQuitWithFiles(named) else { return false }
+        // Files keep finishing under the question. A transcript it didn't count is asked about, once.
+        let now = fileTranscriptionQueue.quitLosses
+        return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
+    }
+
+    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
+        allowsTermination && resolveDraft() && resolveFiles()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
         guard !launchRefused else { return }
         isTerminating = true
+        dictationHook.quit()
+        // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
+        micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
         audioPurgeLoop?.cancel()
         audioQuiet.end()
-        fileTranscriptionModel.cancel()
+        fileTranscriptionQueue.cancel()
         guard menuBar != nil else { return }
         shortcuts.unregisterAll()
         hotkeyService?.stop()
@@ -941,7 +1095,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let cutoff = try TextRetentionPreference.prune(store, age: textAge, now: now) {
                     Log.app.info("text retention cleared takes")
                     // A cached Paste Last or Copy Last transcript may belong to a take that just lost its text.
-                    await MainActor.run { [weak self] in self?.inserter?.forgetLast(from: store, startedBefore: cutoff) }
+                    await MainActor.run { [weak self] in
+                        self?.inserter?.forgetLast(from: store, startedBefore: cutoff)
+                        // Imported takes past the limit are deleted, so Settings' count of them is out of date.
+                        if let importer = self?.builtSettingsWindow?.model.historyImport { Task { await importer.refreshCount() } }
+                    }
                 }
             } catch {
                 Log.app.error("text retention failed: \(String(describing: error), privacy: .public)")
@@ -1081,16 +1239,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.setIcon(
             StatusIcon.resolve(
                 phase: dictation.phase, engineFailed: engineFailed,
-                microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted
+                microphoneAllowed: MicrophoneAccess.status == .authorized, accessibilityGranted: accessibility.isGranted,
+                inputListening: diagnostics.hotkeyHealth == .listening
             ))
     }
 
-    /// Re-draws the icon whenever the dictation phase or the engine state changes.
+    /// Re-draws the icon whenever the dictation phase, the engine state or the input's health changes.
     private func trackStatus() {
         refreshStatusIcon()
         withObservationTracking {
             _ = dictation?.phase
             _ = engineHost.state
+            _ = diagnostics.hotkeyHealth
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackStatus() }
         }
@@ -1116,35 +1276,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func accessibilityChanged(_ granted: Bool) {
+    func accessibilityChanged(_ granted: Bool) {
         Log.permissions.info("accessibility \(granted ? "allowed" : "needed", privacy: .public)")
-        systemSection.update(accessibilityGranted: granted)
         diagnostics.accessibilityGranted = granted
+        systemSection.update(accessibilityGranted: granted, copyOnly: diagnostics.copyOnly)
         refreshStatusIcon()
-        if granted { startInput() }
+        // The remap needs a tap to swallow its key.
+        if !granted, remapCoordinator.isActive { remapCoordinator.deactivate() }
+        guard let service = hotkeyService, service.isRunning else { return startInput() }
+        service.accessibilityChanged(granted)
+        inputStarted = service.isRunning
+        refreshGlobeCheck()
     }
 
     private func startInput() {
         guard !inputStarted, shortcutSheet == nil else { return }
-        inputStarted = true
+        let trusted = inputTrusted()
         if let mode = InputProbe.mode(in: CommandLine.arguments) {
+            // The probes make taps.
+            guard trusted else { return }
+            inputStarted = true
             Task { await InputProbe.run(mode, remap: fnRemap) }
             return
         }
+        inputStarted = true
 
-        let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? remapCoordinator.initialSource()
-        let service =
-            hotkeyService
-            ?? HotkeyService(
-                options: .init(
-                    source: source, configuration: .init(recordingMode: RecordingModePreference.current()),
-                    mouseTrigger: MouseTriggerPreference.current()))
-        service.onHealthChange = { [weak self] health in
-            Log.hotkey.info("health \(health.statusText, privacy: .public)")
-            self?.systemSection.update(hotkeyHealth: health)
-            self?.diagnostics.hotkeyHealth = health
-        }
-        service.onWatchdog = { [weak self] in self?.verifyRemap() }
+        // Without the grant nothing is remapped, as there is no tap to swallow the key.
+        let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? (trusted ? remapCoordinator.initialSource() : .fnFlag)
+        let service = inputService(source)
         if wakeObserver == nil {
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -1163,11 +1322,32 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Log.hotkey.info("hotkey source \(String(describing: service.source), privacy: .public)")
         refreshGlobeCheck()
-        hotkeyService = service
         systemSection.update(hotkeyHealth: service.health)
         diagnostics.hotkeyHealth = service.health
-        guard hotkeyLogTask == nil, let dictation else { return }
-        hotkeyLogTask = Task { await dictation.consume(service.events) }
+    }
+
+    /// The one input listener, made on first use and feeding the controller.
+    private func inputService(_ source: HotkeySource) -> HotkeyService {
+        let service =
+            hotkeyService
+            ?? makeHotkeyService(
+                .init(
+                    source: source, configuration: .init(recordingMode: RecordingModePreference.current()),
+                    mouseTrigger: MouseTriggerPreference.current()))
+        service.onHealthChange = { [weak self] health in
+            Log.hotkey.info("health \(health.statusText, privacy: .public)")
+            self?.systemSection.update(hotkeyHealth: health)
+            self?.diagnostics.hotkeyHealth = health
+        }
+        service.onWatchdog = { [weak self] in self?.verifyRemap() }
+        service.onAccessibilityLost = { [weak self] in _ = self?.accessibility.tick() }
+        service.onStopped = { [weak self] in
+            self?.inputStarted = false
+            self?.startInput()
+        }
+        hotkeyService = service
+        if hotkeyLogTask == nil, let dictation { hotkeyLogTask = Task { await dictation.consume(service.events) } }
+        return service
     }
 
     /// Something else (a login agent running `hidutil`) can rewrite the key mapping after we applied ours, which
@@ -1182,7 +1362,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshGlobeCheck(log: false)
     }
 
-    private func toggleRemap() {
+    func toggleRemap() {
         guard ShortcutSettings.load() == nil else { return }
         let enable = !remapCoordinator.menuChecked
         let source = remapCoordinator.setEnabled(enable)
@@ -1193,13 +1373,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 Log.hotkey.error("hotkey source switch failed: \(String(describing: error), privacy: .public)")
             }
         }
+        // The choice is kept, but nothing stays remapped without a tap to swallow the key.
+        if remapCoordinator.isActive, !inputTrusted() || hotkeyService?.isRunning != true { remapCoordinator.deactivate() }
         let state = remapCoordinator.isActive ? "on" : "off"
         Log.hotkey.info("fn remap \(state, privacy: .public)")
         refreshGlobeCheck()
     }
 
-    private func registerGlobalShortcuts() {
+    private func setPauseShortcut(active: Bool) {
+        guard active, ShortcutSettings.load()?.claimsLastAction(keyCode: GlobalShortcuts.Shortcut.pause.keyCode) != true else {
+            shortcuts.setPauseAction(nil)
+            return
+        }
+        shortcuts.setPauseAction { [weak self] in self?.dictation?.togglePause() }
+    }
+
+    func registerGlobalShortcuts() {
         shortcuts.unregisterAll()
+        setPauseShortcut(active: dictation?.phase == .recording)
         let shortcut = ShortcutSettings.load()
         if shortcut?.claimsLastAction(keyCode: GlobalShortcuts.Shortcut.pasteLast.keyCode) != true {
             shortcuts.register(.pasteLast) { [weak self] in self?.pasteLast() }
@@ -1207,22 +1398,48 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if shortcut?.claimsLastAction(keyCode: GlobalShortcuts.Shortcut.copyLast.keyCode) != true {
             shortcuts.register(.copyLast) { [weak self] in self?.copyLast() }
         }
-        if let voiceEdit = VoiceEditShortcut.current().shortcut {
+        if let voiceEdit = VoiceEditShortcut.current().shortcut, voiceEdit != shortcut.flatMap(ToneShortcut.carbon) {
             shortcuts.register(voiceEdit) { [weak self] in self?.openVoiceEdit() }
         }
         for registration in ToneShortcut.registrations(dictationShortcut: shortcut) {
             let tone = registration.tone
             shortcuts.register(registration.shortcut) { [weak self] in self?.dictation?.enqueueAutomation(.toggle, tone: tone) }
         }
+        if let translate = TranslateShortcut.registration(dictationShortcut: shortcut) {
+            shortcuts.register(translate) { [weak self] in
+                // Without a language this would start an ordinary take, so it starts nothing.
+                guard let target = TranslateShortcut.target() else { return }
+                self?.dictation?.enqueueAutomation(.toggle, translation: target)
+            }
+        }
     }
 
-    private func openVoiceEdit() {
+    private func openVoiceEdit(_ mode: VoiceEditMode = .selection) {
         VoiceEditAccess.open(
-            trusted: AXIsProcessTrusted(), present: { voiceEditWindow.present() },
+            trusted: AXIsProcessTrusted(), present: { voiceEditWindow.present(mode) },
             refuse: { showNotice($0, duration: 3) })
     }
 
+    private func activateShortcutWithoutAccessibility(_ shortcut: DictationShortcut?) -> String? {
+        guard let shortcut, shortcut.worksWithoutAccessibility else {
+            return "Without Accessibility, use a key with ⌘, ⌥ or ⌃, or a function key."
+        }
+        // Paste Last and the others yield to the new keys; the caller registers them again.
+        shortcuts.unregisterAll()
+        if remapCoordinator.isActive, !remapCoordinator.deactivate() { return "Fn could not be restored. Try again." }
+        let service = inputService(.shortcut(shortcut))
+        do {
+            try service.switchSource(.shortcut(shortcut))
+            try service.start()
+            return nil
+        } catch {
+            service.stop()
+            return "Another app is using that shortcut. Try a different one."
+        }
+    }
+
     private func activateShortcut(_ shortcut: DictationShortcut?) -> String? {
+        guard inputTrusted() else { return activateShortcutWithoutAccessibility(shortcut) }
         guard let service = hotkeyService else { return nil }
         let source: HotkeySource
         if let shortcut {
@@ -1242,34 +1459,82 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func activateRecordingMode(_ mode: RecordingMode) -> String? {
-        guard shortcutSheet == nil else { return "Finish changing the shortcut before changing recording behavior." }
-        guard let service = hotkeyService else { return nil }
-        let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? remapCoordinator.initialSource()
+    func activateRecordingMode(_ mode: RecordingMode) -> InputChange {
+        guard shortcutSheet == nil else { return InputChange(error: "Finish changing the shortcut before changing recording behavior.") }
+        guard let service = hotkeyService else { return InputChange() }
+        let source = ShortcutSettings.load().map(HotkeySource.shortcut) ?? (inputTrusted() ? remapCoordinator.initialSource() : .fnFlag)
+        var carried = false
         do {
-            try service.switchRecordingMode(mode, source: source)
-            try service.start()
-            inputStarted = true
-            return nil
+            let cancelledTake = try service.switchRecordingMode(mode, source: source)
+            carried = service.holdsLockedTake
+            // Without the grant a running listener has already restarted, and a stopped one has nothing to start.
+            if inputTrusted() { try service.start() }
+            inputStarted = service.isRunning
+            return InputChange(cancelledTake: cancelledTake)
         } catch {
             service.stop()
             inputStarted = false
             // The stopped service can restore the saved behavior without installing taps.
-            try? service.switchRecordingMode(RecordingModePreference.current())
+            _ = try? service.switchRecordingMode(RecordingModePreference.current())
+            // The take is still recording, and stopping the listener dropped its lock.
+            if carried { service.adoptLockedRecording() }
             remapCoordinator.deactivate()
             refreshGlobeCheck()
-            return "The input listener could not start. Check Accessibility access, then try again. Your previous recording behavior is still saved."
+            return InputChange(
+                error: "The input listener could not start. Check Accessibility access, then try again. Your previous recording behavior is still saved.")
         }
     }
 
-    private func activateMouseTrigger(_ trigger: MouseTrigger) -> String? {
-        guard let service = hotkeyService else { return nil }
+    func activateMouseTrigger(_ trigger: MouseTrigger) -> InputChange {
+        guard let service = hotkeyService else { return InputChange() }
         do {
-            try service.switchMouseTrigger(trigger)
-            return nil
+            return InputChange(cancelledTake: try service.switchMouseTrigger(trigger))
         } catch {
-            return "The mouse button could not be listened to. Check Accessibility access, then try again. Your previous choice is still saved."
+            return InputChange(
+                error: "The mouse button could not be listened to. Check Accessibility access, then try again. Your previous choice is still saved.")
         }
+    }
+
+    /// Why a settings file can't be imported while this is going on, or nil.
+    static func importBlockReason(
+        dictationPhase: DictationController.Phase?, startReserved: Bool, voiceEditActive: Bool, recovering: Bool,
+        recordingShortcut: Bool, terminating: Bool
+    ) -> String? {
+        if terminating { return "Mouthtype is closing." }
+        if (dictationPhase ?? .idle) != .idle || startReserved { return "Finish or cancel the current dictation first." }
+        if voiceEditActive { return "Finish the voice edit first." }
+        if recovering { return "Wait for the recovery to finish." }
+        if recordingShortcut { return "Finish changing the shortcut first." }
+        return nil
+    }
+
+    /// The shortcut editor's save and close, for a shortcut that came from a settings file.
+    private func applyImportedShortcut(_ shortcut: DictationShortcut?) -> String? {
+        guard shortcutSheet == nil else { return "Finish changing the shortcut first." }
+        let error = ShortcutSettings.apply(shortcut, activate: activateShortcut)
+        resumeAfterImportedShortcut()
+        return error
+    }
+
+    /// Tests replace it, as the real one installs an event tap and global shortcuts.
+    lazy var resumeAfterImportedShortcut: @MainActor () -> Void = { [weak self] in self?.resumeShortcutInput() }
+
+    /// Puts the input listener and the global shortcuts back on the saved dictation shortcut.
+    private func resumeShortcutInput() {
+        if !inputTrusted() {
+            // Nothing to report: startInput holds the saved shortcut again if macOS can.
+            hotkeyService?.stop()
+            inputStarted = false
+        } else if let error = activateShortcut(ShortcutSettings.load()) {
+            pill?.showMessage(error)
+            hotkeyLogTask?.cancel()
+            hotkeyLogTask = nil
+            hotkeyService = nil
+            inputStarted = false
+        }
+        startInput()
+        registerGlobalShortcuts()
+        refreshGlobeCheck()
     }
 
     private func showShortcutEditor() {
@@ -1286,6 +1551,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcuts.unregisterAll()
         let sheet = ShortcutRecorderSheet(
             saved: ShortcutSettings.load(),
+            copyOnly: diagnostics.copyOnly,
             apply: { [weak self] shortcut in
                 guard let self else { return "Mouthtype is closing." }
                 return ShortcutSettings.apply(shortcut, activate: self.activateShortcut)
@@ -1294,28 +1560,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.shortcutSheet = nil
                 guard !self.isTerminating else { return }
-                if let error = self.activateShortcut(ShortcutSettings.load()) {
-                    self.pill?.showMessage(error)
-                    self.hotkeyLogTask?.cancel()
-                    self.hotkeyLogTask = nil
-                    self.hotkeyService = nil
-                    self.inputStarted = false
-                }
-                if self.accessibility.isGranted { self.startInput() }
-                self.registerGlobalShortcuts()
-                self.refreshGlobeCheck()
+                self.resumeShortcutInput()
             })
         shortcutSheet = sheet
         settingsWindow.present()
         if let parent = settingsWindow.topmostWindow { sheet.present(over: parent) } else { sheet.close() }
     }
 
-    private func showSetup() {
+    private func showSetup(welcome: Bool) {
         guard dictation?.phase == .idle, recovery?.isRecovering != true else {
             pill?.showMessage("Finish or cancel this dictation before opening setup")
             return
         }
-        setupWindow.present()
+        setupWindow.present(welcome: welcome)
     }
 
     private func requestSetupMicrophone() {
@@ -1331,10 +1588,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A test take starts only while no dictation is recording or processing (none built counts as idle) and nothing
-    /// else holds the microphone.
-    static func testTakeAdmitted(dictationPhase: DictationController.Phase?, microphoneHeldElsewhere: Bool) -> Bool {
-        (dictationPhase ?? .idle) == .idle && !microphoneHeldElsewhere
+    /// A test take starts only while no dictation is recording or processing (none built counts as idle), nothing else
+    /// holds the microphone and no file is on the engine.
+    static func testTakeAdmitted(dictationPhase: DictationController.Phase?, microphoneHeldElsewhere: Bool, transcribingFile: Bool) -> Bool {
+        (dictationPhase ?? .idle) == .idle && !microphoneHeldElsewhere && !transcribingFile
     }
 
     /// True while a consumer other than `owner` is recording from the shared microphone. Dictation, the setup test
@@ -1343,8 +1600,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         micCapture.holder.map { $0 != owner } ?? false
     }
 
+    /// Releases a microphone kept running when nobody is at the Mac.
+    func watchForMicInterruptions(
+        workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        distributedCenter: NotificationCenter = DistributedNotificationCenter.default()
+    ) {
+        micReadyInterruptions = MicReadyInterruptions(workspaceCenter: workspaceCenter, distributedCenter: distributedCenter) {
+            [weak self] in self?.micCapture.capture.releaseReadyInput()
+        }
+    }
+
     private func microphoneSelectionChanged() {
         micCapture.invalidatePreparation()
+        micCapture.capture.releaseReadyInput()
         guard dictation?.phase == .idle, micCapture.holder == nil, !isTerminating else { return }
         Task { _ = await prepareCapture() }
     }

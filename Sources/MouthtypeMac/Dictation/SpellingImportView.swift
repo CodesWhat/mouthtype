@@ -1,49 +1,48 @@
 import SwiftUI
 
 /// The Import CSV sheet over the Dictionary page: a summary line, a short row table and the Import button. The table shows the
-/// first few rows plus every invalid row, then counts the rest, so an error is never hidden behind "and n more rows".
+/// first few rows plus every invalid row and every everyday-word warning, then counts the rest, so neither an error nor a
+/// warning is ever hidden behind "and n more rows".
 struct SpellingImportView: View {
     @Bindable var editor: SpellingEditor
+    /// Told which row of the table is being built. A test counts them.
+    var onRowBuilt: (Int) -> Void = { _ in }
     static let width: CGFloat = 620
     static let previewRows = 6
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                DesignEyebrow(editor.importFileName.isEmpty ? editor.importSource.sheetEyebrow : "\(editor.importSource.sheetEyebrow) · \(editor.importFileName)").padding(.leading, 0)
-                Spacer(minLength: 12)
-                DesignCloseButton(label: "Close without importing") { editor.cancelImport() }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Import spellings.").font(DesignFont.serif(24)).foregroundStyle(DesignPalette.ink)
-                    .accessibilityAddTraits(.isHeader)
+        WordsSheet(title: "Import spellings", width: Self.width, closeLabel: "Close without importing", close: { editor.cancelImport() }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(editor.importFileName.isEmpty ? editor.importSource.sheetEyebrow : "\(editor.importSource.sheetEyebrow) · \(editor.importFileName)")
+                    .font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink).fixedSize(horizontal: false, vertical: true)
                 Text(editor.importSource.summaryLine)
-                    .font(DesignFont.sans(12.5)).foregroundStyle(DesignPalette.ink2).fixedSize(horizontal: false, vertical: true)
+                    .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
             }
             if let preview = editor.importPreview, !preview.rows.isEmpty {
                 summary(preview)
                 table(preview)
+            }
+            if let note = editor.importPreview?.skippedNote {
+                Text(note).font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let message = editor.importError ?? editor.importPreview?.problem {
                 Label(message, systemImage: "exclamationmark.circle").foregroundStyle(DesignPalette.danger)
                     .font(DesignFont.sans(DesignFont.detail)).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .center, spacing: 12) {
-                Text(footnote).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                Text(footnote).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
-                    Button("Cancel") { editor.cancelImport() }.buttonStyle(.designSecondary).keyboardShortcut(.cancelAction)
+                    Button("Cancel") { editor.cancelImport() }.buttonStyle(HomeQuietButtonStyle()).keyboardShortcut(.cancelAction)
                     let count = editor.importPreview?.additions.count ?? 0
                     Button("Import \(count) spelling\(count == 1 ? "" : "s")") { editor.confirmImport() }
-                        .buttonStyle(.designPrimary).disabled(!editor.canImport)
+                        .buttonStyle(.designPrimaryLarge).disabled(!editor.canImport)
                         .accessibilityIdentifier("spelling-confirm-import")
                 }.fixedSize()
             }
         }
-        .padding(EdgeInsets(top: 22, leading: 24, bottom: 20, trailing: 24))
-        .frame(width: Self.width)
-        .background(DesignPalette.bg)
     }
 
     // MARK: Summary
@@ -72,7 +71,9 @@ struct SpellingImportView: View {
     // MARK: Table
 
     private func visibleRows(_ preview: SpellingImportPreview) -> [SpellingImportPreview.Row] {
-        preview.rows.enumerated().filter { $0.offset < Self.previewRows || isInvalid($0.element.status) }.map(\.element)
+        preview.rows.enumerated().filter {
+            $0.offset < Self.previewRows || isInvalid($0.element.status) || $0.element.everydayWarning != nil
+        }.map(\.element)
     }
 
     private func table(_ preview: SpellingImportPreview) -> some View {
@@ -80,23 +81,46 @@ struct SpellingImportView: View {
         let hidden = preview.rows.count - shown.count
         return DesignCard {
             columns(row: "Row", heard: "Heard as", written: "Write as", result: "Result", header: true)
+            list(shown, hidden: hidden)
+        }
+    }
+
+    /// A few rows take their own height, up to the list's. A long list scrolls in a fixed height, which is what keeps its
+    /// rows lazy: asking a scroll view how tall it would like to be builds every row.
+    @ViewBuilder private func list(_ shown: [SpellingImportPreview.Row], hidden: Int) -> some View {
+        if shown.count > Self.previewRows * 2 {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { DesignHairline() }
-                        columns(
-                            row: String(row.id), heard: row.rule.heard, written: row.rule.written,
-                            result: resultLabel(row.status), invalid: isInvalid(row.status), warning: row.everydayWarning)
-                    }
-                    if hidden > 0 {
-                        DesignHairline()
-                        Text("… and \(hidden) more row\(hidden == 1 ? "" : "s")").font(DesignFont.sans(DesignFont.caption))
-                            .foregroundStyle(DesignPalette.ink3).padding(.horizontal, 14).padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
+                LazyVStack(alignment: .leading, spacing: 0) { entries(shown, hidden: hidden) }
             }
-            .frame(maxHeight: 300).fixedSize(horizontal: false, vertical: true)
+            .frame(height: 300)
+        } else {
+            HeightCap(height: 300) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { entries(shown, hidden: hidden) }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+    }
+
+    @ViewBuilder private func entries(_ shown: [SpellingImportPreview.Row], hidden: Int) -> some View {
+        ForEach(shown.indices, id: \.self) { built(shown, $0) }
+        if hidden > 0 {
+            DesignHairline()
+            Text("… and \(hidden) more row\(hidden == 1 ? "" : "s")").font(DesignFont.sans(DesignFont.caption))
+                .foregroundStyle(DesignPalette.ink3).padding(.horizontal, 14).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func built(_ shown: [SpellingImportPreview.Row], _ index: Int) -> some View {
+        onRowBuilt(index)
+        let row = shown[index]
+        return VStack(alignment: .leading, spacing: 0) {
+            if index > 0 { DesignHairline() }
+            columns(
+                row: String(row.id), heard: row.rule.heard, written: row.rule.written,
+                result: resultLabel(row.status), invalid: isInvalid(row.status), warning: row.everydayWarning)
         }
     }
 
@@ -113,7 +137,7 @@ struct SpellingImportView: View {
                 Text(result).font(header ? DesignFont.mono(DesignFont.eyebrow) : DesignFont.sans(DesignFont.detail, invalid ? .medium : .regular))
                     .foregroundStyle(invalid ? DesignPalette.danger : (header ? DesignPalette.ink3 : DesignPalette.ink2))
                 if let warning {
-                    Text(warning).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.orange)
+                    Text(warning).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.warningText)
                 }
             }.frame(width: 170, alignment: .leading)
         }
@@ -150,6 +174,9 @@ struct SpellingImportView: View {
         guard !editor.canImport else { return "Nothing changes until you import." }
         if let preview = editor.importPreview, preview.rows.contains(where: { isInvalid($0.status) }) {
             return "Nothing changes until you import. Fix the errors in the file, then choose it again."
+        }
+        if editor.importError == nil, let preview = editor.importPreview, preview.rows.isEmpty, preview.skippedNote != nil {
+            return "Nothing to import. Every entry was left out."
         }
         if editor.importError != nil || editor.importPreview?.problem != nil {
             return "Nothing changes until you import. Fix the file, then choose it again."

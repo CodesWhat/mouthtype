@@ -1,13 +1,13 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @MainActor @Suite struct SettingsWindowTests {
     @Test func audioRetentionControlsPersistAndRefreshWithoutChangingCleanup() {
-        let name = "SettingsRetentionTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsRetentionTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         let cleanup = model.cleanup
         #expect(model.audioRetention == AudioRetentionPolicy())
@@ -23,38 +23,37 @@ import MouthtypeCore
     }
 
     @Test func quietOtherAudioPersistsAndRefreshesWithoutChangingSounds() {
-        let name = "SettingsQuietTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        var changes: [Bool] = []
+        let name = TestDefaults.name("SettingsQuietTests")
+        let defaults = TestDefaults.suite(name)!
+        var changes: [QuietAudioMode] = []
         let model = SettingsModel(defaults: defaults, onQuietOtherAudioChanged: { changes.append($0) })
         let sounds = model.sounds
-        #expect(model.quietOtherAudio)
-        model.setQuietOtherAudio(false)
-        #expect(!model.quietOtherAudio)
-        #expect(!QuietAudioPreference.isEnabled(defaults))
-        model.setQuietOtherAudio(true)
-        #expect(QuietAudioPreference.isEnabled(defaults))
-        QuietAudioPreference.set(false, in: defaults)
+        #expect(model.quietAudioMode == .mute)
+        model.setQuietAudioMode(.off)
+        #expect(model.quietAudioMode == .off)
+        #expect(QuietAudioPreference.mode(defaults) == .off)
+        model.setQuietAudioMode(.lower)
+        #expect(QuietAudioPreference.mode(defaults) == .lower)
+        QuietAudioPreference.set(.off, in: defaults)
         model.refresh()
-        #expect(!model.quietOtherAudio)
+        #expect(model.quietAudioMode == .off)
         #expect(model.sounds == sounds)
-        #expect(changes == [false, true])
+        #expect(changes == [.off, .lower])
     }
 
-    @Test func explicitOffIsKeptAndUnsetIsOn() {
-        let name = "SettingsQuietUnsetTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        #expect(SettingsModel(defaults: defaults).quietOtherAudio)
+    @Test func upgradedOffStaysOffAndOnOrUnsetStayMute() {
+        let name = TestDefaults.name("SettingsQuietUnsetTests")
+        let defaults = TestDefaults.suite(name)!
+        #expect(SettingsModel(defaults: defaults).quietAudioMode == .mute)
+        defaults.set(true, forKey: QuietAudioPreference.key)
+        #expect(SettingsModel(defaults: defaults).quietAudioMode == .mute)
         defaults.set(false, forKey: QuietAudioPreference.key)
-        #expect(!SettingsModel(defaults: defaults).quietOtherAudio)
+        #expect(SettingsModel(defaults: defaults).quietAudioMode == .off)
     }
 
     @Test func cleanupEditsPersistWithoutChangingOtherPreferences() {
-        let name = "SettingsTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsTests")
+        let defaults = TestDefaults.suite(name)!
         var notifications = 0
         let model = SettingsModel(defaults: defaults, onCleanupChanged: { notifications += 1 })
         model.setLevel(.medium)
@@ -68,9 +67,8 @@ import MouthtypeCore
     }
 
     @Test func appearanceChangesUseExistingPreferencesAndLiveCallback() {
-        let name = "SettingsTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsTests")
+        let defaults = TestDefaults.suite(name)!
         var selected: [PillSkinKind] = []
         let model = SettingsModel(defaults: defaults, onSkinChanged: { selected.append($0) })
         model.setSkin(.hifi)
@@ -83,25 +81,23 @@ import MouthtypeCore
     }
 
     @Test func everyPillStylePersistsAndPreviews() {
-        let name = "SettingsStyleTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsStyleTests")
+        let defaults = TestDefaults.suite(name)!
         var selected: [PillSkinKind] = []
         let model = SettingsModel(defaults: defaults, onSkinChanged: { selected.append($0) })
         #expect(model.skin == .classic)
         for kind in PillSkinKind.allCases {
             model.setSkin(kind)
             #expect(model.skin == kind && PillSkinPreference.current(defaults) == kind)
-            #expect(SettingsPillImage.make(skin: kind, size: .standard) != nil)
+            #expect(SettingsPillImage.make(skin: kind, size: .small) != nil)
             #expect(SettingsPillImage.make(skin: kind, size: .large) != nil)
         }
         #expect(selected == PillSkinKind.allCases)
     }
 
     @Test func fontOverridesRefreshPersistAndResetWithoutChangingOtherSettings() {
-        let name = "SettingsFontTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsFontTests")
+        let defaults = TestDefaults.suite(name)!
         TextFontPreference.set(.custom("Menlo"), in: defaults)
         let model = SettingsModel(defaults: defaults)
         #expect(model.canResetFonts)
@@ -130,9 +126,8 @@ import MouthtypeCore
     }
 
     @Test func refreshReflectsChangesMadeThroughTheMenu() {
-        let name = "SettingsTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         var cleanup = CleanupSettings.load(defaults)
         cleanup.style = StylePreset.veryCasual.options
@@ -144,9 +139,8 @@ import MouthtypeCore
     }
 
     @Test func appStyleEditsPreserveNewRulesAndUseDefaultOnRemoval() throws {
-        let name = "SettingsAppTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsAppTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(model.appStyles.entries.isEmpty)
         model.setAppStyle(bundleID: "com.apple.MobileSMS", appName: "Messages", tone: .casual)
@@ -162,9 +156,8 @@ import MouthtypeCore
     }
 
     @Test func malformedAppStylesCannotBeOverwrittenFromSettings() {
-        let name = "SettingsAppTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("SettingsAppTests")
+        let defaults = TestDefaults.suite(name)!
         let original = Data("malformed".utf8)
         defaults.set(original, forKey: AppCleanupStyles.preferenceKey)
         let model = SettingsModel(defaults: defaults)
@@ -175,11 +168,9 @@ import MouthtypeCore
     }
 
     @Test func addingAnApplicationReadsItsIdentityAndKeepsCustomDefaultStyle() throws {
-        let name = "SettingsPickerTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let name = TestDefaults.name("SettingsPickerTests")
+        let defaults = TestDefaults.suite(name)!
+        let directory = TestScratch.folder("settings-picker")
         let app = directory.appendingPathComponent("Editor.app")
         let contents = app.appendingPathComponent("Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)

@@ -30,7 +30,8 @@ extension DeliveryCard {
     /// something the header doesn't.
     var spokenHeader: String {
         var lines = header.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        if let spokenDetail { lines.append(spokenDetail) }
         if let pill = pillMessage, pill.isError, !lines.contains(pill.headline) { lines.append(pill.headline) }
-        return lines.joined(separator: ". ")
+        return Self.spoken(lines.joined(separator: ". "))
     }
 }

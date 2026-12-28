@@ -7,6 +7,13 @@ import remarkLiteralIdentifierExpressions from "./src/lib/remark-literal-identif
 
 export default defineConfig({
   mdxOptions: {
+    rehypeCodeOptions: {
+      // Keep GitHub highlighting legible on the docs code-block backgrounds.
+      colorReplacements: {
+        "github-light": { "#d73a49": "#bc2638" },
+        "github-dark": { "#6a737d": "#848d97" },
+      },
+    },
     remarkPlugins: [
       remarkCustomHeadingId,
       remarkLiteralIdentifierExpressions,

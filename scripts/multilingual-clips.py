@@ -37,9 +37,10 @@ def installed_voices() -> set[str]:
     out = subprocess.run(["say", "-v", "?"], check=True, capture_output=True, text=True).stdout
     names = set()
     for line in out.splitlines():
-        head = line.split("  ")[0].strip()
-        if head:
-            names.add(head)
+        # Newer say versions append a localized description before the locale column.
+        fields = line.partition("#")[0].rsplit(None, 1)
+        if len(fields) == 2:
+            names.add(fields[0].partition(" (")[0].strip())
     return names
 
 

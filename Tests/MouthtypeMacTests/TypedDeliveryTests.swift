@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -197,6 +198,7 @@ private final class RecordingPasteboard: PasteboardAccess {
     func restore(_ snapshot: PasteboardSnapshot) { touches += 1 }
     func write(_ text: String, markers: [String]) { touches += 1 }
     func writePromise(_ text: String, markers: [String], onRead: @escaping @Sendable () -> Void) { touches += 1 }
+    func writePromise(_ formatted: FormattedPaste, markers: [String], onRead: @escaping @Sendable () -> Void) { touches += 1 }
 }
 
 @MainActor
@@ -211,7 +213,7 @@ private final class TypingPoster: PasteEventPosting {
 
     func postPaste(keyCode: CGKeyCode, targetPID: pid_t?) -> Bool { pastes += 1; return true }
 
-    func postReturn(targetPID: pid_t?) -> Bool {
+    func postReturn(chord: SendChord, targetPID: pid_t?) -> Bool {
         if let failFrom, events.count >= failFrom { return false }
         pids.append(targetPID)
         events.append(.returnKey)
@@ -269,6 +271,8 @@ private final class TypingFocus: FocusReading {
     }
     var onSnapshot: (() -> Void)?
     var onRecheck: (() -> Void)?
+    var lockScreenElements: [FocusedElement] = []
+    func isLockScreenField(_ element: FocusedElement) -> Bool { lockScreenElements.contains(element) }
     /// What the next rechecks answer, first to last, before falling back to `current`.
     var recheckQueue: [FocusSnapshot] = []
     var afterBeforeRead: (() -> Void)?
@@ -302,14 +306,15 @@ private struct TypingRig {
     let inserter: TextInserter
 
     init(
-        listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), input: @escaping @MainActor () -> UInt64? = { 0 }, sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil
+        listed: Set<String> = [typedApp], ticker: Ticker = Ticker(), input: @escaping @MainActor () -> UInt64? = { 0 }, sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil,
+        isTrusted: @escaping @MainActor () -> Bool = { true }
     ) {
         self.ticker = ticker
         inserter = TextInserter(
             focus: focus, pasteboard: pasteboard, poster: poster, keys: FixedKeys(),
             schedule: { _, _ in },
             sleep: sleep ?? { delay in await MainActor.run { ticker.sleeps.append(delay) } },
-            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) })
+            now: { ticker.instant }, inputGeneration: input, typesInsteadOfPaste: { listed.contains($0) }, isTrusted: isTrusted)
     }
 
     /// Another element in the same app, as when focus moves to a different field.
@@ -335,6 +340,33 @@ private struct TypingRig {
         #expect(rig.poster.pids.allSatisfy { $0 == 100 })
         // A short pause between chunks, none after the last.
         #expect(rig.ticker.sleeps == [TextInserter.typedChunkDelay, TextInserter.typedChunkDelay])
+    }
+
+    /// Read 1 is the check before typing, 2 the one before the first chunk and 3 the one before the second.
+    @Test(arguments: [1, 2, 3], [false, true])
+    func theLockScreensFieldStopsTypingAsTheScreenGoingAway(read: Int, startedInAPasswordField: Bool) async {
+        let rig = TypingRig()
+        let away = AwayBox()
+        rig.inserter.screenAway = { away.value }
+        rig.focus.lockScreenElements = [axElement(88)]
+        var start = rig.focus.current
+        rig.focus.onRecheck = {
+            guard rig.focus.rechecks == read else { return }
+            away.value = true
+            rig.focus.current = FocusSnapshot(
+                pid: 100, bundleID: typedApp, appName: "Remote", role: "AXTextField", isSecure: true, element: axElement(88))
+        }
+        start.isSecure = startedInAPasswordField
+        let text = "The quick brown fox jumps over the lazy dog"
+        let result = await rig.inserter.deliver(text, startFocus: start)
+        if read == 3 {
+            #expect(result.outcome == .partialPaste && result.stoppedByScreenAway != startedInAPasswordField)
+        } else if startedInAPasswordField {
+            #expect(result.outcome == .secureDiscard && result.finalText.isEmpty)
+        } else {
+            #expect(result.outcome == .failed(DeliveryResult.screenAwayReason) && result.finalText == text)
+        }
+        #expect(rig.poster.typed.count < text.count)
     }
 
     @Test func anUnlistedAppStillPastes() async {
@@ -439,6 +471,19 @@ private struct TypingRig {
         let card = DeliveryCard.forDelivery(result, transcript: text)
         #expect(card?.transcript == rest && card?.actions == [.copy])
         #expect(rig.pasteboard.touches == 0)
+    }
+
+    @Test func theGrantGoingMidTypeStopsAnAppThatNeverExposedAnElement() async {
+        var granted = true
+        let rig = TypingRig(isTrusted: { granted })
+        rig.focus.current.element = nil
+        rig.poster.afterEvent = { count in if count == 2 { granted = false } }
+        let text = "The quick brown fox jumps over the lazy dog and keeps running"
+        let result = await rig.inserter.deliver(text, startFocus: nil)
+        #expect(result.method == .typed && result.outcome == .partialPaste)
+        #expect(rig.poster.events.count == 2)
+        #expect(rig.poster.typed + (result.untypedText ?? "") == text)
+        #expect(DeliveryCard.forDelivery(result, transcript: text)?.header == "Typing stopped\nThe rest is here to copy")
     }
 
     @Test func aSecureFieldTakingFocusMidTypeStops() async {
@@ -666,7 +711,7 @@ private struct TypingRig {
         let focus = TypingFocus(FocusSnapshot(pid: 100, bundleID: typedApp, role: "AXTextArea", element: axElement(100)))
         let inserter = TextInserter(
             focus: focus, pasteboard: RecordingPasteboard(), poster: poster, keys: FixedKeys(), schedule: { _, _ in },
-            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true })
+            now: { ticker.instant }, inputGeneration: { input.value }, typesInsteadOfPaste: { _ in true }, isTrusted: { true })
         poster.afterEvent = { count in if count == 1 { input.value += 1 } }
         let result = await inserter.deliver("The quick brown fox jumps over the lazy dog", startFocus: nil)
         #expect(result.outcome == .partialPaste && poster.events.count == 1)
@@ -1039,9 +1084,8 @@ private final class TaskBox {
 
 @Suite struct TypedDeliverySettingsTests {
     private func isolated(_ body: (UserDefaults) -> Void) {
-        let name = "TypedDeliverySettingsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("TypedDeliverySettingsTests")
+        let defaults = TestDefaults.suite(name)!
         body(defaults)
     }
 

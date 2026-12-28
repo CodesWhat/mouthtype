@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -15,13 +16,13 @@ import MouthtypeCore
 
     private func fixture(words: [(String, String)]) throws -> Fixture {
         FontRegistry.registerBundledFonts()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-dictionary-render-\(UUID().uuidString)")
+        let dir = TestScratch.folder("mouthtype-dictionary-render")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let store = FileVocabulary(url: dir.appendingPathComponent("dictionary.json"))
         for (heard, written) in words { try store.save(heard: heard, written: written) }
         let editor = SpellingEditor(store: store)
         let suggestions = SpellingSuggestionsModel(vocabulary: store, dismissedURL: dir.appendingPathComponent("dismissed.json"))
-        let defaults = UserDefaults(suiteName: "DictionaryRender-\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("DictionaryRender")
         let model = SettingsModel(defaults: defaults, spellings: editor, spellingSuggestions: suggestions)
         model.page = .dictionary
         return Fixture(dir: dir, store: store, editor: editor, suggestions: suggestions, model: model)
@@ -47,11 +48,61 @@ import MouthtypeCore
         }
     }
 
+    @Test(arguments: [false, true])
+    func theSmallestWindowHoldsTheDictionary(dark: Bool) throws {
+        let f = try fixture(words: sample)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let bitmap = try SettingsRender.render(model: f.model, actions: SettingsActions(), dark: dark, size: NSSize(width: 900, height: 620))
+        #expect(bitmap.pixelsWide >= 900)
+        try SettingsRender.save(bitmap, name: "dictionary-small-\(dark ? "dark" : "light")")
+    }
+
+    @Test(arguments: [false, true])
+    func searchingWithNoMatchRendersItsNote(dark: Bool) throws {
+        let f = try fixture(words: sample)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let view = SpellingEditorView(editor: f.editor, suggestions: f.suggestions, startQuery: "zebra")
+        let size = NSSize(width: 676, height: 564)
+        let bitmap = try SettingsRender.render(view, dark: dark, size: size)
+        #expect(bitmap.pixelsWide >= Int(size.width))
+        try SettingsRender.save(bitmap, name: "dictionary-search-empty-\(dark ? "dark" : "light")")
+    }
+
+    @Test func escapeClosesTheOpenSearch() async throws {
+        let f = try fixture(words: sample)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        _ = NSApplication.shared
+        var focused = false
+        let host = NSHostingView(
+            rootView: SpellingEditorView(editor: f.editor, suggestions: f.suggestions, startQuery: "tahoe")
+                .onPreferenceChange(SearchFocused.self) { value in MainActor.assumeIsolated { focused = value } })
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 676, height: 564), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        func searchField(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(searchField).first
+        }
+        #expect(await awaitCondition(timeout: .seconds(3)) { searchField(host) != nil }, "search is open")
+        let field = try #require(searchField(host))
+        #expect(field.stringValue == "tahoe")
+        #expect(window.makeFirstResponder(field))
+        let text = try #require(window.firstResponder as? NSTextView)
+        // SwiftUI learns of the focus on a later turn of the run loop, and only then answers Escape.
+        #expect(await awaitCondition(timeout: .seconds(3)) { focused }, "the search field has focus")
+        text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        #expect(await awaitCondition(timeout: .seconds(3)) { searchField(host) == nil }, "Escape closes search")
+    }
+
     @Test func emptyLibraryRendersItsNote() throws {
         let f = try fixture(words: [])
         defer { try? FileManager.default.removeItem(at: f.dir) }
         let bitmap = try SettingsRender.render(model: f.model, actions: SettingsActions(), dark: false)
         try SettingsRender.save(bitmap, name: "dictionary-empty")
+        #expect(f.editor.words.isEmpty)
     }
 
     @Test func newWordSheetRendersInLightAndDark() throws {

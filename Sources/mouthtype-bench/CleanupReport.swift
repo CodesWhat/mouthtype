@@ -72,6 +72,17 @@ enum CleanupReportBuilder {
         return nil
     }
 
+    /// How a cleaner with its own prompt differs from the shared-prompt rows. Only S1-mini has a system prompt and control line.
+    static func nativePromptNote(cleanerID: String, displayName: String) -> String {
+        let detail =
+            cleanerID == "superwhisper-s1-mini"
+            ? "(fixed system prompt plus the control line `\(S1MiniPrompt.controlLine)`, thinking disabled)"
+            : "(`key: value` lines ending in `out:`, no system prompt)"
+        let unused = cleanerID == "superwhisper-s1-mini" ? "the custom vocabulary or app name" : "the custom vocabulary"
+        return "> \(displayName) used its native prompt from the model card \(detail), not the shared prompt, "
+            + "because it was trained on that format. It does not see \(unused). Its row is not a controlled-prompt comparison.\n\n"
+    }
+
     static func markdown(_ report: CleanupBenchReport) -> String {
         var out = "# Mouthtype text-cleanup benchmark\n\n"
         let m = report.machine
@@ -120,8 +131,7 @@ enum CleanupReportBuilder {
                 "> The Claude CLI row's timings include CLI startup and a network round trip. They are not comparable to the other rows and are left out of the latency ranking below. That row is a quality ceiling only.\n\n"
         }
         for c in report.cleaners where c.warm?.usesSharedPrompt == false {
-            out +=
-                "> \(c.displayName) used its native prompt from the model card (fixed system prompt plus the control line `\(S1MiniPrompt.controlLine)`, thinking disabled), not the shared prompt, because it was trained on that format. It does not see the custom vocabulary or app name. Its row is not a controlled-prompt comparison.\n\n"
+            out += nativePromptNote(cleanerID: c.cleanerID, displayName: c.displayName)
         }
         if report.judge.requested {
             if report.judge.ran {

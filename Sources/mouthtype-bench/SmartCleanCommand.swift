@@ -89,13 +89,16 @@ actor ObservedCleaner: TextCleaner {
     private var attempt = 0
     private(set) var proposed: String?
 
-    init(_ base: any TextCleaner, styling: S1MiniControls.Styling? = nil, structure: S1MiniControls.Structure? = nil) {
+    init(
+        _ base: any TextCleaner, styling: S1MiniControls.Styling? = nil, structure: S1MiniControls.Structure? = nil,
+        nativeControls: Bool? = nil
+    ) {
         self.base = base
         self.styling = styling
         self.structure = structure
         id = base.id
         displayName = base.displayName
-        usesNativeControls = base.usesNativeControls
+        usesNativeControls = nativeControls ?? base.usesNativeControls
     }
 
     func reset() { attempt += 1; proposed = nil }

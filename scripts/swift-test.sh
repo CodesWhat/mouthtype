@@ -15,6 +15,8 @@ log="$workdir/output.log"
 stalled_flag="$workdir/stalled"
 fifo="$workdir/output.fifo"
 pidfile="$workdir/descendants"
+# Tests keep their throwaway files here (Tests/TestSupport), so a crashed or killed run is cleaned up with the rest.
+export MOUTHTYPE_TEST_SCRATCH="$workdir"
 : >"$log"
 mkfifo "$fifo"
 

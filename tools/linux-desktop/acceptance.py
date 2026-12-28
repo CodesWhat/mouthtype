@@ -303,6 +303,28 @@ FOCUS_SCRIPT = (
     " if (!w) return 'none'; w.activate(global.get_current_time()); return 'activated'; })()")
 
 
+def activated_snapshot(portal, read_snapshot, *, expected_pid=None):
+    try:
+        if not focus_by_shell_eval(portal, 'app.mouthtype.Acceptance'):
+            return None
+    except Exception as exc:
+        sys.stderr.write('shell eval focus failed: %s\n' % exc)
+        return None
+    snapshot = read_snapshot()
+    if expected_pid is not None and (snapshot is None or snapshot.get('pid') != expected_pid):
+        return None
+    return snapshot
+
+
+def gnome_clipboard_probe(keyboard, clipboard, refocus):
+    keyboard.tap(0xffe1)
+    time.sleep(.3)
+    selection = clipboard.read_current().get('text/plain;charset=utf-8')
+    if selection is None:
+        refocus()
+    return selection
+
+
 def focus_by_shell_eval(portal, app_id):
     """Activate the target's MetaWindow through org.gnome.Shell.Eval. Needs gnome-shell --unsafe-mode, which the
     testbed uses because a headless shell never focuses a new window by itself. Returns True once activated."""
@@ -364,9 +386,57 @@ def atspi_outline(atspi):
     return outline
 
 
+def fixture_transcript(env):
+    path = env.get('MOUTHTYPE_ACCEPTANCE_TRANSCRIPT_FILE')
+    if path is None:
+        return None
+    with Path(path).open(encoding='utf-8') as fixture:
+        raw = fixture.read(1025)
+    transcript = raw.strip()
+    normalized = ' '.join(transcript.removesuffix('.').casefold().split())
+    if len(raw) > 1024 or normalized != 'the quick brown fox jumps over the lazy dog':
+        raise ValueError('Recognized transcript differs from the testbed speech fixture')
+    return transcript
+
+
+def verify_recognized_paste(transcript, delivery, target_class, prior_text, contents,
+                            earlier_clipboard, restored_clipboard, sentinel):
+    if transcript is None:
+        return False
+    # A new Shift press gives the target ownership again after the first paste restored our offer.
+    if wait_for(earlier_clipboard, 10) != sentinel.encode():
+        raise ValueError('Target did not take the clipboard before the recognized transcript paste')
+    before = contents()
+    snapshot = delivery.snapshot()
+    if before is None or before.get('text') != prior_text or snapshot.get('class') != target_class:
+        raise ValueError('The synthetic target lost focus or its content before the recognized transcript paste')
+    prior_restore = delivery.restore_thread
+    if delivery.paste(transcript, snapshot) != 'unknown':
+        raise ValueError('Recognized transcript portal paste did not complete')
+
+    expected = prior_text + transcript
+
+    def changed():
+        value = contents()
+        return value if value and value.get('text') != prior_text else None
+
+    wait_for(changed, 10)
+    time.sleep(1)
+    actual = contents()
+    if actual is None or actual.get('text') != expected:
+        raise ValueError('Recognized transcript differs from the text delivered to the synthetic target')
+    if delivery.restore_thread is None or delivery.restore_thread is prior_restore:
+        raise ValueError('No clipboard restore was scheduled after the recognized transcript')
+    delivery.restore_thread.join(5)
+    if wait_for(restored_clipboard, 5) != sentinel.encode():
+        raise ValueError('Clipboard was not restored after the recognized transcript')
+    return True
+
+
 def gnome_portal_component(root, env, processes):
     """Portal paste on a headless GNOME session: consent through AT-SPI, a persisted grant that restarts without a
     prompt, then clipboard + Ctrl+V into the GTK target, with the earlier clipboard put back."""
+    transcript = fixture_transcript(env)
     import portal as portal_module
     from atspi_target import AtspiTargets, load_atspi
     from delivery_portal import GrantStore, PortalClipboard, PortalDelivery, PortalKeyboard, RemoteDesktopSession
@@ -408,10 +478,9 @@ def gnome_portal_component(root, env, processes):
         restart_seconds = round(time.monotonic() - started, 2)
         clicked = []
         def focused_snapshot():
-            try:
-                focus_by_shell_eval(portal, 'app.mouthtype.Acceptance')
-            except Exception as exc:
-                sys.stderr.write('shell eval focus failed: %s\n' % exc)
+            return activated_snapshot(portal, input_snapshot)
+
+        def input_snapshot():
             try:
                 PortalKeyboard(remote).tap(0xffe1)  # Shift_L: mutter only hands the client keyboard focus on input
             except Exception as exc:
@@ -429,17 +498,19 @@ def gnome_portal_component(root, env, processes):
         # starts after the grant is active: a window created earlier never receives keyboard focus.
         clipboard = PortalClipboard(remote).start()
         env['MOUTHTYPE_TARGET_CLIPBOARD'] = sentinel
-        processes.start([sys.executable, str(Path(__file__).with_name('wayland_target.py')), str(text_path)])
+        first = processes.start([sys.executable, str(Path(__file__).with_name('wayland_target.py')), str(text_path)])
         wait_for(lambda: text_path.exists())
+
+        def focus_initial_target():
+            return activated_snapshot(portal, input_snapshot, expected_pid=first.pid)
+
         try:
-            target = wait_for(focused_snapshot, 20)
+            target = wait_for(focus_initial_target, 20)
         except TimeoutError:
             raise ValueError('AT-SPI never reported the target as focused: ' + json.dumps(atspi_outline(atspi))
                              + ' shell: ' + shell_windows(portal))
         def earlier_clipboard():
-            PortalKeyboard(remote).tap(0xffe1)
-            time.sleep(.3)
-            return clipboard.read_current().get('text/plain;charset=utf-8')
+            return gnome_clipboard_probe(PortalKeyboard(remote), clipboard, focus_initial_target)
         try:
             taken = wait_for(earlier_clipboard, 10)
         except TimeoutError:
@@ -471,6 +542,8 @@ def gnome_portal_component(root, env, processes):
             return offers.get('text/plain;charset=utf-8')
         if wait_for(restored_clipboard, 5) != sentinel.encode():
             raise ValueError('Clipboard was not restored')
+        recognized_delivered = verify_recognized_paste(
+            transcript, delivery, target['class'], expected, contents, earlier_clipboard, restored_clipboard, sentinel)
         first_target = processes.items[-1][0]
         secure_target = secure_refusal(processes, first_target, env, root, delivery, clipboard, targets, focused_snapshot)
         secure = secure_target.pop('result')
@@ -484,6 +557,7 @@ def gnome_portal_component(root, env, processes):
                 'consent': answered, 'grant_persisted': True, 'silent_restart': True,
                 'restart_seconds': restart_seconds, 'unicode_exact': True, 'delivered_once': True,
                 'clipboard_restored': True, 'secure_field': secure, 'shortcut_press': shortcut if shortcut_take else {'checked': False, 'reason': 'skipped'},
+                'recognized_transcript_delivered': recognized_delivered,
                 'fake_engine_take': shortcut_take,
                 'hyprland_acceptance': False, 'omarchy_acceptance': False}
     finally:
@@ -820,6 +894,7 @@ def kde_portal_component(root, env, processes):
     """Portal paste on a headless KDE session (kwin, no plasmashell), started through the daemon's toggle command.
     The RemoteDesktop grant is pre-authorized in the permission store, so no dialog. Then a GlobalShortcuts bind
     (consent answered over AT-SPI), a held chord that starts and stops a take, and the pill's layer-shell surface."""
+    transcript = fixture_transcript(env)
     import portal as portal_module
     import desktop
     from atspi_target import AtspiTargets, load_atspi
@@ -919,6 +994,9 @@ def kde_portal_component(root, env, processes):
             return offers.get('text/plain;charset=utf-8')
         if wait_for(restored_clipboard, 5) != sentinel.encode():
             raise ValueError('Clipboard was not restored')
+        recognized_delivered = verify_recognized_paste(
+            transcript, delivery, target['class'], KDE_TAKE_TEXT, lambda: contents(text_path),
+            earlier_clipboard, restored_clipboard, sentinel)
         # Secure field: swap in a password entry and take again. The text must not reach it.
         stop_process(first)
         secure_path = root / 'secure.json'
@@ -950,6 +1028,7 @@ def kde_portal_component(root, env, processes):
                 'remote_desktop': 'pre-authorized', 'grant_persisted': grant_persisted,
                 'start_path': 'daemon toggle command', 'unicode_exact': True, 'delivered_once': True,
                 'clipboard_restored': True, 'secure_field': secure, 'shortcut_press': shortcut,
+                'recognized_transcript_delivered': recognized_delivered,
                 'fake_engine_take': True, 'pill_check': pill,
                 'hyprland_acceptance': False, 'omarchy_acceptance': False}
     finally:

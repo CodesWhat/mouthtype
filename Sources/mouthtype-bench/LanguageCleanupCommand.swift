@@ -125,17 +125,25 @@ struct LanguageCleanupCommand: AsyncParsableCommand {
     @Option(help: "Write the per-take samples as JSON to this path.") var out: String?
 
     func run() async throws {
-        guard let spec = CleanerCatalog.mlxSpec(id: cleaner), let model = try CleanerCatalog.make(id: cleaner) as? MLXCleaner else {
+        guard let model = try BenchCleaners.make(id: cleaner) as? any LocalBenchCleaner else {
             throw ValidationError("--cleaner must name a local MLX cleaner.")
         }
-        guard model.isDownloaded else { throw ValidationError("\(spec.displayName) is not on disk.") }
+        guard model.isDownloaded else { throw ValidationError("\(model.displayName) is not on disk.") }
         try await model.load()
         _ = try? await model.clean("warm up the model before timing it", context: CleanupContext())
         let observed = ObservedCleaner(model)
+        // A native-prompt cleaner is skipped outside English, as S1-mini is in the app. To measure it there anyway, the
+        // non-English takes go through a copy that reports no native controls, on the Fast time budget.
+        let forced = model.usesNativeControls ? ObservedCleaner(model, nativeControls: false) : nil
         let detector = BenchLanguageDetector()
         let budget: (@Sendable (Int) -> Duration)? = timeoutMs.map { ms in { @Sendable _ in Duration.milliseconds(ms) } }
         let smart = SmartCleanup(
             cleaner: observed, budget: budget, languageDetector: detector, thoroughLanguages: Set(DictationLanguage.allCases))
+        let forcedSmart = forced.map {
+            SmartCleanup(
+                cleaner: $0, budget: budget ?? SmartCleanup.defaultBudget, languageDetector: detector,
+                thoroughLanguages: Set(DictationLanguage.allCases))
+        }
 
         let loaded = try MultilingualFixtures.load(directory: URL(fileURLWithPath: fixtures))
         let wanted = languages.map { Set($0.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }) }
@@ -143,6 +151,9 @@ struct LanguageCleanupCommand: AsyncParsableCommand {
         for code in loaded.keys.sorted() where wanted?.contains(code) ?? true {
             guard let language = DictationLanguage(code: code) else { continue }
             for entry in loaded[code] ?? [] {
+                let useForced = language != .english && forced != nil
+                let observed = useForced ? forced! : observed
+                let smart = useForced ? forcedSmart! : smart
                 await observed.reset()
                 let context: InsertionContext? = entry.id.contains("blend") ? InsertionContext(before: "Wir haben einen ") : nil
                 let run = await SmartRunner.run(entry.raw, level: .medium, smart: smart, context: context, language: language)
@@ -161,7 +172,7 @@ struct LanguageCleanupCommand: AsyncParsableCommand {
             }
         }
         let rows = LanguageCleanupBench.rows(samples)
-        let text = LanguageCleanupBench.report(rows, samples: samples, model: spec.displayName)
+        let text = LanguageCleanupBench.report(rows, samples: samples, model: model.displayName)
         print("\n" + text)
         if let report { try text.write(toFile: report, atomically: true, encoding: .utf8) }
         if let out {

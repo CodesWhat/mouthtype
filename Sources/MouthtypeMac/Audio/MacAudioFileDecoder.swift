@@ -3,12 +3,11 @@ import Foundation
 import MouthtypeCore
 
 struct MacAudioFileDecoder: AudioFileDecoding {
-    static let extensions = ["wav", "wave", "aif", "aiff", "m4a", "mp3", "caf", "flac"]
     private static let chunkFrames: AVAudioFrameCount = 4_096
 
     func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {
         try Task.checkCancellation()
-        guard url.isFileURL, Self.extensions.contains(url.pathExtension.lowercased()) else {
+        guard url.isFileURL, AudioFileTypes.extensions.contains(url.pathExtension.lowercased()) else {
             throw AudioFileError.unsupportedFormat
         }
         do {
@@ -83,7 +82,18 @@ struct MacAudioFileDecoder: AudioFileDecoding {
         } catch let error as AudioFileError {
             throw error
         } catch {
-            throw AudioFileError.invalidAudio
+            // Asked only after a failed read, so a file that reads never pays for it.
+            let silentVideo = await Self.isVideoWithoutAudio(url)
+            try Task.checkCancellation()
+            throw silentVideo ? AudioFileError.videoWithoutAudio : AudioFileError.invalidAudio
         }
+    }
+
+    private static func isVideoWithoutAudio(_ url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let video = try? await asset.loadTracks(withMediaType: .video), !video.isEmpty,
+            let audio = try? await asset.loadTracks(withMediaType: .audio)
+        else { return false }
+        return audio.isEmpty
     }
 }

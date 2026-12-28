@@ -7,7 +7,7 @@ import Testing
         var helpShown = 0
         let section = SettingsMenuSection(open: {}, showHelp: { helpShown += 1 })
         let menu = section.applicationMenu()
-        #expect(menu.items.map(\.title) == ["Mouthtype", "File", "Edit", "Window", "Help"])
+        #expect(menu.items.map(\.title) == ["Mouthtype", "File", "Edit", "View", "Window", "Help"])
 
         let edit = try #require(menu.items.first { $0.title == "Edit" }?.submenu)
         let redo = try #require(edit.items.first { $0.title == "Redo" })

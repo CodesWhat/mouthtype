@@ -38,7 +38,11 @@ import Observation
 
     var hasNew: Bool { entries.contains(where: \.isNew) }
 
-    var earnedCount: Int { entries.filter { if case .earned = $0.state { true } else { false } }.count }
+    /// One per trophy, at its highest level.
+    var trophies: [AchievementTrophy] { AchievementEngine.trophies(entries) }
+
+    /// Trophies with any level.
+    var earnedCount: Int { trophies.filter(\.isEarned).count }
 
     func setEnabled(_ value: Bool) {
         store.setEnabled(value)

@@ -25,8 +25,12 @@ enum SmartCleanupGuard {
     ) -> String? {
         guard let language, !language.isEnglish, let detector, TextMetrics.wordCount(output) >= LanguageResolver.defaultMinimumWords
         else { return nil }
-        guard let best = detector.hypotheses(for: output, among: [language, .english]).first,
-            best.language != language, best.confidence >= confidence
+        // Held to a list, the recognizer reads a language it can't name as English with full confidence, so for one of those
+        // it's asked without the list.
+        let named = detector.canName(language)
+        let read = named ? detector.hypotheses(for: output, among: [language, .english]).first : detector.bestGuess(for: output)
+        let needed = named ? confidence : LanguageResolver.unconstrainedConfidence
+        guard let best = read, named ? best.language != language : best.language == .english, best.confidence >= needed
         else { return nil }
         return "output is in \(best.language.englishName), not \(language.englishName)"
     }

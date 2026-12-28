@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -7,9 +8,8 @@ import Testing
     init() { FontRegistry.registerBundledFonts() }
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let name = "FontOverridesTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("FontOverridesTests")
+        let defaults = TestDefaults.suite(name)!
         try body(defaults)
     }
 

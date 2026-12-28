@@ -1,8 +1,8 @@
 import AppKit
 import ImageIO
 
-/// What `design/pill/export.py` writes to `Pill/hifi/card/layout.json`: the Hi-Fi delivery card's window sprites, the
-/// metrics every layout length comes from, and the art's colours. All lengths are art pixels at 1x.
+/// What `design/pill/export.py` writes to `card/layout.json` in each size's folder: the Hi-Fi delivery card's window
+/// sprites, the metrics every layout length comes from, and the art's colours. One art pixel is one point.
 struct HiFiCardSpec: Decodable, Sendable {
     struct Slices: Decodable, Equatable, Sendable { var left: Int, top: Int, right: Int, bottom: Int }
     struct Sprite: Decodable, Sendable {
@@ -10,7 +10,7 @@ struct HiFiCardSpec: Decodable, Sendable {
         var w: Int, h: Int
         var slices: Slices?
     }
-    struct Plate: Decodable, Sendable { var x: Int, y: Int, h: Int, padX: Int, ledGap: Int }
+    struct Plate: Decodable, Sendable { var x: Int, y: Int }
     struct Close: Decodable, Sendable { var right: Int, y: Int, hitW: Int, hitH: Int }
     struct VFD: Decodable, Sendable {
         var gapTop: Int, ring: Int, padX: Int, padY: Int, lineGap: Int
@@ -18,6 +18,7 @@ struct HiFiCardSpec: Decodable, Sendable {
     }
     struct Button: Decodable, Sendable { var h: Int, minW: Int, padX: Int, gap: Int, gapTop: Int, labelPressedDy: Int }
     struct Metrics: Decodable, Sendable {
+        var width: Int
         var titleBar: Int, margin: Int
         var plate: Plate
         var close: Close
@@ -25,6 +26,8 @@ struct HiFiCardSpec: Decodable, Sendable {
         var button: Button
         var bottomPad: Int
         var maxLines: Int
+        /// Art pixels between a failure's title and its warning sign.
+        var warnGap: Int
     }
     struct Colors: Decodable, Sendable {
         var metal: String, metalHi: String, metalLo: String, metalEdge: String
@@ -38,12 +41,11 @@ struct HiFiCardSpec: Decodable, Sendable {
     var colors: Colors
 }
 
-/// The decoded card art next to the pill's own fonts and LED sprites, so card and pill share one palette and face.
+/// The decoded card art of one size next to that pill's fonts and warning sign, so card and pill share one palette and face.
 struct HiFiCardAssets {
     enum LoadError: Error { case missing(String), undecodable(String) }
 
-    static let directory = "Pill/hifi/card"
-
+    let size: PillScale
     let spec: HiFiCardSpec
     let frame: CGImage
     let closeUp: CGImage
@@ -52,13 +54,14 @@ struct HiFiCardAssets {
     let buttonDown: CGImage
     let vfd: CGImage
     let pill: PillAssets
-    /// The readout face (5x7) and the label face (3x5), the pill's own.
-    let font5: BitmapFont
-    let font3: BitmapFont
+    /// The pill's capitals face, for the title and the buttons, and its mixed-case face for the panel's text.
+    let labelFont: BitmapFont
+    let bodyFont: BitmapFont
 
     var metrics: HiFiCardSpec.Metrics { spec.metrics }
 
-    static func load(bundle: Bundle = .module) throws -> HiFiCardAssets {
+    static func load(_ size: PillScale = .standard, bundle: Bundle = .module) throws -> HiFiCardAssets {
+        let directory = "\(PillAssets.hifiDirectory(size))/card"
         func url(_ file: String) throws -> URL {
             let name = file as NSString
             guard
@@ -81,23 +84,32 @@ struct HiFiCardAssets {
             guard let entry = spec.sprites[name] else { throw LoadError.missing(name) }
             return try image(entry.file)
         }
-        let pill = try PillAssets.loadHiFi(bundle: bundle)
-        guard let font5 = pill.fonts["f5"], let font3 = pill.fonts["f3"] else { throw LoadError.missing("fonts") }
+        let pill = try PillAssets.loadHiFi(size, bundle: bundle)
+        guard let labelFont = pill.fonts["f5"], let bodyFont = pill.fonts["fm"] else { throw LoadError.missing("fonts") }
         return HiFiCardAssets(
-            spec: spec, frame: try sprite("frame"), closeUp: try sprite("close_up"), closeDown: try sprite("close_down"),
+            size: size, spec: spec, frame: try sprite("frame"), closeUp: try sprite("close_up"), closeDown: try sprite("close_down"),
             buttonUp: try sprite("button_up"), buttonDown: try sprite("button_down"), vfd: try sprite("vfd"),
-            pill: pill, font5: font5, font3: font3
+            pill: pill, labelFont: labelFont, bodyFont: bodyFont
         )
     }
 
-    /// Loaded once; nil when the art is missing, and the card then falls back to the classic one.
-    @MainActor static let shared: HiFiCardAssets? = try? load()
+    /// Each size is loaded once; nil when its art is missing, and the card then falls back to the classic one.
+    @MainActor static func shared(_ size: PillScale) -> HiFiCardAssets? {
+        switch size {
+        case .small: small
+        case .standard: standard
+        case .large: large
+        }
+    }
+    @MainActor private static let small = try? load(.small)
+    @MainActor private static let standard = try? load(.standard)
+    @MainActor private static let large = try? load(.large)
 
     func slices(of name: String) -> HiFiCardSpec.Slices? { spec.sprites[name]?.slices }
 }
 
-/// A bitmap at 1 art pixel per pixel, drawn top-left first with whole-pixel rects. The card is composed here and then
-/// magnified at an integer scale with no smoothing, so every art pixel stays a crisp block.
+/// A bitmap at 1 art pixel per pixel, drawn top-left first with whole-pixel rects. The card is composed here and shown
+/// at one point per art pixel with no smoothing, so every art pixel stays a crisp block.
 final class HiFiCanvas {
     let width: Int, height: Int
     private let context: CGContext
@@ -128,8 +140,9 @@ final class HiFiCanvas {
         context.fill(flipped(x, y, w, h))
     }
 
-    func draw(_ image: CGImage, x: Int, y: Int) {
-        context.draw(image, in: flipped(x, y, image.width, image.height))
+    /// `scale` magnifies a whole number of times, unsmoothed.
+    func draw(_ image: CGImage, x: Int, y: Int, scale: Int = 1) {
+        context.draw(image, in: flipped(x, y, image.width * scale, image.height * scale))
     }
 
     /// Stretches nothing: each of the nine regions is tiled from its source slice, so edges and centre stay pixel-exact.

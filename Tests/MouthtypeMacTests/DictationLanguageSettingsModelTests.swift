@@ -1,18 +1,17 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 
 @testable import MouthtypeMac
 
 @MainActor @Suite struct DictationLanguageSettingsModelTests {
-    private func preferences() -> (UserDefaults, String) {
-        let name = "DictationLanguageSettingsModelTests-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: name)!, name)
+    private func preferences() -> UserDefaults {
+        TestDefaults.make("DictationLanguageSettingsModelTests")
     }
 
     @Test func languageChangesNotifyTheEngineAfterSavingTheChoice() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         var seen: [DictationLanguageSetting] = []
         let model = SettingsModel(
             defaults: defaults,
@@ -33,12 +32,12 @@ import MouthtypeCore
 
     @Test func pickerListsAutoEnglishThenTheOtherLanguagesByName() {
         let choices = DictationLanguageSetting.pickerChoices
-        #expect(choices.count == 29)
+        #expect(choices.count == 39)
         #expect(choices[0].label == "Auto-detect" && choices[0].value == "auto")
         #expect(choices[1].label == "English" && choices[1].value == "en")
         let rest = choices.dropFirst(2).map(\.label)
         #expect(rest == rest.sorted())
-        #expect(Set(choices.map(\.value)).count == 29)
+        #expect(Set(choices.map(\.value)).count == 39)
         #expect(choices.allSatisfy { !$0.label.contains("\u{2014}") })
     }
 
@@ -62,8 +61,7 @@ import MouthtypeCore
     }
 
     @Test func modelDefaultsToAutoAndSavesTheChoice() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         let model = SettingsModel(defaults: defaults)
         #expect(model.dictationLanguage == .auto)
         model.setDictationLanguage(.explicit(.german))
@@ -74,8 +72,7 @@ import MouthtypeCore
     }
 
     @Test func refreshPicksUpAChangeMadeElsewhere() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         let model = SettingsModel(defaults: defaults)
         DictationLanguageSetting.set(.explicit(.polish), in: defaults)
         model.refresh()
@@ -83,8 +80,7 @@ import MouthtypeCore
     }
 
     @Test func fastNoteShowsOnlyForFastUnderAnExplicitNonEnglishLanguage() {
-        let (defaults, name) = preferences()
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = preferences()
         let model = SettingsModel(defaults: defaults)
         model.setLevel(.light)
         #expect(!model.showsFastLanguageNote)
@@ -109,9 +105,8 @@ import MouthtypeCore
     }
 
     @Test func theSettingIsOffByDefault() {
-        let name = "KeyboardLanguageMatcherTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("KeyboardLanguageMatcherTests")
+        let defaults = TestDefaults.suite(name)!
         #expect(!MatchKeyboardLanguageSetting.isEnabled(defaults))
         MatchKeyboardLanguageSetting.set(true, in: defaults)
         #expect(MatchKeyboardLanguageSetting.isEnabled(defaults))
@@ -124,10 +119,10 @@ import MouthtypeCore
     }
 
     @Test func anUnsupportedOrMissingLanguageGivesNothing() {
-        #expect(matcher(["zh-Hans"]).language() == nil)
+        #expect(matcher(["th"]).language() == nil)
         #expect(matcher([]).language() == nil)
         // Only the primary language counts, even when a later one is supported.
-        #expect(matcher(["zh-Hans", "en"]).language() == nil)
+        #expect(matcher(["th", "en"]).language() == nil)
     }
 
     @Test func offMeansNoMatchWhateverTheKeyboard() {
@@ -135,9 +130,8 @@ import MouthtypeCore
     }
 
     @Test func theSettingSavesAndTheSavedLanguageIsUntouched() {
-        let name = "KeyboardLanguageMatcherTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("KeyboardLanguageMatcherTests")
+        let defaults = TestDefaults.suite(name)!
         DictationLanguageSetting.set(.explicit(.french), in: defaults)
         let model = SettingsModel(defaults: defaults)
         #expect(!model.matchKeyboardLanguage)

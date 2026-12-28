@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
@@ -11,7 +12,7 @@ import Testing
 
     /// A store over a fresh temp directory with `icons` (host to image data) already on disk and a fetch that never leaves the process.
     static func fakeFavicons(icons: [String: Data] = [:]) -> SiteFaviconStore {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-render-favicons-\(UUID().uuidString)", isDirectory: true)
+        let directory = TestScratch.folder("mouthtype-render-favicons")
         if !icons.isEmpty {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for (host, data) in icons { try? data.write(to: directory.appendingPathComponent(host + ".icon")) }
@@ -86,5 +87,12 @@ import Testing
         let url = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: url.appendingPathComponent(name + ".png"))
+    }
+}
+
+extension View {
+    /// A panel section hosted on its own still needs the words its rows are drawn from.
+    @MainActor func panelRows(_ model: SettingsModel, actions: SettingsActions = SettingsActions()) -> some View {
+        environment(\.settingsCatalog, SettingsCatalog(model: model, actions: actions))
     }
 }

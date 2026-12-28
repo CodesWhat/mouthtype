@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeCore
 
@@ -96,9 +97,9 @@ import Testing
         let toast = scheduler.poll(context())
         #expect(toast?.title == "Delta and 3 more")
         #expect(toast?.kicker == "Trophies unlocked")
-        #expect(toast?.body == "Open Stats to see them all.")
+        #expect(toast?.body == "Delta is bronze. Open Stats to see them all.")
         #expect(toast?.ids == ["a", "b", "c", "d"])
-        #expect(toast?.accessibilityLabel == "Trophies unlocked, Delta and 3 more. Open Stats to see them all.")
+        #expect(toast?.accessibilityLabel == "Trophies unlocked, Delta and 3 more. Delta is bronze. Open Stats to see them all.")
         #expect(!scheduler.hasQueued)
         // Never an ellipsis.
         #expect(toast?.title.contains("\u{2026}") == false && toast?.title.contains("...") == false)
@@ -165,9 +166,8 @@ import Testing
     }
 
     @Test func storeKeepsToastBookkeepingInIsolatedDefaults() {
-        let name = "mouthtype-toast-store-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("mouthtype-toast-store")
+        let defaults = TestDefaults.suite(name)!
         let store = AchievementStore(defaults: defaults)
         #expect(store.lastToast == nil && store.toasted.isEmpty && store.pendingBackfillSummary == 0)
         store.markToasted(["a"])

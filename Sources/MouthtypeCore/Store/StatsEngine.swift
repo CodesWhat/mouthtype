@@ -264,11 +264,21 @@ public struct StatsEngine: Sendable {
         self.typingWPM = typingWPM > 0 ? typingWPM : Self.defaultTypingWPM
     }
 
-    private func wpm(_ s: DictationSample) -> Double? {
-        guard s.words >= Self.minWPMWords, let ms = s.durationMs, ms >= Self.minWPMDurationMs else { return nil }
+    /// Whether a dictation has enough words and speech to say how fast it was.
+    public static func isLongEnoughToRate(words: Int, durationMs: Int) -> Bool {
+        words >= minWPMWords && durationMs >= minWPMDurationMs
+    }
+
+    /// The words per minute of one dictation, or nil where it is too short to rate or its timing is implausible.
+    public static func ratedWPM(words: Int, durationMs: Int) -> Double? {
+        guard isLongEnoughToRate(words: words, durationMs: durationMs) else { return nil }
         // Multiply first so the arithmetic matches the SQL aggregates bit for bit.
-        let rate = Double(s.words) * 60_000 / Double(ms)
-        return rate <= Self.maxPlausibleWPM ? rate : nil
+        let rate = Double(words) * 60_000 / Double(durationMs)
+        return rate <= maxPlausibleWPM ? rate : nil
+    }
+
+    private func wpm(_ s: DictationSample) -> Double? {
+        s.durationMs.flatMap { Self.ratedWPM(words: s.words, durationMs: $0) }
     }
 
     /// Words per local day, ascending by day. Days without words are absent.

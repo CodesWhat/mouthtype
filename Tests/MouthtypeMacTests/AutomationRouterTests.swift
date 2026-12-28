@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -206,9 +207,8 @@ import MouthtypeCore
     }
 
     @Test func optInComesFromDefaults() {
-        let suite = "AutomationRouterTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let suite = TestDefaults.name("AutomationRouterTests")
+        let defaults = TestDefaults.suite(suite)!
         let recorder = Recorder()
         let router = AutomationRouter(actions: recorder.actions, defaults: defaults)
         #expect(router.handle(url("mouthtype://toggle"), sender: terminal) == .disabled(.toggle))
@@ -232,12 +232,9 @@ import MouthtypeCore
     @Test func openByURLGoesThroughSelectSoADraftStillAsks() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-automation-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let suite = "AutomationOpen-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer {
-            defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: dir)
-        }
+        let suite = TestDefaults.name("AutomationOpen")
+        let defaults = try #require(TestDefaults.suite(suite))
+        defer { try? FileManager.default.removeItem(at: dir) }
         let vocabulary = FileVocabulary(url: dir.appendingPathComponent("dictionary.json"))
         let spellings = SpellingEditor(store: vocabulary)
         var transcribeOpens = 0

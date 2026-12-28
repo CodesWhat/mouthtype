@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -19,7 +20,7 @@ import Testing
         try await body()
     }
 
-    private func stage(_ wallpaper: PreviewWallpaper, size: PillSize = .standard) -> PillPreviewStage {
+    private func stage(_ wallpaper: PreviewWallpaper, size: PillSize = .small) -> PillPreviewStage {
         FontRegistry.registerBundledFonts()
         let stage = PillPreviewStage(frame: stageFrame)
         stage.layoutSubtreeIfNeeded()
@@ -90,9 +91,8 @@ import Testing
     // MARK: Swatch picker
 
     @Test func darkIsTheDefaultSwatchAndThePickerOffersOnlyLightAndDark() throws {
-        let name = "GlassPreview-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("GlassPreview")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(SettingsModel(defaults: defaults).previewWallpaper == .dark)
         #expect(PreviewWallpaper.allCases.map(\.title) == ["Light", "Dark"])
         #expect(PreviewWallpaper(rawValue: "desktop") == nil)
@@ -113,7 +113,7 @@ import Testing
         let light = GlassPillEnvironment(materialAvailable: { true }, reduceTransparency: { false }, backdrop: { _ in .init(luminance: 0.9, spread: 0) })
         let solid = GlassPillEnvironment(materialAvailable: { true }, reduceTransparency: { true }, backdrop: { _ in nil })
         for env in [dark, light, solid] {
-            #expect(SettingsPillImage.make(skin: .glass, size: .standard, wallpaper: .dark, glassEnvironment: env) != nil)
+            #expect(SettingsPillImage.make(skin: .glass, size: .small, wallpaper: .dark, glassEnvironment: env) != nil)
         }
     }
 }

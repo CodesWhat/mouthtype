@@ -21,12 +21,12 @@ See [known limits](KNOWN-LIMITS.md) for what hasn't been verified. Install steps
 
 ## Microphone or Accessibility isn't allowed
 
-Likely cause: Mouthtype needs both permissions. Microphone records your voice. Accessibility lets the shortcut work and puts text into the app you're using.
+Likely cause: a permission is off. Mouthtype needs the Microphone to record your voice. Accessibility lets it paste into the app you're using and use keys such as Fn. You can go on without Accessibility: Mouthtype then normally copies your dictation and you press ⌘V.
 
-1. Health shows "Microphone: not allowed" or "Accessibility: needed". Use **Microphone Settings…** or **Accessibility Settings…** next to it, turn Mouthtype on in System Settings → Privacy & Security, then come back to the app.
+1. Health shows "Microphone: not allowed" or "Accessibility: needed". "Copies your words · Accessibility adds pasting" means you chose to go on without it, and isn't a fault. Use **Microphone Settings…** or **Accessibility Settings…** next to it, turn Mouthtype on in System Settings → Privacy & Security, then come back to the app.
 2. macOS asks for Microphone when you first record. The Accessibility prompt appears once; after that, use the Health button or the menu line, because Mouthtype won't prompt again.
 3. Mouthtype checks Accessibility about once a second, so the shortcut starts working shortly after you grant it. You don't need to relaunch. If the status stays "needed", remove Mouthtype from the Accessibility list, add it again and turn it on.
-4. If you deferred setup, reopen it with **Set Up Mouthtype…** in Settings > Health. Setup also opens by itself at launch when either permission is missing.
+4. If you deferred setup, reopen it with **Set Up Mouthtype…** in Settings > Health. Setup opens by itself only on the first launch, if either permission is missing then.
 
 Replacing the app with a build signed differently can invalidate an old grant.
 
@@ -36,8 +36,9 @@ Likely cause: macOS still sees Fn. By default Mouthtype remaps Fn so the Globe k
 
 - If the toggle is off, or you use a custom shortcut, macOS still sees Fn. Settings > Health shows a Globe key row ("Globe key opens Emoji & Symbols", "Globe key changes input source" or "Globe key starts Dictation") with a **Keyboard Settings…** button. Either turn the remap on, or set the Globe key action to Do Nothing in System Settings → Keyboard.
 - The remap only applies while Mouthtype is running, and only when your shortcut is Fn / Globe. A custom shortcut leaves Fn alone, and the toggle is disabled with a note saying so.
-- If dictation does nothing at all, check Health for "Dictation input is off…" or "recovering". "Off" usually means Accessibility isn't granted. "Recovering" clears by itself once the shortcut listener restarts.
+- If dictation does nothing at all, check Health for "Dictation input is off…" or "recovering". "Off" usually means Accessibility isn't granted and your shortcut needs it, or another app has the shortcut. "Recovering" clears by itself once the shortcut listener restarts.
 - If saving a shortcut fails with "The input listener could not start", check Accessibility, then try again. Your previous shortcut stays saved.
+- Without Accessibility, you might see "Without Accessibility, use a key with ⌘, ⌥ or ⌃, or a function key." or "Another app is using that shortcut. Try a different one." Pick a key that fits and that no other app uses. Your previous shortcut stays saved.
 - Keyboards without a Fn/Globe key (some third-party ones) can't use the default. Pick another shortcut under Settings → General.
 
 ## Dictation is paused by Secure Input
@@ -49,7 +50,7 @@ Likely cause: a password field has focus, or an app left Secure Input on.
 
 Settings > Health shows "Hotkey: secure input on" and the menu says "Dictation is paused by Secure Input…". Leave the password field, or quit the app that's holding it, and dictation resumes.
 
-If you start a take and the focus lands in a secure field before it ends, the text isn't pasted. The card says "Secure field, not pasted" and keeps the text so you can copy it. Cleanup also never reads text from secure fields.
+If a take starts or ends in a password field Mouthtype can spot, and never went into a field, the card says "Secure field, not pasted. Nothing was kept" and there's nothing to copy. In other cases, check the card for a Copy button. Cleanup never reads text from password fields Mouthtype spots. See [secure fields](guides/privacy-and-data.md#secure-fields).
 
 ## The speech model won't load, or a download stalls
 
@@ -66,7 +67,7 @@ Likely cause: no text field had focus, or the app didn't report the paste.
 
 - Make sure a text field has focus. With nowhere to paste, the card says "Nothing to paste into" and keeps the text.
 - If the field didn't change after a paste, the card says "Paste didn't land" and offers the transcript to copy. Some apps don't report a change even when text arrived, so look at the field before pasting again.
-- If a take you held for a second or more produced nothing, the card says "Microphone heard nothing" (no sound at all) or "No speech heard" (sound but no speech) and names the microphone that was recording. **Sound settings** opens the input list. **Try a test take** on Setup's last card (**Settings > Health > Set Up Mouthtype**) checks the microphone without pasting.
+- If a take you held for a second or more produced nothing, the card says "Microphone heard nothing" (no sound at all) or "No speech heard" (sound but no speech) and names the microphone that was recording. **Sound settings** opens the input list. **Try a test take** on Setup's test take step (**Settings > Health > Set Up Mouthtype**, then Continue to it) checks the microphone without pasting.
 - **Paste Last Take** (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd>) and **Copy Last Take** (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd>) work on the latest saved take, even after a restart. **Recent Takes** in the menu lists earlier ones.
 
 > [!WARNING]
@@ -76,11 +77,11 @@ Likely cause: no text field had focus, or the app didn't report the paste.
 
 Likely cause: the microphone disconnected, Mouthtype crashed or was force-quit, or a recording was interrupted.
 
-- If the microphone disconnects mid-recording, what was captured is saved and the card offers **Insert** or **Discard**.
+- If the microphone disconnects mid-recording, the card offers **Insert** or **Discard** for what was captured. That audio isn't always saved for later, for example with History paused.
 - After a crash or force-quit, the next launch offers "Recover your last dictation?". Recovery pauses new recordings until it finishes.
 - Older interrupted or failed recordings are under **Saved Recordings** in the menu. Open it to load the list (20 per page), then choose one to recover. Audio that has no history row shows up there too. A take with a history row recovers in the language it was dictated in; audio with no row uses your current language setting. Recover and Discard stay done. If it fails, the card says "Couldn't recover", the audio is kept, and you can try again. "Saved recordings unavailable" means the list couldn't be read.
 - <kbd>Esc</kbd> cancels a take and offers Undo for five seconds. It also cancels a take that is still processing, and so does clicking the pill while it processes. Only Esc and that click cancel a processing take.
-- Saved audio follows the retention you chose (default 90 days and 2 GB). Recovery audio (failed or interrupted takes and crash partials) is kept 30 days, then follows the same limit. Retention is reapplied every six hours while Mouthtype is running, not only at launch.
+- Saved audio follows the retention you chose (default 90 days and 2 GB). Recovery audio (failed or interrupted takes and crash partials) is kept 30 days, then follows the same limit. Retention is reapplied about every six hours while Mouthtype is running, not only at launch.
 
 ## Update checks
 
@@ -88,7 +89,7 @@ Likely cause: checks are off, or an install is waiting for a task to finish.
 
 - Use **Check for Updates…** in the menu. When one is found, **Update Available…** also appears at the top of the menu.
 - Automatic checks are on by default. Turn them off with **Check for updates automatically** in Settings → Mac.
-- Updates wait while a dictation, recovery or file transcription is running.
+- Updates wait while a dictation, recovery or file transcription is running. While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes. See [unsaved transcripts](FILE-TRANSCRIPTION.md#unsaved-transcripts).
 - Checks go over HTTPS and don't send transcripts or recordings.
 
 > [!NOTE]

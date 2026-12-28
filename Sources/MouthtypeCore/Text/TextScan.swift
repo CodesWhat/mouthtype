@@ -63,7 +63,7 @@ enum TextScan {
 
     /// Uppercases the first Character of `word` when it is a lowercase letter and the rest of the word has no
     /// capitals (so `iPhone` and `eBay` are left alone). Returns nil when no change applies.
-    static func capitalized(_ chars: [Character], _ word: ScanWord) -> String? {
+    static func capitalized(_ chars: [Character], _ word: ScanWord, locale: Locale? = nil) -> String? {
         let first = chars[word.start]
         guard first.isLetter, first.isLowercase else { return nil }
         var i = word.start + 1
@@ -71,7 +71,7 @@ enum TextScan {
             if chars[i].isUppercase { return nil }
             i += 1
         }
-        let up = first.uppercased()
+        let up = String(first).uppercased(with: locale)
         guard up != String(first) else { return nil }
         return up + String(chars[(word.start + 1)..<word.end])
     }

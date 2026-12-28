@@ -1,15 +1,16 @@
 import AppKit
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 import os
 @testable import MouthtypeMac
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LaunchPathTests {
-    private func defaults() -> (UserDefaults, () -> Void) {
-        let name = "LaunchPathTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func defaults() -> UserDefaults {
+        let name = TestDefaults.name("LaunchPathTests")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func backgroundRegistrationFinishesBeforeADrawPathReturns() async {
@@ -23,7 +24,7 @@ import os
 
     @Test func theStatusItemStepNeverRegistersFontsOnTheMainThread() async {
         FontRegistry.resetForTesting()
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var finished = false
         delegate.beginLaunch(finish: { _ in finished = true })
         // Straight after the status item: nothing has registered on main, and the rest of launch hasn't started.
@@ -32,6 +33,19 @@ import os
         await pollUntil { finished }
         #expect(finished)
         #expect(FontRegistry.registered == FontRegistry.families)
+    }
+
+    /// Launch can't run under a test (it takes the shortcuts and the Fn key), so its lines are read from the source. What
+    /// they start is covered by MicReadyWiringTests and ScreenLockTakeTests.
+    @Test func launchStartsTheWatchForSleepAndScreenLock() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/AppDelegate.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "private func continueLaunch("))
+        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
+        let launch = source[start.upperBound..<end.lowerBound].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(launch.contains("watchForMicInterruptions()"))
+        #expect(launch.contains("let screenObserver = ScreenInterruptionObserver()"))
+        #expect(launch.contains("screenInterruptions: screenObserver,"))
     }
 
     @Test func registrationIsSafeFromOtherThreads() async {
@@ -49,7 +63,7 @@ import os
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.settingsStore = store
         #expect(!delegate.settingsWindowBuilt)
         let window = delegate.settingsWindow
@@ -64,7 +78,7 @@ import os
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         // Something builds the window before launch has a store.
         let window = delegate.settingsWindow
         #expect(window.model.home.store == nil)
@@ -82,7 +96,7 @@ import os
     private func url() -> [URL] { [URL(string: "mouthtype://record/start")!] }
 
     @Test func aQuitAfterAQueuedURLWaitsForTheReplayThenRepliesTrueOnce() async {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var replies: [Bool] = []
         delegate.application(NSApplication.shared, open: url())
         #expect(delegate.deferQuitForQueuedURLs(sender: NSApplication.shared))
@@ -99,7 +113,7 @@ import os
     }
 
     @Test func anOrdinaryQuitRepliesTrueExactlyOnce() async {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let box = ReplyBox()
         delegate.replyToTermination = { _, ready in box.replies.append(ready) }
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
@@ -109,12 +123,12 @@ import os
     }
 
     @Test func aQuitWithAnEmptyQueueIsImmediate() {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         #expect(!delegate.deferQuitForQueuedURLs(sender: NSApplication.shared))
     }
 
     @Test func aQuitThatOutlastsTheDeadlineDropsTheQueueAndRepliesOnce() async {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var replies: [Bool] = []
         delegate.quitDeadline = .zero
         delegate.application(NSApplication.shared, open: url())
@@ -134,7 +148,7 @@ import os
     }
 
     @Test func anAbandonedLaunchDropsTheQueueAndReleasesTheQuit() async {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var replies: [Bool] = []
         delegate.application(NSApplication.shared, open: url())
         #expect(delegate.deferQuitForQueuedURLs(sender: NSApplication.shared))
@@ -154,7 +168,7 @@ import os
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
         let held = HeldStoreOpen(outcome: StoreOpenOutcome(store: store))
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { held.open($0) }
         var outcomes: [StoreOpenOutcome] = []
         delegate.openStoreOffMain { outcomes.append($0) }
@@ -184,7 +198,7 @@ import os
 
     @Test func aFailedOpenStillContinuesLaunchOnceWithNoStore() async {
         let held = HeldStoreOpen(outcome: StoreOpenOutcome(failure: "disk I/O error"))
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { held.open($0) }
         var outcomes: [StoreOpenOutcome] = []
         delegate.openStoreOffMain { outcomes.append($0) }
@@ -201,7 +215,7 @@ import os
 
     @Test func aQuitDuringTheOpenWaitsForItThenRepliesOnceAfterLaunchContinues() async {
         let held = HeldStoreOpen(outcome: StoreOpenOutcome())
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { held.open($0) }
         var events: [String] = []
         delegate.openStoreOffMain { _ in events.append("launch") }
@@ -229,7 +243,7 @@ import os
         // Held far past this test's own bound: only the deadline can answer the quit.
         let held = HeldStoreOpen(outcome: StoreOpenOutcome(), patience: .seconds(20))
         defer { held.release() }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { held.open($0) }
         delegate.storeQuitDeadline = .milliseconds(50)
         let box = ReplyBox()
@@ -256,7 +270,7 @@ import os
     @Test func theQueuedURLDeadlineDuringAStuckOpenStillEndsInOneReply() async {
         let held = HeldStoreOpen(outcome: StoreOpenOutcome(), patience: .seconds(20))
         defer { held.release() }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { held.open($0) }
         delegate.quitDeadline = .milliseconds(20)
         delegate.storeQuitDeadline = .milliseconds(50)
@@ -278,7 +292,7 @@ import os
     @Test func aDeadlineDuringAQuarantineWaitsForItToFinishThenRepliesOnce() async {
         let held = HeldStoreOpen(outcome: StoreOpenOutcome(), patience: .seconds(20), quarantines: true)
         defer { held.releaseQuarantine(); held.release() }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { held.open($0) }
         delegate.storeQuitDeadline = .milliseconds(30)
         let box = ReplyBox()
@@ -303,7 +317,7 @@ import os
         let held = HeldStoreOpen(outcome: StoreOpenOutcome(failure: "skipped"), patience: .seconds(20))
         defer { held.release() }
         let seen = OSAllocatedUnfairLock<[StoreOpenActivity]>(initialState: [])
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         let opens = OSAllocatedUnfairLock(initialState: 0)
         delegate.openStore = { activity in
             seen.withLock { $0.append(activity) }
@@ -346,7 +360,7 @@ import os
         defer { held.release() }
         let seen = OSAllocatedUnfairLock<[StoreOpenActivity]>(initialState: [])
         let opens = OSAllocatedUnfairLock(initialState: 0)
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         delegate.openStore = { activity in
             seen.withLock { $0.append(activity) }
             if opens.withLock({
@@ -377,7 +391,7 @@ import os
     }
 
     @Test func aQuitCancelledDuringAnUpdateInstallUnblocksNewWork() {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var activity = UpdateActivity.recovering
         delegate.appUpdater = AppUpdater(driver: nil, activity: { activity })
         delegate.appUpdater.updateWillRelaunch()
@@ -389,7 +403,7 @@ import os
     }
 
     @Test func aRetriedInstallCannotQuitThroughBusyWork() {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var activity = UpdateActivity.idle
         delegate.appUpdater = AppUpdater(driver: nil, activity: { activity })
         delegate.appUpdater.updateWillRelaunch()
@@ -401,7 +415,7 @@ import os
     }
 
     @Test func aHeldQuitCancelledDuringAnUpdateInstallUnblocksNewWork() async {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var replies: [Bool] = []
         delegate.appUpdater = AppUpdater(driver: nil, activity: { .recovering })
         delegate.application(NSApplication.shared, open: url())
@@ -418,8 +432,7 @@ import os
     }
 
     @Test func burstsOfRefreshRequestsRunOnce() async {
-        let (defaults, cleanup) = defaults()
-        defer { cleanup() }
+        let defaults = defaults()
         let model = SettingsModel(defaults: defaults)
         let before = model.refreshCount
         for _ in 0..<20 { model.scheduleRefresh() }
@@ -431,8 +444,7 @@ import os
     }
 
     @Test func anImmediateRefreshCoversAPendingRequest() async {
-        let (defaults, cleanup) = defaults()
-        defer { cleanup() }
+        let defaults = defaults()
         let model = SettingsModel(defaults: defaults)
         let before = model.refreshCount
         model.scheduleRefresh()

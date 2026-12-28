@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import MouthtypeCore
 
@@ -70,6 +71,13 @@ enum UISmoke {
     @MainActor static func focus(environment: [String: String] = ProcessInfo.processInfo.environment) -> FocusReading? {
         guard isEnabled(environment: environment), !insertsForReal(environment: environment) else { return nil }
         return SmokeFocus()
+    }
+
+    /// The Accessibility check a run delivers with. A smoke run that doesn't insert for real posts into no app, so it counts as
+    /// granted: CI's runner has no grant, and the take still has to take the ordinary path to the Copy card.
+    static func trust(environment: [String: String] = ProcessInfo.processInfo.environment) -> @MainActor () -> Bool {
+        guard isEnabled(environment: environment), !insertsForReal(environment: environment) else { return { AXIsProcessTrusted() } }
+        return { true }
     }
 
     /// Two seconds of a steady tone at 16 kHz: loud enough to count as speech, so the take goes on to the engine.

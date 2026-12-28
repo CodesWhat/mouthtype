@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import os
 import AVFoundation
 import Testing
@@ -43,6 +44,27 @@ import MouthtypeCore
         #expect(stopped == 1 && cancelled == 1)
         daily.setHandsFree(false)
         #expect(daily.menu.items.first?.title == "Open Mouthtype")
+    }
+
+    @Test func startDictationGivesWayToStopWhileHandsFree() {
+        let daily = DailyMenu()
+        var started = 0
+        daily.onStartDictation = { started += 1 }
+        let first = daily.menu.items[0]
+        #expect(first.title == "Start Dictation")
+        _ = first.target?.perform(first.action, with: first)
+        #expect(started == 1)
+        daily.setHandsFree(true)
+        #expect(daily.menu.items.prefix(2).map(\.title) == ["Stop Dictation", "Cancel Dictation"])
+        #expect(!daily.menu.items.contains { $0.title == "Start Dictation" })
+    }
+
+    @Test func aHeldHotKeyWithoutAccessibilityIsAMinorProblem() {
+        let state = healthy()
+        state.accessibilityGranted = false
+        #expect(state.attention == .minor("Accessibility access needed…"))
+        state.hotkeyHealth = .off
+        #expect(state.attention == .serious("Accessibility access needed…"))
     }
 
     @Test func attentionIsSpecificRoutesToDiagnosticsAndDisappearsWhenRepaired() throws {
@@ -137,9 +159,8 @@ import MouthtypeCore
     }
 
     @Test func advancedPreferencesKeepCustomToneLearningAndTerminalFlags() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(model.learnCorrections && model.chunkedTerminals.isEmpty)
         model.setLowercaseStarts(true)
@@ -157,9 +178,8 @@ import MouthtypeCore
     }
 
     @Test func spokenSendSavesTheToggleAndSplitsThePhrases() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(!model.spokenSendEnabled)
         #expect(model.spokenSendPhrases == ["send it", "send message"])
@@ -172,9 +192,8 @@ import MouthtypeCore
     }
 
     @Test func spokenToneIsOffByDefaultAndSavesTheToggle() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(!model.spokenToneEnabled)
         #expect(SpokenToneSettings(defaults: defaults).spokenTone == nil)
@@ -187,9 +206,8 @@ import MouthtypeCore
     }
 
     @Test func sendAfterInsertAppsAddRemoveAndPersist() {
-        let name = "MenuCleanTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MenuCleanTests")
+        let defaults = TestDefaults.suite(name)!
         let model = SettingsModel(defaults: defaults)
         #expect(model.sendAfterInsertBundleIDs.isEmpty)
         model.addSendAfterInsert(bundleID: "com.apple.MobileSMS")

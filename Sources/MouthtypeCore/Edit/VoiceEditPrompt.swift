@@ -4,10 +4,12 @@ import Foundation
 public struct VoiceEditRequest: Sendable, Equatable {
     public var selection: String
     public var instruction: String
+    public var isDraft: Bool
 
-    public init(selection: String, instruction: String) {
+    public init(selection: String, instruction: String, isDraft: Bool = false) {
         self.selection = selection
         self.instruction = instruction
+        self.isDraft = isDraft
     }
 }
 
@@ -38,6 +40,24 @@ public struct VoiceEditPrompt: Sendable, Equatable, Hashable {
         }
         func open(_ name: String) -> String { "\(delimiterPrefix)\(name)-\(nonce)-BEGIN]]" }
         func close(_ name: String) -> String { "\(delimiterPrefix)\(name)-\(nonce)-END]]" }
+        if request.isDraft {
+            return VoiceEditPrompt(
+                system: """
+                    Write text for the user to review before inserting it into an empty field. The instruction is between \
+                    \(open("INSTRUCTION")) and \(close("INSTRUCTION")).
+
+                    Output only the requested draft. Omit introductions, explanations, surrounding quotes, code fences \
+                    and section markers. Preserve names, numbers, dates and URLs the user supplies. Use the instruction’s \
+                    language unless the user asks for another. If you cannot write the requested draft, output exactly \
+                    \(unsupportedSentinel) and nothing else.
+                    """,
+                user: """
+                    \(open("INSTRUCTION"))
+                    \(request.instruction)
+                    \(close("INSTRUCTION"))
+                    """)
+        }
+
         let system = """
             You are a text editing tool. The user message has two sections. The instruction section, between \
             \(open("INSTRUCTION")) and \(close("INSTRUCTION")), is what the user asked for. The selection section, \

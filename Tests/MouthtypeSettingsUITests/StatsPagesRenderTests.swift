@@ -34,7 +34,7 @@ import MouthtypeCore
 
     private func render(_ snapshot: StatsSnapshot, dark: Bool, width: CGFloat = 800, name: String?) throws {
         FontRegistry.registerBundledFonts()
-        let page = DesignPage(title: SettingsPage.stats.headline, summary: SettingsPage.stats.summary) {
+        let page = DesignPage(title: SettingsPage.stats.headline) {
             StatsPage(snapshot: snapshot, now: Self.now, timeZone: Self.zone)
         }
         let bitmap = try SettingsRender.render(page, dark: dark, size: NSSize(width: width, height: 1_100))
@@ -85,21 +85,16 @@ import MouthtypeCore
         #expect(StatsFormat.clock(seconds: 13 * 3_600 + 600) == "1:10 PM")
         #expect(StatsFormat.clock(seconds: 0) == "12:00 AM")
         #expect(StatsFormat.hourName(14) == "2 PM" && StatsFormat.hourName(0) == "12 AM" && StatsFormat.hourName(12) == "12 PM")
-        #expect(StatsFormat.savedHeadline(minutes: 88 * 60) == "88 hours you didn't have to type.")
-        #expect(StatsFormat.savedHeadline(minutes: 60) == "1 hour you didn't have to type.")
-        #expect(StatsFormat.savedHeadline(minutes: 45) == "45 minutes you didn't have to type.")
+        #expect(StatsFormat.savedHeadline(minutes: 88 * 60) == "88 hours you didn’t have to type.")
+        #expect(StatsFormat.savedHeadline(minutes: 60) == "1 hour you didn’t have to type.")
+        #expect(StatsFormat.savedHeadline(minutes: 45) == "45 minutes you didn’t have to type.")
         #expect(StatsFormat.savedHeadline(minutes: 0.2) == "Nothing saved yet.")
         #expect(StatsFormat.talking(minutes: 22 * 60 + 10) == "22 h 10 min" && StatsFormat.talking(minutes: 0) == "0 min")
         #expect(StatsFormat.recordDate("2026-10-09", today: "2026-10-18") == "Oct 9")
         #expect(StatsFormat.recordDate("2025-10-09", today: "2026-10-18") == "Oct 9, 2025")
     }
 
-    @Test func meterSegmentsMatchTheMockup() {
-        #expect(StatsFormat.meterSegment(158) == 15)
-        #expect(StatsFormat.meterSegment(201) == 20)
-        #expect(StatsFormat.meterSegment(40) == 3)
-        #expect(StatsFormat.meterSegment(1_000) == 24)
-        #expect(StatsFormat.meterSegment(nil) == nil && StatsFormat.meterSegment(0) == nil)
+    @Test func typistRatioMatchesTheMockup() {
         #expect(StatsFormat.typistRatio(wpm: 150, typingWPM: 40) == "3.8× a typist.")
         #expect(StatsFormat.typistRatio(wpm: 160, typingWPM: 40) == "4× a typist.")
         #expect(StatsFormat.typistRatio(wpm: 45, typingWPM: 40) == nil)
@@ -211,7 +206,7 @@ import MouthtypeCore
     @Test func needleHeightScalesBySquareRootAndStaysMonotonic() {
         let heights = [1, 10, 100, 400, 640].map { TapeSlots.height(words: $0, maxWords: 640) }
         #expect(zip(heights, heights.dropFirst()).allSatisfy { $0 < $1 })
-        #expect(heights.last == 44)
+        #expect(heights.last == 58)
         // A 640-word take doesn't flatten a 40-word one: linear would give it under 7% of the height.
         #expect(TapeSlots.height(words: 40, maxWords: 640) > 4 + 40 * 0.2)
     }

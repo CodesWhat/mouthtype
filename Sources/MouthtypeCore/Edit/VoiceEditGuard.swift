@@ -36,7 +36,8 @@ enum VoiceEditGuard {
         min(max(4 * length, length + 500), maximumReplacementUnits)
     }
 
-    static func judge(selection: String, instruction: String, output: String) -> VoiceEditVerdict {
+    static func judge(selection sourceText: String, instruction: String, output: String, isDraft: Bool = false) -> VoiceEditVerdict {
+        let selection = isDraft ? "" : sourceText
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .refused(.emptyOutput) }
         if declines(trimmed, selection: selection) { return .refused(.modelDeclined) }
@@ -46,9 +47,11 @@ enum VoiceEditGuard {
             return .refused(.echoesPromptFraming)
         }
         if echoes(instruction: instruction, in: trimmed, selection: selection) { return .refused(.echoesInstruction) }
-        if output.count > maximumLength(forSelectionLength: selection.count) || trimmed.utf16.count > maximumReplacementUnits {
+        let limit = isDraft ? maximumReplacementUnits : maximumLength(forSelectionLength: selection.count)
+        if output.count > limit || trimmed.utf16.count > maximumReplacementUnits {
             return .refused(.tooLong)
         }
+        if isDraft { return .accepted(trimmed) }
         let source = selection.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed == source { return .refused(.unchanged) }
         if asksToShorten(instruction), trimmed.count >= source.count { return .refused(.notShorter) }

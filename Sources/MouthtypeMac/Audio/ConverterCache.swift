@@ -56,11 +56,13 @@ final class ConverterCache: @unchecked Sendable {
     @discardableResult
     func convert(
         _ input: AVAudioPCMBuffer,
+        admitting: () -> Bool = { true },
         tail: (UnsafeBufferPointer<Float>) -> Void,
         _ body: (UnsafeBufferPointer<Float>) -> Void
     ) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        guard admitting() else { return true }
         guard input.format.sampleRate > 0 else { return false }
         if let active = entries.last, active.format != input.format { flush(active, tail) }
         guard let entry = entry(for: input.format) else { return false }
@@ -105,6 +107,14 @@ final class ConverterCache: @unchecked Sendable {
         defer { lock.unlock() }
         guard let entry = entries.last else { return }
         flush(entry, body)
+    }
+
+    /// Serializes a recording transition with the callback's admission, conversion and append.
+    /// On pause, drain the last admitted audio while later callbacks are still excluded.
+    func captureBoundary(_ shouldDrain: () -> Bool, tail: (UnsafeBufferPointer<Float>) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        if shouldDrain(), let active = entries.last { flush(active, tail) }
     }
 
     /// Ends `entry`'s stream, passes what it still held to `body`, and resets

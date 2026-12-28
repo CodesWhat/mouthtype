@@ -48,6 +48,9 @@ private final class LeasePasteboard: PasteboardAccess {
         lastWasPromise = true
         self.onRead = onRead
     }
+    func writePromise(_ formatted: FormattedPaste, markers: [String], onRead: @escaping @Sendable () -> Void) {
+        Issue.record("an unlisted app got a formatted paste")
+    }
     func read() { onRead?() }
     func externalCopy(_ string: String) {
         contents = PasteboardSnapshot(items: [[plain(string)]])

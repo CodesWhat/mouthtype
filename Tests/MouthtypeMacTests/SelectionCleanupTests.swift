@@ -78,6 +78,16 @@ private final class CountingLanguageDetector: LanguageDetector {
     }
 }
 
+private final class CandidateDetector: LanguageDetector {
+    private let seen = Mutex<[DictationLanguage]>([])
+    var asked: [DictationLanguage] { seen.withLock { $0 } }
+
+    func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] {
+        seen.withLock { $0 = candidates }
+        return [(.english, 0.9)]
+    }
+}
+
 @MainActor @Suite struct SelectionCleanupTests {
     private static let german = "Um das zu schaffen, muss er es versuchen"
 
@@ -118,6 +128,20 @@ private final class CountingLanguageDetector: LanguageDetector {
         await model.prepare()
         #expect(model.result.contains("new line"))
         #expect(!model.result.contains("\n"))
+    }
+
+    /// A language Apple can't name, listed as a candidate, would take every unclear selection.
+    @Test(arguments: [DictationLanguage.english, .lithuanian])
+    func onlyThePrimaryLanguageMayBeOneAppleCantName(primary: DictationLanguage) async {
+        let detector = CandidateDetector()
+        let editor = SelectionFixture()
+        editor.selected = SelectedText(pid: 123, element: nil, range: NSRange(location: 0, length: Self.german.utf16.count), text: Self.german)
+        let model = SelectionCleanupModel(
+            editor: editor, transformer: nil, languageResolver: LanguageResolver(detector: detector), primaryLanguage: { primary })
+        await model.prepare()
+        let asked = detector.asked
+        #expect(asked.first == primary)
+        #expect(asked.dropFirst().allSatisfy { NLLanguageDetector.nameable.contains($0) })
     }
 
     @Test func anEnglishSelectionStillLosesFillers() async {
@@ -325,6 +349,31 @@ private final class CountingLanguageDetector: LanguageDetector {
         #expect(UpdateActivity.resolve(phase: .idle, recovering: false, editingSelection: model.hasPreview) == .selectionCleanup)
         model.cancel()
         #expect(UpdateActivity.resolve(phase: .idle, recovering: false, editingSelection: model.hasPreview) == .idle)
+    }
+
+    @Test func aSelectionPreviewHoldsFilesUntilItsEditIsWritten() async {
+        let editor = SelectionFixture()
+        let model = SelectionCleanupModel(editor: editor)
+        #expect(!model.holdsFiles)
+        await model.prepare()
+        #expect(model.holdsFiles)
+        model.accept()
+        // The panel stays up with the result to copy, but nothing is left to write.
+        #expect(editor.attempts == 1 && model.submitted && model.hasPreview)
+        #expect(!model.holdsFiles)
+        model.cancel()
+        #expect(!model.holdsFiles)
+    }
+
+    @Test func aRefusedSelectionPreviewStillHoldsFiles() async {
+        let editor = SelectionFixture()
+        let model = SelectionCleanupModel(editor: editor)
+        await model.prepare()
+        var changed = editor.selected
+        changed.range.location += 1
+        editor.current = changed
+        model.accept()
+        #expect(model.refused && model.holdsFiles)
     }
 
     @Test func busyAcceptDoesNotAttemptReplacement() async {

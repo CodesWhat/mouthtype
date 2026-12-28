@@ -14,6 +14,12 @@ enum MicrophoneChoice: Hashable {
     private let devices: () throws -> [MicrophoneDevice]
     private let defaultInput: () -> AudioDeviceID?
     private let onChanged: () -> Void
+    private let transport: (AudioDeviceID) -> String
+    private let onReadyChanged: () -> Void
+    private(set) var ready = BluetoothMicReady.off
+    private var bluetoothConnected = false
+    /// The Keep Bluetooth mic ready row: with a Bluetooth input connected, or to turn it off again.
+    var showsReadyRow: Bool { bluetoothConnected || ready != .off }
     private(set) var choice = MicrophoneChoice.systemDefault
     private(set) var inputs: [MicrophoneDevice] = []
     private(set) var priority: MicrophonePriority?
@@ -42,17 +48,22 @@ enum MicrophoneChoice: Hashable {
         defaults: UserDefaults = .standard,
         devices: @escaping () throws -> [MicrophoneDevice] = { try InputDevice.availableMicrophones() },
         defaultInput: @escaping () -> AudioDeviceID? = { InputDevice.defaultInputID() },
-        onChanged: @escaping () -> Void = {}
+        onChanged: @escaping () -> Void = {},
+        transport: @escaping (AudioDeviceID) -> String = { InputDevice.transport(of: $0) },
+        onReadyChanged: @escaping () -> Void = {}
     ) {
         self.defaults = defaults
         self.devices = devices
         self.defaultInput = defaultInput
         self.onChanged = onChanged
+        self.transport = transport
+        self.onReadyChanged = onReadyChanged
         refresh()
     }
 
     func refresh() {
         error = nil
+        ready = BluetoothMicReady.current(defaults)
         do {
             priority = try MicrophonePriority.load(defaults)
             preferred = priority?.enabled == true ? nil : try PreferredMicrophone.load(defaults)
@@ -71,6 +82,14 @@ enum MicrophoneChoice: Hashable {
             systemDefaultName = nil
             self.error = String(describing: error)
         }
+        bluetoothConnected = inputs.contains { transport($0.input.id) == "bluetooth" }
+    }
+
+    func setReady(_ value: BluetoothMicReady) {
+        guard value != ready else { return }
+        BluetoothMicReady.set(value, in: defaults)
+        ready = value
+        onReadyChanged()
     }
 
     func choose(_ choice: MicrophoneChoice) {

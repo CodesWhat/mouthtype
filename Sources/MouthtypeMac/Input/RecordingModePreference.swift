@@ -2,7 +2,7 @@ import Foundation
 import MouthtypeCore
 
 enum RecordingModePreference {
-    private static let key = "recordingMode"
+    static let key = "recordingMode"
 
     static func current(_ defaults: UserDefaults = .standard) -> RecordingMode {
         guard let value = defaults.string(forKey: key), let mode = RecordingMode(rawValue: value) else { return .hold }

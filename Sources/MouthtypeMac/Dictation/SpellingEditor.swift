@@ -3,7 +3,7 @@ import MouthtypeCore
 import Observation
 
 @MainActor @Observable final class SpellingEditor {
-    private let store: FileVocabulary
+    let store: FileVocabulary
     private(set) var items: [DictionaryRule] = []
     /// The word being edited as saved, empty for a new word. A word is every rule that writes the same spelling.
     private(set) var original: [DictionaryRule] = []
@@ -33,7 +33,7 @@ import Observation
         importFileName = fileName
         importSource = source
         showingImport = true
-        do { importPreview = try store.previewImport(data, source: source) } catch { importError = error.localizedDescription }
+        do { importPreview = try store.previewImport(data, source: source, fileName: fileName) } catch { importError = error.localizedDescription }
     }
 
     func previewImport(fileURL: URL, source: SpellingImportSource = .mouthtype) {
@@ -79,7 +79,7 @@ import Observation
             onLibraryChanged()
             importMessage = "Imported \(count) spelling\(count == 1 ? "" : "s")."
         } catch FileVocabulary.WriteError.changed {
-            importError = "The spelling library changed after this preview. Cancel and choose the CSV again."
+            importError = "The spelling library changed after this preview. Cancel and choose the file again."
         } catch { importError = error.localizedDescription }
     }
 
@@ -186,6 +186,17 @@ import Observation
         do {
             try store.removeAll(original)
             setDraft([], editing: false)
+            reload()
+            onLibraryChanged()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// The trash on a word's row. The sheet stays shut, so a failure shows on the page.
+    func delete(_ word: SpellingWord) {
+        guard !isDirty, !loadFailed else { return }
+        do {
+            try store.removeAll(word.rules)
+            error = nil
             reload()
             onLibraryChanged()
         } catch { self.error = error.localizedDescription }

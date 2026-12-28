@@ -76,3 +76,17 @@ The first take loads the Parakeet model and is slow on the NAS's J4125. Later ta
 - **Smoke passes but the text is wrong.** `mouthtype-linux list` and `mouthtype-linux recover ID` show what the recognizer heard. `sample.wav` is macOS `say` output at 16 kHz mono.
 - **The NAS is busy.** The NAS shares disk and CPU with other work. Build one image at a time and check `nas-docker.sh system df`.
 - **Clean up.** `testbed.sh down` removes the container and network and keeps the model volume. `down --purge` also removes the volume. Both touch only the `mouthtype-omarchy-testbed` project.
+
+## Check speech delivery on GNOME and KDE
+
+From the repo root on the Mac, run `bash tools/linux-desktop/testbed/check-speech.sh`. This uses the NAS test engine, macOS tar and jq. It expects the Omarchy image and speech volume from a previous testbed install, plus the GNOME and KDE acceptance images. Set `GNOME_IMAGE` and `KDE_IMAGE` to the local tags built by `ci-acceptance.sh` if they differ from `ld-a1b-gnome:test` and `ld-a3-kde:test`. Set `MOUTHTYPE_SPEECH_VOLUME` to use another prepared testbed volume.
+
+For each desktop, three disposable containers run in sequence with networking disabled.
+
+1. Ubuntu 26.04 or Fedora 44 plays the bundled synthetic WAV through a PipeWire virtual microphone. The desktop capture code records it as the unprivileged session user and rejects silence, truncation and unexpected audio formats.
+2. The Omarchy image mounts the speech volume read-only and transcribes that desktop's recording with Parakeet.
+3. A fresh session on the original distro checks the expected sentence, pastes the recognized text through the desktop portal, reads it back from GTK and verifies clipboard restoration. Each desktop must report `recognized_transcript_delivered: true`.
+
+Rebuild older Fedora test images that lack `pipewire-utils`. CI runs the capture check without a model on both images and keeps only the capture log. The NAS run adds recognition and delivery. The ordinary shortcut checks still use a fake engine.
+
+This tests virtual microphones and the GTK destination. Physical microphones, installation of the speech model on each distro and other destination apps need separate checks. The running Omarchy desktop stays untouched.

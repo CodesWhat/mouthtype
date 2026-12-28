@@ -5,6 +5,28 @@ import Testing
 @testable import MouthtypeCore
 
 @Suite struct DictationLanguageRequestTests {
+    @Test(arguments: ["Apple M1", "Apple M2 Pro", "Apple M3 Max", "Apple M3 Ultra"])
+    func turboUsesGPUForOlderChipsOnMacOS27(chip: String) {
+        let options = WhisperEngine.computeOptions(variant: WhisperEngine.turboVariant, macOSMajor: 27, chip: chip)
+        #expect(options.audioEncoderCompute == .cpuAndGPU)
+        #expect(options.melCompute == .cpuAndGPU)
+    }
+
+    @Test func unaffectedWhisperEncodersKeepTheirComputeAndDecodingDefaults() {
+        for (variant, os, chip) in [
+            (WhisperEngine.turboVariant, 26, "Apple M1"), (WhisperEngine.turboVariant, 27, "Apple M4"),
+            (WhisperEngine.turboVariant, 27, "Apple M10"), (WhisperEngine.smallEnVariant, 27, "Apple M2"),
+        ] {
+            let options = WhisperEngine.computeOptions(variant: variant, macOSMajor: os, chip: chip)
+            #expect(options.audioEncoderCompute == .cpuAndNeuralEngine)
+            #expect(options.melCompute == .cpuAndGPU)
+        }
+        let decoding = WhisperEngine.decodingOptions(promptTokens: [7], language: "fr")
+        #expect(decoding.maxInitialTimestamp == nil)
+        #expect(decoding.firstTokenLogProbThreshold == -1.5)
+        #expect(decoding.promptTokens == [7])
+    }
+
     @Test(arguments: ["ja-JP", "hi-IN", "ta-IN"])
     func extendedLanguagesKeepTheirExplicitWhisperLanguage(code: String) throws {
         let language = try #require(DictationLanguage(code: code))
@@ -16,7 +38,8 @@ import Testing
     @Test func routingPreservesParakeetAndUsesWhisperForExtendedRequests() throws {
         for language in DictationLanguage.allCases {
             let request = DictationLanguageRequest.explicit(language)
-            let expected = ["ja", "hi", "ta"].contains(language.code) ? WhisperEngine.turboID : ParakeetEngine.v3ID
+            let whisper = ["ar", "ca", "he", "hi", "id", "ja", "ko", "ms", "no", "ta", "tr", "vi", "zh"]
+            let expected = whisper.contains(language.code) ? WhisperEngine.turboID : ParakeetEngine.v3ID
             #expect(request.speechEngineID == expected)
         }
         #expect(DictationLanguageRequest.auto(candidates: []).speechEngineID == ParakeetEngine.v3ID)

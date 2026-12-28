@@ -1,7 +1,7 @@
 import Foundation
 
 enum PasteSettings {
-    private static let key = "chunkedPasteApps"
+    static let key = "chunkedPasteApps"
     struct Terminal: Sendable {
         let bundleID: String
         let name: String

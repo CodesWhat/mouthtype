@@ -78,7 +78,7 @@ public struct BlendStage: Sendable {
                             spans.append(TextSpan(range: word.start..<word.end, replacement: low))
                         }
                     case .sentenceStart:
-                        if let up = TextScan.capitalized(chars, word) {
+                        if let up = TextScan.capitalized(chars, word, locale: casingLocale) {
                             spans.append(TextSpan(range: word.start..<word.end, replacement: up))
                         }
                     case .leave:
@@ -92,7 +92,7 @@ public struct BlendStage: Sendable {
         if let after = context?.after, let first = after.drop(while: { $0 == " " || $0 == "\t" }).first, !first.isWhitespace {
             var e = chars.count
             while e > 0, chars[e - 1].isWhitespace { e -= 1 }
-            if e > 0, chars[e - 1] == ".", !(e > 1 && chars[e - 2] == ".") {
+            if e > 0, chars[e - 1] == "." || chars[e - 1] == "。", !(e > 1 && chars[e - 2] == ".") {
                 spans.append(TextSpan(range: (e - 1)..<e, replacement: ""))
             }
         }
@@ -104,8 +104,8 @@ public struct BlendStage: Sendable {
         guard let lastIdx = before.lastIndex(where: { !$0.isWhitespace }) else { return .sentenceStart }
         if before[lastIdx...].contains(where: { $0.isNewline }) { return .sentenceStart }
         let last = before[lastIdx]
-        if last.isLetter || last.isNumber || last == "," || last == ";" { return .midSentence }
-        if ".!?:\u{2026}".contains(last) { return .sentenceStart }
+        if last.isLetter || last.isNumber || ",;،؛，、；".contains(last) { return .midSentence }
+        if ".!?:\u{2026}؟。！？：".contains(last) { return .sentenceStart }
         return .leave
     }
 
@@ -120,6 +120,9 @@ public struct BlendStage: Sendable {
         guard let first = word.first, first.isUppercase else { return nil }
         let rest = word.dropFirst()
         if rest.contains(where: { $0.isUppercase }) { return nil }  // acronym or mixed case
-        return first.lowercased() + rest
+        return String(first).lowercased(with: casingLocale) + rest
     }
+
+    /// Turkish has a dotted and a dotless i, each with its own capital.
+    private var casingLocale: Locale? { language == .turkish ? Locale(identifier: "tr") : nil }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import FnRemapKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -26,8 +27,8 @@ private final class FakeKeyStore: KeyMappingStore {
     private func make(
         _ store: FakeKeyStore, preferred: Bool? = nil
     ) -> (FnRemapCoordinator, UserDefaults, UserDefaults) {
-        let marker = UserDefaults(suiteName: "remap-coordinator-marker-\(UUID().uuidString)")!
-        let preferences = UserDefaults(suiteName: "remap-coordinator-prefs-\(UUID().uuidString)")!
+        let marker = TestDefaults.make("remap-coordinator-marker")
+        let preferences = TestDefaults.make("remap-coordinator-prefs")
         if let preferred { preferences.set(preferred, forKey: FnRemapCoordinator.preferenceKey) }
         let coordinator = FnRemapCoordinator(remap: FnRemap(store: store, defaults: marker), preferences: preferences)
         return (coordinator, marker, preferences)
@@ -187,8 +188,8 @@ private final class FakeGuardian: FnGuarding {
 @MainActor
 @Suite(.serialized) struct FnRemapGuardianTests {
     private func make(_ store: FakeKeyStore, guardian: FakeGuardian) -> FnRemapCoordinator {
-        let marker = UserDefaults(suiteName: "remap-guardian-marker-\(UUID().uuidString)")!
-        let preferences = UserDefaults(suiteName: "remap-guardian-prefs-\(UUID().uuidString)")!
+        let marker = TestDefaults.make("remap-guardian-marker")
+        let preferences = TestDefaults.make("remap-guardian-prefs")
         return FnRemapCoordinator(remap: FnRemap(store: store, defaults: marker), preferences: preferences, guardian: guardian)
     }
 
@@ -231,7 +232,7 @@ private final class FakeGuardian: FnGuarding {
 
     @Test func aRepairAtLaunchRestartsTheGuardWithTheCurrentDisplacedMapping() {
         let theirFn: FnRemapMapping.Entry = [FnRemapMapping.srcKey: FnRemapMapping.fnSource, FnRemapMapping.dstKey: 0x7_0000_0029]
-        let marker = UserDefaults(suiteName: "remap-guardian-marker-\(UUID().uuidString)")!
+        let marker = TestDefaults.make("remap-guardian-marker")
         let store = FakeKeyStore()
         let dead = FnRemap(store: store, defaults: marker)
         _ = dead.apply()
@@ -239,7 +240,7 @@ private final class FakeGuardian: FnGuarding {
         let guardian = FakeGuardian()
         let coordinator = FnRemapCoordinator(
             remap: FnRemap(store: store, defaults: marker),
-            preferences: UserDefaults(suiteName: "remap-guardian-prefs-\(UUID().uuidString)")!, guardian: guardian)
+            preferences: TestDefaults.make("remap-guardian-prefs"), guardian: guardian)
         _ = coordinator.initialSource()
         #expect(guardian.stops == 1 && guardian.restorings == [theirFn])
     }

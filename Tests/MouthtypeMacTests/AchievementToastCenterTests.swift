@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Observation
 import Testing
 import MouthtypeCore
@@ -17,17 +18,17 @@ import MouthtypeCore
 /// The toast on top of the scheduler: one toast at a time for six seconds, hover or focus pauses it, one cue and one VoiceOver
 /// announcement, and nothing at all while Achievements is off. Timers are off and the clock is injected.
 @MainActor @Suite struct AchievementToastCenterTests {
-    private func isolated() -> (UserDefaults, () -> Void) {
-        let name = "mouthtype-toast-center-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func isolated() -> UserDefaults {
+        let name = TestDefaults.name("mouthtype-toast-center")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     private func entry(_ id: String, isNew: Bool = true, day: String = "2026-11-02") -> AchievementShelfEntry {
         let definition = AchievementCatalog.definition(id: id)!
         return AchievementShelfEntry(
-            id: id, group: definition.group, tier: definition.tier, name: definition.name, copy: definition.copy,
-            state: .earned(day: day), isApproximate: false, isNew: isNew)
+            id: id, tier: definition.tier, name: definition.name, copy: definition.copy,
+            state: .earned(day: day), isApproximate: false, isNew: isNew, trophy: definition.trophy)
     }
 
     private func center(_ box: Box, _ defaults: UserDefaults) -> AchievementToastCenter {
@@ -42,8 +43,7 @@ import MouthtypeCore
     }
 
     @Test func showsWhenKeyAndIdleWithOneCueAndOneAnnouncement() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.windowIsKey = true
@@ -57,8 +57,7 @@ import MouthtypeCore
     }
 
     @Test func windowNotKeyQueuesWithADotThenShowsOnKey() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.ingest([entry("four_figures")])
@@ -70,8 +69,7 @@ import MouthtypeCore
     }
 
     @Test func recordingHoldsItBackWithNoCue() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.windowIsKey = true
@@ -84,8 +82,7 @@ import MouthtypeCore
     }
 
     @Test func voiceEditAndCalibrationHoldItBackWithNoCue() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.windowIsKey = true
@@ -102,8 +99,7 @@ import MouthtypeCore
     }
 
     @Test func tenMinuteGapAndCollapseAcrossToasts() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.windowIsKey = true
@@ -119,9 +115,29 @@ import MouthtypeCore
         #expect(center.current?.title.hasSuffix("and 2 more") == true)
     }
 
+    @Test func aQueuedLevelThatStopsBeingNewNeverShows() {
+        let box = Box()
+        let center = center(box, isolated())
+        center.ingest([entry("monologue")])
+        #expect(center.hasQueued)
+        center.ingest([entry("monologue", isNew: false), entry("keynote", isNew: false)])
+        #expect(!center.hasQueued)
+        center.windowIsKey = true
+        #expect(center.current == nil && box.cues == 0 && box.announcements.isEmpty)
+    }
+
+    @Test func twoWaitingLevelsAnnounceTheHigherOnce() {
+        let box = Box()
+        let center = center(box, isolated())
+        center.windowIsKey = true
+        center.ingest([entry("long_story"), entry("monologue")])
+        #expect(center.current?.title == "Monologue")
+        #expect(center.current?.ids == ["long_story", "monologue"])
+        #expect(box.announcements.count == 1)
+    }
+
     @Test func hoverPausesAndResumeKeepsTheRemainingTime() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.windowIsKey = true
@@ -140,8 +156,7 @@ import MouthtypeCore
     }
 
     @Test func keyboardDismissAndOpenBothClose() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         var opened = 0
@@ -157,8 +172,7 @@ import MouthtypeCore
     }
 
     @Test func reduceMotionAppearsInPlaceAndSoundsOffStaysSilent() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         SoundPreference.set(false, in: defaults)
         let box = Box()
         box.reduceMotion = true
@@ -171,8 +185,7 @@ import MouthtypeCore
     }
 
     @Test func aRelaunchDoesNotAnnounceTheSameTrophyTwice() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let first = center(box, defaults)
         first.windowIsKey = true
@@ -186,8 +199,7 @@ import MouthtypeCore
     }
 
     @Test func backfillSummaryShowsOnceOnStatsAndNeverDots() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         AchievementStore(defaults: defaults).apply(
             [AchievementStatus(id: "first_words", state: .earned(day: "2026-10-01"))], today: "2026-11-02")
         let box = Box()
@@ -207,8 +219,7 @@ import MouthtypeCore
     }
 
     @Test func shelfSeenAndResetClearTheQueue() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.ingest([entry("four_figures"), entry("hands_free")])
@@ -222,8 +233,7 @@ import MouthtypeCore
     }
 
     @Test func calibrationHoldsTheGateWithoutPollingAndWakesWhenItEnds() async {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let phase = CalibrationFlag()
         phase.active = true
         let box = Box()
@@ -241,8 +251,7 @@ import MouthtypeCore
     }
 
     @Test func dictationBusyStillRetriesOnATimer() {
-        let (defaults, cleanup) = isolated()
-        defer { cleanup() }
+        let defaults = isolated()
         let box = Box()
         let center = center(box, defaults)
         center.windowIsKey = true

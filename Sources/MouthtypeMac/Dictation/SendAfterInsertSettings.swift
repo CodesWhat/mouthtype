@@ -1,10 +1,34 @@
+import CoreGraphics
 import Foundation
 import MouthtypeCore
 
-/// The apps where a finished dictation is followed by a Return, kept in UserDefaults by bundle ID. Empty by default,
+enum SendChord: String, CaseIterable, Sendable {
+    case returnKey
+    case commandReturn
+    case controlReturn
+
+    var label: String {
+        switch self {
+        case .returnKey: "Return"
+        case .commandReturn: "Command–Return"
+        case .controlReturn: "Control–Return"
+        }
+    }
+
+    var eventFlags: CGEventFlags {
+        switch self {
+        case .returnKey: []
+        case .commandReturn: .maskCommand
+        case .controlReturn: .maskControl
+        }
+    }
+}
+
+/// The apps where a finished dictation is followed by the send shortcut, kept in UserDefaults by bundle ID. Empty by default,
 /// so nothing is ever sent until the user opts an app in.
 struct SendAfterInsertSettings {
     enum Key {
+        static let chord = "sendAfterInsertChord"
         static let bundleIDs = "sendAfterInsertBundleIDs"
         static let spokenSendEnabled = "spokenSendEnabled"
         static let spokenSendPhrases = "spokenSendPhrases"
@@ -17,6 +41,11 @@ struct SendAfterInsertSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    var chord: SendChord {
+        get { defaults.string(forKey: Key.chord).flatMap(SendChord.init(rawValue:)) ?? .returnKey }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Key.chord) }
     }
 
     var bundleIDs: Set<String> {
@@ -32,6 +61,11 @@ struct SendAfterInsertSettings {
     var spokenSendPhrases: [String] {
         get { defaults.stringArray(forKey: Key.spokenSendPhrases) ?? Self.defaultSpokenSendPhrases }
         nonmutating set { defaults.set(newValue, forKey: Key.spokenSendPhrases) }
+    }
+
+    /// Phrases as typed into the Settings box, separated by commas or new lines. Blank entries are dropped.
+    static func phrases(typed text: String) -> [String] {
+        text.split(whereSeparator: { $0 == "," || $0.isNewline }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// The matcher a take is checked with, or nil while the setting is off.

@@ -11,15 +11,30 @@ struct DictationSession: Sendable {
     var startedAt: Date
     var keyDownAt: UInt64  // host nanoseconds (`HostClock`)
     var startFocus: FocusSnapshot?
+    /// Settled at the press and at the release.
+    var lockScreen = LockScreenRule.whenAway
+    /// The screen's away epoch at a press made with the session locked. Nil otherwise.
+    var lockedPressEpoch: Int?
+    /// The key came up in a password field.
+    var releasedInPasswordField = false
+    /// Secure Input was on at the start or the release.
+    var sawSecureInput = false
+    /// The take was meant for a password field, or started on the lock screen. Unless it is delivered, it keeps no text and
+    /// no audio.
+    var meantSecure: Bool { lockScreen == .counts || releasedInPasswordField || startFocus?.isSecure == true }
     var cleanupStyle: StyleOptions?
     /// The tone of the shortcut that started this take, for the take only. A spoken tone phrase wins over it.
     var shortcutTone: StylePreset?
+    /// Set when the translate shortcut started this take: its cleaned text is translated into this before delivery.
+    var translationTarget: Locale.Language?
     /// A rule's cleanup level; nil uses the global one.
     var cleanupLevel: CleanupLevel?
     /// A rule's instructions for Thorough; nil uses the global ones.
     var cleanupInstructions: String?
     /// The language chosen when recording started. Nil supports older recovery and direct pipeline callers.
     var languageRequest: DictationLanguageRequest?
+    /// How long this take may record, settled when it starts.
+    var limit = DictationController.Limits.standard.take(readBy: DictationLanguageRequest.english.speechEngineID)
     /// True when the dictation goes into a terminal, code editor or agent app or site, so spoken slash commands are typed.
     var codingTarget = false
     /// False when the store is missing or `begin` failed; later writes are then skipped.
@@ -41,6 +56,8 @@ struct DictationSession: Sendable {
     var editorHints: Task<[VocabularyBias.Term], Never>?
     /// Set when the take starts in a listed app; the paste waits on it so a just-enabled Electron app can be read back.
     var sendReadiness: SendTargetReadiness?
+    /// Set once the take reported `started`; a take without it reports nothing.
+    var report: TakeReport?
 }
 
 struct TranscribedDictation: Sendable {
@@ -95,8 +112,11 @@ struct CleanedDictation: Sendable {
     var text: String
     var edits: [EditOp]
     var cleanup: CleanupRecord
-    /// The deterministic pass's output, when the model pass changed it. Otherwise `text` is that output.
+    /// The deterministic pass's output, when the model pass changed it. Otherwise `text` is that output. For a translated
+    /// take, the cleaned text that was translated.
     var deterministicText: String?
+    /// BCP 47 code `text` was translated into. Nil when it wasn't translated.
+    var translatedTo: String?
 }
 
 /// How many takes are between "audio in hand" and "engine done". The engine holds one bias for all takes, so a key-down
@@ -227,7 +247,8 @@ struct DictationPipeline: Sendable {
 
     /// Adds the next stretch of a recording in progress to its in-progress copy. False when it couldn't be written.
     func appendPartial(_ samples: [Float], session: DictationSession) async -> Bool {
-        guard let archive, archive.writesPartials, !session.historyPaused else { return false }
+        // With no row, a copy left by a crash couldn't be told from an ordinary take's, so a secure take writes none.
+        guard let archive, archive.writesPartials, !session.historyPaused, session.rowOpen || !session.meantSecure else { return false }
         return await Task.detached {
             do {
                 try archive.appendPartial(samples: samples, id: session.id)
@@ -269,6 +290,11 @@ struct DictationPipeline: Sendable {
     }
 
     func preserveForTermination(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> Bool {
+        // Nothing of a take meant for a password field waits for the next launch.
+        if session.meantSecure {
+            await finish(session, .failed, errorMessage: DictationRecovery.interruptedMessage)
+            return true
+        }
         if audio.samples.isEmpty {
             await finish(session, .empty)
             return true
@@ -304,8 +330,12 @@ struct DictationPipeline: Sendable {
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         takeSignposter.endInterval("features", featuresInterval)
         var audioPath: String?
+        // The row is marked before the audio is written, so a launch after a crash can tell whose audio it found. With no
+        // mark, nothing is written.
+        let marked = session.meantSecure ? await markSecure(session) : true
+        if !marked { archive?.discardPartial(id: session.id) }
         // A paused take leaves no audio behind: nothing is archived and the row carries no path.
-        if let archive, !session.historyPaused {
+        if let archive, !session.historyPaused, marked {
             let archiveInterval = takeSignposter.beginInterval("wav-archive")
             defer { takeSignposter.endInterval("wav-archive", archiveInterval) }
             do {
@@ -330,6 +360,16 @@ struct DictationPipeline: Sendable {
                 ))
         }
         return (features, audioPath != nil && (recorded || store == nil || !session.rowOpen))
+    }
+
+    /// Marks the row as a password field's, which drops any text it holds. False when there is no row to mark.
+    @discardableResult func markSecure(_ session: DictationSession) async -> Bool {
+        await write(session, "markSecure") { try await $0.markSecure(session.id) }
+    }
+
+    /// Removes a take's audio and leaves its row as it is.
+    func removeAudio(of id: String) {
+        archive?.remove(id: id)
     }
 
     /// The candidate codes of an Auto request that still has to choose among several languages. Nil otherwise.
@@ -387,7 +427,7 @@ struct DictationPipeline: Sendable {
         }
         takeSignposter.endInterval("engine", engineInterval)
         // Auto with several candidates is settled from the transcript, once per take. Live preview never detects.
-        let resolvedLanguage = transcription.language ?? languageResolver.resolve(language, text: transcription.text)
+        let resolvedLanguage = languageResolver.resolve(language, text: transcription.text, engine: transcription.language)
         transcription.language = resolvedLanguage
         // Editor names help this take and nothing else: they never reach the stored record.
         transcription.boostTermsApplied = VocabularyBoostSetting.withoutEditorTerms(
@@ -584,6 +624,20 @@ struct DictationPipeline: Sendable {
                 text: fallback.expanded.text,
                 edits: transcribed.guardEdits + fallback.result.edits + fallback.expanded.edits, cleanup: record)
         }
+        // The model skips a take this long, so there is nothing to wait for it to load for. The row says what it would
+        // have after that wait.
+        guard TextMetrics.wordCount(result.text) <= SmartCleanup.maxWords else {
+            if let model = await smart.installedCleaner(for: level) {
+                record.cleanerID = model.id
+                record.cleanerRev = model.revision
+                record.level = level.rawValue
+                record.outcome = SmartOutcome.skipped.rawValue
+            } else {
+                record.outcome = "model-not-ready"
+            }
+            if let fallback = fullDictionaryFallback() { return fallback }
+            return CleanedDictation(text: expanded.text, edits: edits + expanded.edits, cleanup: record)
+        }
         guard
             let delivery = await smart.runReady(
                 SmartCleanupRequest(
@@ -640,8 +694,9 @@ struct DictationPipeline: Sendable {
     func recordInsertion(_ result: DeliveryResult, session: DictationSession, cleaned: CleanedDictation? = nil) async {
         let insertDoneMs = clock.milliseconds(from: session.keyDownAt, to: clock.nowNanos())
         // A secure field keeps nothing of the take: the row is written with no text and scrubbed in one transaction, then its audio goes.
-        // Secure Input alone (the field isn't confirmed secure) is an ordinary take that didn't land, text kept.
-        if result.outcome == .secureDiscard, !result.secureInputBlocked {
+        // So does a take meant for one that never went into a field. Otherwise Secure Input alone (the field isn't confirmed
+        // secure) is an ordinary take that didn't land, text kept.
+        if result.outcome == .secureDiscard && !result.secureInputBlocked || session.meantSecure && !result.wentIn {
             await write(session, "finishSecureTake") { store in
                 try await store.finishSecureTake(
                     session.id,
@@ -661,7 +716,8 @@ struct DictationPipeline: Sendable {
                     outcome: result.storeOutcome, focusMoved: result.focusMoved, pasteReceiptMs: result.pasteReceiptMs,
                     insertDoneMs: insertDoneMs,
                     target: result.target.map { session.storedTarget($0.target) },
-                    keepsText: !session.scrubsText
+                    keepsText: !session.scrubsText,
+                    translatedTo: cleaned?.translatedTo
                 ))
         }
         if let edits = cleaned?.edits, !edits.isEmpty {
@@ -691,11 +747,14 @@ struct DictationPipeline: Sendable {
         await write(session, "reopen") { store in try await store.reopen(session.id) }
     }
 
+    /// Ends a take with no insertion. One meant for a password field keeps no text and no audio: an Undo or Insert card
+    /// runs from the samples it holds in memory.
     func finish(_ session: DictationSession, _ status: DictationStatus, errorMessage: String? = nil) async {
-        if session.startFocus?.isSecure == true {
+        if session.meantSecure {
             await write(session, "finishSecure") { store in
                 try await store.finishSecure(session.id, status: status, errorMessage: errorMessage)
             }
+            removeAudio(of: session.id)
             return
         }
         await write(session, "finish") { store in

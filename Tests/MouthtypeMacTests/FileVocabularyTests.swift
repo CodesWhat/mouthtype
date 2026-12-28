@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -7,7 +8,7 @@ import MouthtypeCore
 @MainActor
 @Suite struct FileVocabularyTests {
     private func directory() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-dictionary-\(UUID().uuidString)", isDirectory: true)
+        let url = TestScratch.folder("mouthtype-dictionary")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

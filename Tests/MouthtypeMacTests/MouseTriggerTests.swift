@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -41,9 +42,8 @@ import Testing
     }
 
     @Test func preferenceDefaultsToNoneAndIgnoresMalformedValues() {
-        let name = "MouseTriggerTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("MouseTriggerTests")
+        let defaults = TestDefaults.suite(name)!
         #expect(MouseTriggerPreference.current(defaults) == .none)
         for value in ["left", "Middle", 3] as [Any] {
             defaults.set(value, forKey: MouseTriggerPreference.key)
@@ -76,6 +76,7 @@ import Testing
         let service = service(mode: .hold)
         defer { service.stop() }
         service.process(mouse: down(0))
+        #expect(service.pressFromMouse)
         service.process(mouse: up(1_000 * ms))
         #expect(await events(service, count: 2) == [.pressed(at: 0), .released(at: 1_000 * ms)])
     }

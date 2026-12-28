@@ -2,7 +2,7 @@ import Foundation
 
 /// The consumers that record from the one shared microphone.
 enum CaptureOwner: Sendable, Equatable {
-    case dictation, setupTest, voiceEdit, selfTest
+    case dictation, setupTest, setupCheck, voiceEdit, selfTest
 }
 
 /// One start's claim on the capture. `AudioCapture` records for a single lease at a time: a start under another

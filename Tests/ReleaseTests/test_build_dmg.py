@@ -3,6 +3,7 @@ import datetime
 import io
 import importlib.util
 import pathlib
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,23 @@ SCRIPT = pathlib.Path(__file__).resolve().parents[2] / 'scripts/build-dmg.py'
 spec = importlib.util.spec_from_file_location('build_dmg', SCRIPT)
 build_dmg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build_dmg)
+
+
+def tiff_sizes(path):
+    """The (width, height) of each image in a TIFF."""
+    data = path.read_bytes()
+    order = '<' if data[:2] == b'II' else '>'
+    offset, sizes = struct.unpack(order + 'I', data[4:8])[0], []
+    while offset:
+        count = struct.unpack_from(order + 'H', data, offset)[0]
+        fields = {}
+        for index in range(count):
+            tag, kind = struct.unpack_from(order + 'HH', data, offset + 2 + index * 12)
+            if tag in (256, 257):
+                fields[tag] = struct.unpack_from(order + ('H' if kind == 3 else 'I'), data, offset + 10 + index * 12)[0]
+        sizes.append((fields[256], fields[257]))
+        offset = struct.unpack_from(order + 'I', data, offset + 2 + count * 12)[0]
+    return sizes
 
 
 class BuildDmgTests(unittest.TestCase):
@@ -28,7 +46,6 @@ class BuildDmgTests(unittest.TestCase):
             unittest.mock.patch.object(build_dmg, 'ensure_dmgbuild', return_value=self.dmgbuild),
             unittest.mock.patch.object(build_dmg, 'render_volume_icon', return_value=pathlib.Path('/tmp/Volume.icns')),
             unittest.mock.patch.object(build_dmg.subprocess, 'run', self.run),
-            unittest.mock.patch.object(build_dmg.background, 'main'),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -47,9 +64,31 @@ class BuildDmgTests(unittest.TestCase):
         self.assertEqual(settings['files'], [str(self.app.resolve())])
         self.assertEqual(settings['symlinks'], {'Applications': '/Applications'})
         self.assertEqual(settings['icon_locations'], {
-            'Mouthtype.app': (build_dmg.background.APP_X, build_dmg.background.ICON_Y),
-            'Applications': (build_dmg.background.APPS_X, build_dmg.background.ICON_Y)})
+            'Mouthtype.app': (170, 232), 'Applications': (490, 232),
+            '.background.tiff': (170, 700), '.VolumeIcon.icns': (490, 700)})
+        self.assertEqual(settings['background'], str(build_dmg.BACKGROUND))
         self.assertEqual(settings['icon'], '/tmp/Volume.icns')
+
+    def test_picture_fills_the_window(self):
+        build_dmg.build_dmg(self.app, self.output)
+        _, settings = self.settings()
+        width, height = settings['window_rect'][1]
+        picture = (width, height - build_dmg.TITLE_BAR)
+        for name, scale in (('background.png', 1), ('background@2x.png', 2)):
+            header = (build_dmg.BACKGROUND.parent / name).read_bytes()[16:24]
+            self.assertEqual(struct.unpack('>II', header), (picture[0] * scale, picture[1] * scale), name)
+        self.assertEqual(tiff_sizes(build_dmg.BACKGROUND), [(picture[0], picture[1]), (picture[0] * 2, picture[1] * 2)])
+
+    def test_icons_are_inside_the_picture_and_hidden_files_below_it(self):
+        build_dmg.build_dmg(self.app, self.output)
+        _, settings = self.settings()
+        width, height = build_dmg.PICTURE
+        half = settings['icon_size'] / 2
+        for name, (x, y) in settings['icon_locations'].items():
+            if name.startswith('.'):
+                self.assertGreater(y - half, height, name)
+            else:
+                self.assertTrue(half <= x <= width - half and half <= y <= height - half, name)
 
     def test_no_identity_does_not_call_codesign(self):
         build_dmg.build_dmg(self.app, self.output)

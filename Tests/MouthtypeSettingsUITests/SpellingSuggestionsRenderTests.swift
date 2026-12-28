@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -48,7 +49,7 @@ import MouthtypeCore
     }
 
     private func renderPage(_ editor: SpellingEditor, _ suggestions: SpellingSuggestionsModel, name: String, dark: Bool) throws {
-        let model = SettingsModel(defaults: UserDefaults(suiteName: "SuggestRender-\(UUID().uuidString)")!, spellings: editor, spellingSuggestions: suggestions)
+        let model = SettingsModel(defaults: TestDefaults.make("SuggestRender"), spellings: editor, spellingSuggestions: suggestions)
         model.page = .dictionary
         let bitmap = try SettingsRender.render(model: model, actions: SettingsActions(), dark: dark)
         #expect(bitmap.pixelsWide >= 900)

@@ -1,10 +1,28 @@
-Mouthtype 0.13.8
+Mouthtype 0.14.0
+
+Accessibility is now optional. Without Accessibility, Mouthtype normally copies your dictation for you to paste with ⌘V. Your shortcut then has to be a key with ⌘, ⌥ or ⌃, or a function key. It can't identify password fields in this mode, so don't dictate passwords.
+
+A take can now run for 60 minutes of active recording, or 20 if Whisper is selected or filling in when it starts. Pause and resume with the button beside the pill, or Control+Command+P if your dictation shortcut doesn't use it.
+
+Settings, Setup and the main window are redrawn, and Settings has a search field. The recording pill is bigger. Pick Small under Appearance if you want the old Standard size.
+
+Translate a take as you dictate, under Style, Cleanup. With Accessibility and the Thorough cleanup model, edit your last take or draft in an empty field by voice. Right-click a take with saved audio and choose Run again to try other settings.
+
+Transcribe Audio File takes several files at once, up to 2 hours and 4 GB each, video included.
+
+Ten more languages in Beta: Arabic, Catalan, Mandarin Chinese (Simplified text), Hebrew, Indonesian, Korean, Malay, Norwegian Bokmål, Turkish and Vietnamese. Nobody fluent has checked them yet. That makes 38 languages, 18 of them in Beta.
+
+Bring in history and word lists from other dictation apps. Export your settings to a file and import them on another Mac. Paste Markdown as formatting in apps you choose.
+
+For automation: a command-line transcriber, a local MCP server and a local transcription API, run from Terminal with the mouthtype script in the source download, not the app. You can also choose your own script in Settings to run when you dictate. Your script or MCP client can receive your words and send them elsewhere.
+
+On first launch, allow Microphone and let the speech model download. Accessibility is optional, and lets Mouthtype paste for you and use Fn. Start with a blank TextEdit document. Insertion can vary by app, and recognition can still miss words.
+
+Earlier in 0.13.8:
 
 Turn on Easy Reader at the bottom of Settings for larger text, more space and stronger contrast. Advanced has a Jump to menu and separate sections for automatic sending and voice phrases.
 
 Home lets you resume paused history and makes it clear that export includes all your history. In Style, the built-in label sits below each app name so longer names have room.
-
-On first launch, allow Microphone and Accessibility and let the speech model download. Start with a blank TextEdit document. Insertion can vary by app, and recognition can still miss words.
 
 Earlier in 0.13.7:
 

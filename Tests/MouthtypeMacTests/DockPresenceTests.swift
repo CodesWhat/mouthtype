@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -7,15 +8,14 @@ import Testing
     private let window = DockWindowFacts(isVisible: true)
     private let panel = DockWindowFacts(isVisible: true, isPanel: true, canBecomeMain: false)
 
-    private func defaults() throws -> (UserDefaults, () -> Void) {
-        let name = "DockPresenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func defaults() throws -> UserDefaults {
+        let name = TestDefaults.name("DockPresenceTests")
+        let defaults = try #require(TestDefaults.suite(name))
+        return defaults
     }
 
     @Test func absentKeyIsWhileAWindowIsOpen() throws {
-        let (defaults, cleanup) = try defaults()
-        defer { cleanup() }
+        let defaults = try defaults()
         #expect(DockIconMode.current(defaults) == .whileWindowOpen)
         defaults.set("nonsense", forKey: DockIconMode.key)
         #expect(DockIconMode.current(defaults) == .whileWindowOpen)
@@ -88,8 +88,7 @@ import Testing
     }
 
     @Test func settingTheModeSavesItAndNotifies() throws {
-        let (defaults, cleanup) = try defaults()
-        defer { cleanup() }
+        let defaults = try defaults()
         var seen: [DockIconMode] = []
         let model = SettingsModel(defaults: defaults, onDockIconModeChanged: { seen.append($0) })
         #expect(model.dockIconMode == .whileWindowOpen)

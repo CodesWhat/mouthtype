@@ -40,6 +40,13 @@ enum WordAssembly {
         return words
     }
 
+    /// True for a unit that `assemble` makes the start of a new word, so cutting the units there splits no word.
+    static func startsWord(_ text: String) -> Bool {
+        guard text.first == boundaryMarker || text.first == " " else { return false }
+        let body = String(text.dropFirst())
+        return !body.isEmpty && !skipped.contains(text) && !isClosingPunctuation(body)
+    }
+
     private static func isClosingPunctuation(_ text: String) -> Bool {
         guard let first = text.first, !openers.contains(first) else { return false }
         return text.allSatisfy { $0.isPunctuation || $0.isSymbol }

@@ -10,12 +10,29 @@ extension TranscriptStore {
         window_title = NULL, url_domain = NULL
         """
 
+    /// Saves the latest rerun beside the original. The write requires the same finished take with its text still retained.
+    @discardableResult
+    public func saveRerun(id: String, original: String, text: String) throws -> Bool {
+        guard !original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return false }
+
+        return try writing { db in
+            try db.execute(
+                sql: """
+                    UPDATE dictation SET rerun_text = ?
+                    WHERE id = ? AND status = ? AND COALESCE(is_secure, 0) = 0 AND final_text = ?
+                    """, arguments: [text, id, DictationStatus.inserted, original])
+            return db.changesCount > 0
+        }
+    }
+
     /// Wipes the history: every take's text and audio goes, and Stats, streaks and trophies keep what they had.
     ///
     /// A completed, non-secure take stays as a text-free stub (the same shape a secure-field take leaves) because its word
     /// count, day, app and timings are what the totals are built from. A failed or empty take that carries a snippet edit or an
     /// accepted remembered correction stays too, scrubbed the same way, because the trophies count those on any non-secure take.
-    /// Everything else, failed and cancelled attempts, unfinished rows and secure-field stubs, counts toward nothing and is deleted. The audio goes first and strictly, so a
+    /// Everything else, failed and cancelled attempts, unfinished rows, imported takes and secure-field stubs, counts toward nothing and is deleted. The audio goes first and strictly, so a
     /// file that can't be removed throws and leaves the rows for a retry. With no `archive` only the stored paths are cleared.
     public func clearHistory(archive: AudioArchive? = nil) throws {
         if let archive {
@@ -34,7 +51,7 @@ extension TranscriptStore {
         try writing { db in
             try db.execute(
                 sql: """
-                    DELETE FROM dictation WHERE COALESCE(is_secure, 0) = 1
+                    DELETE FROM dictation WHERE imported_from IS NOT NULL OR COALESCE(is_secure, 0) = 1
                         OR (status != ?
                             AND NOT EXISTS (SELECT 1 FROM edit_op e WHERE e.dictation_id = dictation.id AND e.stage = 'snippet')
                             AND NOT EXISTS (

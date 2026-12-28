@@ -11,6 +11,24 @@ import MouthtypeCore
         return (CustomTransformStore(url: dir.appendingPathComponent("custom-transforms.json")), dir)
     }
 
+    @Test func aRowDeleteSelectsNothingWhetherItWorksOrNot() throws {
+        let (store, dir) = try store()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try store.save(name: "Spanish", instruction: "Translate.")
+        try store.save(name: "Bullets", instruction: "Make a list.")
+        let editor = CustomTransformEditor(store: store)
+        var changes = 0
+        editor.onChanged = { changes += 1 }
+        editor.delete(try #require(editor.items.first))
+        #expect(editor.items.map(\.name) == ["Bullets"] && editor.error == nil && changes == 1)
+        #expect(editor.original == nil && !editor.isDirty)
+
+        let left = try #require(editor.items.first)
+        try Data("not json".utf8).write(to: store.url)
+        editor.delete(left)
+        #expect(editor.error != nil && editor.original == nil && !editor.isDirty && changes == 1)
+    }
+
     @Test func draftsSaveCancelEditAndDelete() throws {
         let (store, dir) = try store()
         defer { try? FileManager.default.removeItem(at: dir) }

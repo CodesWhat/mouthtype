@@ -1,18 +1,18 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct AppearancePageTests {
-    private func makeModel(skin: PillSkinKind, overrides: Bool = false) -> (SettingsModel, UserDefaults, String) {
-        let name = "AppearancePageTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+    private func makeModel(skin: PillSkinKind, overrides: Bool = false) -> (SettingsModel, UserDefaults) {
+        let defaults = TestDefaults.make("AppearancePageTests")
         PillSkinPreference.set(skin, in: defaults)
         FontRegistry.registerBundledFonts()
         let model = SettingsModel(defaults: defaults)
         model.page = .appearance
         if overrides { model.setFontOverridesEnabled(true) }
-        return (model, defaults, name)
+        return (model, defaults)
     }
 
     @Test func fontRowsApplyToEveryStyleExceptHiFi() {
@@ -25,8 +25,7 @@ import Testing
     }
 
     @Test func selectingATileChangesTheSavedStyle() {
-        let (model, defaults, name) = makeModel(skin: .classic)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (model, defaults) = makeModel(skin: .classic)
         var picked: PillSkinKind?
         let picker = AppearanceStylePicker(selection: model.skin, onSelect: { picked = $0 })
         picker.onSelect(.matrix)
@@ -36,6 +35,7 @@ import Testing
 
     @Test func previewSizeNamesAutomaticAsStandard() {
         #expect(PillSize.automatic.previewTitle == "Standard")
+        #expect(PillSize.small.previewTitle == "Small")
         #expect(PillSize.standard.previewTitle == "Standard")
         #expect(PillSize.large.previewTitle == "Large")
     }
@@ -43,8 +43,7 @@ import Testing
     @Test func rendersEveryStyleInLightAndDarkWithOverrides() throws {
         for skin in PillSkinKind.allCases {
             for dark in [false, true] {
-                let (model, defaults, name) = makeModel(skin: skin, overrides: skin != .hifi)
-                defer { defaults.removePersistentDomain(forName: name) }
+                let (model, _) = makeModel(skin: skin, overrides: skin != .hifi)
                 model.setFontFamily("Menlo", for: .heading)
                 let bitmap = try SettingsRender.render(model: model, actions: SettingsActions(), dark: dark, size: NSSize(width: 900, height: 900))
                 #expect(bitmap.pixelsWide >= 900)
@@ -60,8 +59,7 @@ import Testing
     }
 
     @Test func aSavedGlassSkinLoadsAsClassicWithGlassOn() {
-        let (model, defaults, name) = makeModel(skin: .glass)
-        defer { defaults.removePersistentDomain(forName: name) }
+        let (model, defaults) = makeModel(skin: .glass)
         // The stored value is untouched, so the live pill, the menu and the cards still read `glass`.
         #expect(model.skin == .glass && defaults.string(forKey: "pillSkin") == "glass")
         #expect(model.skin.pickerKind == .classic && model.skin.hasGlassSwitch)
@@ -80,5 +78,43 @@ import Testing
                 #expect(image.size.width > image.size.height && image.size.width < PreviewFit.canvas.width)
             }
         }
+    }
+
+    @Test func tilesAreDrawnAtThePickedPillSize() throws {
+        FontRegistry.registerBundledFonts()
+        let small = try #require(PillTileImage.image(skin: .classic, readout: .amber, wallpaper: .dark, size: .small))
+        let large = try #require(PillTileImage.image(skin: .classic, readout: .amber, wallpaper: .dark, size: .large))
+        #expect(large.size.width > small.size.width)
+    }
+
+    @Test func thePreviewCentresThePillWithItsPauseButtonAndTheNotchAlone() throws {
+        _ = NSApplication.shared
+        for kind in PillSkinKind.allCases {
+            for size in [PillSize.small, .standard, .large] {
+                let stage = PillPreviewStage(frame: NSRect(x: 0, y: 0, width: 612, height: 180))
+                let shown = PillPreviewStage.windowOnscreen
+                let motion = PillPreviewStage.reduceMotion
+                PillPreviewStage.windowOnscreen = { _ in true }
+                PillPreviewStage.reduceMotion = { false }
+                defer { PillPreviewStage.windowOnscreen = shown; PillPreviewStage.reduceMotion = motion; stage.shutDown() }
+                stage.configure(kind: kind, scale: kind.scale(for: size, visibleWidth: 0), readout: .amber, wallpaper: .dark)
+                stage.pageVisible = true
+                let skin = try #require(stage.skin)
+                let button = stage.pauseButton
+                let body = skin.bodyFrame.offsetBy(dx: skin.frame.minX, dy: skin.frame.minY)
+                #expect(!button.isHidden && !button.isAccessibilityElement(), "\(kind) \(size)")
+                #expect(button.frame.minX > body.maxX && button.frame.maxX <= PreviewFit.canvas.width, "\(kind) \(size)")
+                // The Notch hangs from the centre of a real screen, so it stays there and the button sits beside it.
+                let middle = kind == .notch ? body.midX : (body.minX + button.frame.maxX) / 2
+                #expect(abs(middle - PreviewFit.canvas.width / 2) <= 1, "\(kind) \(size) \(body) \(button.frame)")
+                #expect(stage.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY)) == nil)
+            }
+        }
+    }
+
+    @Test func theDarkThumbnailBackgroundIsNavyAtTheTopLikeThePreview() throws {
+        let image = try #require(PreviewSwatch.miniature(.dark))
+        let pixel = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: image.width / 2, y: 2))
+        #expect(pixel.blueComponent > pixel.redComponent + 0.08)
     }
 }

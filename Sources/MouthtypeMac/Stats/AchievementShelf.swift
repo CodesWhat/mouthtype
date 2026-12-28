@@ -2,7 +2,7 @@ import AppKit
 import MouthtypeCore
 import SwiftUI
 
-/// A pixel trophy cup drawn from its template at whole pixels, scaled up with smoothing off. Decorative: the tile carries the label.
+/// A trophy's pixel icon, scaled up by a whole number with smoothing off. Decorative: the tile carries the label.
 struct TrophyImage: View {
     @Environment(\.colorScheme) private var scheme
     let spriteID: String
@@ -25,11 +25,13 @@ struct TrophyImage: View {
 
 /// Equal-width tiles in as many columns as fit, every tile in a row as tall as the tallest.
 struct AchievementFlow: Layout {
-    static let minimumTileWidth: CGFloat = 210
+    /// Six columns at the page's full width, and never more.
+    static let minimumTileWidth: CGFloat = 118
     static let spacing: CGFloat = 10
+    static let rowSpacing: CGFloat = 14
 
     static func columns(for width: CGFloat) -> Int {
-        max(1, Int((width + spacing) / (minimumTileWidth + spacing)))
+        min(6, max(1, Int((width + spacing) / (minimumTileWidth + spacing))))
     }
 
     private func rows(_ subviews: Subviews, width: CGFloat) -> (tile: CGFloat, heights: [CGFloat], columns: Int) {
@@ -46,9 +48,9 @@ struct AchievementFlow: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? Self.minimumTileWidth * 3
+        let width = proposal.width ?? DesignFrame.columnWidth
         let layout = rows(subviews, width: width)
-        let height = layout.heights.reduce(0, +) + Self.spacing * CGFloat(max(0, layout.heights.count - 1))
+        let height = layout.heights.reduce(0, +) + Self.rowSpacing * CGFloat(max(0, layout.heights.count - 1))
         return CGSize(width: width, height: height)
     }
 
@@ -63,24 +65,19 @@ struct AchievementFlow: Layout {
                     at: CGPoint(x: bounds.minX + CGFloat(column) * (layout.tile + Self.spacing), y: y), anchor: .topLeading,
                     proposal: ProposedViewSize(width: layout.tile, height: height))
             }
-            y += height + Self.spacing
+            y += height + Self.rowSpacing
         }
     }
 }
 
-/// The dim tile background of a locked trophy.
-private let lockedTile = Color(
-    nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0x32 / 255, green: 0x32 / 255, blue: 0x35 / 255, alpha: 1)
-            : NSColor(srgbRed: 0xEC / 255, green: 0xEC / 255, blue: 0xEF / 255, alpha: 1)
-    })
-
+/// One trophy at its highest level: icon, the level's name, the level and its day, and how far the next one is.
 struct AchievementTile: View {
-    let entry: AchievementShelfEntry
+    let trophy: AchievementTrophy
     let today: String
+    /// Under the pointer or holding keyboard focus.
+    var highlighted = false
 
-    private var isEarned: Bool { if case .earned = entry.state { true } else { false } }
+    private var entry: AchievementShelfEntry { trophy.level }
 
     private var face: TrophyArt.Face {
         switch entry.state {
@@ -91,57 +88,55 @@ struct AchievementTile: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        VStack(spacing: 4) {
             TrophyImage(spriteID: entry.id, face: face)
-            VStack(alignment: .leading, spacing: 2) {
-                nameLine
-                detail
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 11).padding(.vertical, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(isEarned ? DesignPalette.surface : lockedTile))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(entry.isNew ? DesignPalette.accentMark : DesignPalette.hair2, lineWidth: 1))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(entry, today: today))
-    }
-
-    private var nameLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(title).font(DesignFont.sans(13, .semibold)).foregroundStyle(isEarned ? DesignPalette.ink : DesignPalette.ink2)
+            Text(entry.state == .hidden ? "Hidden" : entry.name)
+                .font(DesignFont.sans(13)).foregroundStyle(trophy.isEarned ? DesignPalette.ink : DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true)
+            Text(sub).font(DesignFont.sans(12.5)).foregroundStyle(DesignPalette.sideGlyph)
+                .fixedSize(horizontal: false, vertical: true)
+            if let next = Self.nextLine(trophy) {
+                Text(next).font(DesignFont.sans(12.5)).foregroundStyle(DesignPalette.sideGlyph)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if entry.isNew { NewTag() }
         }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 2).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 8).fill(highlighted ? DesignPalette.soft : Color.clear))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(trophy, today: today))
     }
 
-    private var title: String { entry.state == .hidden ? "Hidden" : entry.name }
-
-    @ViewBuilder private var detail: some View {
+    private var sub: String {
         switch entry.state {
-        case .earned:
-            Text(entry.copy).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(Self.earnedText(entry, today: today)).font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.5).textCase(.uppercase)
-                .foregroundStyle(DesignPalette.ink3).fixedSize(horizontal: false, vertical: true).padding(.top, 3)
-        case .locked(let progress):
-            Text(progress.line).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-            if progress.fraction > 0 { bar(progress.fraction) }
-        case .hidden:
-            Text("Keep talking.").font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+        case .earned: Self.levelText(entry, today: today)
+        case .locked(let progress): progress.line
+        case .hidden: "Keep talking"
         }
     }
 
-    /// Never animated, so Reduce Motion needs nothing.
-    private func bar(_ fraction: Double) -> some View {
-        RoundedRectangle(cornerRadius: 2).fill(DesignPalette.track).frame(height: 4)
-            .overlay(alignment: .leading) {
-                GeometryReader { proxy in
-                    RoundedRectangle(cornerRadius: 2).fill(DesignPalette.accentMark).frame(width: max(3, proxy.size.width * fraction))
-                }
-            }
-            .padding(.top, 5)
+    /// "Silver · Oct 9", or just the level when no day is known. VoiceOver keeps "earned before trophies".
+    static func levelText(_ entry: AchievementShelfEntry, today: String) -> String {
+        let text = earnedText(entry, today: today)
+        if text == "Earned before trophies" { return entry.tier.title }
+        return "\(entry.tier.title) · \(text.dropFirst("Earned ".count))"
+    }
+
+    static func nextLine(_ trophy: AchievementTrophy) -> String? {
+        guard case .locked(let progress) = trophy.next?.state else { return nil }
+        return progress.line
+    }
+
+    /// The line a hovered or focused trophy shows under its group's heading.
+    static func line(_ entry: AchievementShelfEntry) -> String {
+        switch entry.state {
+        case .earned: "\(entry.name): \(entry.copy)"
+        case .locked(let progress): "\(entry.name): locked. \(progress.line)"
+        case .hidden: "Hidden: Keep talking."
+        }
     }
 
     static func earnedText(_ entry: AchievementShelfEntry, today: String) -> String {
@@ -150,13 +145,15 @@ struct AchievementTile: View {
         return "Earned \(StatsFormat.recordDate(day ?? "", today: today))"
     }
 
-    /// Name, tier, the line of copy, and the earned date or the progress.
-    static func accessibilityLabel(_ entry: AchievementShelfEntry, today: String) -> String {
-        let tier = entry.tier.rawValue
+    /// Name, level, the earned date and the line of copy or the progress, then what's next.
+    static func accessibilityLabel(_ trophy: AchievementTrophy, today: String) -> String {
+        let entry = trophy.level
+        let tier = entry.tier.title.lowercased()
         let tag = entry.isNew ? ", new" : ""
         switch entry.state {
         case .earned:
-            return "\(entry.name), \(tier), \(earnedText(entry, today: today).lowercased())\(tag). \(entry.copy)"
+            let next = nextLine(trophy).map { " Next, \(trophy.next?.name ?? ""): \($0)" } ?? ""
+            return "\(entry.name), \(tier), \(earnedText(entry, today: today).lowercased())\(tag). \(entry.copy)\(next)"
         case .locked(let progress):
             return "\(entry.name), \(tier), locked. \(progress.line)"
         case .hidden:
@@ -165,7 +162,42 @@ struct AchievementTile: View {
     }
 }
 
-/// The small NEW pill, on a tile and on the collapsed shelf header.
+/// Every trophy in one grid, with one line above it for the trophy being looked at.
+private struct AchievementGrid: View {
+    let trophies: [AchievementTrophy]
+    let today: String
+    @State private var hovered: String?
+    @FocusState private var focused: String?
+
+    private var shown: String? { hovered ?? focused }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Every line is laid out so showing one never moves the tiles under the pointer.
+            ZStack(alignment: .topLeading) {
+                ForEach(trophies) { trophy in
+                    Text(AchievementTile.line(trophy.level))
+                        .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .opacity(shown == trophy.id ? 1 : 0)
+                }
+            }
+            .accessibilityHidden(true)
+            AchievementFlow {
+                ForEach(trophies) { trophy in
+                    AchievementTile(trophy: trophy, today: today, highlighted: shown == trophy.id)
+                        .focusable(true, interactions: .activate)
+                        .focused($focused, equals: trophy.id)
+                        .onHover { inside in
+                            if inside { hovered = trophy.id } else if hovered == trophy.id { hovered = nil }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// The small NEW pill, on a tile and on the hidden shelf.
 private struct NewTag: View {
     var body: some View {
         Text("NEW").font(DesignFont.mono(DesignFont.eyebrow).weight(.bold)).tracking(1)
@@ -176,7 +208,60 @@ private struct NewTag: View {
     }
 }
 
-/// The trophy shelf: a card at the bottom of Stats, grouped tiles, with a control to hide it.
+/// The three latest levels beside the high scores. With the shelf hidden it says so and offers to show it.
+struct StatsRecentTrophies: View {
+    let model: AchievementModel
+    let today: String
+
+    /// The latest levels reached first, one per trophy; ones with no known day come last.
+    static func latest(_ entries: [AchievementShelfEntry], count: Int = 3) -> [AchievementShelfEntry] {
+        let earned = AchievementEngine.trophies(entries).compactMap { trophy -> (AchievementShelfEntry, String)? in
+            guard case .earned(let day) = trophy.level.state else { return nil }
+            return (trophy.level, day ?? "")
+        }
+        return earned.sorted { $0.1 > $1.1 }.prefix(count).map(\.0)
+    }
+
+    var body: some View {
+        if model.isEnabled, !model.entries.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                if model.isShelfHidden {
+                    StatsHeading("Trophies").padding(.bottom, 6)
+                    HStack(spacing: 8) {
+                        Text("Trophies hidden.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
+                        if model.hasNew { NewTag() }
+                        Spacer(minLength: 0)
+                        Button("Show") { model.setShelfHidden(false) }.buttonStyle(.designSecondary).fixedSize()
+                            .accessibilityLabel("Show trophies").accessibilityIdentifier("stats-show-trophies")
+                    }
+                } else {
+                    StatsHeading("Trophies · \(model.earnedCount) of \(model.trophies.count)").padding(.bottom, 6)
+                    ForEach(Self.latest(model.entries)) { entry in
+                        HStack(spacing: 10) {
+                            TrophyImage(spriteID: entry.id, face: .earned(entry.tier), scale: 1)
+                            Text(entry.name).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            Text(AchievementTile.levelText(entry, today: today)).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 4)
+                        .help(entry.copy)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(AchievementTile.accessibilityLabel(AchievementTrophy(level: entry), today: today))
+                    }
+                    if model.earnedCount == 0 {
+                        Text("Nothing yet. Your first take earns one.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The whole shelf at the bottom of Stats, one grid, with a control to hide it.
 struct AchievementShelfCard: View {
     let model: AchievementModel
     let today: String
@@ -184,12 +269,11 @@ struct AchievementShelfCard: View {
     var isEmptyState = false
 
     var body: some View {
-        if model.isEnabled, !model.entries.isEmpty {
-            StatsCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    header
-                    if !model.isShelfHidden { shelf }
-                }
+        // Hidden, the shelf is gone from the page with history; the recent column says so there.
+        if model.isEnabled, !model.entries.isEmpty, isEmptyState || !model.isShelfHidden {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                if !model.isShelfHidden { shelf }
             }
             .onAppear { model.shelfShown() }
             .onDisappear { model.shelfSeen() }
@@ -198,17 +282,17 @@ struct AchievementShelfCard: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
-            TrophyImage(spriteID: "", face: .earned(.gold), scale: 1)
             if model.isShelfHidden {
-                Text("Trophies hidden.").font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
+                Text("Trophies hidden.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
                 if model.hasNew { NewTag() }
+                Spacer(minLength: 8)
                 Button("Show") { model.setShelfHidden(false) }.buttonStyle(.designSecondary).fixedSize()
                     .accessibilityLabel("Show trophies").accessibilityIdentifier("stats-show-trophies")
             } else {
-                Text("Trophies  ·  \(model.earnedCount) of \(model.entries.count)").designEyebrow()
-                    .fixedSize(horizontal: false, vertical: true)
+                StatsHeading("All trophies", size: 16)
                 Spacer(minLength: 8)
-                Button("Hide trophies") { model.setShelfHidden(true) }.buttonStyle(.designSecondary).fixedSize()
+                Button("Hide trophies") { model.setShelfHidden(true) }.buttonStyle(HomeQuietButtonStyle()).fixedSize()
+                    .padding(.trailing, -9)
                     .accessibilityIdentifier("stats-hide-trophies")
             }
         }
@@ -217,30 +301,17 @@ struct AchievementShelfCard: View {
     @ViewBuilder private var shelf: some View {
         if isEmptyState {
             AchievementFlow {
-                ForEach(model.entries.filter { !$0.isHidden }.prefix(3)) { AchievementTile(entry: $0, today: today) }
+                ForEach(model.trophies.prefix(3)) { AchievementTile(trophy: $0, today: today) }
             }
-            Text("Nothing yet. Your first take earns one.").font(DesignFont.sans(DesignFont.detail)).foregroundStyle(DesignPalette.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 12)
+            Text("Nothing yet. Your first take earns one.").font(DesignFont.sans(14)).foregroundStyle(DesignPalette.sideGlyph)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 12)
         } else {
-            ForEach(AchievementGroup.allCases, id: \.self) { group in
-                let tiles = model.entries.filter { $0.group == group }
-                if !tiles.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(group.title).designEyebrow().frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 6).overlay(alignment: .bottom) { DesignHairline() }
-                        AchievementFlow {
-                            ForEach(tiles) { AchievementTile(entry: $0, today: today) }
-                        }
-                    }
-                }
-            }
-            Text("Turn trophies off in Settings, Mac. Cup colour is the tier: bronze, silver, gold.")
-                .font(DesignFont.sans(11)).foregroundStyle(DesignPalette.ink3).fixedSize(horizontal: false, vertical: true)
+            // Catalog order, which ends with the three hidden ones.
+            AchievementGrid(trophies: model.trophies, today: today).padding(.top, 6)
+            Text("Levels go bronze, silver, gold, then full color. Turn trophies off in Settings, Mac.")
+                .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 16)
         }
     }
-}
-
-private extension AchievementShelfEntry {
-    /// A hidden-kind trophy, earned or not.
-    var isHidden: Bool { group == .hidden }
 }

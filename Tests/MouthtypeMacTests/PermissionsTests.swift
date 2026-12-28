@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -9,16 +10,10 @@ private final class GrantBox {
 
 @MainActor
 @Suite final class AccessibilityAccessTests {
-    private let suiteName = "AccessibilityAccessTests-\(UUID().uuidString)"
+    private let suiteName = TestDefaults.name("AccessibilityAccessTests")
 
     private func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: suiteName)!
-    }
-
-    deinit {
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-        let plist = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(suiteName).plist")
-        try? FileManager.default.removeItem(at: plist)
+        TestDefaults.suite(suiteName)!
     }
 
     @Test func publishesTheCurrentStateOnStart() {

@@ -100,11 +100,22 @@ final class FilePhrases: Sendable {
         }
     }
 
+    /// Adds phrases in one write, keeping the saved ones. Throws `.changed` when the library isn't `expected` any more.
+    func importPhrases(_ additions: [Snippet], expecting expected: [Snippet]) throws {
+        try lastGood.withLock { current in
+            var entries = try read()
+            guard entries == expected else { throw Failure.changed }
+            entries = try Self.validate(entries + additions)
+            try write(entries)
+            current = entries
+        }
+    }
+
     static func triggerKey(_ text: String) -> String {
         PhraseKey.normalized(text)
     }
 
-    private static func validate(_ entries: [Snippet]) throws -> [Snippet] {
+    static func validate(_ entries: [Snippet]) throws -> [Snippet] {
         var seen = Set<String>()
         return try entries.map { entry in
             let trigger = entry.trigger.split(whereSeparator: \.isWhitespace).joined(separator: " ")

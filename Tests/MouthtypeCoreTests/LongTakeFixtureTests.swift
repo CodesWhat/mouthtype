@@ -155,6 +155,13 @@ import Testing
         #expect(throws: LongTakeManifest.Failure.missingClip("real-x")) { try manifest.ordered(["real-y"], name: { $0 }) }
     }
 
+    @Test func aPartialCorpusKeepsThePinnedOrderAndSkipsMissingClips() throws {
+        let entries = ["b", "a", "c"].map { LongTakeManifest.Clip(id: $0, sha256: "0", text: "t") }
+        let manifest = LongTakeManifest(dataset: "d", revision: "r", clips: entries)
+        let ordered = try manifest.ordered(["custom-1", "real-c", "real-b"], name: { $0 }, allowMissing: true)
+        #expect(ordered == ["real-b", "real-c", "custom-1"])
+    }
+
     // MARK: Diff and feeder
 
     @Test func exactDiffSeesCaseAndPunctuationThatWERIgnores() {

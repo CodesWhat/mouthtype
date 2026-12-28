@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -10,14 +11,14 @@ import MouthtypeCore
     private func source(_ files: [String]) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let directory = root.appendingPathComponent("Sources/MouthtypeMac/Settings")
-        return try files.map { try String(contentsOf: directory.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
+        return try (files + ["SettingsSearch"]).map { try String(contentsOf: directory.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined()
     }
 
-    private func makeModel() throws -> (SettingsModel, () -> Void) {
-        let name = "ModalPages-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+    private func makeModel() throws -> SettingsModel {
+        let name = TestDefaults.name("ModalPages")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
-        return (SettingsModel(defaults: defaults), { defaults.removePersistentDomain(forName: name) })
+        return SettingsModel(defaults: defaults)
     }
 
     private func actions() -> SettingsActions {
@@ -62,15 +63,18 @@ import MouthtypeCore
         ] {
             #expect(text.contains(needle), "Health is missing \(needle)")
         }
-        #expect(!text.contains("AudioRetentionSection"), "audio retention moved to Advanced")
+        // Read from the page alone: the search list, which the other needles include, names the retention footnote.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let page = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/Settings/SettingsDiagnosticsView.swift"), encoding: .utf8)
+        #expect(!page.contains("AudioRetentionSection"), "audio retention moved to Advanced")
     }
 
     @Test func advancedHoldsEveryOptionTheReadmeMovesThere() throws {
         let text = try source(["SettingsAdvancedPage", "AudioRetentionSection", "SendAfterInsertSection"])
         for needle in [
-            "PRESS RETURN AFTER INSERTING", "settings-send-after-insert-add", "settings-send-after-insert-remove",
+            "Send after inserting", "settings-send-chord", "settings-send-after-insert-add", "settings-send-after-insert-remove",
             "Boost saved words", "Learn from my corrections", "Remove fillers", "Spoken commands and lists",
-            "Format numbers", "Lowercase sentence starts", "Drop the final full stop", "Split long pastes", "Keep finished audio for",
+            "Format numbers", "Lowercase sentence starts", "Drop the final period", "Split long pastes", "Keep finished audio for",
             "Dictionary file", "Remap Fn to hide the emoji picker", "settings-audio-age", "settings-audio-size", "settings-remap-fn",
             "setBoostSavedWords", "setLearnCorrections", "setChunks", "toggleRemap", "editDictionary",
         ] {
@@ -79,9 +83,8 @@ import MouthtypeCore
     }
 
     @Test func easyReaderPersistsIndependentlyOfAdvancedAndSelection() throws {
-        let name = "Reading-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("Reading")
+        let defaults = try #require(TestDefaults.suite(name))
         let model = SettingsModel(defaults: defaults)
         #expect(!model.easyReader)
         model.setAdvancedOptions(true)
@@ -98,8 +101,7 @@ import MouthtypeCore
 
     @Test(arguments: ["light", "dark"], [false, true])
     func everyModalPageRendersWithoutTruncatingText(appearance: String, reader: Bool) throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.setAdvancedOptions(true)
         model.setEasyReader(reader)
         for page in SettingsModalPage.allCases {
@@ -114,8 +116,7 @@ import MouthtypeCore
 
     @Test(arguments: ["light", "dark"], [false, true])
     func advancedScrollsBelowTheFixedHeader(appearance: String, reader: Bool) throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.setAdvancedOptions(true)
         model.selectModal(.advanced)
         model.setEasyReader(reader)
@@ -144,8 +145,7 @@ import MouthtypeCore
 
     @Test(arguments: [false, true])
     func whisperLanguageSettingsRenderWithTheDownloadNotice(dark: Bool) throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.setDictationLanguage(.explicit(.japanese))
         model.modalPage = .general
         #expect(model.usesWhisper)
@@ -156,9 +156,8 @@ import MouthtypeCore
     }
 
     @Test func microphoneShowsThePriorityListOnceItIsChosen() throws {
-        let name = "ModalPriority-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("ModalPriority")
+        let defaults = try #require(TestDefaults.suite(name))
         FontRegistry.registerBundledFonts()
         let devices = [
             MicrophoneDevice(uid: "usb", name: "USB Microphone", input: .init(sampleRate: 48_000, channels: 1, id: 1)),
@@ -182,8 +181,7 @@ import MouthtypeCore
     }
 
     @Test func advancedSwitchesWriteTheSameSettingsAsBefore() throws {
-        let (model, cleanup) = try makeModel()
-        defer { cleanup() }
+        let model = try makeModel()
         model.setContextNames(false)
         model.setEditorHints(true)
         model.setBoostSavedWords(true); #expect(model.boostSavedWords)

@@ -3,6 +3,13 @@ import Foundation
 import os
 import Synchronization
 
+/// Words from the booster's log lines that `mouthtype-bench` reads back, so the two can't drift apart.
+public enum VocabularyBoostLogText {
+    public static let timedOut = "vocabulary rescoring timed out"
+    public static let stillRunning = "vocabulary rescoring is still running"
+    public static let partial = "keeping the blocks already rescored"
+}
+
 /// Where recognition-time vocabulary boosting stands, for a status line in Settings.
 public enum VocabularyBoostStatus: Sendable, Equatable {
     case off
@@ -74,8 +81,16 @@ protocol VocabularyRescoring: Sendable {
 
 /// A boosted transcript: the new text and the terms that ended up in it.
 struct BoostedText: Sendable, Equatable {
+    /// One block of a long file: the token timings it came from and the text they read as after the boost.
+    struct Block: Sendable, Equatable {
+        var tokens: Range<Int>
+        var text: String
+    }
+
     var text: String
     var appliedTerms: [String]
+    /// Covers every token in order when the audio was rescored in blocks. Empty when it was rescored whole.
+    var blocks: [Block] = []
 }
 
 /// Builds and caches one rescoring session per vocabulary and runs it, bounded, after the primary transcript.
@@ -90,8 +105,9 @@ actor VocabularyBooster {
     static let defaultTimeout: Duration = .milliseconds(1500)
     /// Added per minute of audio. Measured cost is about 75 ms a minute at 5 min, so this leaves roughly 2x headroom.
     static let defaultTimeoutPerMinute: Duration = .milliseconds(150)
-    /// Upper bound. Covers the longest take (20 min) with room to spare and still ends the wait in a few seconds.
-    static let defaultTimeoutCap: Duration = .seconds(6)
+    /// Upper bound for a take. Covers the longest one (60 min, about 5 s measured) and still ends the wait in a few seconds.
+    /// Longer audio is a file, which `defaultLongTimeoutPerMinute` covers instead.
+    static let defaultTimeoutCap: Duration = .seconds(8)
     static let defaultRetryAfter: Duration = .seconds(300)
 
     private static let log = Logger(subsystem: "com.codeswhat.mouthtype", category: "vocabulary-boost")
@@ -102,6 +118,7 @@ actor VocabularyBooster {
     private let timeout: Duration
     private let timeoutPerMinute: Duration
     private let timeoutCap: Duration
+    private let longTimeoutPerMinute: Duration
     private let retryAfter: Duration
     private let report: @Sendable (VocabularyBoostStatus) -> Void
 
@@ -120,6 +137,7 @@ actor VocabularyBooster {
         timeout: Duration = VocabularyBooster.defaultTimeout,
         timeoutPerMinute: Duration = VocabularyBooster.defaultTimeoutPerMinute,
         timeoutCap: Duration = VocabularyBooster.defaultTimeoutCap,
+        longTimeoutPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute,
         retryAfter: Duration = VocabularyBooster.defaultRetryAfter,
         prepare: @escaping Prepare,
         release: @escaping @Sendable () async -> Void = {},
@@ -129,6 +147,7 @@ actor VocabularyBooster {
         self.timeout = timeout
         self.timeoutPerMinute = timeoutPerMinute
         self.timeoutCap = timeoutCap
+        self.longTimeoutPerMinute = longTimeoutPerMinute
         self.retryAfter = retryAfter
         self.prepare = prepare
         self.release = release
@@ -222,16 +241,26 @@ actor VocabularyBooster {
     var isReady: Bool { session != nil }
 
     /// The rescored text, or nil to keep the unboosted one: not ready, nothing changed, timed out, or the rescorer had nothing.
+    /// Audio longer than `longAudioSeconds` is rescored in blocks, and cancelling the caller stops it after the current one.
     func boost(text: String, tokenTimings: [TokenTiming], samples: [Float]) async -> BoostedText? {
-        guard let session, !tokenTimings.isEmpty, !samples.isEmpty else { return nil }
+        let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
+        guard let session, !tokenTimings.isEmpty, !samples.isEmpty else {
+            if seconds > Self.longAudioSeconds, bias != nil, session == nil {
+                Self.log.warning("the vocabulary model isn't ready for \(Int(seconds.rounded()), privacy: .public) s of audio; using the plain transcript")
+            }
+            return nil
+        }
         guard !rescoring else {
-            Self.log.warning("an earlier vocabulary rescoring is still running; using the plain transcript")
+            Self.log.warning("\(Self.busyMessage, privacy: .public)")
             return nil
         }
         rescoring = true
-        let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
         let limit = Self.timeout(
-            forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap)
+            forAudioSeconds: seconds, floor: timeout, perMinute: timeoutPerMinute, cap: timeoutCap,
+            longPerMinute: longTimeoutPerMinute, isFile: Self.rescoringFile)
+        guard seconds <= Self.longAudioSeconds else {
+            return await boostInBlocks(session, text: text, tokenTimings: tokenTimings, samples: samples, limit: limit)
+        }
         let clock = ContinuousClock()
         let started = clock.now
         let outcome = await Self.withTimeout(limit) { [weak self] in
@@ -243,24 +272,80 @@ actor VocabularyBooster {
             Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: clock.now - started), privacy: .public)")
             return nil
         }
-        guard let rescore = outcome, rescore.wasModified else { return nil }
+        guard let rescore = outcome else { return nil }
+        return Self.boosted(rescore, over: text, bias: bias)
+    }
+
+    /// Runs the blocks in their own task, so a cancelled caller or a passed limit can stop it between blocks. A cancelled
+    /// caller waits for the block in hand, which leaves nothing running to hold up the next take.
+    private func boostInBlocks(
+        _ session: any VocabularyRescoring, text: String, tokenTimings: [TokenTiming], samples: [Float], limit: Duration
+    ) async -> BoostedText? {
+        let bias = bias
+        let progress = BlockProgress()
+        let work = Task { [weak self] in
+            let result = await Self.rescoreInBlocks(
+                session, bias: bias, text: text, tokenTimings: tokenTimings, samples: samples, progress: progress)
+            await self?.rescoringFinished()
+            return result
+        }
+        let clock = ContinuousClock()
+        let started = clock.now
+        let outcome = await withTaskCancellationHandler {
+            await Self.withTimeout(limit) { await work.value }
+        } onCancel: {
+            work.cancel()
+        }
+        guard let outcome else {
+            work.cancel()
+            guard !Task.isCancelled else { return nil }
+            let seconds = Double(samples.count) / Double(SilenceTrimmer.sampleRate)
+            let elapsed = clock.now - started
+            let kept = progress.partial()
+            guard kept.done > 0 else {
+                Self.log.warning("\(Self.timeoutMessage(audioSeconds: seconds, limit: limit, elapsed: elapsed), privacy: .public)")
+                return nil
+            }
+            let message = Self.partialMessage(audioSeconds: seconds, limit: limit, elapsed: elapsed, done: kept.done, total: kept.total)
+            Self.log.warning("\(message, privacy: .public)")
+            return kept.boosted
+        }
+        return Task.isCancelled ? nil : outcome
+    }
+
+    /// The rescorer's answer for `text` with its punctuation put back, or nil when it changes nothing.
+    static func boosted(_ rescore: VocabularyRescore, over text: String, bias: VocabularyBias?) -> BoostedText? {
+        guard rescore.wasModified else { return nil }
         let rebuilt = rescore.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rebuilt.isEmpty else { return nil }
-        let known = Self.knownTerms(bias: bias, replacements: rescore.replacements)
-        let boosted = Self.restoringPunctuation(original: text, boosted: rebuilt, known: known)
+        let known = knownTerms(bias: bias, replacements: rescore.replacements)
+        let boosted = restoringPunctuation(original: text, boosted: rebuilt, known: known)
         guard boosted != text else { return nil }
         return BoostedText(text: boosted, appliedTerms: rescore.appliedTerms)
     }
 
-    /// The floor plus `perMinute` for each minute of audio, never above `cap` (a floor above the cap wins).
-    static func timeout(forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration) -> Duration {
+    /// A take's budget is the floor plus `perMinute` for each minute, never above `cap` (a floor above the cap wins).
+    /// A file longer than `longAudioSeconds` gets the floor plus `longPerMinute` for each minute, with no cap. A take that
+    /// long stays on the take budget, since its paste is waiting.
+    static func timeout(
+        forAudioSeconds seconds: Double, floor: Duration, perMinute: Duration, cap: Duration,
+        longPerMinute: Duration = VocabularyBooster.defaultLongTimeoutPerMinute, isFile: Bool = false
+    ) -> Duration {
+        guard !isFile || seconds <= longAudioSeconds else { return floor + longPerMinute * (seconds / 60) }
         let extra = perMinute * (max(0, seconds) / 60)
         return min(floor + extra, max(cap, floor))
     }
 
+    static let busyMessage = "an earlier \(VocabularyBoostLogText.stillRunning); using the plain transcript"
+
     /// Durations only, never transcript text.
     static func timeoutMessage(audioSeconds: Double, limit: Duration, elapsed: Duration) -> String {
-        "vocabulary rescoring timed out on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); using the plain transcript"
+        "\(VocabularyBoostLogText.timedOut) on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); using the plain transcript"
+    }
+
+    /// Counts and durations only, never transcript text.
+    static func partialMessage(audioSeconds: Double, limit: Duration, elapsed: Duration, done: Int, total: Int) -> String {
+        "\(VocabularyBoostLogText.timedOut) on \(Int(audioSeconds.rounded())) s of audio after \(elapsed.description) (limit \(limit.description)); \(VocabularyBoostLogText.partial), \(done) of \(total)"
     }
 
     private func rescoringFinished() { rescoring = false }
@@ -344,7 +429,7 @@ extension VocabularyBooster {
         while head < old.count, head < new.count, old[head] == new[head] { head += 1 }
         if hasRepeatedSharedWord(old[head...], new[head...]) {
             let rest =
-                alignBanded(old, head..<old.count, new, head..<new.count)
+                alignWidening(old, head..<old.count, new, head..<new.count)
                 ?? alignTable(old, head..<old.count, new, head..<new.count)
             return (0..<head).map { .same(old: $0, new: $0) } + rest
         }
@@ -433,15 +518,28 @@ extension VocabularyBooster {
     /// Table columns kept per row by the banded alignment.
     static var alignBandColumns: Int { 2 * alignBandEdits + 1 }
 
-    /// The full table's alignment, computed only on the diagonals within `alignBandEdits` of the start. Any alignment
+    /// The banded alignment, widened until the edits fit. The full table for a two-hour file's 20,000 words is
+    /// gigabytes, and a long file with saved words in it easily passes 16 edits.
+    static func alignWidening(_ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>) -> [Run]? {
+        for edits in [alignBandEdits, 128, 1_024, 4_096] {
+            if let runs = alignBanded(old, oldRange, new, newRange, edits: edits) { return runs }
+            // A band wider than the table saves nothing.
+            if edits >= newRange.count { break }
+        }
+        return nil
+    }
+
+    /// The full table's alignment, computed only on the diagonals within `edits` of the start. Any alignment
     /// of at most that many edits stays inside the band, so the table values on the traceback match the full table
     /// and the same traversal gives identical runs. Returns nil when the band finds a longer distance.
-    static func alignBanded(_ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>) -> [Run]? {
+    static func alignBanded(
+        _ old: [String], _ oldRange: Range<Int>, _ new: [String], _ newRange: Range<Int>, edits: Int = alignBandEdits
+    ) -> [Run]? {
         let rows = oldRange.count, cols = newRange.count
         guard rows > 0 || cols > 0 else { return [] }
-        guard abs(rows - cols) <= alignBandEdits else { return nil }
+        guard abs(rows - cols) <= edits else { return nil }
         let (o, n) = (oldRange.lowerBound, newRange.lowerBound)
-        let half = alignBandEdits, width = alignBandColumns
+        let half = edits, width = 2 * edits + 1
         let unreachable = Int.min / 2
         var table = [Int](repeating: unreachable, count: (rows + 1) * width)
         // Cell (r, c) lives at r * width + (c - r + half), and only exists while |c - r| <= half and c <= cols.
@@ -467,7 +565,7 @@ extension VocabularyBooster {
             }
         }
         let lcs = value(0, 0)
-        guard lcs >= 0, rows + cols - 2 * lcs <= alignBandEdits else { return nil }
+        guard lcs >= 0, rows + cols - 2 * lcs <= edits else { return nil }
         var runs: [Run] = []
         var r = 0, c = 0
         while r < rows || c < cols {

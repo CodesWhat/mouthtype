@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
@@ -7,10 +8,7 @@ import MouthtypeCore
 @MainActor
 @Suite struct CleanupSettingsTests {
     private func defaults() -> UserDefaults {
-        let suite = "mouthtype.cleanup.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
+        TestDefaults.make("mouthtype.cleanup.tests")
     }
 
     @Test func defaultsAreLightEverythingOnAndFormal() {

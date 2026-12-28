@@ -2,20 +2,20 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import MouthtypeCore
+import MouthtypeTestSupport
 import Testing
 
 @testable import MouthtypeMac
 
 @MainActor @Suite struct ToneShortcutTests {
-    private func makeDefaults() -> (UserDefaults, () -> Void) {
-        let name = "tone-shortcut-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func makeDefaults() -> UserDefaults {
+        let name = TestDefaults.name("tone-shortcut")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     @Test func unsetByDefaultRegistersNothingAndStoresNothing() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         for tone in ToneShortcut.tones {
             #expect(ToneShortcut.current(tone, in: defaults) == .off)
             #expect(defaults.object(forKey: ToneShortcut.preferenceKey(tone)) == nil)
@@ -24,8 +24,7 @@ import Testing
     }
 
     @Test func aChoiceIsStoredAndOffRemovesIt() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         ToneShortcut.set(.controlOptionCommand, tone: .casual, in: defaults)
         #expect(ToneShortcut.current(.casual, in: defaults) == .controlOptionCommand)
         #expect(ToneShortcut.current(.formal, in: defaults) == .off)
@@ -36,8 +35,7 @@ import Testing
     }
 
     @Test func settingsPersistThroughTheModel() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         var changes = 0
         let model = SettingsModel(defaults: defaults, onToneShortcutChanged: { changes += 1 })
         #expect(ToneShortcut.tones.allSatisfy { (model.toneShortcuts[$0] ?? .off) == .off })
@@ -64,8 +62,7 @@ import Testing
     }
 
     @Test func aCombinationTheDictationShortcutHoldsIsRejected() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         let main = DictationShortcut(
             keyCode: UInt16(kVK_ANSI_F), modifiers: CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue, keyName: "F")
         #expect(ToneShortcut.conflict(.controlOption, tone: .formal, dictationShortcut: main, in: defaults) != nil)
@@ -76,8 +73,7 @@ import Testing
     }
 
     @Test func aCombinationThatStartsWithAModifierOnlyDictationShortcutIsRejected() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         let held = DictationShortcut(keyCode: 58, modifiers: CGEventFlags.maskControl.rawValue, keyName: "Option")
         #expect(ToneShortcut.conflict(.controlOption, tone: .formal, dictationShortcut: held, in: defaults) != nil)
         #expect(ToneShortcut.conflict(.controlOptionCommand, tone: .formal, dictationShortcut: held, in: defaults) != nil)
@@ -91,8 +87,7 @@ import Testing
     }
 
     @Test func aCombinationAnotherToneHoldsIsRejected() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         ToneShortcut.set(.controlOption, tone: .formal, in: defaults)
         let held = ToneShortcut.taken(excluding: .casual, dictationShortcut: nil, in: defaults)
         #expect(held.contains { $0.shortcut == ToneShortcut.shortcut(.controlOption, tone: .formal) })
@@ -103,8 +98,7 @@ import Testing
     }
 
     @Test func aRefusedChoiceIsNotSavedAndTheNoticeSaysWhy() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         let main = DictationShortcut(
             keyCode: UInt16(kVK_ANSI_C), modifiers: CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue, keyName: "C")
         #expect(ShortcutSettings.save(main, in: defaults))

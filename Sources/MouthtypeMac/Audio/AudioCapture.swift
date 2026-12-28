@@ -3,8 +3,10 @@ import AVFoundation
 import Foundation
 
 /// Captures microphone audio between `start` and `stop` and returns 16 kHz
-/// mono Float32. The AUHAL unit is built by `prepare()` at launch but only
-/// runs while recording, so there is no microphone indicator while idle.
+/// mono Float32. The AUHAL unit is built by `prepare()` at launch and runs
+/// while recording, so there is no microphone indicator while idle. With Keep
+/// Bluetooth mic ready on (off by default), a Bluetooth input's unit keeps
+/// running for a while after a take and the indicator stays on for that time.
 ///
 /// An actor so `HALInput`'s blocking start and stop stay off the main thread.
 /// The render callback never touches actor state: it works on the `CaptureBuffer`,
@@ -70,6 +72,12 @@ actor AudioCapture {
         interruption = handler
     }
 
+    /// Stops a microphone kept running after a take. With `wait` it is done on return.
+    nonisolated func releaseReadyInput(wait: Bool = false) { input.releaseReady(wait: wait) }
+
+    /// The Keep Bluetooth mic ready setting changed.
+    nonisolated func readySettingChanged() { input.readySettingChanged() }
+
     /// Builds the audio unit without starting it. Call at launch once microphone access is granted.
     @discardableResult func prepare() throws -> Bool {
         guard !recording else { return false }
@@ -99,7 +107,7 @@ actor AudioCapture {
         let selected = try resolveInput()
         let device = selected.device
         converters.resetAll()
-        buffer.reset(startedAt: startedAt)
+        buffer.reset(startedAt: startedAt, lease: lease)
         meter.reset()
         let buffer = self.buffer
         let meter = self.meter
@@ -171,9 +179,18 @@ actor AudioCapture {
         )
     }
 
+    nonisolated func setPaused(_ paused: Bool, lease: CaptureLease) {
+        converters.captureBoundary(
+            {
+                guard buffer.setPaused(paused, lease: lease, at: HostClock.now()) else { return false }
+                if paused { meter.reset() }
+                return paused
+            }, tail: { buffer.appendTail($0) })
+    }
+
     /// What `lease`'s recording in progress has captured from sample `offset` on. Empty when it is not recording.
-    func partialSamples(from offset: Int, lease: CaptureLease) -> [Float] {
-        holder == lease ? buffer.samples(from: offset) : []
+    func partialSamples(from offset: Int, maxCount: Int = .max, lease: CaptureLease) -> [Float] {
+        holder == lease ? buffer.samples(from: offset, maxCount: maxCount) : []
     }
 
     func previewSnapshot(maxSamples: Int, lease: CaptureLease) -> PreviewAudio {
@@ -206,14 +223,19 @@ actor AudioCapture {
         onLevel: (@Sendable (UnsafeBufferPointer<Float>) -> Void)?
     ) -> @Sendable (_ pcm: AVAudioPCMBuffer, _ firstFrame: UInt64, _ now: UInt64) -> Void {
         return { pcm, firstFrame, now in
-            guard buffer.admit() else { return }
-            var firstSound: UInt64?
-            if buffer.awaitingSound, pcm.format.sampleRate > 0, let frame = firstNonZeroFrame(pcm) {
-                firstSound = firstFrame &+ UInt64(Double(frame) / pcm.format.sampleRate * 1_000_000_000)
-            }
-            buffer.noteInput(firstFrameAt: firstFrame, firstSoundAt: firstSound)
-            // A format change flushes the previous converter first, so its tail lands ahead of this buffer.
-            let converted = converters.convert(pcm, tail: { buffer.appendTail($0) }) { chunk in
+            // Check admission under the conversion lock so a pause cannot split this callback.
+            let converted = converters.convert(
+                pcm,
+                admitting: {
+                    guard buffer.admit(firstFrameAt: firstFrame) else { return false }
+                    var firstSound: UInt64?
+                    if buffer.awaitingSound, pcm.format.sampleRate > 0, let frame = firstNonZeroFrame(pcm) {
+                        firstSound = firstFrame &+ UInt64(Double(frame) / pcm.format.sampleRate * 1_000_000_000)
+                    }
+                    buffer.noteInput(firstFrameAt: firstFrame, firstSoundAt: firstSound)
+                    return true
+                }, tail: { buffer.appendTail($0) }
+            ) { chunk in
                 buffer.append(chunk, inputFrames: Int(pcm.frameLength), at: now)
                 onLevel?(chunk)
             }

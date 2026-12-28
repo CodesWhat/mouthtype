@@ -53,7 +53,7 @@ import Testing
         let dir = try directory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("instance.lock")
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var launches = 0
         var heldDuringLaunch = false
         let started = try delegate.beginOwnedLaunch(at: url) {
@@ -72,7 +72,7 @@ import Testing
         let url = dir.appendingPathComponent("instance.lock")
         let owner = try #require(try AppInstanceLease.acquire(at: url))
         defer { withExtendedLifetime(owner) {} }
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var launched = false
         let started = try delegate.beginOwnedLaunch(at: url) { launched = true }
         #expect(!started && !launched)
@@ -83,7 +83,7 @@ import Testing
         let dir = try directory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("instance.lock")
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var launched = false
         let started = try delegate.beginOwnedLaunch(at: url, anotherInstanceIsRunning: true) { launched = true }
         #expect(!started && !launched && !FileManager.default.fileExists(atPath: url.path))
@@ -95,7 +95,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("not-a-directory")
         try Data().write(to: file)
-        let delegate = AppDelegate()
+        let delegate = AppDelegate.forTesting()
         var launched = false
         #expect(throws: (any Error).self) {
             try delegate.beginOwnedLaunch(at: file.appendingPathComponent("instance.lock")) { launched = true }

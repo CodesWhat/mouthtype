@@ -1,13 +1,14 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @Suite struct RuleCleanupLevelTests {
-    private func defaults() throws -> (UserDefaults, () -> Void) {
-        let suite = "rule-cleanup-level-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        return (defaults, { defaults.removePersistentDomain(forName: suite) })
+    private func defaults() throws -> UserDefaults {
+        let suite = TestDefaults.name("rule-cleanup-level")
+        let defaults = try #require(TestDefaults.suite(suite))
+        return defaults
     }
 
     private let chrome = "com.google.Chrome"
@@ -54,8 +55,7 @@ import MouthtypeCore
     }
 
     @Test func levelsRoundTripThroughPreferences() throws {
-        let (d, cleanUp) = try defaults()
-        defer { cleanUp() }
+        let d = try defaults()
         var styles = AppCleanupStyles()
         try styles.set(bundleID: "com.apple.Terminal", appName: "Terminal", style: nil, level: .off)
         try styles.set(bundleID: chrome, appName: "Chrome", style: StylePreset.casual.options, level: .medium)
@@ -70,8 +70,7 @@ import MouthtypeCore
     }
 
     @Test func rulesSavedBeforeCleanupLevelsDecodeWithNoLevel() throws {
-        let (d, cleanUp) = try defaults()
-        defer { cleanUp() }
+        let d = try defaults()
         let old = """
             {"version":1,"entries":[{"bundleID":"com.apple.MobileSMS","appName":"Messages","capitalisation":"sentence","endingPunctuation":"dropFinalFullStop"}],\
             "websites":[{"domain":"slack.com","capitalisation":"lowercase","endingPunctuation":"keep"}]}
@@ -85,8 +84,7 @@ import MouthtypeCore
     }
 
     @Test func unreadableLevelOrEmptyRuleIsKeptIntactAndRejected() throws {
-        let (d, cleanUp) = try defaults()
-        defer { cleanUp() }
+        let d = try defaults()
         let documents = [
             #"{"version":1,"entries":[{"bundleID":"a.b","appName":"A","capitalisation":"sentence","endingPunctuation":"keep","cleanupLevel":"turbo"}]}"#,
             #"{"version":1,"entries":[{"bundleID":"a.b","appName":"A"}]}"#,
@@ -102,8 +100,7 @@ import MouthtypeCore
 
     @MainActor
     @Test func settingsModelKeepsTheOtherFieldWhenOneChanges() throws {
-        let (d, cleanUp) = try defaults()
-        defer { cleanUp() }
+        let d = try defaults()
         let model = SettingsModel(defaults: d)
         model.setAppStyle(bundleID: "com.apple.Terminal", appName: "Terminal", tone: .casual)
         model.setAppCleanupLevel(bundleID: "com.apple.Terminal", appName: "Terminal", level: .off)

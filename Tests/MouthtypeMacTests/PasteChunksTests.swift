@@ -1,4 +1,5 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
@@ -23,9 +24,8 @@ import Testing
     }
 
     @Test func terminalChunkingIsExplicitPersistentAndPerApp() throws {
-        let name = "PasteChunksTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let name = TestDefaults.name("PasteChunksTests")
+        let defaults = try #require(TestDefaults.suite(name))
         #expect(!PasteSettings.chunksEnabled("com.apple.Terminal", defaults: defaults))
         PasteSettings.setChunks(true, bundleID: "com.apple.Terminal", defaults: defaults)
         #expect(PasteSettings.chunksEnabled("com.apple.Terminal", defaults: defaults))

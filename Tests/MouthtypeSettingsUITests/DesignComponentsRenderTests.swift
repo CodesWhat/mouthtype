@@ -125,6 +125,7 @@ import Testing
         #expect(hex(DesignPalette.NS.c0, .aqua) == "EFF4E4" && hex(DesignPalette.NS.c4, .aqua) == "3B4F0E")
         #expect(hex(DesignPalette.NS.c1, .darkAqua) == "556535" && hex(DesignPalette.NS.c4, .darkAqua) == "DBEBBA")
         #expect(hex(DesignPalette.NS.track, .aqua) == "D9D9DE" && hex(DesignPalette.NS.key, .darkAqua) == "38383B")
+        #expect(hex(DesignPalette.NS.switchOff, .aqua) == "7F7F85" && hex(DesignPalette.NS.switchOff, .darkAqua) == "7C7C82")
     }
 
     @Test func limeFillCarriesDarkInkAndAccentMarkClearsThreeToOne() {
@@ -141,6 +142,63 @@ import Testing
         // Lime is a fill only on white; the shapes drawn on a light surface take accentMark.
         #expect(ratio(0x4A6A12, 0xFFFFFF) >= 3)
         #expect(ratio(0xD3E58B, 0x2A2A2C) >= 3)
+    }
+
+    @Test func warningAndDestructiveTextClearFourAndAHalfToOne() throws {
+        func luminance(_ color: NSColor) -> CGFloat {
+            let channels = [color.redComponent, color.greenComponent, color.blueComponent].map {
+                $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        }
+        // Warning text sits on the sheets' page ground and cards; a destructive label sits on the secondary button's surface.
+        let pairs = [
+            (DesignPalette.NS.warningText, DesignPalette.NS.bg), (DesignPalette.NS.warningText, DesignPalette.NS.surface),
+            (DesignPalette.NS.danger, DesignPalette.NS.surface),
+        ]
+        // The capsule of a switch that is off is a control's edge, not text.
+        let switchGrounds = [DesignPalette.NS.bg, DesignPalette.NS.surface, DesignPalette.NS.panel, DesignPalette.NS.soft]
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                for (text, ground) in pairs {
+                    let (a, b) = (luminance(text.usingColorSpace(.sRGB)!), luminance(ground.usingColorSpace(.sRGB)!))
+                    #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(text) on \(ground), \(name.rawValue)")
+                }
+                for ground in switchGrounds {
+                    let a = luminance(DesignPalette.NS.switchOff.usingColorSpace(.sRGB)!), b = luminance(ground.usingColorSpace(.sRGB)!)
+                    #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 3, "switch off on \(ground), \(name.rawValue)")
+                }
+            }
+        }
+    }
+
+    @Test func setupErrorsHaveTextContrastAcrossTheSidebarGradient() throws {
+        func luminance(_ color: NSColor) -> CGFloat {
+            let channels = [color.redComponent, color.greenComponent, color.blueComponent].map {
+                $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+        }
+
+        for dark in [false, true] {
+            let size = NSSize(width: 320, height: 320)
+            let bitmap = try SettingsRender.render(DesignSidebarBackground(solid: true), dark: dark, size: size)
+            let appearance = try #require(NSAppearance(named: dark ? .darkAqua : .aqua))
+            var text: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                text = DesignPalette.NS.sideDanger.usingColorSpace(.sRGB)
+            }
+            let foreground = luminance(try #require(text))
+            for x in [1, bitmap.pixelsWide / 2, bitmap.pixelsWide - 2] {
+                for y in [1, bitmap.pixelsHigh / 2, bitmap.pixelsHigh - 2] {
+                    let background = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    let ground = luminance(background)
+                    let ratio = (max(foreground, ground) + 0.05) / (min(foreground, ground) + 0.05)
+                    #expect(ratio >= 4.5, "Setup error text contrast at (\(x), \(y)), dark: \(dark)")
+                }
+            }
+        }
     }
 
     @Test func everyNavigationSymbolExistsInTheSystemSet() {

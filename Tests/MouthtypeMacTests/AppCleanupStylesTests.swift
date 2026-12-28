@@ -1,11 +1,12 @@
 import Foundation
+import MouthtypeTestSupport
 import Testing
 import MouthtypeCore
 @testable import MouthtypeMac
 
 @Suite struct AppCleanupStylesTests {
     private func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "mouthtype.app-styles.tests.\(UUID().uuidString)")!
+        TestDefaults.make("mouthtype.app-styles.tests")
     }
 
     @Test func emptyPreferencesKeepGlobalStyleForEveryApp() throws {

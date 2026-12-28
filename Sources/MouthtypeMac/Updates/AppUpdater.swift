@@ -17,6 +17,23 @@ import Observation
     }
 }
 
+/// What only installing waits for, since it restarts the app and the file list is only in memory. Checking and
+/// downloading go ahead meanwhile.
+struct UpdateInstallHold: Equatable {
+    var waitingFiles = false
+    var unsavedTranscripts = false
+
+    /// What the user has to do before the install can go. Nil when nothing holds it.
+    var advice: String? {
+        switch (waitingFiles, unsavedTranscripts) {
+        case (true, true): "Finish or remove the waiting files, and copy or save the transcripts, before the update installs."
+        case (true, false): "Finish or remove the waiting files before the update installs."
+        case (false, true): "Copy or save the transcripts before the update installs."
+        case (false, false): nil
+        }
+    }
+}
+
 enum UpdateLaunchPolicy {
     static func allows(arguments: [String], bundleURL: URL, info: [String: Any]) -> Bool {
         guard arguments.count == 1, bundleURL.pathExtension == "app",
@@ -49,10 +66,13 @@ enum UpdateLaunchPolicy {
 @MainActor @Observable final class AppUpdater: UpdateDriverDelegate {
     private let driver: (any UpdateDriving)?
     private let activity: () -> UpdateActivity
+    private let installHold: () -> UpdateInstallHold
     private var requestedStart = false
     private var observing = false
     private var started = false
     private var pendingInstall: (() -> Void)?
+    /// A quit is being asked about or carried out, so no install starts: it would ask for a second quit.
+    private var quitting = false
     private var driverCanCheck = false
     private var currentActivity = UpdateActivity.starting
     private(set) var blocksNewWork = false
@@ -62,9 +82,13 @@ enum UpdateLaunchPolicy {
     private(set) var automaticallyChecksForUpdates = false
     private(set) var errorMessage: String?
 
-    init(driver: (any UpdateDriving)?, activity: @escaping () -> UpdateActivity) {
+    init(
+        driver: (any UpdateDriving)?, activity: @escaping () -> UpdateActivity,
+        installHold: @escaping () -> UpdateInstallHold = { UpdateInstallHold() }
+    ) {
         self.driver = driver
         self.activity = activity
+        self.installHold = installHold
         driver?.delegate = self
         driver?.onChange = { [weak self] in self?.refreshDriver() }
         refreshActivity()
@@ -72,15 +96,24 @@ enum UpdateLaunchPolicy {
     }
 
     var isAvailable: Bool { driver != nil }
+    /// Checking and downloading wait only for work that is running.
+    private var mayCheck: Bool { activity() == .idle }
+    /// Installing also waits for files still to be transcribed and for transcripts that would be lost.
+    private var mayInstall: Bool { mayCheck && installHold() == UpdateInstallHold() }
     var canCheckForUpdates: Bool {
         driver != nil && currentActivity == .idle && !blocksNewWork && pendingInstall == nil && (!started || driverCanCheck)
     }
-    var allowsTermination: Bool { (!blocksNewWork && pendingInstall == nil) || activity() == .idle }
+    /// Only an install that is under way refuses a quit during work. A pending one doesn't: the quit preserves dictation as
+    /// any other does, and Sparkle's waiting installer installs once the app has exited, without reopening it.
+    var allowsTermination: Bool { !blocksNewWork || activity() == .idle }
     var statusText: String {
         guard isAvailable else { return "Updates are available in installed Mouthtype releases." }
         if blocksNewWork { return "Installing the update. Mouthtype will reopen when it is ready." }
         if installDeferred { return "The update is ready. It installs the next time you quit Mouthtype, which then reopens." }
-        if pendingInstall != nil { return "Waiting for dictation, recovery and file transcription to finish before installing." }
+        if pendingInstall != nil {
+            if currentActivity == .idle, let advice = installHold().advice { return advice }
+            return "Waiting for dictation, recovery and file transcription to finish before installing."
+        }
         if currentActivity != .idle { return "Updates wait until dictation, recovery and file transcription are finished." }
         if hasUpdate { return "An update is available. Review it when you are ready." }
         if let errorMessage { return errorMessage }
@@ -95,6 +128,15 @@ enum UpdateLaunchPolicy {
         refreshActivity()
     }
 
+    func quitBegan() { quitting = true }
+
+    /// The quit was cancelled or failed, so a pending install may go. On a later turn, so the quit is answered before an
+    /// install asks for another one.
+    func quitWasCancelled() {
+        quitting = false
+        Task { [weak self] in self?.refreshActivity() }
+    }
+
     func refreshActivity() {
         applyActivity(activity())
     }
@@ -102,7 +144,7 @@ enum UpdateLaunchPolicy {
     private func applyActivity(_ value: UpdateActivity) {
         currentActivity = value
         if requestedStart, !started, currentActivity == .idle, !blocksNewWork { requestedStart = false; startDriver() }
-        if currentActivity == .idle, let install = pendingInstall {
+        if !quitting, currentActivity == .idle, let install = pendingInstall, installHold() == UpdateInstallHold() {
             pendingInstall = nil
             blocksNewWork = true
             install()
@@ -113,6 +155,8 @@ enum UpdateLaunchPolicy {
         var snapshot = UpdateActivity.starting
         withObservationTracking {
             snapshot = activity()
+            // Watched too, so a held install goes by itself once the file list allows it.
+            _ = installHold()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeActivity() }
         }
@@ -148,7 +192,7 @@ enum UpdateLaunchPolicy {
     }
 
     func mayCheckForUpdates() throws {
-        guard activity() == .idle, !blocksNewWork, pendingInstall == nil else {
+        guard mayCheck, !blocksNewWork, pendingInstall == nil else {
             throw NSError(
                 domain: "MouthtypeUpdates", code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "Finish dictation, recovery, file transcription or selected-text editing before checking for updates."])
@@ -156,7 +200,7 @@ enum UpdateLaunchPolicy {
     }
 
     func postponeInstallation(_ install: @escaping () -> Void) -> Bool {
-        if activity() == .idle { blocksNewWork = true; return false }
+        if !quitting, mayInstall { blocksNewWork = true; return false }
         pendingInstall = install
         return true
     }

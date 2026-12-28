@@ -1,12 +1,13 @@
 import AppKit
+import MouthtypeTestSupport
 import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite struct PauseHistoryMenuSectionTests {
-    private func makeDefaults() -> (UserDefaults, () -> Void) {
-        let name = "PauseHistoryMenuSectionTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    private func makeDefaults() -> UserDefaults {
+        let name = TestDefaults.name("PauseHistoryMenuSectionTests")
+        let defaults = TestDefaults.suite(name)!
+        return defaults
     }
 
     private func section(_ defaults: UserDefaults) -> PauseHistoryMenuSection {
@@ -15,15 +16,13 @@ import Testing
     }
 
     @Test func historyIsNotPausedUntilTheUserPausesIt() {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         #expect(!HistoryPauseSetting.isPaused(defaults))
         #expect(section(defaults).items.map(\.state) == [.off])
     }
 
     @Test func theItemTogglesTheSettingAndStaysCheckedUntilTurnedOff() throws {
-        let (defaults, cleanup) = makeDefaults()
-        defer { cleanup() }
+        let defaults = makeDefaults()
         let pause = section(defaults)
         let item = try #require(pause.items.first)
         #expect(item.title == "Pause History")

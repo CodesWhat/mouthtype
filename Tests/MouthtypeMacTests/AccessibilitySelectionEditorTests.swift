@@ -29,6 +29,11 @@ import Testing
     var textReads = 0
     var writes: [(FocusedElement, String)] = []
     var acceptsWrite = true
+    var supportsVoiceWrite = false
+    var protected = false
+    var field: String?
+    var movedRanges: [NSRange] = []
+    var followsRangeWrites = true
     var events: [String] = []
 
     func editor() -> AccessibilitySelectionEditor {
@@ -49,7 +54,15 @@ import Testing
             },
             setTimeout: { _, seconds in
                 self.events.append("timeout=\(seconds)")
-            })
+            },
+            readField: { _ in self.field },
+            isProtected: { _ in self.protected },
+            writeRange: { _, range in
+                self.movedRanges.append(range)
+                if self.followsRangeWrites { self.range = range }
+                return true
+            },
+            canWrite: { _, _ in self.supportsVoiceWrite })
     }
 }
 
@@ -162,5 +175,108 @@ import Testing
         #expect(AccessibilityFocusReader.deadline == nil)
         #expect(throws: SelectionCleanupError.timedOut) { try editor.capture(budget: -1) }
         #expect(AccessibilityFocusReader.deadline == nil)
+    }
+}
+
+@MainActor @Suite struct VoiceEditTargetTests {
+    @Test func lastTakeMatchesOnlyAtCaretOrSelectionUsingUTF16() throws {
+        let last = "Hi 👩🏽‍💻"
+        let field = "Before " + last + " after"
+        let expected = NSRange(location: 7, length: last.utf16.count)
+        let caret = NSRange(location: NSMaxRange(expected), length: 0)
+        let target = VoiceEditTarget.lastTake(last)
+        let match = try #require(MenuSelectionRead.voiceSelection(in: field, range: caret, target: target))
+        #expect(match.range == expected)
+        #expect(match.text == last)
+        #expect(MenuSelectionRead.voiceSelection(in: field, range: expected, target: target)?.range == expected)
+        #expect(MenuSelectionRead.voiceSelection(in: field, range: NSRange(location: caret.location + 1, length: 0), target: target) == nil)
+        #expect(MenuSelectionRead.voiceSelection(in: field, range: NSRange(location: Int.max, length: 1), target: target) == nil)
+        #expect(MenuSelectionRead.voiceSelection(in: "Hello", range: NSRange(location: 5, length: 0), target: .lastTake("hello")) == nil)
+    }
+
+    @Test func draftRequiresAnEmptyFieldAndZeroCaret() {
+        let start = NSRange(location: 0, length: 0)
+        #expect(MenuSelectionRead.voiceSelection(in: "", range: start, target: .draft)?.range == start)
+        #expect(MenuSelectionRead.voiceSelection(in: " ", range: start, target: .draft) == nil)
+        #expect(MenuSelectionRead.voiceSelection(in: "Existing text", range: start, target: .draft) == nil)
+        #expect(MenuSelectionRead.voiceSelection(in: "", range: NSRange(location: 1, length: 0), target: .draft) == nil)
+    }
+
+    @Test(arguments: ["accepted", "typed", "moved", "protected", "unknown", "readOnly"])
+    func draftAtAcceptRequiresTheSameEmptyEditableField(change: String) throws {
+        let fixture = SelectionBoundary()
+        let caret = NSRange(location: 0, length: 0)
+        fixture.range = caret
+        fixture.field = ""
+        fixture.supportsVoiceWrite = true
+        let original = SelectedText(
+            pid: 100, element: fixture.focus.current.element, range: caret, text: "", voiceTarget: .draft, capturedRange: caret)
+        switch change {
+        case "typed": fixture.field = "Other text"
+        case "moved": fixture.range?.location = 1
+        case "protected": fixture.protected = true
+        case "unknown": fixture.field = nil
+        case "readOnly": fixture.supportsVoiceWrite = false
+        default: break
+        }
+        let result = fixture.editor().replace(original, with: "New draft")
+        #expect(result == (change == "accepted"))
+        #expect(fixture.writes.map { $0.1 } == (change == "accepted" ? ["New draft"] : []))
+        #expect(fixture.movedRanges.isEmpty)
+    }
+
+    @Test(arguments: ["accepted", "stale", "ignoredRange", "failedWrite", "wrongSelection"])
+    func lastTakeAtAcceptWritesOnlyTheRecheckedRange(change: String) throws {
+        let fixture = SelectionBoundary()
+        let expected = NSRange(location: 7, length: 5)
+        let caret = NSRange(location: NSMaxRange(expected), length: 0)
+        fixture.range = caret
+        fixture.field = "Before hello after"
+        fixture.text = "hello"
+        fixture.supportsVoiceWrite = true
+        let original = SelectedText(
+            pid: 100, element: fixture.focus.current.element, range: expected, text: "hello",
+            voiceTarget: .lastTake("hello"), capturedRange: caret)
+        switch change {
+        case "stale": fixture.field = "Before HELLO after"
+        case "ignoredRange": fixture.followsRangeWrites = false
+        case "failedWrite": fixture.acceptsWrite = false
+        case "wrongSelection": fixture.text = "HELLO"
+        default: break
+        }
+        let accepted = fixture.editor().replace(original, with: "revised")
+        #expect(accepted == (change == "accepted"))
+        switch change {
+        case "accepted":
+            #expect(fixture.writes.map { $0.1 } == ["revised"])
+            #expect(fixture.movedRanges == [expected])
+        case "failedWrite", "wrongSelection":
+            #expect(fixture.writes.count == (change == "failedWrite" ? 1 : 0))
+            #expect(fixture.movedRanges == [expected, caret])
+        case "ignoredRange":
+            #expect(fixture.writes.isEmpty)
+            #expect(fixture.movedRanges == [expected])
+        default:
+            #expect(fixture.writes.isEmpty && fixture.movedRanges.isEmpty)
+        }
+    }
+
+    @Test func captureRoutesDraftThroughTheOffMainReaderWithoutWriting() async throws {
+        let fixture = SelectionBoundary()
+        let original = SelectedText(
+            pid: 100, element: fixture.focus.current.element, range: NSRange(location: 0, length: 0), text: "",
+            voiceTarget: .draft, capturedRange: NSRange(location: 0, length: 0))
+        let editor = AccessibilitySelectionEditor(
+            focus: fixture.focus, readRange: { _ in nil }, readText: { _ in nil },
+            writeText: { _, _ in
+                Issue.record("Capture attempted a write")
+                return false
+            },
+            offMainTargetRead: { pid, secureInput, budget, target in
+                #expect(pid == 100 && !secureInput && budget == 0.5 && target == .draft)
+                return .success(original)
+            })
+        let captured = try await editor.captureOffMain(target: .draft, budget: 0.5)
+        #expect(captured == original)
     }
 }

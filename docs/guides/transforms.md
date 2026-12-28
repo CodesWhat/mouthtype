@@ -12,7 +12,7 @@ A phrase is something you say plus the exact text Mouthtype types instead. For e
 
 Matching ignores capitalization, uses whole phrases, and picks the longest match. Duplicate triggers are rejected. The library starts empty and lives in `~/Library/Application Support/Mouthtype/phrases.json`.
 
-Each row shows its trigger, a one-line preview and a tag: TEXT, n LINES, CLIPBOARD or DATE.
+Each row shows its trigger, a preview of up to two lines and a tag: Text, the line count (such as 3 lines), Clipboard or Date.
 
 ### Placeholders
 
@@ -76,9 +76,18 @@ Select text, say one instruction, and review the result before it replaces the s
 
 It needs the Thorough model, downloaded. Without it the window says why and nothing is recorded. The Fast model (S1-mini) can't run voice edits. The first edit can take up to a minute while the model loads, and an edit gives up after a minute.
 
-It won't start while a dictation or file transcription is running, in a password or other protected field, or with no selection. The menu item needs Accessibility access and does nothing without it. If the model's reply isn't a usable edit (empty, chatter, an echo of your instruction, an unchanged text or one far longer than the selection), the window says so and the text stays as it was. "Make it shorter" also drops a result that isn't shorter.
+It won't start while a dictation or file transcription is running, in a password or other protected field, or with no selection when using Edit Selection by Voice. The menu item needs Accessibility access and does nothing without it. If the model's reply isn't a usable edit (empty, chatter, an echo of your instruction, an unchanged text or one far longer than the selection), the window says so and the text stays as it was. "Make it shorter" also drops a result that isn't shorter.
 
 Accept goes through Accessibility, the same as Transform Selection. If the selection or focus changed since you started, nothing is replaced. Press <kbd>Command</kbd>+<kbd>Z</kbd> in the app to undo. The selection, your instruction and the replacement stay in memory until the window closes and are never saved. See [known limits](../KNOWN-LIMITS.md) for what hasn't been checked on a device.
+
+## Edit your last take or draft in an empty field
+
+These menu commands use the same local Thorough model and Accessibility permission as Edit Selection by Voice. The optional keyboard shortcut still edits a selection.
+
+- **Edit Last Take by Voice** works when the cursor is immediately after the exact text of your most recent take. You can also select the take yourself. Say how to change it, such as “make it shorter.” Only that text will be replaced. The original transcript in Home stays as it was.
+- **Draft by Voice** starts in an empty, editable field. Say what to write, such as “ask Priya to move the meeting to Friday.” Even a space in the field counts as existing text.
+
+Click **Done** to preview the result. **Cancel** leaves the field alone. **Accept** checks the focused app, field and cursor or selection again before writing. If you typed into the empty field, changed the target text or switched to another app, start again. If the app can’t confirm the target through Accessibility, Mouthtype leaves it alone.
 
 ## Your own transforms
 
