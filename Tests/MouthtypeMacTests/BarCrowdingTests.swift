@@ -173,7 +173,8 @@ import Testing
         let message =
             kind == .hifi
             ? PillMessage("Mouthtype is busy", detail: "Try again in a moment")
-            : PillMessage("Transcription failed", detail: SquirclePillViewTests.longError, isError: true)
+            : PillMessage(
+                "Transcription failed", detail: SquirclePillViewTests.longError + " " + SquirclePillViewTests.longError, isError: true)
         skin.showMessage(message, overRecording: false)
         let distance = skin.messageScrollDistance, window = skin.messageScrollPage
         #expect(distance > 0 && window > 0)
