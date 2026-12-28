@@ -8,20 +8,17 @@ struct HomeDayGroup: Identifiable, Equatable {
     var takes: [HomeTake]
     var id: String { title }
 
-    /// Groups takes already sorted newest first. Today and Yesterday are named, older days show the date.
+    /// Groups takes already sorted newest first by the day each was made, newest day first. Today and Yesterday are named,
+    /// older days show the date.
     static func group(_ takes: [HomeTake], now: Date = Date(), calendar: Calendar = .current) -> [HomeDayGroup] {
-        var groups: [HomeDayGroup] = []
-        var currentDay: Date?
+        var days: [String: [HomeTake]] = [:]
         for take in takes {
-            let day = calendar.startOfDay(for: take.startedAt)
-            if day == currentDay, !groups.isEmpty {
-                groups[groups.count - 1].takes.append(take)
-            } else {
-                currentDay = day
-                groups.append(HomeDayGroup(title: title(for: take.startedAt, now: now, calendar: calendar), takes: [take]))
-            }
+            days[take.day ?? HistoryRange.day(for: take.startedAt, calendar: calendar), default: []].append(take)
         }
-        return groups
+        return days.sorted { $0.key > $1.key }.map { day, takes in
+            let date = HistoryRange.date(for: day, calendar: calendar) ?? takes[0].startedAt
+            return HomeDayGroup(title: title(for: date, now: now, calendar: calendar), takes: takes)
+        }
     }
 
     static func title(for date: Date, now: Date, calendar: Calendar) -> String {
@@ -393,9 +390,12 @@ struct HomePage: View {
 
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            HomeEmptyList(
-                message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline,
-                showAnyTime: model.range == .anyTime ? nil : { model.range = .anyTime })
+            VStack(alignment: .leading, spacing: 20) {
+                HomeEmptyList(
+                    message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline,
+                    showAnyTime: model.range == .anyTime ? nil : { model.range = .anyTime })
+                showOlder
+            }
         } else {
             let items = HomeListItem.items(HomeDayGroup.group(model.takes))
             VStack(alignment: .leading, spacing: 20) {
@@ -412,12 +412,16 @@ struct HomePage: View {
                         .modifier(HomeListSegment(isFirst: item.id == items.first?.id, isLast: item.id == items.last?.id))
                     }
                 }
-                if model.hasMore {
-                    Button("Show older takes") { model.loadOlder() }
-                        .buttonStyle(.designSecondary)
-                        .accessibilityIdentifier("home-show-older")
-                }
+                showOlder
             }
+        }
+    }
+
+    @ViewBuilder private var showOlder: some View {
+        if model.hasMore {
+            Button("Show older takes") { model.loadOlder() }
+                .buttonStyle(.designSecondary)
+                .accessibilityIdentifier("home-show-older")
         }
     }
 
@@ -605,9 +609,9 @@ struct HomeSearchRow: Layout {
 /// The date menu beside the search: the chosen range is its label, with a button back to Any Time while a range is on.
 struct HomeDateMenu: View {
     var model: HomeLogModel
-    @State private var choosing = false
 
     var body: some View {
+        @Bindable var model = model
         HStack(spacing: 2) {
             Menu {
                 actions
@@ -626,14 +630,7 @@ struct HomeDateMenu: View {
             .accessibilityLabel("Date range")
             .accessibilityValue(model.rangeLabel)
             .accessibilityIdentifier("home-date-range")
-            .popover(isPresented: $choosing, arrowEdge: .bottom) {
-                HomeDatesForm(
-                    range: model.range, now: model.now(), calendar: model.calendar(),
-                    show: { from, to in
-                        choosing = false
-                        model.range = .dates(from, to)
-                    }, cancel: { choosing = false })
-            }
+            .popover(isPresented: $model.choosingDates, arrowEdge: .bottom) { form }
             if model.range != .anyTime {
                 Button {
                     model.range = .anyTime
@@ -655,7 +652,18 @@ struct HomeDateMenu: View {
             Toggle(preset.menuTitle, isOn: Binding(get: { model.range == preset }, set: { _ in model.range = preset }))
         }
         Divider()
-        Button("Choose Dates\u{2026}") { choosing = true }
+        Button("Choose Dates\u{2026}") { model.choosingDates = true }
+    }
+
+    /// The Choose Dates form, wired to the list.
+    var form: HomeDatesForm {
+        let calendar = model.calendar()
+        return HomeDatesForm(
+            range: model.range, now: model.now(), calendar: calendar,
+            show: { [model] from, to in
+                model.choosingDates = false
+                model.range = .picked(from, to, calendar: calendar)
+            }, cancel: { [model] in model.choosingDates = false })
     }
 }
 
@@ -669,7 +677,11 @@ struct HomeDatesForm: View {
 
     init(range: HistoryRange, now: Date, calendar: Calendar, show: @escaping (Date, Date) -> Void, cancel: @escaping () -> Void) {
         // Reopened, it starts from the days already picked.
-        let (first, last) = if case .dates(let one, let other) = range { (min(one, other), max(one, other)) } else { (now, now) }
+        var (first, last) = (now, now)
+        if case .dates(let days) = range {
+            first = HistoryRange.date(for: days.first, calendar: calendar) ?? now
+            last = HistoryRange.date(for: days.last, calendar: calendar) ?? now
+        }
         _from = State(initialValue: first)
         _to = State(initialValue: last)
         self.calendar = calendar

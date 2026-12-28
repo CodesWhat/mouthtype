@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On Mac, narrow Home's history to today, a week, a month or dates you pick, and type an English question to find the takes with its words.
 
+### Fixed
+
+- On Mac, the words of a failed take could still be copied from Home after they expired, if the window stayed open.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added

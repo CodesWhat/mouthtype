@@ -689,8 +689,8 @@ public final class TranscriptStore: Sendable {
         }
     }
 
-    /// Home's search: `recentTakes` kept to `days`. An English question that finds nothing is tried once more on the words
-    /// that are left without its question and filler words.
+    /// Home's search: `recentTakes` kept to `days`. An English question or request for a take that finds nothing is tried
+    /// once more on the words after that phrase.
     public func historyMatches(
         limit: Int, query: String = "", days: HistoryDays? = nil, includingAudioOnly: Bool = false
     ) throws -> HistoryMatches {
@@ -715,21 +715,10 @@ public final class TranscriptStore: Sendable {
         return HistoryMatches(takes: again, plainWords: again.isEmpty ? [] : words)
     }
 
-    /// The `local_day` of each of `ids` that has a row.
-    public func localDays(among ids: [String]) throws -> [String: String] {
+    /// One take as it is stored now, for reading its text again at the moment it is copied.
+    public func take(id: String) throws -> TakeRecord? {
         try pool.read { db in
-            var days: [String: String] = [:]
-            // Well under SQLite's variable limit.
-            for start in stride(from: 0, to: ids.count, by: 500) {
-                let chunk = Array(ids[start..<min(start + 500, ids.count)])
-                let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
-                for row in try Row.fetchAll(
-                    db, sql: "SELECT id, local_day FROM dictation WHERE id IN (\(marks))", arguments: StatementArguments(chunk))
-                {
-                    days[row["id"]] = row["local_day"]
-                }
-            }
-            return days
+            try TakeRecord.fetchOne(db, sql: "SELECT \(TakeRecord.columns) FROM dictation WHERE id = ?", arguments: [id])
         }
     }
 
@@ -837,7 +826,7 @@ public final class TranscriptStore: Sendable {
     }
 
     /// Calls `onChange` on the main queue now and whenever the rows `savedRecordingCandidates` would list change: a take that
-    /// failed, a leftover one that was recovered, discarded, deleted or lost its audio. A take that is only in progress this
+    /// failed, a leftover one that was recovered, discarded, deleted or lost its audio or its text. A take that is only in progress this
     /// session, or that finishes normally, never matches, so a successful take stays silent. Reads happen off the main thread.
     public func observeSavedRecordings(
         before launch: Date, onError: @escaping @Sendable (Error) -> Void, onChange: @escaping @Sendable () -> Void
@@ -846,7 +835,7 @@ public final class TranscriptStore: Sendable {
             try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT id, status, audio_path FROM dictation WHERE COALESCE(is_secure, 0) = 0
+                    SELECT id, status, audio_path, raw_text IS NOT NULL AS has_text FROM dictation WHERE COALESCE(is_secure, 0) = 0
                         AND (status = ? OR (status IN (?, ?, ?) AND started_at < ?))
                     ORDER BY id
                     """,
@@ -854,7 +843,7 @@ public final class TranscriptStore: Sendable {
                     DictationStatus.failed, DictationStatus.started, DictationStatus.recorded, DictationStatus.transcribed,
                     launch.timeIntervalSince1970,
                 ]
-            ).map { SavedRowSignature(id: $0["id"], status: $0["status"], audioPath: $0["audio_path"]) }
+            ).map { SavedRowSignature(id: $0["id"], status: $0["status"], audioPath: $0["audio_path"], hasText: $0["has_text"]) }
         }.removeDuplicates()
         let cancellable = observation.start(in: pool, scheduling: .async(onQueue: .main), onError: onError, onChange: { _ in onChange() })
         return TakesObservation(cancellable)
@@ -864,6 +853,7 @@ public final class TranscriptStore: Sendable {
         var id: String
         var status: String
         var audioPath: String?
+        var hasText: Bool
     }
 
     /// `now` and `timeZone` are injected; nothing in here reads the clock.

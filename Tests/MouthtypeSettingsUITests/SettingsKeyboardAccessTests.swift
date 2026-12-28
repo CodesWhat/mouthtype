@@ -135,6 +135,29 @@ import Testing
 
     /// Play and Recover are only drawn on hover or while the row holds focus. Focusing Play from the keyboard must draw Recover,
     /// which a focus ring on Play can't account for.
+    /// Choose Dates puts the form up in a popover, and Escape there takes it down with the range unchanged. A popover needs a
+    /// window on screen, so `HomeDateRenderTests` can't check this part.
+    @Test func chooseDatesPutsUpItsFormAndEscapeTakesItDown() async throws {
+        let home = HomeLogModel(store: try TranscriptStore(url: TestScratch.folder("home-dates-keys").appendingPathComponent("history.sqlite")))
+        home.range = .lastWeek
+        let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: false, home: home)
+        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
+        func datePickers(_ view: NSView) -> Int { (view is NSDatePicker ? 1 : 0) + view.subviews.map(datePickers).reduce(0, +) }
+        func form() -> NSWindow? {
+            NSApp.windows.first { $0 !== window && $0.isVisible && $0.contentView.map(datePickers) == 2 }
+        }
+        home.choosingDates = true
+        #expect(await awaitCondition { form() != nil })
+        let popover = try #require(form())
+        let escape = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: popover.windowNumber, context: nil,
+                characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        #expect(popover.performKeyEquivalent(with: escape))
+        #expect(await awaitCondition { !home.choosingDates && form() == nil })
+        #expect(home.range == .lastWeek)
+    }
+
     @Test func keyboardFocusInARowDrawsItsHiddenActions() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-home-focus-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

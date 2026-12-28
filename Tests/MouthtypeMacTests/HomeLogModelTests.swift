@@ -588,6 +588,102 @@ import Testing
         #expect(take.id == id && take.text == nil && take.rawText == "um raw words")
     }
 
+    @Test func textThatExpiresWhileHomeIsOpenIsNeitherKeptNorCopied() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: base, target: DictationTarget()))
+        try store.recordTranscription(
+            id, TranscriptionRecord(transcription: Transcription(text: "um raw words", processingSeconds: 0.1, engineID: "test"), rawText: "um raw words"))
+        try store.finish(id, status: .failed)
+        let audio = recording(id, minutes: 0)
+        let holdNext = TestCell(false), holding = TestCell(false), released = TestCell(false), returned = TestCell(false)
+        var copied: [String] = []
+        // What the real scan does: reads the row's text, then takes a while to return it.
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                var found = audio
+                found.rawText = try store.dictation(id: id)?.rawText
+                guard holdNext.value else { return [found] }
+                holdNext.value = false
+                holding.value = true
+                while !released.value { await Task.yield() }
+                returned.value = true
+                return [found]
+            }, copy: { copied.append($0) }, observing: false)
+        watchSaved(model, store: store)
+        let purges = NotificationCenter()
+        model.purgeCenter = purges
+        model.activate()
+        await waitUntil { model.takes.first?.rawText == "um raw words" && model.savedObservationSettled }
+        let drawn = try #require(model.takes.first)
+        holdNext.value = true
+        purges.post(name: .savedRecordingsMayHaveChanged, object: nil)
+        await waitUntil { holding.value }
+
+        try store.pruneText(olderThan: base.addingTimeInterval(1_000))
+        model.copyRaw(drawn)
+        #expect(copied.isEmpty, "copied \(copied) after it expired")
+        await waitUntil { model.takes.first?.rawText == nil }
+        released.value = true
+        await waitUntil { returned.value }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(model.takes.map(\.id) == [id])
+        #expect(model.takes.first?.rawText == nil && model.takes.first?.recoverable?.rawText == nil)
+        model.deactivate()
+    }
+
+    /// No observation here, so only the read at copy time can know.
+    @Test func copyingReadsTheTextAgain() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try store.begin(DictationStart(startedAt: base))
+        try store.recordTranscription(
+            id, TranscriptionRecord(transcription: Transcription(text: "um words", processingSeconds: 0.1, engineID: "test"), rawText: "um words"))
+        try store.recordInsertion(id, InsertionRecord(finalText: "Words."))
+        #expect(try store.saveRerun(id: id, original: "Words.", text: "Other words."))
+        var copied: [String] = []
+        let model = HomeLogModel(store: store, copy: { copied.append($0) }, observing: false)
+        await model.loadText()
+        let take = try #require(model.takes.first)
+        model.copy(take)
+        model.copyRaw(take)
+        model.copyRerun(take)
+        #expect(copied == ["Words.", "um words", "Other words."])
+        try store.pruneText(olderThan: base.addingTimeInterval(1_000))
+        model.delay = { _ in }
+        await waitUntil { model.lastCopiedID == nil }
+        model.copy(take)
+        model.copyRaw(take)
+        model.copyRerun(take)
+        #expect(copied.count == 3 && model.lastCopiedID == nil, "copied \(copied.dropFirst(3)) after it expired")
+    }
+
+    @Test(arguments: [false, true])
+    func aLiveReadHeldPastADeleteCannotBringTheTakeBack(clearing: Bool) async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "gone soon")
+        let held = TestCell<[@Sendable () -> Void]>([])
+        let model = HomeLogModel(store: store, observing: false)
+        model.observeMatches = { store, limit, query, days, onError, onChange in
+            store.observeHistory(
+                limit: limit, query: query, days: days, includingAudioOnly: true, onError: onError,
+                onChange: { matches in
+                    held.value.append { onChange(matches) }
+                    onChange(matches)
+                })
+        }
+        model.activate()
+        await waitUntil { model.takes.map(\.id) == [id] }
+        let stale = try #require(held.value.first)
+        if clearing { #expect(await model.clearHistory()) } else { #expect(await model.delete(id)) }
+        // The read from before, delivered after.
+        stale()
+        #expect(model.takes.isEmpty)
+        model.deactivate()
+    }
+
     @Test func noMatchTextWaitsForTheSearchToFinish() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

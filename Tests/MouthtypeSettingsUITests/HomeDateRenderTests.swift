@@ -42,9 +42,9 @@ import Testing
     /// Two days in different years, the longest label the menu can show.
     private var longRange: HistoryRange {
         let calendar = Calendar(identifier: .gregorian)
-        return .dates(
+        return .picked(
             calendar.date(from: DateComponents(year: 2025, month: 12, day: 28))!,
-            calendar.date(from: DateComponents(year: 2026, month: 12, day: 30))!)
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 30))!, calendar: calendar)
     }
 
     /// Identifier to what VoiceOver reads, for every element of the page drawn offscreen.
@@ -92,11 +92,10 @@ import Testing
         #expect(empty["home-empty-any-time"] != nil, "\(empty)")
     }
 
-    @Test func theDateMenuListsEveryRange() async throws {
-        let model = await home(try store("home-date-menu"), range: .lastWeek)
+    /// The date menu's items, as AppKit would show them.
+    private func menu(_ model: HomeLogModel) throws -> (NSMenu, NSWindow) {
         let (view, window) = SettingsRender.host(
             Color.white.contextMenu { HomeDateMenu(model: model).actions }, dark: false, size: NSSize(width: 100, height: 100))
-        defer { withExtendedLifetime(window) {} }
         let point = view.convert(NSPoint(x: 50, y: 50), to: nil)
         let event = try #require(
             NSEvent.mouseEvent(
@@ -108,12 +107,79 @@ import Testing
             menu = current.menu(for: event)
             hit = current.superview
         }
-        let items = try #require(menu?.items.filter { !$0.isSeparatorItem })
+        return (try #require(menu), window)
+    }
+
+    @Test func theDateMenuListsEveryRange() async throws {
+        let model = await home(try store("home-date-menu"), range: .lastWeek)
+        let (menu, window) = try menu(model)
+        defer { withExtendedLifetime(window) {} }
+        let items = menu.items.filter { !$0.isSeparatorItem }
         #expect(
             items.map(\.title) == [
                 "Any Time", "Today", "Yesterday", "This Week", "Last Week", "This Month", "Last Month", "Choose Dates\u{2026}",
             ])
         #expect(items.filter { $0.state == .on }.map(\.title) == ["Last Week"])
+    }
+
+    private func datePickers(_ view: NSView) -> [NSDatePicker] {
+        ((view as? NSDatePicker).map { [$0] } ?? []) + view.subviews.flatMap(datePickers)
+    }
+
+    private func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
+        try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    /// The menu's own Choose Dates item, then the form it puts up: From after To, and Show. The popover itself needs a window on
+    /// screen, so `SettingsKeyboardAccessTests` covers it.
+    @Test(arguments: [true, false]) func chooseDatesShowsThePickedDaysAndEscapeChangesNothing(shows: Bool) async throws {
+        let model = await home(try store("home-date-choose-\(shows)"), range: .lastWeek)
+        let (menu, menuWindow) = try menu(model)
+        defer { withExtendedLifetime(menuWindow) {} }
+        let item = try #require(menu.items.firstIndex { $0.title == "Choose Dates\u{2026}" })
+        #expect(!model.choosingDates)
+        menu.performActionForItem(at: item)
+        #expect(await awaitCondition { model.choosingDates })
+
+        let (view, window) = SettingsRender.host(HomeDateMenu(model: model).form, dark: false, size: NSSize(width: 230, height: 130))
+        defer { withExtendedLifetime(window) {} }
+        #expect(await awaitCondition { self.datePickers(view).count == 2 })
+        let pickers = datePickers(view).sorted { $0.convert(NSPoint.zero, to: nil).y > $1.convert(NSPoint.zero, to: nil).y }
+        let calendar = model.calendar()
+        for (picker, day) in zip(pickers, [9, 3]) {
+            picker.dateValue = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 12)))
+            #expect(picker.sendAction(picker.action, to: picker.target))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let press = try shows ? key("\r", code: 36, in: window) : key("\u{1B}", code: 53, in: window)
+        #expect(window.performKeyEquivalent(with: press))
+        #expect(await awaitCondition { !model.choosingDates })
+        if shows {
+            #expect(model.range.days(now: Date(), calendar: calendar) == HistoryDays(first: "2026-12-03", last: "2026-12-09"))
+        } else {
+            #expect(model.range == .lastWeek)
+        }
+        #expect(!window.isVisible && !menuWindow.isVisible)
+    }
+
+    /// Takes whose text expired and whose audio is gone fill the first page, with an older one behind them.
+    @Test func aPageThatDrawsNothingStillOffersOlderTakes() async throws {
+        let store = try store("home-date-older")
+        for n in 1...HomeLogModel.limit + 1 {
+            let id = try store.begin(DictationStart(startedAt: Date().addingTimeInterval(Double(n))))
+            try store.recordCapture(id, CaptureRecord(audioPath: "/tmp/gone-\(id).wav"))
+            try store.recordInsertion(id, InsertionRecord(finalText: "", keepsText: false))
+        }
+        let model = await home(store, range: .anyTime)
+        #expect(model.takes.isEmpty)
+        let shown = try await drawn(model)
+        #expect(shown["home-show-older"] != nil, "\(shown)")
+        let bitmap = try SettingsRender.render(
+            HomeScreen(page: HomePage(model: model)), dark: false, size: NSSize(width: 684, height: 320))
+        try SettingsRender.save(bitmap, name: "older-only-min-light")
     }
 
     @Test(arguments: [false, true]) func theDateStatesRender(dark: Bool) async throws {

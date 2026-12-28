@@ -14,6 +14,8 @@ struct HomeTake: Identifiable, Equatable {
     var rerunText: String?
     /// The app an imported take came from, as stored.
     var importedFrom: String?
+    /// The stored day the take is listed under. Nil when it has no row, and it goes by the day here.
+    var day: String?
 }
 
 /// The data behind the Home page: recent takes from the transcript store, newest first, plus the saved audio
@@ -57,6 +59,11 @@ struct HomeTake: Identifiable, Equatable {
     }
     private var days: HistoryDays? { range.days(now: now(), calendar: calendar()) }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    typealias ObserveMatches =
+        @MainActor (
+            TranscriptStore, Int, String, HistoryDays?, @escaping @Sendable (Error) -> Void, @escaping @Sendable (HistoryMatches) -> Void
+        ) -> TakesObservation
 
     /// What one read of the history asks for.
     private struct Asked: Equatable, Sendable {
@@ -156,9 +163,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private(set) var isActive: Bool
     @ObservationIgnored private var textTakes: [HomeTake] = []
     @ObservationIgnored private var recordings: [RecoverableDictation] = []
-    /// The stored day of each saved recording that has a row, read while a date range is on.
-    @ObservationIgnored private var recordingDays: [String: String] = [:]
-    @ObservationIgnored private var dayObserver: NSObjectProtocol?
+    /// The day, clock, time zone and wake observers that move the presets on.
+    @ObservationIgnored private var clockObservers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var observation: TakesObservation?
     @ObservationIgnored private var savedTask: Task<Void, Never>?
     @ObservationIgnored private var savedObservation: TakesObservation?
@@ -174,6 +180,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var searchRepairAttempted = false
     /// Where archive purges announce themselves. Tests give each model its own, so a purge in one can't rescan another.
     @ObservationIgnored var purgeCenter = NotificationCenter.default
+    /// Where wake from sleep is announced. Replaceable for the same reason.
+    @ObservationIgnored var wakeCenter = NSWorkspace.shared.notificationCenter
     /// True once the saved-recordings observation has delivered its starting state.
     @ObservationIgnored private(set) var savedObservationSettled = false
 
@@ -195,7 +203,13 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var fetchMatches: @Sendable (TranscriptStore, Int, String, HistoryDays?) throws -> HistoryMatches = {
         store, limit, query, days in try store.historyMatches(limit: limit, query: query, days: days, includingAudioOnly: true)
     }
+    /// The live read behind the open page. Replaceable so a test can hold a delivery.
+    @ObservationIgnored var observeMatches: ObserveMatches = { store, limit, query, days, onError, onChange in
+        store.observeHistory(limit: limit, query: query, days: days, includingAudioOnly: true, onError: onError, onChange: onChange)
+    }
     private(set) var takes: [HomeTake] = []
+    /// Whether the date menu's Choose Dates form is up.
+    var choosingDates = false
     private(set) var error: String?
     private(set) var lastCopiedID: String?
     private(set) var playingID: String?
@@ -241,7 +255,7 @@ struct HomeTake: Identifiable, Equatable {
         observation?.cancel()
         savedObservation?.cancel()
         if let purgeObserver { purgeCenter.removeObserver(purgeObserver) }
-        if let dayObserver { purgeCenter.removeObserver(dayObserver) }
+        for (center, token) in clockObservers { center.removeObserver(token) }
         savedTask?.cancel()
         reloadTask?.cancel()
     }
@@ -268,6 +282,7 @@ struct HomeTake: Identifiable, Equatable {
         observation = nil
         stopSavedObservation()
         cancelSavedScan()
+        choosingDates = false
         searchRepairAttempted = false
         savedGeneration += 1
         reloadTask?.cancel()
@@ -362,7 +377,7 @@ struct HomeTake: Identifiable, Equatable {
         if isActive { observe() }
     }
 
-    /// Today, and every range that goes by it, moved on.
+    /// Today, and every range that goes by it, may have moved on.
     private func dayChanged() {
         guard range != .anyTime else { return }
         dropReadsInFlight()
@@ -379,9 +394,9 @@ struct HomeTake: Identifiable, Equatable {
         dropRowsFromOtherDays()
         guard let store else { return }
         let asked = asked
-        observation = store.observeHistory(
-            limit: visibleLimit + 1, query: query, days: asked.days, includingAudioOnly: true,
-            onError: { [weak self] error in
+        observation = observeMatches(
+            store, visibleLimit + 1, query, asked.days,
+            { [weak self] error in
                 Log.app.error("home log observation failed: \(error.localizedDescription, privacy: .public)")
                 MainActor.assumeIsolated {
                     guard let self, self.isActive, generation == self.observationGeneration else { return }
@@ -389,7 +404,7 @@ struct HomeTake: Identifiable, Equatable {
                     self.apply(nil, failure: error.localizedDescription, asked: asked)
                 }
             },
-            onChange: { [weak self] matches in
+            { [weak self] matches in
                 MainActor.assumeIsolated {
                     guard let self, self.isActive, generation == self.observationGeneration else { return }
                     // A read that started before this write must not put the old rows back.
@@ -429,6 +444,7 @@ struct HomeTake: Identifiable, Equatable {
                 guard let self, self.isActive, generation == self.observationGeneration else { return }
                 // The first delivery is the current state, which the page's own load already scans.
                 guard self.savedObservationSettled else { self.savedObservationSettled = true; return }
+                self.forgetSavedText()
                 self.scheduleSavedScan()
             },
             { error in
@@ -442,12 +458,17 @@ struct HomeTake: Identifiable, Equatable {
                 self.scheduleSavedScan()
             }
         }
-        dayObserver = purgeCenter.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+        let moved: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isActive, generation == self.observationGeneration else { return }
                 self.dayChanged()
             }
         }
+        for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+            clockObservers.append((purgeCenter, purgeCenter.addObserver(forName: name, object: nil, queue: .main, using: moved)))
+        }
+        clockObservers.append(
+            (wakeCenter, wakeCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: moved)))
     }
 
     private func stopSavedObservation() {
@@ -455,8 +476,17 @@ struct HomeTake: Identifiable, Equatable {
         savedObservation = nil
         if let purgeObserver { purgeCenter.removeObserver(purgeObserver) }
         purgeObserver = nil
-        if let dayObserver { purgeCenter.removeObserver(dayObserver) }
-        dayObserver = nil
+        for (center, token) in clockObservers { center.removeObserver(token) }
+        clockObservers = []
+    }
+
+    /// The rows behind saved recordings changed, and the change may be their text expiring: what was read before goes, and
+    /// the scan that follows reads it again.
+    private func forgetSavedText() {
+        savedGeneration += 1
+        cancelSavedScan()
+        for index in recordings.indices { recordings[index].rawText = nil }
+        rebuild()
     }
 
     /// One scan at a time. A trigger that arrives while one runs queues a single follow-up instead of starting another.
@@ -501,15 +531,10 @@ struct HomeTake: Identifiable, Equatable {
         let generation = savedGeneration
         let rows = records
         do {
-            let unfinished = try await saved()
+            // A search only shows the rows it matched, and their kept audio comes from those rows.
+            let unfinished = try await (trimmedQuery.isEmpty ? saved() : [])
             let finished = await completedAudio(rows)
-            var stored: [String: String] = [:]
-            if days != nil, let store {
-                let ids = (unfinished + finished).map(\.id)
-                stored = try await OffPool.run { try store.localDays(among: ids) }
-            }
             guard generation == savedGeneration, !Task.isCancelled else { return }
-            recordingDays = stored
             attach(unfinished + finished)
         } catch {
             Log.app.error("home saved recordings unavailable: \(error.localizedDescription, privacy: .public)")
@@ -527,7 +552,7 @@ struct HomeTake: Identifiable, Equatable {
                     id: record.id, startedAt: Date(timeIntervalSince1970: record.startedAt),
                     text: hasText(record) ? record.finalText : nil, appName: record.appName,
                     rawText: rawText(of: record), rerunText: hasText(record) ? record.rerunText : nil,
-                    importedFrom: record.importedFrom)
+                    importedFrom: record.importedFrom, day: record.localDay)
             }
     }
 
@@ -558,18 +583,17 @@ struct HomeTake: Identifiable, Equatable {
         let range = days
         for recording in byID.values where trimmedQuery.isEmpty {
             // A recording with no row has no stored day, so it goes by the day here.
-            if let range,
-                !range.contains(recordingDays[recording.id] ?? HistoryRange.day(for: recording.startedAt, calendar: calendar()))
-            {
+            if let range, !range.contains(recording.day ?? HistoryRange.day(for: recording.startedAt, calendar: calendar())) {
                 continue
             }
             merged.append(
                 HomeTake(
                     id: recording.id, startedAt: recording.startedAt, text: nil, appName: nil, recoverable: recording,
-                    rawText: recording.rawText))
+                    rawText: recording.rawText, day: recording.day))
         }
         let sorted = merged.sorted { $0.startedAt > $1.startedAt }
-        let more = sorted.count > visibleLimit
+        // The store's own extra row, because rows whose audio is gone draw nothing.
+        let more = sorted.count > visibleLimit || records.count > visibleLimit
         if hasMore != more { hasMore = more }
         let next = Array(sorted.prefix(visibleLimit))
         if next != takes { takes = next }
@@ -584,8 +608,16 @@ struct HomeTake: Identifiable, Equatable {
         if isActive { observe() }
     }
 
+    /// The take's text as the store holds it now, so text that expired since the row was drawn is never copied. With no
+    /// store there is nothing to ask.
+    private func storedText(_ id: String, _ drawn: String?, _ read: (TakeRecord) -> String?) -> String? {
+        guard let drawn else { return nil }
+        guard let store else { return drawn }
+        return (try? store.take(id: id)).flatMap(read)
+    }
+
     func copy(_ take: HomeTake) {
-        guard let text = take.text else { return }
+        guard let text = storedText(take.id, take.text, \.finalText) else { return }
         copyText(text)
         markCopied(take.id)
     }
@@ -604,7 +636,7 @@ struct HomeTake: Identifiable, Equatable {
 
     /// Whether the empty list is one nothing has been added to yet, or one still loading for the first time.
     var showsFirstTimeOutline: Bool {
-        error == nil && trimmedQuery.isEmpty && range == .anyTime
+        error == nil && !hasMore && trimmedQuery.isEmpty && range == .anyTime
             && (answered == Asked(query: "", days: nil) || !hasLoaded)
     }
 
@@ -612,6 +644,7 @@ struct HomeTake: Identifiable, Equatable {
     var emptyMessage: String {
         if let error { return error }
         let asked = asked
+        if hasMore, answered == asked { return "Nothing to show in the newest takes." }
         if !asked.query.isEmpty {
             return answered == asked ? Self.noMatch(asked.query, rangePhrase) : "Searching…"
         }
@@ -633,13 +666,13 @@ struct HomeTake: Identifiable, Equatable {
     var plainWordsLine: String? {
         guard answered?.query == trimmedQuery, !takes.isEmpty, let last = plainWords.last else { return nil }
         let rest = plainWords.dropLast().map(Self.quoted).joined(separator: ", ")
-        return "Showing takes with " + (rest.isEmpty ? Self.quoted(last) : "\(rest) and \(Self.quoted(last))")
+        return "Searched again for " + (rest.isEmpty ? Self.quoted(last) : "\(rest) and \(Self.quoted(last))")
     }
 
     /// What the date menu shows.
     var rangeLabel: String {
-        guard case .dates(let one, let other) = range else { return range.menuTitle }
-        let (first, last) = pickedDays(one, other)
+        guard case .dates(let days) = range else { return range.menuTitle }
+        let (first, last) = words(days)
         return first == last ? first : "\(first) – \(last)"
     }
 
@@ -647,26 +680,27 @@ struct HomeTake: Identifiable, Equatable {
     private var rangePhrase: String {
         switch range {
         case .anyTime: return ""
-        case .dates(let one, let other):
-            let (first, last) = pickedDays(one, other)
+        case .dates(let days):
+            let (first, last) = words(days)
             return first == last ? " on \(first)" : " from \(first) to \(last)"
         default: return " " + range.menuTitle.lowercased()
         }
     }
 
-    /// Two picked days in order, as words. The year shows unless both days are in this one.
-    private func pickedDays(_ one: Date, _ other: Date) -> (String, String) {
+    /// The picked days as words. The year shows unless both days are in this one.
+    private func words(_ days: HistoryDays) -> (String, String) {
         let calendar = calendar()
-        let sameYear = [one, other].allSatisfy { calendar.isDate($0, equalTo: now(), toGranularity: .year) }
+        let dates = [days.first, days.last].map { HistoryRange.date(for: $0, calendar: calendar) ?? now() }
+        let sameYear = dates.allSatisfy { calendar.isDate($0, equalTo: now(), toGranularity: .year) }
         let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
             .month(.abbreviated).day()
-        let words = { (date: Date) in date.formatted(sameYear ? style : style.year()) }
-        return (words(min(one, other)), words(max(one, other)))
+        let words = dates.map { $0.formatted(sameYear ? style : style.year()) }
+        return (words[0], words[1])
     }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
     func copyRaw(_ take: HomeTake) {
-        guard let raw = take.rawText else { return }
+        guard let raw = storedText(take.id, take.rawText, \.rawText) else { return }
         copyText(raw)
         markCopied(take.id)
     }
@@ -675,7 +709,9 @@ struct HomeTake: Identifiable, Equatable {
     private(set) var rerunningID: String?
 
     func copyRerun(_ take: HomeTake) {
-        guard let text = takes.first(where: { $0.id == take.id })?.rerunText, text == take.rerunText else { return }
+        guard let drawn = takes.first(where: { $0.id == take.id })?.rerunText, drawn == take.rerunText,
+            let text = storedText(take.id, drawn, \.rerunText)
+        else { return }
         copyText(text)
     }
 
@@ -822,6 +858,8 @@ struct HomeTake: Identifiable, Equatable {
         recordings.removeAll { $0.id == id }
         rebuild()
         refreshRecoverability()
+        // The live list may still have a read from before on its way. A new observation leaves it behind.
+        if isActive { observe() }
         afterDelete(id)
         return true
     }
@@ -861,6 +899,7 @@ struct HomeTake: Identifiable, Equatable {
         recordings = []
         rebuild()
         refreshRecoverability()
+        if isActive { observe() }
         afterClear()
         return true
     }

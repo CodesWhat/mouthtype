@@ -3,8 +3,13 @@ import Foundation
 /// The days Home's date menu narrows history to. Nothing here reads the clock or the user's settings.
 public enum HistoryRange: Equatable, Sendable {
     case anyTime, today, yesterday, thisWeek, lastWeek, thisMonth, lastMonth
-    /// Two days the user picked, in either order.
-    case dates(Date, Date)
+    /// The days the user picked, fixed when they were picked.
+    case dates(HistoryDays)
+
+    /// Two picked dates, in either order, as the days they were in `calendar`, so a later time zone change can't move them.
+    public static func picked(_ one: Date, _ other: Date, calendar: Calendar) -> HistoryRange {
+        .dates(HistoryDays(first: day(for: min(one, other), calendar: calendar), last: day(for: max(one, other), calendar: calendar)))
+    }
 
     /// The first and last day in range, nil for Any Time. Weeks and months are `calendar`'s, and the days are written the way
     /// `local_day` stores them, so a take stays on the day it was made where it was made.
@@ -29,13 +34,22 @@ public enum HistoryRange: Equatable, Sendable {
         case .lastWeek: return period(.weekOfYear, now, back: true)
         case .thisMonth: return period(.month, now)
         case .lastMonth: return period(.month, now, back: true)
-        case .dates(let one, let other): return span(min(one, other), max(one, other))
+        case .dates(let days): return days
         }
     }
 
     /// `date` as `local_day` writes it: Gregorian, in `calendar`'s time zone.
     public static func day(for date: Date, calendar: Calendar) -> String {
         Streaks.localDay(for: date, in: calendar.timeZone)
+    }
+
+    /// Noon on a stored day in `calendar`'s time zone, for showing it. Nil if `day` isn't one.
+    public static func date(for day: String, calendar: Calendar) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 }
 

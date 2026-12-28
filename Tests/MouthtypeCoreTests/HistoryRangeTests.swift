@@ -72,9 +72,9 @@ struct HistoryRangeTests {
 
     @Test func pickedDaysAreSwappedWhenBackwards() {
         let now = date(2026, 12, 28)
-        #expect(days(.dates(date(2026, 12, 1), date(2026, 12, 7)), now, calendar()) == "2026-12-01 2026-12-07")
-        #expect(days(.dates(date(2026, 12, 7), date(2026, 12, 1)), now, calendar()) == "2026-12-01 2026-12-07")
-        #expect(days(.dates(date(2026, 12, 7, hour: 1), date(2026, 12, 7, hour: 23)), now, calendar()) == "2026-12-07 2026-12-07")
+        #expect(days(.picked(date(2026, 12, 1), date(2026, 12, 7), calendar: calendar()), now, calendar()) == "2026-12-01 2026-12-07")
+        #expect(days(.picked(date(2026, 12, 7), date(2026, 12, 1), calendar: calendar()), now, calendar()) == "2026-12-01 2026-12-07")
+        #expect(days(.picked(date(2026, 12, 7, hour: 1), date(2026, 12, 7, hour: 23), calendar: calendar()), now, calendar()) == "2026-12-07 2026-12-07")
     }
 
     @Test func anotherCalendarStillWritesStoredDays() {

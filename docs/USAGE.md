@@ -38,7 +38,7 @@ Mac also has update-check preferences. The menu offers **Check for Updates…**,
 
 Type in **Search saved takes** on Home to find takes by their words or the app they went into. The menu beside it keeps the list to Today, Yesterday, This Week, Last Week, This Month, Last Month or the days you pick under **Choose Dates…**, with or without search words. A take belongs to the day it was where you made it, and weeks start on the day your Mac's calendar starts them. **Any Time** or the × beside the menu brings everything back. The range isn't saved.
 
-If an English question such as "what did I say about the budget" matches nothing as typed, Mouthtype searches once more without the question and filler words, and says which words it used. It finds takes. It doesn't answer the question, and no model reads your history.
+If a search that starts with an English question or request, such as "what did I say about", "when did I mention", "where did I talk about", "find the take about" or "show me takes about", matches nothing as typed, Mouthtype searches once more on the words after that phrase, leaving out small words such as "the", "and" and "for" unless nothing else is left, and says which words it searched for. No other search is changed. It finds takes. It doesn't answer the question, and no model reads your history.
 
 ## Recording and shortcuts
 

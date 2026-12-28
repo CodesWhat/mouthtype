@@ -75,7 +75,7 @@ struct HistorySearchTests {
         let inside = try take("今日は予算会議です")
         try take("予算会議の続き", days: 20)
         #expect(try ids("会議") == [inside])
-        #expect(try ids("what about the 会議") == [inside])
+        #expect(try ids("what did I say about the 会議") == [inside])
         #expect(try ids("会議", days: nil).count == 2)
     }
 
@@ -107,7 +107,7 @@ struct HistorySearchTests {
         let nothing = try store.historyMatches(limit: 10, query: "what did I say about the zebra")
         #expect(nothing.takes.isEmpty && nothing.plainWords.isEmpty)
         // Nothing left to search for, so the takes are not all listed.
-        let empty = try store.historyMatches(limit: 10, query: "what did they tell us")
+        let empty = try store.historyMatches(limit: 10, query: "where did we talk about")
         #expect(empty.takes.isEmpty && empty.plainWords.isEmpty)
     }
 
@@ -117,10 +117,18 @@ struct HistorySearchTests {
         #expect(try store.recentTakes(limit: 20, query: "budget").count == 1)
     }
 
-    @Test func daysOfTakesAreTheStoredOnes() throws {
-        let tokyo = try take("x", days: -4, minutes: 9 * 60, zone: TimeZone(identifier: "Asia/Tokyo")!)
-        #expect(try store.localDays(among: [tokyo, "missing"]) == [tokyo: "2026-12-06"])
-        #expect(try store.localDays(among: []).isEmpty)
+    @Test func theSavedRecordingsWatchSeesTextExpire() async throws {
+        let id = try take(nil)
+        try store.recordTranscription(
+            id, TranscriptionRecord(transcription: Transcription(text: "raw", processingSeconds: 0.1, engineID: "t"), rawText: "raw"))
+        try store.finish(id, status: .failed)
+        let seen = Mutex(0)
+        let observation = store.observeSavedRecordings(
+            before: Self.base.addingTimeInterval(60), onError: { _ in }, onChange: { seen.withLock { $0 += 1 } })
+        defer { observation.cancel() }
+        await pollUntil { seen.withLock { $0 } == 1 }
+        try store.pruneText(olderThan: Self.base.addingTimeInterval(60))
+        await pollUntil(deadline: .seconds(3)) { seen.withLock { $0 } == 2 }
     }
 
     @Test func theLiveListKeepsTheRangeAndThePlainWords() async throws {
@@ -128,7 +136,7 @@ struct HistorySearchTests {
         try take("budget next month", days: 30)
         let seen = Seen()
         let observation = store.observeHistory(
-            limit: 10, query: "what about the budget", days: Self.week, onError: { _ in },
+            limit: 10, query: "what did I say about the budget", days: Self.week, onError: { _ in },
             onChange: { seen.add($0) })
         defer { observation.cancel() }
         await pollUntil { !seen.all.isEmpty }

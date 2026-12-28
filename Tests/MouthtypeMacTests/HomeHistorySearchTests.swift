@@ -73,12 +73,12 @@ import Testing
         model.query = "what did I say about the budget"
         await model.reload()
         #expect(model.takes.map(\.id) == [inWeek, alsoInWeek])
-        #expect(model.plainWordsLine == "Showing takes with \u{201C}budget\u{201D}")
+        #expect(model.plainWordsLine == "Searched again for \u{201C}budget\u{201D}")
 
-        model.query = "what about the budget review"
+        model.query = "what did I say about the budget review"
         await model.reload()
         #expect(model.takes.map(\.id) == [alsoInWeek])
-        #expect(model.plainWordsLine == "Showing takes with \u{201C}budget\u{201D} and \u{201C}review\u{201D}")
+        #expect(model.plainWordsLine == "Searched again for \u{201C}budget\u{201D} and \u{201C}review\u{201D}")
 
         // A cleared search keeps its rows up until the full list answers, without the line that explained them.
         model.query = ""
@@ -119,8 +119,9 @@ import Testing
         await model.reload()
         let phrases: [(HistoryRange, String)] = [
             (.yesterday, "yesterday"), (.lastWeek, "last week"), (.lastMonth, "last month"),
-            (.dates(date(12, 7), date(12, 1)), "from Dec 1 to Dec 7"), (.dates(date(12, 2), date(12, 2)), "on Dec 2"),
-            (.dates(date(12, 2, year: 2025), date(12, 2, year: 2025)), "on Dec 2, 2025"),
+            (.picked(date(12, 7), date(12, 1), calendar: Self.calendar), "from Dec 1 to Dec 7"),
+            (.picked(date(12, 2), date(12, 2), calendar: Self.calendar), "on Dec 2"),
+            (.picked(date(12, 2, year: 2025), date(12, 2, year: 2025), calendar: Self.calendar), "on Dec 2, 2025"),
         ]
         for (range, phrase) in phrases {
             model.query = ""
@@ -158,9 +159,10 @@ import Testing
         let model = model()
         let labels: [(HistoryRange, String)] = [
             (.anyTime, "Any Time"), (.today, "Today"), (.yesterday, "Yesterday"), (.thisWeek, "This Week"), (.lastWeek, "Last Week"),
-            (.thisMonth, "This Month"), (.lastMonth, "Last Month"), (.dates(date(12, 7), date(12, 1)), "Dec 1 – Dec 7"),
-            (.dates(date(12, 7), date(12, 7)), "Dec 7"),
-            (.dates(date(12, 28, year: 2025), date(1, 3)), "Dec 28, 2025 – Jan 3, 2026"),
+            (.thisMonth, "This Month"), (.lastMonth, "Last Month"),
+            (.picked(date(12, 7), date(12, 1), calendar: Self.calendar), "Dec 1 – Dec 7"),
+            (.picked(date(12, 7), date(12, 7), calendar: Self.calendar), "Dec 7"),
+            (.picked(date(12, 28, year: 2025), date(1, 3), calendar: Self.calendar), "Dec 28, 2025 – Jan 3, 2026"),
         ]
         for (range, label) in labels {
             model.range = range
@@ -187,7 +189,10 @@ import Testing
             DictationStart(startedAt: Self.now.addingTimeInterval(-15 * 3_600), timeZone: TimeZone(identifier: "Asia/Tokyo")!))
         try store.finish(failed, status: .failed)
         let model = model()
-        let found = [recording(failed, daysAgo: 15.0 / 24), recording("orphan-today", daysAgo: 0), recording("orphan-old", daysAgo: 30)]
+        // The scan reads the stored day with the row. A recording with no row has none.
+        var stored = recording(failed, daysAgo: 15.0 / 24)
+        stored.day = "2026-12-16"
+        let found = [stored, recording("orphan-today", daysAgo: 0), recording("orphan-old", daysAgo: 30)]
         model.saved = { found }
         model.range = .today
         await model.reload()
@@ -295,6 +300,106 @@ import Testing
         model.activate()
         #expect(model.takes.isEmpty)
         model.deactivate()
+    }
+
+    @Test(arguments: [
+        Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange, NSWorkspace.didWakeNotification,
+    ])
+    func todayIsWorkedOutAgainWhenTheClockMayHaveMoved(name: Notification.Name) async throws {
+        let first = try take("wednesday", daysAgo: 0)
+        let next = try take("thursday", daysAgo: -1)
+        let model = HomeLogModel(observing: false)
+        let clock = TestCell(Self.now)
+        model.calendar = { Self.calendar }
+        model.now = { clock.value }
+        model.purgeCenter = NotificationCenter()
+        model.wakeCenter = NotificationCenter()
+        model.store = store
+        model.range = .today
+        model.activate()
+        await pollUntil { model.takes.map(\.id) == [first] }
+        clock.value = Self.now.addingTimeInterval(86_400)
+        (name == NSWorkspace.didWakeNotification ? model.wakeCenter : model.purgeCenter).post(name: name, object: nil)
+        await pollUntil(deadline: .seconds(3)) { model.takes.map(\.id) == [next] }
+        model.deactivate()
+    }
+
+    @Test func pickedDaysStayPutWhenTheTimeZoneMoves() async throws {
+        let picked = try take("the sixteenth", daysAgo: 0)
+        try take("the fifteenth", daysAgo: 1)
+        let model = model()
+        let zone = TestCell(Self.zone)
+        model.calendar = {
+            var calendar = Self.calendar
+            calendar.timeZone = zone.value
+            return calendar
+        }
+        model.range = .picked(date(12, 16), date(12, 16), calendar: Self.calendar)
+        // Noon in New York is already the 17th in Kiritimati, 19 hours ahead.
+        zone.value = TimeZone(identifier: "Pacific/Kiritimati")!
+        await model.reload()
+        #expect(model.takes.map(\.id) == [picked])
+        #expect(model.rangeLabel == "Dec 16")
+    }
+
+    @Test func takesSitUnderTheDayTheyWereMade() async throws {
+        // Made at 9 p.m. on the 15th here, which was already the 16th in Tokyo.
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        try take("from tokyo", daysAgo: 15.0 / 24, zone: tokyo)
+        let failed = try store.begin(DictationStart(startedAt: Self.now.addingTimeInterval(-16 * 3_600), timeZone: tokyo))
+        try store.finish(failed, status: .failed)
+        let model = model()
+        var found = recording(failed, daysAgo: 16.0 / 24)
+        found.day = "2026-12-16"
+        model.saved = { [found] in [found] }
+        model.range = .today
+        await model.reload()
+        let groups = HomeDayGroup.group(model.takes, now: Self.now, calendar: Self.calendar)
+        #expect(groups.map(\.title) == ["Today"])
+        #expect(groups.first?.takes.count == 2)
+    }
+
+    /// Text expired on 60 newer takes and their audio is gone too, so the first page has nothing to draw.
+    @Test func rowsWithMissingAudioDoNotHideOlderTakes() async throws {
+        for n in 0..<3 { try take("older \(n)", daysAgo: 10 + Double(n)) }
+        for n in 0..<60 {
+            let id = try store.begin(DictationStart(startedAt: Self.now.addingTimeInterval(-Double(n) * 60), timeZone: Self.zone))
+            try store.recordCapture(id, CaptureRecord(audioPath: "/tmp/gone-\(id).wav"))
+            try store.recordInsertion(id, InsertionRecord(finalText: "", keepsText: false))
+        }
+        let model = model()
+        await model.reload()
+        #expect(model.takes.isEmpty && model.hasMore)
+        #expect(!model.showsFirstTimeOutline)
+        #expect(model.emptyMessage == "Nothing to show in the newest takes.")
+        model.loadOlder()
+        await model.reload()
+        #expect(model.takes.count == 3 && !model.hasMore)
+    }
+
+    @Test func searchWordsDoNotListEverySavedRecording() async throws {
+        let id = try take("budget", daysAgo: 0)
+        let model = model()
+        var listed = 0
+        model.saved = {
+            listed += 1
+            return []
+        }
+        model.completedAudio = { rows in
+            rows.map {
+                RecoverableDictation(
+                    id: $0.id, startedAt: Self.now, audioURL: URL(fileURLWithPath: "/tmp/kept.wav"), seconds: 4, isPartial: false,
+                    isCompleted: true)
+            }
+        }
+        model.query = "budget"
+        model.range = .today
+        await model.reload()
+        #expect(listed == 0)
+        #expect(model.takes.map(\.id) == [id] && model.takes.first?.recoverable != nil)
+        model.query = ""
+        await model.reload()
+        #expect(listed == 1)
     }
 
     @Test func theSearchRowWrapsTheTakesControlsBeforeItCutsAnything() {
