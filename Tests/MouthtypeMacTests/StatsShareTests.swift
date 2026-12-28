@@ -103,7 +103,9 @@ import Testing
         #expect(found.first?.type == "IHDR" && found.last?.type == "IEND")
         // Only what draws the picture: no EXIF, text or time chunk.
         #expect(Set(found.map(\.type)).isDisjoint(with: ["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]))
-        #expect(Set(found.map(\.type)).isSubset(of: ["IHDR", "sRGB", "gAMA", "cHRM", "iCCP", "pHYs", "sBIT", "IDAT", "IEND"]))
+        #expect(Set(found.map(\.type)).isSubset(of: ["IHDR", "sRGB", "gAMA", "cHRM", "pHYs", "sBIT", "IDAT", "IEND"]))
+        // Plain sRGB: the standard chunk and no embedded profile, which could name a display.
+        #expect(found.contains { $0.type == "sRGB" })
         // Outside the pixel data, nothing names the user, the computer or a folder.
         let extra = String(decoding: found.filter { $0.type != "IDAT" }.reduce(into: Data()) { $0.append($1.body) }, as: UTF8.self)
         for secret in [NSUserName(), NSFullUserName(), ProcessInfo.processInfo.hostName, NSHomeDirectory()] where secret.count > 2 {

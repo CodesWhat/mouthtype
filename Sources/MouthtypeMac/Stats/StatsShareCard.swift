@@ -153,7 +153,7 @@ struct StatsShareCard: View {
         return CGImageDestinationFinalize(destination) ? withoutMetadata(data as Data) : nil
     }
 
-    /// ImageIO can add chunks of its own, so the ones that carry metadata are dropped. Nil for a malformed PNG.
+    /// ImageIO adds an EXIF chunk by itself, so that and any text or time chunk is dropped. Nil for a malformed PNG.
     private static func withoutMetadata(_ png: Data) -> Data? {
         let bytes = [UInt8](png)
         var kept = Data(bytes.prefix(8))
