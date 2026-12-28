@@ -19,8 +19,12 @@ public enum SilenceTrimmer {
     public static let frameLength = 160
     /// Frames quieter than this RMS are silence whatever the rest of the capture.
     public static let minimumLevel: Float = 0.003
-    /// Frames quieter than this fraction of the loudest frame's RMS (-26 dB) are silence.
+    /// Frames quieter than this fraction of the loudest held level (-26 dB) are silence.
     public static let relativeLevel: Float = 0.05
+    /// The loudest level held for this many frames (150 ms) sets the relative thresholds, so a click or a knock doesn't.
+    static let heldFrames = 15
+    /// Where nothing is held that long, the loudest held this long (50 ms) does.
+    static let shortHeldFrames = 5
     /// Audio kept before the first voiced frame, for soft onsets.
     public static let leadMargin = 0.25
     /// Audio kept after the last voiced frame, for trailing consonants.
@@ -44,8 +48,22 @@ public enum SilenceTrimmer {
 
     /// The sample range to keep, or nil if nothing clears the threshold.
     public static func voicedRange(_ audio: [Float]) -> Range<Int>? {
+        let levels = frameLevels(audio)
+        guard !levels.isEmpty else { return nil }
+        let peak = levels.max() ?? 0
+        let threshold = Self.threshold(levels)
+        guard peak >= threshold,
+            let first = levels.firstIndex(where: { $0 >= threshold }),
+            let last = levels.lastIndex(where: { $0 >= threshold })
+        else { return nil }
+        let start = max(0, first * frameLength - Int(leadMargin * Double(sampleRate)))
+        let end = min(audio.count, (last + 1) * frameLength + Int(trailMargin * Double(sampleRate)))
+        return start..<end
+    }
+
+    /// The RMS of each whole frame.
+    static func frameLevels(_ audio: [Float]) -> [Float] {
         let frames = audio.count / frameLength
-        guard frames > 0 else { return nil }
         var levels = [Float](repeating: 0, count: frames)
         audio.withUnsafeBufferPointer { samples in
             for f in 0..<frames {
@@ -54,14 +72,21 @@ public enum SilenceTrimmer {
                 levels[f] = (sum / Float(frameLength)).squareRoot()
             }
         }
-        let peak = levels.max() ?? 0
-        let threshold = max(minimumLevel, peak * relativeLevel)
-        guard peak >= threshold,
-            let first = levels.firstIndex(where: { $0 >= threshold }),
-            let last = levels.lastIndex(where: { $0 >= threshold })
-        else { return nil }
-        let start = max(0, first * frameLength - Int(leadMargin * Double(sampleRate)))
-        let end = min(audio.count, (last + 1) * frameLength + Int(trailMargin * Double(sampleRate)))
-        return start..<end
+        return levels
+    }
+
+    /// The frame level a take has to reach to count as sound.
+    static func threshold(_ levels: [Float]) -> Float {
+        max(minimumLevel, (heldLevel(levels, minimum: minimumLevel) ?? 0) * relativeLevel)
+    }
+
+    /// The loudest level held for 150 ms at `minimum` or over, else for 50 ms, else the loudest frame. Nil without frames.
+    /// Each is at most the peak, so a range cut by it never leaves out what the loudest frame's would keep.
+    static func heldLevel<Level: Comparable>(_ levels: [Level], minimum: Level) -> Level? {
+        for frames in [heldFrames, shortHeldFrames] where levels.count >= frames {
+            let held = (0...(levels.count - frames)).lazy.compactMap { levels[$0..<($0 + frames)].min() }.max()
+            if let held, held >= minimum { return held }
+        }
+        return levels.max()
     }
 }

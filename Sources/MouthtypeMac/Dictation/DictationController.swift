@@ -1135,7 +1135,7 @@ final class DictationController {
 
     /// Everything after the audio is on disk, shared by a normal release, an Undo and a saved recording.
     /// `holdMs` is how long the key was held; only a take that has one can raise the silent-mic card.
-    /// `returnEpoch` is set only for a normal, uninterrupted take, and only counts while no newer recording has started: Undo, a saved recording and any salvaged capture never press Return after inserting.
+    /// `returnEpoch` is set only for a normal, uninterrupted take, and only counts while no newer recording has started: Undo, a saved recording, any salvaged capture and a soft take (`AudioFeatures.quiet`) never press Return after inserting.
     /// `releasedAt` and `releaseFocus` are the key-up time and where the take was meant to go. A take with a `releaseFocus` is
     /// checked against the focus right before paste, whatever it waited on in between.
     private func transcribeAndDeliver(
@@ -1152,6 +1152,8 @@ final class DictationController {
         try await awaitEngine(for: audio, session: session, releasedAt: releasedAt)
         // Only a normal take, the kind that may press Return, can ask for a send. A saved spelling or rule that overlaps a
         // phrase takes that phrase out of play.
+        // A soft take may be a TV or someone else in the room, so it never sends by itself: no send phrase, no Return.
+        let returnEpoch = features.quiet ? nil : returnEpoch
         // A held take never sends, so its phrase stays in the text.
         // The rules are read once: the same ones exclude phrases here and build the boost terms in the pipeline.
         let rules = pipeline.vocabulary.dictionary()
