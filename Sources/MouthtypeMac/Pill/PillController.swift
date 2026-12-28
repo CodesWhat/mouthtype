@@ -400,8 +400,8 @@ final class PillController {
     }
 
     /// How long a message stays up: `duration`, or longer when scrolling through it takes longer.
-    static func shownFor(_ duration: TimeInterval, distance: Int, speed: Double, reduceMotion: Bool) -> TimeInterval {
-        distance > 0 ? max(duration, Marquee.duration(distance: distance, speed: speed, reduceMotion: reduceMotion) + 0.3) : duration
+    static func shownFor(_ duration: TimeInterval, distance: Int, window: Int, speed: Double, reduceMotion: Bool) -> TimeInterval {
+        distance > 0 ? max(duration, Marquee.duration(distance: distance, window: window, speed: speed, reduceMotion: reduceMotion) + 0.3) : duration
     }
 
     /// Shows `message`, and runs `after` once it has been up for `duration`, or for as long as it takes to scroll through.
@@ -416,7 +416,8 @@ final class PillController {
         if distance > 0 || recordingStart != nil || isGrown { startLink() } else { stopLink() }
         guard let duration else { return }
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let shownFor = Self.shownFor(duration, distance: distance, speed: skin.messageScrollSpeed, reduceMotion: reduce)
+        let shownFor = Self.shownFor(
+            duration, distance: distance, window: skin.messageScrollPage, speed: skin.messageScrollSpeed, reduceMotion: reduce)
         let shown = generation
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(shownFor))
@@ -785,10 +786,17 @@ final class PillController {
             let elapsed = now - messageStart
             let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             let speed = skin.messageScrollSpeed
-            if distance > 0 { skin.setMessageOffset(Marquee.offset(distance: distance, at: elapsed, speed: speed, reduceMotion: reduce)) }
+            let window = skin.messageScrollPage
+            if distance > 0 {
+                skin.setMessageOffset(Marquee.offset(distance: distance, window: window, at: elapsed, speed: speed, reduceMotion: reduce))
+            }
             updateChrome(now: now)
             if isGrown || messageCancellable { updateInteractivity(pointer: NSEvent.mouseLocation) }
-            if recordingStart == nil, !isGrown, !messageCancellable, distance == 0 || elapsed > Marquee.duration(distance: distance, speed: speed, reduceMotion: reduce) { stopLink() }
+            if recordingStart == nil, !isGrown, !messageCancellable,
+                distance == 0 || elapsed > Marquee.duration(distance: distance, window: window, speed: speed, reduceMotion: reduce)
+            {
+                stopLink()
+            }
         case .hidden:
             if isGrown { updateInteractivity(pointer: NSEvent.mouseLocation) } else { stopLink() }
         }

@@ -9,24 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
+- `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
+- `mouthtype --help` says which commands need automation on and how to turn it on.
+- The website has its own page-not-found page, and the docs one links to the docs home and search.
+
 ### Fixed
 
+- On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
+- On Mac, the recording clock no longer crowds the buttons or the level meter at ten minutes, and the Hi-Fi padlock stays up while a locked take keeps recording.
+- On Mac, long messages on the recording bar stay readable to the end with Reduce Motion on, and a long error no longer bends the light Matrix screen.
 - The website's speed test no longer runs your typed words off the card, and an old error clears when you start again.
 - `mouthtype transcribe` now names the file it can't open and says whether it's missing or you lack permission.
-- On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
 - The history and storage note on Mac said new limits applied at the next launch. They also apply about every six hours, and the note now says so.
 - A failed dictionary export on Mac showed a success checkmark. It now shows an error.
 - Setup and the microphone test on Mac now say what's wrong with the microphone and what to do, instead of a raw system error.
 - The microphone settings on Mac said a device change during a take cancels it. Recording stops there, what was recorded is kept, and you're asked whether to insert it.
 - AI transforms on Mac now tell you to choose and download the Thorough model. The old message could send you to the wrong download.
 - On Mac, the confirm button for deleting a take on Home now has the same spoken name as its label, so Voice Control can press it.
-
-### Changed
-
-- `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
-- `mouthtype --help` says which commands need automation on and how to turn it on.
-- The website has its own page-not-found page, and the docs one links to the docs home and search.
-- The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
 
 ## [0.14.0] - 2026-12-28
 

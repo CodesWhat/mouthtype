@@ -4,8 +4,9 @@ import Testing
 
 /// Writes each skin's delivery card at each size and appearance to PNG files when `MOUTHTYPE_CARD_PREVIEWS` names a
 /// directory: a paste-failed card with its transcript, a question, the Undo countdown, a recovered (good news) card, the Accessibility,
-/// paste-didn't-land and microphone cards, and for Matrix and Minimal the grown pill. Everything renders offscreen. The real glass material doesn't, so Glass shows a flat tint in its place,
-/// which approximates the material and is not it.
+/// paste-didn't-land and microphone cards, and for Matrix and Minimal the grown pill. A card with a countdown is written
+/// again half way through it. Everything renders offscreen. The real glass material doesn't, so Glass shows a flat tint in
+/// its place, which approximates the material and is not it.
 @MainActor
 @Suite struct CardPreviewTests {
     private static let backing: CGFloat = 2
@@ -64,13 +65,15 @@ import Testing
     }
 
     /// A card in its own panel (Classic, Hi-Fi, Glass, and under the Notch tab). The bar is quiet under it.
-    private func separate(_ kind: PillSkinKind, scale: PillScale, scene: Scene, look: Look, environment: GlassPillEnvironment) throws -> CGImage {
+    private func separate(
+        _ kind: PillSkinKind, scale: PillScale, scene: Scene, look: Look, environment: GlassPillEnvironment, spent: Double = 0
+    ) throws -> CGImage {
         let k = scale.factor
         let card = scene.card
         let view = DeliveryCardView(frame: .zero, environment: environment)
         view.configure(style: kind.cardStyle, scale: scale, embedded: false)
         view.appearance = NSAppearance(named: look.appearance)
-        view.render(CardViewState(card: card), typography: Typography.current())
+        view.render(CardViewState(card: card), typography: Typography.current(), countdownStart: start(card, spent: spent))
         view.refreshBackdrop()
         let size = view.render(CardViewState(card: card), typography: Typography.current())
         let canvasSize = CGSize(width: size.width + 24, height: size.height + 8)
@@ -96,14 +99,19 @@ import Testing
         return try #require(context.makeImage())
     }
 
+    /// When a countdown began for `spent` of it to have run by now.
+    private func start(_ card: DeliveryCard, spent: Double) -> CFTimeInterval {
+        CACurrentMediaTime() - (card.countdown ?? 0) * spent
+    }
+
     /// The pill grown into its card, with the readout row at the bottom.
-    private func grown(_ kind: PillSkinKind, scale: PillScale, scene: Scene, look: Look) throws -> CGImage {
+    private func grown(_ kind: PillSkinKind, scale: PillScale, scene: Scene, look: Look, spent: Double = 0) throws -> CGImage {
         let k = scale.factor
         let card = scene.card
         let view = DeliveryCardView(frame: .zero)
         view.configure(style: kind.cardStyle, scale: scale, embedded: true)
         view.appearance = NSAppearance(named: look.appearance)
-        view.render(CardViewState(card: card), typography: Typography.current())
+        view.render(CardViewState(card: card), typography: Typography.current(), countdownStart: start(card, spent: spent))
         let face = view.faceSize
         let readout = try #require(view.readout)
         let canvasSize = CGSize(width: face.width + 48 * k, height: PillGeometry.verticalMargin + face.height + 30 * k + 24 * k)
@@ -145,6 +153,17 @@ import Testing
                         }
                         #expect(image.width > 0 && image.height > 0)
                         if let directory { try write(image, to: directory, name: "\(kind.rawValue)-\(size)-\(scene.rawValue)-\(look.rawValue)") }
+                        guard scene.card.countdown != nil else { continue }
+                        let halfway: CGImage
+                        if kind.cardStyle.mergesIntoPill {
+                            halfway = try grown(kind, scale: scale, scene: scene, look: look, spent: 0.5)
+                        } else {
+                            let environment = GlassPillEnvironment(materialAvailable: { true }, reduceTransparency: { false }, backdrop: { _ in look.backdrop })
+                            halfway = try separate(kind, scale: scale, scene: scene, look: look, environment: environment, spent: 0.5)
+                        }
+                        if let directory {
+                            try write(halfway, to: directory, name: "\(kind.rawValue)-\(size)-\(scene.rawValue)-halfway-\(look.rawValue)")
+                        }
                     }
                     let solid = GlassPillEnvironment(materialAvailable: { true }, reduceTransparency: { true }, backdrop: { _ in nil })
                     let image = try separate(.glass, scale: scale, scene: scene, look: look, environment: solid)

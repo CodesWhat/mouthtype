@@ -242,7 +242,7 @@ final class HiFiCardView: NSView {
             let view = HiFiButtonView(frame: viewRect(layout.buttons[index]))
             view.assets = assets
             view.isPrimary = index == 0
-            view.litHex = palette.text
+            view.litHex = palette.label
             view.isActive = !new.copied
             view.onClick = { [weak self] in self?.onAction?(action) }
             addSubview(view)

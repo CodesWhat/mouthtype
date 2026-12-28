@@ -15,6 +15,8 @@ final class HiFiPillView: NSView, PillSkinView {
 
     static let fadeIn: TimeInterval = 0.12
     static let fadeOut: TimeInterval = 0.16
+    /// The least room between the meter and the clock or padlock.
+    private static let clearance: CGFloat = 3
     private var travel: CGFloat { 6 * pillSize.height / Self.smallSize.height }
 
     /// Holds the pill and is what the show and hide animations fade and move.
@@ -24,6 +26,8 @@ final class HiFiPillView: NSView, PillSkinView {
     private let pill = CALayer()
     private let cover = CALayer()
     private var segments: [[CALayer]] = []
+    /// The window colour over the last meter column while it makes room; the column's unlit cells are painted into the chassis.
+    private let meterCover = CALayer()
     private let timer = CALayer()
     private let padlock = CALayer()
     private let glow = CALayer()
@@ -72,6 +76,7 @@ final class HiFiPillView: NSView, PillSkinView {
     private(set) var messageScrollDistance = 0
     /// Quicker than the other skins' because the faces are wider, and quickest at Large, whose face is wider still.
     var messageScrollSpeed: Double { layout.size.h >= 2 * Int(Self.smallSize.height) ? 65 : 46 }
+    var messageScrollPage: Int { layout.text.message.maxWidth }
 
     init(frame: NSRect, assets: PillAssets, readout: PillReadoutColour = .default) {
         self.readout = readout
@@ -104,6 +109,13 @@ final class HiFiPillView: NSView, PillSkinView {
                 return segment
             }
         }
+
+        meterCover.backgroundColor = PillLayout.color(hex: layout.colors.windowBackground)
+        if let column = layout.meter.segments.last {
+            meterCover.frame = column.map { layerFrame(of: $0) }.reduce(CGRect.null) { $0.union($1) }
+        }
+        meterCover.isHidden = true
+        pill.addSublayer(meterCover)
 
         add(pill, sprite: "led_glow", into: glow)
         add(pill, sprite: "led_off", into: led)
@@ -234,6 +246,12 @@ final class HiFiPillView: NSView, PillSkinView {
     /// Where the padlock sits, for tests.
     var padlockFrame: CGRect { padlock.frame }
     var showsPadlock: Bool { !padlock.isHidden }
+    /// The meter columns still on show, in the pill layer.
+    var meterFrame: CGRect {
+        segments.dropLast(meterCover.isHidden ? 0 : 1).flatMap { $0 }.reduce(CGRect.null) { $0.union($1.frame) }
+    }
+    /// The window the message scrolls through, in the pill layer.
+    var messageFrame: CGRect { messageClip.frame }
     /// The word in the window ("PAUSED" or "WORKING"), nil while there is none; its frame in the pill layer.
     var windowWord: String? { word.isHidden ? nil : mode == .paused ? "PAUSED" : "WORKING" }
     var windowWordFrame: CGRect { word.frame }
@@ -310,23 +328,27 @@ final class HiFiPillView: NSView, PillSkinView {
         refreshMarks()
     }
 
-    /// The padlock and the clock, which only some modes leave room for.
+    /// The padlock and the clock, which only some modes leave room for, and the meter column that makes way for them.
     private func refreshMarks() {
         withoutActions {
-            let clockShows = mode == .meter || (mode == .paused && layout.pausedTimer)
-            timer.isHidden = !(clockShows && timerSeconds != nil)
-            // The padlock stays off a paused window, and steps aside for a clock wide enough to push it onto the meter.
-            let meterEnd = layout.meter.segments.last?.first.map { $0.x + $0.w } ?? 0
-            padlock.isHidden = !(mode == .meter && isLocked && padlock.frame.minX > CGFloat(meterEnd))
+            let clockShows = (mode == .meter || (mode == .paused && layout.pausedTimer)) && timerSeconds != nil
+            timer.isHidden = !clockShows
+            // The padlock stays off a paused window.
+            let lockShows = mode == .meter && isLocked && layout.sprites["padlock"] != nil
+            padlock.isHidden = !lockShows
+            let meterEnd = layout.meter.segments.last?.first.map { CGFloat($0.x + $0.w) } ?? 0
+            let starts = [clockShows ? timer.frame.minX : nil, lockShows ? padlock.frame.minX : nil].compactMap { $0 }
+            meterCover.isHidden = !(mode == .meter && starts.contains { $0 < meterEnd + Self.clearance })
         }
     }
 
     /// `text` in the window in the readout colour: from `slot`, or centred when there is none.
     private func showWord(_ text: String, at slot: PillLayout.TextSlot?) {
         let message = layout.text.message
-        guard let font = assets.fonts[message.font],
-            let image = font.image(for: text, color: textColor)
-        else { return }
+        guard let face = assets.fonts[message.font] else { return }
+        var metrics = face.metrics
+        metrics.gap = slot?.gap ?? metrics.gap
+        guard let image = BitmapFont(metrics: metrics, atlas: face.atlas).image(for: text, color: textColor) else { return }
         let x = slot.flatMap { layout.pausedTimer ? $0.x : nil } ?? layout.window.x + (layout.window.w - image.width) / 2
         withoutActions {
             word.contents = image
@@ -523,10 +545,13 @@ final class HiFiPillView: NSView, PillSkinView {
         messageColor = color
         var image = font.image(for: text, color: color)
         // A word too wide for the pill's face but not for the medium one ("Cancelled" at Small) is drawn whole in that.
+        var drop = 0
         if !isError, let wide = image?.width, wide > slot.maxWidth,
             let medium = assets.fonts["fm"]?.image(for: text, color: color), medium.width <= slot.maxWidth
         {
             image = medium
+            // The medium face sits a point high in its own cell.
+            drop = 1
         }
         messageWidth = image?.width ?? 0
         let sign = isError ? assets.sprites["warn"].flatMap { HiFiCanvas.tinted($0, color) } : nil
@@ -535,7 +560,7 @@ final class HiFiPillView: NSView, PillSkinView {
         let height = image?.height ?? rows
         withoutActions {
             messageClip.frame = layerFrame(
-                of: PillLayout.Rect(x: slot.x, y: slot.y - (height - rows) / 2, w: slot.maxWidth, h: height))
+                of: PillLayout.Rect(x: slot.x, y: slot.y - (height - rows) / 2 + drop, w: slot.maxWidth, h: height))
             messageText.contents = image
             warnSign.contents = sign
             warnSign.isHidden = sign == nil
