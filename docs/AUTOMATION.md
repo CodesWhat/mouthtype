@@ -1,10 +1,8 @@
 # Automation
 
-Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription, an opt-in MCP server over stdio and an opt-in [local API](#local-api-unreleased). The Mouthtype app never opens a port. Only `mouthtype serve` listens on one, on 127.0.0.1, while you run it.
+Use `mouthtype://` links to control the Mac app. The `mouthtype` command also supports local file transcription, an opt-in MCP server over stdio and an opt-in [local API](#local-api). The Mouthtype app never opens a port. Only `mouthtype serve` listens on one, on 127.0.0.1, while you run it.
 
-Mouthtype can also [run your own script](#run-a-script-unreleased) when you dictate.
-
-The scheme comes from `CFBundleURLTypes` in the built app.
+Mouthtype can also [run your own script](#run-a-script) when you dictate.
 
 ## Turn it on
 
@@ -19,7 +17,7 @@ defaults write com.codeswhat.mouthtype automationEnabled -bool true
 
 Turn it off with `defaults delete com.codeswhat.mouthtype automationEnabled`. A refused URL does nothing, shows "Automation is off" in the pill and is logged (Console, subsystem `com.codeswhat.mouthtype`, category `app`).
 
-## Local MCP server (unreleased)
+## Local MCP server
 
 Only connect a client you trust with your transcripts and local audio. The client receives tool results and may pass them to a remote model. It can also add saved spellings. The server has no HTTP endpoint.
 
@@ -28,17 +26,17 @@ Enable automation as shown above. Set your MCP client’s command to the absolut
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `search_history` | `query` | Up to 20 matching transcripts, newest first |
-| `last_take` | None | Last delivered text still in history |
+| `last_take` | None | Latest dictated transcript still saved in History, even if it didn't paste |
 | `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
 | `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
 
-History excludes secure fields. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
+Takes discarded for detected password fields are excluded. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
 
 The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
 
 A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
 
-## Local API (unreleased)
+## Local API
 
 `mouthtype serve` is a transcription API in OpenAI's format for programs on this Mac. It runs in the foreground until you press Ctrl-C or close the terminal, and listens on 127.0.0.1 only. There's no option for another address.
 
@@ -123,27 +121,27 @@ Errors use OpenAI's shape, `{"error":{"message","type","param","code"}}`.
 | `mouthtype://stop` | Stops a hands-free recording and delivers it. | Stop Dictation in the menu |
 | `mouthtype://toggle` | Stops a hands-free recording, or starts one when idle. | The toggle shortcut |
 | `mouthtype://cancel` | Cancels a hands-free recording. | Cancel Dictation in the menu |
-| `mouthtype://copy-last` | Copies the last delivered text. | Copy Last Take in the menu |
-| `mouthtype://paste-last` | Pastes the last delivered text. | Paste Last Take in the menu |
+| `mouthtype://copy-last` | Copies the latest take, even if it didn't paste. | Copy Last Take in the menu |
+| `mouthtype://paste-last` | Pastes the latest take. | Paste Last Take in the menu |
 | `mouthtype://open?page=<page>` | Shows that page in the Mouthtype window. `settings` or no page shows the window on whatever page it's on. | Settings in the menu |
 
 ### Pages
 
-The old page names keep working and go to their new homes.
+The old page names keep working.
 
-| Page | Opens | Legacy alias for |
+| Page | Opens | Also accepted |
 | --- | --- | --- |
 | `home` | Home | n/a |
-| `stats` | Stats | n/a |
-| `records` | Stats | Old name for Stats |
-| `spellings` | Dictionary | Old name for Dictionary |
-| `phrases` | Transforms | Old name for Transforms |
-| `transcribe` | Opens or focuses the Transcribe Audio File window, which is its own window and leaves the Mouthtype window where it is | n/a |
-| `writing` | Style | Old name for Style |
+| `dictionary` | Dictionary | `spellings` |
+| `transforms` | Transforms | `phrases` |
+| `style` | Style | `writing` |
+| `stats` | Stats | `records` |
+| `appearance` | Appearance | n/a |
+| `transcribe` | Opens or focuses the Transcribe File window, which is its own window and leaves the Mouthtype window where it is | n/a |
+| `settings` | The window on whatever page it's on | n/a |
 | `general` | The Settings modal on General | n/a |
 | `microphone` | The Settings modal on Microphone | n/a |
-| `appearance` | Appearance | n/a |
-| `diagnostics` | The Settings modal on Health | n/a |
+| `health` | The Settings modal on Health | `diagnostics` |
 
 Every verb goes through the same code as the menu and hotkeys, so the busy, permission, engine-readiness and secure-field checks still apply. Pasting still refuses secure fields and changed destinations. `stop` and `cancel` only act on a hands-free recording, same as the menu. While you're holding the dictation key, `start` and `toggle` do nothing, and two starts fired together begin one recording, and the second shows "Already starting" in the pill and is logged.
 
@@ -153,7 +151,9 @@ While you hold the dictation key, command notices are suppressed so the recordin
 
 ## Command line
 
-`scripts/mouthtype` is a shell wrapper around `open -g mouthtype://...`. A SwiftPM executable would add a build target and a signing step to forward a string to LaunchServices, and `open` already launches the app if it isn't running.
+The app doesn't install a `mouthtype` command, and neither does Homebrew. It's the script `scripts/mouthtype` in a checkout or the [source archive](https://mouthtype.app/source). The app can also run `transcribe`, `mcp` and `serve` itself, for example `/Applications/Mouthtype.app/Contents/MacOS/Mouthtype transcribe recording.wav`.
+
+For app controls, the script is a shell wrapper around `open -g mouthtype://...`. `open` launches the app if it isn't running.
 
 ```sh
 ln -s "$PWD/scripts/mouthtype" /usr/local/bin/mouthtype
@@ -173,6 +173,19 @@ URL commands run in order:
 - A command waits at most 10 seconds for the one before it, so a start that never returns can't hold up a later `stop` or `cancel` forever.
 - A `stop` or `cancel` that stops waiting this way is remembered by the start and applied the moment the recording comes up: `stop` ends and transcribes it, `cancel` discards it, and it is never left locked on.
 - A recording started this way stops with the dictation key and cancels with Esc, like one started from the keyboard.
+
+## Transcribe a file
+
+Use the script and app from the same build. The script looks for `/Applications/Mouthtype.app`. Set `MOUTHTYPE_APP` to the full path of the app bundle if you keep it elsewhere. File transcription works without the automation switch and has no URL equivalent.
+
+```sh
+mouthtype transcribe "Interview clip.m4a" --format vtt --speakers > captions.vtt
+mouthtype transcribe recording.wav --format json > transcript.json
+```
+
+Text is the default. Choose `txt`, `srt`, `vtt` or `json` with `--format`. JSON includes the transcription with word timings when available, duration in seconds, speaker turns and any speaker notice. Diagnostics go to standard error. Use a different output path from the input because the shell truncates a redirected file before starting Mouthtype.
+
+The command uses your dictation language. A first run can download speech models. Audio stays on your Mac. The same [file limits and speaker rules](FILE-TRANSCRIPTION.md) apply as in the app.
 
 ## Shortcuts
 
@@ -194,7 +207,7 @@ open -g "mouthtype://toggle"
 
 Or use Raycast's "Open URL" quicklink with `mouthtype://paste-last`.
 
-## Run a script (unreleased)
+## Run a script
 
 Choose a script under **Settings > Advanced > Files and automation** and Mouthtype runs it when a recording starts, stops and finishes. Choosing the file is what turns this on, so it doesn't need the automation switch. No link, command or settings file can choose it.
 
@@ -224,7 +237,9 @@ A quick tap, and the first tap of a double-tap, is a take too: it sends `started
 | `outcome` | On `finished`: `inserted` (Mouthtype sent the text to the app, not that it checked it landed), `kept` (the text waits on a card, or only part of it went in), `empty`, `cancelled` or `failed` |
 | `text` | On `finished`, for `inserted` and `kept`, and only with **Include the text** on |
 
-For a take that started in, was released in or was discarded for a password field, `app` is `null`, `text` is never sent and `outcome` is `empty`. The same goes for a take cancelled or cut off by a lost microphone while you were in one, and for an **Undo** or **Insert** pressed or delivered there. A take that starts or ends with the screen locked or asleep, or is run again then, sends no app and no text either. When Mouthtype can't tell whether a password field was involved, it also sends no app and no text. With macOS Secure Input on, that's any take where it can't see that you started and released in an ordinary text field. `started` only knows the field you started in, so it can name the app of a take that's later released in a password field.
+Once Mouthtype spots a password field, or can't read a field well enough to check, later events send `app` as `null` and leave out `text`. Earlier events may already have named the app: `started` only knows the field you started in, and `stopped` can go out before Mouthtype checks where the words will go.
+
+For a take that started in, was released in or was discarded for a password field, `finished` has `outcome: empty`. The same goes for a take cancelled or cut off by a lost microphone while you were in one, and for an **Undo** or **Insert** pressed or delivered there. A take that starts or ends with the screen locked or asleep, or is run again then, sends no app and no text either. If the screen locks after you release the shortcut, an opted-in script may still receive the finished transcript. With macOS Secure Input on, Mouthtype only counts a field as checked when it can see it's ordinary text.
 
 A terminal's `sudo` password prompt can look like ordinary text, even with Secure Input on. A dictation there can send the script the terminal as `app`, even with **Include the text** off, and the words too when it's on.
 
@@ -259,4 +274,6 @@ It resumes after every recording, whether or not music was playing before. That 
 
 ## Privacy
 
-Nothing leaves the Mac. The URL carries a verb and at most a page name, never text or audio. Recordings started this way show the normal pill and play the normal cues.
+A URL carries a verb and at most a page name, never text or audio. Recordings started this way show the normal pill and play the normal cues.
+
+Mouthtype transcribes and cleans up on your Mac. A script or MCP client you choose can receive transcripts and send them elsewhere. Programs using the optional local transcription API can receive transcripts of files they submit. That API only accepts connections from this Mac. Pause History only controls what Mouthtype saves.

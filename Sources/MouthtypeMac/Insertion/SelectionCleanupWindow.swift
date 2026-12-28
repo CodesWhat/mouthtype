@@ -96,7 +96,8 @@ struct SelectionCleanupView: View {
                             model.result, width: 580, minimum: 44,
                             maximum: max(44, min(240, (maximumContentHeight - 240) * 2 / 3 - 12)))
                     )
-                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    // A short screen has no height to spare.
+                    .padding(.horizontal, 6).padding(.vertical, compact ? 2 : 8)
                     .background(DesignPalette.surface, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.hair, lineWidth: 1))
                     .accessibilityIdentifier("selection-cleanup-preview")
@@ -113,8 +114,11 @@ struct SelectionCleanupView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.orange.opacity(0.55), lineWidth: 1))
                     .accessibilityElement(children: .combine).accessibilityIdentifier("selection-cleanup-refused")
             } else if !model.message.isEmpty, model.message != model.transformUnavailableReason {
-                Text(model.message).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if model.isTransforming { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                    Text(model.message).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             HStack(spacing: 8) {
                 Button("Cancel", action: close).buttonStyle(.designSecondary)
@@ -227,9 +231,9 @@ private struct TransformChip: View {
         Text(title).font(DesignFont.sans(12.5, .medium))
             .foregroundStyle(active ? DesignPalette.accentText : DesignPalette.ink2)
             .padding(.horizontal, 12).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 14).fill(active ? DesignPalette.accentSoft : DesignPalette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(active ? DesignPalette.accentMark : DesignPalette.hair, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .background(Capsule(style: .circular).fill(active ? DesignPalette.accentSoft : DesignPalette.surface))
+            .overlay(Capsule(style: .circular).strokeBorder(active ? DesignPalette.accentMark : DesignPalette.hair, lineWidth: 1))
+            .contentShape(Capsule(style: .circular))
             .onTapGesture { if enabled { action() } }
             .opacity(enabled || active ? 1 : 0.45)
             .accessibilityElement(children: .ignore).accessibilityLabel(title)

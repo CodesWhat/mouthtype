@@ -95,9 +95,15 @@ struct ScriptRunner: HookRunning {
             posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0) == 0,
             posix_spawn_file_actions_addchdir(&actions, directory) == 0
         else { return nil }
-        let argv: [UnsafeMutablePointer<CChar>?] = [script, event].map { strdup($0) } + [nil]
-        let envp: [UnsafeMutablePointer<CChar>?] =
-            Self.environmentKeys.compactMap { key in environment[key].map { strdup("\(key)=\($0)") } } + [nil]
+        let arguments: [String] = [script, event]
+        let variables: [String] = Self.environmentKeys.compactMap { (key: String) -> String? in
+            guard let value = environment[key] else { return nil }
+            return "\(key)=\(value)"
+        }
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { (argument: String) -> UnsafeMutablePointer<CChar>? in strdup(argument) }
+        argv.append(nil)
+        var envp: [UnsafeMutablePointer<CChar>?] = variables.map { (variable: String) -> UnsafeMutablePointer<CChar>? in strdup(variable) }
+        envp.append(nil)
         defer { (argv + envp).forEach { free($0) } }
         var child: pid_t = 0
         guard posix_spawn(&child, script, &actions, &attributes, argv, envp) == 0 else { return nil }

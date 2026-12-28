@@ -18,6 +18,8 @@ public enum SilentTakeKind: Equatable, Sendable {
 
     public static func classify(_ features: AudioFeatures) -> SilentTakeKind {
         if features.peakDb < noSignalPeakDb { return .noSignal }
+        // Soft enough that only `QuietSpeech` let it through. One that still came back empty gets the card.
+        if features.quiet { return .noSpeech }
         if features.voicedMs <= 0 { return .noSpeech }
         if features.voicedMs < tooShortVoicedMs { return .tooShort }
         return .spoke

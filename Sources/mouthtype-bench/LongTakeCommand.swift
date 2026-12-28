@@ -87,6 +87,7 @@ struct LongTakeCommand: AsyncParsableCommand {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         let archive = AudioArchive(supportDirectory: work)
 
+        BenchEngines.protectInstalledModel(for: engine)
         let transcriber = try EngineCatalog.make(id: engine)
         let parakeet = transcriber as? ParakeetEngine
         try await transcriber.prepare()

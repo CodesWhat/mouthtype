@@ -880,7 +880,7 @@ struct InputChange {
 
     func addApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier else {
-            appStylesError = "That application has no readable bundle identifier."
+            appStylesError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         let appName =
@@ -1031,7 +1031,7 @@ struct InputChange {
 
     func addTypedDeliveryApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            typedDeliveryError = "That application has no readable bundle identifier."
+            typedDeliveryError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         typedDeliveryError = nil
@@ -1067,7 +1067,7 @@ struct InputChange {
 
     func addFormattedPasteApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            formattedPasteError = "That application has no readable bundle identifier."
+            formattedPasteError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         formattedPasteError = nil
@@ -1121,7 +1121,7 @@ struct InputChange {
 
     func addSendAfterInsertApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            sendAfterInsertError = "That application has no readable bundle identifier."
+            sendAfterInsertError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         sendAfterInsertError = nil

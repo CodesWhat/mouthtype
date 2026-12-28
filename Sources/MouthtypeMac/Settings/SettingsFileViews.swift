@@ -127,7 +127,7 @@ struct SettingsImportView: View {
             }
         }
         var rows = section("Settings that will change", changes, count: plan.changes.count)
-        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
+        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", favored while recognizing" : "")") })
         rows += section("New phrases", plan.phrases.map { .entry(ShownText.line($0.trigger), ShownText.block($0.expansion)) })
         rows += section("Kept as they are", plan.kept.map { entry($0.label, $0.reason) })
         rows += section("Skipped", plan.skipped.map { entry($0.label, $0.reason) })
@@ -200,7 +200,7 @@ struct SettingsImportView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text(transfer.result == nil ? "Nothing changes until you import." : "")
+            Text(footnote)
                 .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -214,6 +214,9 @@ struct SettingsImportView: View {
             }
         }
     }
+
+    /// Only said while there's something to import.
+    var footnote: String { transfer.canImport ? "Nothing changes until you import." : "" }
 
     private func line(_ text: String, color: Color) -> some View {
         Text(text).font(DesignFont.sans(reading.detail)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)

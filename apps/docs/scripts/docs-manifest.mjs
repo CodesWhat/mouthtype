@@ -59,7 +59,7 @@ export const pages = [
     src: "docs/FILE-TRANSCRIPTION.md",
     dest: "transcribe-audio-files",
     title: "Transcribe audio files",
-    description: "Turn one WAV, AIFF or M4A file into raw text, entirely on your Mac.",
+    description: "Turn audio and video files into raw text, entirely on your Mac.",
   },
   {
     src: "docs/guides/automation.md",
@@ -139,7 +139,7 @@ export const pages = [
     src: "docs/LANGUAGES.md",
     dest: "reference/languages",
     title: "Languages",
-    description: "The 25 supported languages, Auto-detect, and what cleanup runs in each.",
+    description: "The 38 supported languages, Auto-detect, and what cleanup runs in each.",
   },
   {
     src: "docs/SPOKEN-COMMANDS.md",
@@ -223,6 +223,7 @@ export const folders = {
     title: "Reference",
     pages: [
       "settings",
+      "languages",
       "spoken-commands",
       "known-limits",
       "security",

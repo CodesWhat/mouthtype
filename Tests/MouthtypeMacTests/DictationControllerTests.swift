@@ -589,6 +589,11 @@ private final class FakePill: DictationPill {
         onShowProcessing?()
     }
     private(set) var cancellableMessages: [PillMessage] = []
+    private(set) var clickActions: [@MainActor () -> Void] = []
+    func showClickableMessage(_ message: PillMessage, duration: TimeInterval, onClick: @escaping @MainActor () -> Void) {
+        clickActions.append(onClick)
+        showMessage(message, duration: duration)
+    }
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
         cancellableMessages.append(message)
         showMessage(message, duration: duration)
@@ -868,6 +873,24 @@ private func attachDesktop(to rig: Rig) -> FakeDesktop {
     inserter.liveScreenAway = { state.locked == true }
     rig.inserter.desktop = inserter
     return desktop
+}
+
+/// 0.5 s silence, then five 100 ms bursts at about -48 dBFS, which pass only as soft speech.
+private func capturedSoft() -> CapturedAudio {
+    var audio = capturedTone()
+    let burst = (0..<1_600).map { 0.0056 * sin(Float($0) * 2 * .pi * 220 / 16_000) } + [Float](repeating: 0, count: 1_600)
+    audio.samples = [Float](repeating: 0, count: 8_000) + [Float]((0..<5).map { _ in burst }.joined())
+    audio.audioMs = 1_500
+    return audio
+}
+
+/// Four 10 ms clicks 100 ms apart, then `capturedSoft` with its speech 1.5 s later. The clicks pass the guard on their own.
+private func capturedClicksThenSoft() -> CapturedAudio {
+    var audio = capturedSoft()
+    let click = [Float](repeating: 0.5, count: 160) + [Float](repeating: 0, count: 1_440)
+    audio.samples = [Float]((0..<4).map { _ in click }.joined()) + [Float](repeating: 0, count: 16_000) + audio.samples
+    audio.audioMs = Double(audio.samples.count) / 16
+    return audio
 }
 
 @MainActor
@@ -2499,7 +2522,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("engine.transcribe"))
         #expect(rig.store.finishes.map(\.0) == [.failed])
         let last = rig.pill.messages.last
-        #expect(last?.headline == "Speech engine unavailable")
+        #expect(last?.headline == "Speech model unavailable")
         #expect(last?.detail?.hasPrefix("Audio saved") == true)
     }
 
@@ -2586,7 +2609,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("engine.transcribe"))
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.clock.sleeperCount == 0)
-        #expect(rig.pill.messages.last?.headline == "Speech engine unavailable")
+        #expect(rig.pill.messages.last?.headline == "Speech model unavailable")
         #expect(rig.pill.messages.last?.detail == "Try again")
     }
 
@@ -2749,7 +2772,7 @@ private final class FakeCorrections: CorrectionObserving {
         let rig = Rig()
         rig.engine.readiness = .failed
         await rig.controller.handle(.pressed(at: keyDown))
-        #expect(rig.log.all == ["pill.message:Speech engine unavailable"])
+        #expect(rig.log.all == ["pill.message:Speech model unavailable"])
         #expect(rig.controller.phase == .idle)
     }
 
@@ -3570,6 +3593,20 @@ private final class FakeCorrections: CorrectionObserving {
         let idle = Rig()
         idle.controller.showNotice(PillMessage("Copied"))
         #expect(idle.pill.messages.map(\.headline) == ["Copied"])
+    }
+
+    @Test func aNoticeKeepsItsClickOnlyWhenItGetsThePill() async {
+        var opened = 0
+        let idle = Rig()
+        idle.controller.showNotice(AppDelegate.automationOffNotice) { opened += 1 }
+        #expect(idle.pill.messages == [AppDelegate.automationOffNotice])
+        idle.pill.clickActions.last?()
+        #expect(opened == 1)
+
+        let hands = Rig()
+        await hands.lockIn()
+        hands.controller.showNotice(AppDelegate.automationOffNotice) { opened += 1 }
+        #expect(hands.pill.clickActions.isEmpty && hands.pill.notices == ["Automation is off"])
     }
 
     @Test(arguments: [true, false])
@@ -5375,6 +5412,21 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.first?.finalText == "Hello world.")
     }
 
+    /// The controller asks for no Return at all, so an app on the send list gets none.
+    @Test func aSoftTakeIsDeliveredAndAsksForNoReturn() async {
+        #expect(AudioFeatures.compute(samples: capturedSoft().samples).quiet)
+        let rig = Rig(audio: capturedSoft())
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    @Test func softSpeechBehindClicksIsDelivered() async {
+        let rig = Rig(audio: capturedClicksThenSoft())
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Hello world."])
+    }
+
     @Test func undoNeverAsksForAReturn() async {
         let rig = Rig()
         await rig.controller.handle(.pressed(at: keyDown))
@@ -5547,6 +5599,23 @@ private final class SlowCapture: DictationCapturing {
 
     @Test func aTakeEndingInThePhraseIsCutAndAsksForASend() async {
         let rig = Rig(spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good."])
+        #expect(rig.inserter.sendRequests == [true])
+    }
+
+    @Test func aSoftTakeKeepsThePhraseAndNeverSends() async {
+        let rig = Rig(audio: capturedSoft(), spokenSend: phrases)
+        rig.engine.texts = ["Sounds good, send it."]
+        await rig.dictate()
+        #expect(rig.inserter.delivered == ["Sounds good, send it."])
+        #expect(rig.inserter.returnsPressed.isEmpty)
+    }
+
+    /// The clicks pass the guard on their own, so the take isn't `quiet` and the phrase works as it did before.
+    @Test func softSpeechBehindClicksStillSendsOnThePhrase() async {
+        let rig = Rig(audio: capturedClicksThenSoft(), spokenSend: phrases)
         rig.engine.texts = ["Sounds good, send it."]
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Sounds good."])

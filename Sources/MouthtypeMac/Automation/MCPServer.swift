@@ -127,7 +127,7 @@ public final class MCPServer {
         var description: String {
             switch self {
             case .search: "Search up to 20 matching saved transcripts, newest first."
-            case .last: "Read the last delivered take still in history."
+            case .last: "Read the latest take still in History, even if it didn't paste."
             case .spelling: "Add a saved spelling without replacing an existing entry."
             case .file: "Transcribe a local audio or video file without saving it in history."
             }

@@ -55,7 +55,7 @@ struct DesignEyebrow: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).designEyebrow().padding(.leading, 4).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+        Text(text).designEyebrow().fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -68,7 +68,8 @@ struct DesignSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            DesignEyebrow(eyebrow)
+            // Lines the label up with the footer note; on its own an eyebrow starts where the text around it does.
+            DesignEyebrow(eyebrow).padding(.leading, 4)
             DesignCard(content: content)
             if let footer {
                 Text(footer).font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
@@ -379,12 +380,15 @@ struct DesignSegmented<Value: Hashable>: View {
                     selection = choice.value
                 } label: {
                     HStack(spacing: 6) {
-                        if let dot = choice.dot { Circle().fill(dot).frame(width: 9, height: 9) }
+                        // The ring keeps a pale dot, such as cool white, visible on a light ground.
+                        if let dot = choice.dot {
+                            Circle().fill(dot).overlay { Circle().strokeBorder(DesignPalette.ink3, lineWidth: 1) }.frame(width: 9, height: 9)
+                        }
                         Text(choice.label).font(DesignFont.sans(large ? 13.5 : reading.detail, selected ? .medium : .regular))
                             .foregroundStyle(selected ? DesignPalette.ink : reading.secondary).fixedSize()
                     }
                     .padding(.horizontal, 12).frame(minHeight: 24)
-                    .background { if selected { RoundedRectangle(cornerRadius: 6).fill(DesignPalette.surface).shadow(color: .black.opacity(0.12), radius: 0.5, y: 1) } }
+                    .background { if selected { RoundedRectangle(cornerRadius: 6).fill(DesignPalette.segment).shadow(color: .black.opacity(0.12), radius: 0.5, y: 1) } }
                     .contentShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)

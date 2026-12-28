@@ -78,8 +78,21 @@ import Testing
         #expect(catalog.search("password fields").contains { $0.id == .sendApps })
         #expect(catalog.search("split pastes stay plain").map(\.id) == [.formattedApps])
         #expect(catalog.search("Mouthtype doesn't wait for it").map(\.id) == [.runScript])
-        #expect(catalog.search("device change during recording").map(\.id) == [.microphonePriority])
-        #expect(catalog.search("either limit is reached").map(\.id) == [.keepText, .keepAudio, .audioSize])
+        #expect(catalog.search("recording stops there").map(\.id) == [.microphonePriority])
+        #expect(catalog.search("cleared for good").map(\.id) == [.keepText, .keepAudio, .audioSize])
+    }
+
+    @Test func recordingLimitRowsAndPopupsShareATitle() {
+        let catalog = SettingsCatalog(model: model("PanelLimits"), actions: SettingsActions())
+        #expect(AudioRetentionSection.ageTitle == "Keep recordings for" && AudioRetentionSection.sizeTitle == "Recording size limit")
+        #expect(catalog.search(AudioRetentionSection.ageTitle).first?.title == AudioRetentionSection.ageTitle)
+        #expect(catalog.search(AudioRetentionSection.sizeTitle).first?.title == AudioRetentionSection.sizeTitle)
+    }
+
+    @Test func theOldNameStillFindsTheTrophiesSetting() {
+        let catalog = SettingsCatalog(model: model("PanelTrophies"), actions: SettingsActions())
+        #expect(catalog.search("achievements").map(\.id) == [.achievements])
+        #expect(catalog.search("achievements").first?.title == "Show trophies")
     }
 
     @Test func importedHistoryIsFoundBeforeAdvancedHasBeenOpened() async throws {
@@ -95,6 +108,7 @@ import Testing
         let (_, window) = SettingsRender.host(SettingsModalView(model: model), dark: false, size: NSSize(width: 960, height: 640))
         defer { withExtendedLifetime(window) {} }
         #expect(await awaitCondition { model.historyImport.importedCount == 1 })
+        // The note under the recording limits mentions imported takes too, and the row named for them still comes first.
         #expect(SettingsCatalog(model: model, actions: SettingsActions()).search("remove imported").first?.id == .importedHistory)
     }
 

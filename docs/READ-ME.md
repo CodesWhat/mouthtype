@@ -1,4 +1,4 @@
-# Mouthtype 0.13.8
+# Mouthtype 0.14.0
 
 Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak, release, and clean text is pasted where you're typing. Recognition and cleanup run on your Mac.
 
@@ -7,14 +7,27 @@ Local dictation for Apple Silicon Macs running macOS 26 or later. Hold Fn, speak
 1. Download the DMG from https://mouthtype.app/download and open it.
 2. Drag Mouthtype.app into Applications. Quit an older running Mouthtype before replacing it.
 3. Open Mouthtype from Applications.
-4. Follow Set Up Mouthtype, one step at a time. Allow Microphone access, then grant Accessibility in System Settings and return to the app. A permission moves on by itself once granted; press Continue for the rest. Reopen setup from Settings → Health → Set Up Mouthtype if you defer it.
+4. Follow Set Up Mouthtype, one step at a time. Allow Microphone access, then grant Accessibility in System Settings and return to the app. A permission moves on by itself once granted; press Continue for the rest. Accessibility is optional. Choose **Continue without it** and Mouthtype normally copies your dictation for you to paste with ⌘V, using a shortcut with ⌘, ⌥ or ⌃, or a function key. Reopen setup from Settings → Health → Set Up Mouthtype if you defer it.
 5. Wait for the speech model to download and prepare. Downloads need internet access; transcription and cleanup run on your Mac. Basic cleanup works without a cleanup-model download. Optional Fast is roughly 1.4 GB; Thorough is roughly 5.2 GB.
-6. Click a blank TextEdit document. Hold Fn, say a sentence, then release. Wait for text to appear. Dictate another sentence without clicking or typing between takes. Confirm one insertion per take and a space between them.
+6. Click a blank TextEdit document. With Accessibility and the default shortcut, hold Fn, say a sentence, then release and wait for the text. Without Accessibility, use the shortcut you picked in Setup, then press ⌘V. Dictate another sentence without clicking or typing between takes. Confirm one insertion per take and a space between them.
 
 > [!NOTE]
 > This distribution is Developer ID signed and notarized. If macOS rejects it, record the exact message; do not disable Gatekeeper.
 
 The app’s Resources folder contains these notes and its license. Corresponding release source is available from https://mouthtype.app/source; the development repository is at https://github.com/CodesWhat/mouthtype.
+
+## What changed in 0.14.0
+
+- New: dictate without Accessibility. Mouthtype normally copies your dictation and you press ⌘V. It can't identify password fields in this mode, so don't dictate passwords.
+- New: a take can run for 60 minutes of active recording, and you can pause and resume it. The limit is 20 if Whisper is selected or filling in when it starts.
+- New: translate a take as you dictate, edit your last take or draft in an empty field by voice (needs Accessibility and the Thorough model), and run a saved take again with other settings.
+- New: transcribe several audio and video files at once, up to 2 hours and 4 GB each, or one from Terminal.
+- New: ten more languages in Beta. Nobody fluent has checked them yet.
+- New: import history and word lists from other apps, move your settings to another Mac and paste Markdown as formatting in apps you choose.
+- New: a local MCP server, a local transcription API and your own script when you dictate. A script or MCP client can receive your words and send them elsewhere. The `mouthtype` command is a script in the source archive, not part of the app.
+- Changed: Settings, Setup and the main window are redrawn, and the recording pill is bigger.
+
+The [changelog](https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md) has the full list, including fixes.
 
 ## What changed in 0.13.8
 
@@ -324,16 +337,16 @@ Synthetic recognition checks cover clean/noisy speech and a repeated 19-minute c
 
 ## Shortcuts and Settings
 
-Open **Settings…** to change the dictation shortcut, recording behavior, microphone and sounds on General, launch at login on Mac, and the cleanup level and models on Style.
+Open **Settings…** to change the dictation shortcut, recording behavior, sounds on General, the microphone on Microphone, launch at login on Mac, and the cleanup level and models on Style.
 
 | Setting | Where | What |
 | --- | --- | --- |
 | Recording behavior | General | **Hold to talk** is the default. **Press to toggle** starts recording on one press and stops and inserts on the next. Changing behavior cancels an active recording. |
-| Microphone | General | System Default, a named microphone or an opt-in Priority list. A change applies to the next take. |
+| Microphone | Microphone | System Default, a named microphone or an opt-in Priority list. A change applies to the next take. |
 | Quiet other audio | General | Off, Lower or Mute, on supported output devices. Mute is the default from 0.4.0, and it stays Off for anyone who turned it off. |
 | Live words | General | Optional and off by default. Shows provisional words above the pill. |
 | Writing | Style | Cleanup level, global tone, saved spellings, phrases and optional per-app and website rules. |
-| Appearance | Appearance | Classic/Hi-Fi, Hi-Fi sizing and fonts. |
+| Appearance | Appearance | Pill style (Classic, Glass, Matrix, Minimal, Hi-Fi or Notch), pill size and position, and fonts. |
 | Health | Settings > Health | Model, permission and input status. |
 | Advanced | Settings > Advanced | The set-once options. |
 
@@ -347,7 +360,7 @@ Choose **Press to toggle** to press your shortcut once to start recording, relea
 - <kbd>Esc</kbd> cancels and offers Undo for five seconds. If <kbd>Esc</kbd> itself is your dictation shortcut, use the menu’s Cancel action.
 - Caps Lock uses press-to-start/press-to-stop even in Hold mode; its system Caps Lock state may also change.
 - Some system-reserved/media keys may be handled by macOS first.
-- Paste Last Take (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd>) pastes the last delivered take, and Copy Last Take (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd>) copies it.
+- Paste Last Take (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd>) pastes the latest take, and Copy Last Take (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd>) copies it.
 
 ### Shortcut recorder
 
@@ -371,7 +384,7 @@ Live words finishes through full transcription and inserts once. Preview work is
 - Website domains include subdomains; the most specific domain wins before the app rule and the default when the browser exposes its document URL. Missing URL support falls back, and URLs are not retained.
 - Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
 - Saved spellings supports Import CSV with name or heard,written headers. Review the preview and confirm before applying; malformed or conflicting rows block the import. More… also imports from Wispr Flow, VoiceInk, FluidVoice, TypeWhisper, Aqua Voice and plain word lists, and exports the Dictionary as CSV.
-- Formal removes swear words used as exclamations or emphasis at Basic, Fast and Thorough (Off bypasses cleanup). Thorough also swaps a swear noun for a plain word, while Basic and Fast only remove exclamations and emphasis; tone does not otherwise authorize paraphrasing.
+- Formal drops swearing used for emphasis and swaps swear nouns and verbs for a plain word, at Basic, Fast and Thorough (Off bypasses cleanup). Tone does not otherwise authorize paraphrasing.
 - Default appearance stays simple; Override individual fonts reveals independent Heading, Body and Readout choices.
 
 ## Clean selected text
@@ -388,16 +401,16 @@ Check the original field after Accept. See [writing tools](https://docs.mouthtyp
 
 ## Transcribe an audio file
 
-Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
+Choose **Transcribe File…** in the menu (it opens the Transcribe File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
 
 - Preparing and Transcribing show actual work stages.
-- Cancel, or close the Transcribe Audio File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
+- Cancel, or close the Transcribe File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
 - **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try Again** puts it back in line.
-- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes every finished transcript into one folder and never overwrites a file.
+- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
 - **Clear Finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
-Finish any dictation, selected-text editing or recovery before importing; new recording and recovery wait while a file is running or cancelling. An update waits to install while a file is running, cancelling or waiting, paused ones included, and while any transcript hasn't been copied or saved.
+Finish any dictation, selected-text editing or recovery before importing; new recording and recovery wait while a file is running or cancelling. While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.
 
 ## Updates
 
@@ -406,15 +419,16 @@ Finish any dictation, selected-text editing or recovery before importing; new re
 
 Use **Check for Updates…** in Mouthtype’s menu to check manually. Automatic update checks are on by default without a prompt; you can turn them off in Settings > Mac. Update checks and update downloads use HTTPS. They do not include your transcripts or recordings, and anonymous system profiling is disabled.
 
-Available updates show a notification and release notes. Choose installation in the app. Updates use signed archives, a signed feed and Developer ID signatures. Installation waits while dictation, recovery or file transcription is active, and while Transcribe Audio File has waiting files or a transcript you haven't copied or saved. Automatic silent installation is disabled. Do not remove your data folder when upgrading.
+Available updates show a notification and release notes. Choose installation in the app. Updates use signed archives, a signed feed and Developer ID signatures. Installation waits while dictation, recovery or file transcription is active. While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes. Automatic silent installation is disabled. Do not remove your data folder when upgrading.
 
 ## Known limitations
 
 For fixes to common problems and the full list of what this release doesn't cover, see https://docs.mouthtype.app/troubleshooting/ and https://docs.mouthtype.app/reference/known-limits/.
 
+- Some password prompts, such as in a terminal, look like ordinary text to Mouthtype. What you say there can be pasted, copied, saved to History or passed to your script. Don't dictate passwords.
 - Names and context-dependent recognition can be wrong. A real example was testing recognized as dusting across takes. Check text before sending. Mouthtype does not read previous chat messages to resolve it.
 - Broader browser/terminal/Electron behavior, clipboard restoration, microphone removal, silence, stop-cue counts and explicit Undo need more live coverage. The false-failure warning behavior is not fully verified.
-- Long terminal paste splitting is off by default. Splitting adds no Return between parts. If the app is on the Send after inserting list, the send shortcut can follow the whole paste. Listed terminals can send after a short delay without confirming the paste; other apps require confirmation.
+- Long terminal paste splitting is off by default. Splitting adds no Return between parts. If the app is on the Send after inserting list, the send shortcut can follow the whole paste. Terminals can't confirm a paste, so Mouthtype sends after the clipboard is read. A clipboard manager can trigger that before your text lands. Other apps require confirmation.
 - Setup’s microphone status can lag a recovered input until you return to the app and refresh it. Device transitions still need live coverage.
 - First installation and model downloads on another Mac need confirmation. Existing developer-machine grants and caches do not verify that path.
 - Linux has an experimental source-only daemon/CLI candidate. The full flow has run on one Arch/Omarchy desk; HiDPI, multi-monitor and other distros are untried. Container and headless component checks do not establish physical microphone or Hyprland support. See Linux source testing below.
@@ -441,10 +455,10 @@ Cleanup is off when the config has no `cleanup` key (`setup_speech.py` writes `b
 
 ## Local data and removal
 
-History, dictionary, settings and recordings stay on your Mac. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
+History, dictionary, settings and recordings are stored on your Mac. Text history is retained forever unless you set **Keep text for** in Settings → Advanced.
 
 - In **Settings > Advanced > History and storage**, choose 1, 7, 14, 30 or 90 days, or No age limit, plus a 2 GB or 10 GB limit. Defaults stay 90 days and 2 GB.
-- Changes apply at the next launch to eligible files in the current archive. Completed recordings follow the selected age and size limits; recovery audio joins that policy after a 30-day grace period. Files without a matching database record and recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.
+- Mouthtype applies the current limits at launch and about every six hours while idle, to files in the current archive. Recovery recordings and recordings without a History row follow the same limits after 30 days. Recordings outside the current archive are kept. Text and timings stay. No age limit still has a size limit.
 - Removed audio cannot be restored. See [saved audio](https://docs.mouthtype.app/privacy-and-data/saved-audio/).
 - The data directory is `~/Library/Application Support/Mouthtype`. Uninstalling the app does not remove it.
 - Downloaded models also stay after you uninstall, and other apps can share their folders. [Removing downloaded models](https://docs.mouthtype.app/privacy-and-data/#removing-downloaded-models) lists where they are.

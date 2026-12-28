@@ -303,7 +303,7 @@ import Testing
         let field = try #require(siteField(view))
         #expect(view.bounds.contains(field.convert(field.bounds, to: view)), "\(field.convert(field.bounds, to: view))")
         #expect(await awaitCondition(timeout: .seconds(3)) { field.currentEditor() != nil && window.firstResponder === field.currentEditor() })
-        // A refused domain locks the page until the box is put away.
+        // A refused domain's error stays until the box is put away.
         model.addContextSite(.personal, domain: "not a domain")
         #expect(model.appStylesError != nil)
         // SwiftUI answers Escape a turn or so after the field takes focus, so it is asked until it does.
@@ -335,7 +335,7 @@ import Testing
         model.addContextSite(.personal, domain: "not a domain")
         #expect(model.appStylesError != nil)
         let after = try rows()
-        // The error and its Reload push the cards down, so the picture changes well inside the window.
+        // The error under the box pushes the cards down, so the picture changes well inside the window.
         let first = try #require(zip(before, after).enumerated().first { $0.element.0 != $0.element.1 }?.offset)
         #expect(first < before.count / 2, "\(first) of \(before.count)")
     }

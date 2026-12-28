@@ -34,12 +34,15 @@ extension SettingsView {
     var appearance: some View {
         VStack(alignment: .leading, spacing: 14) {
             appearancePreview
-            AppearanceStylePicker(
-                selection: model.skin, readout: model.readoutColour, wallpaper: model.previewWallpaper, size: model.pillSize
-            ) { kind in
-                // Choosing Classic while Glass is on keeps Glass: that is the same tile.
-                if kind == .classic, model.skin == .glass { return }
-                model.setSkin(kind)
+            VStack(alignment: .leading, spacing: 8) {
+                AppearanceStylePicker(
+                    selection: model.skin, readout: model.readoutColour, wallpaper: model.previewWallpaper, size: model.pillSize
+                ) { kind in
+                    // Choosing Classic while Glass is on keeps Glass: that is the same tile.
+                    if kind == .classic, model.skin == .glass { return }
+                    model.setSkin(kind)
+                }
+                appearanceCaption
             }
             VStack(alignment: .leading, spacing: 0) {
                 Group(subviews: appearanceRows) { rows in
@@ -128,47 +131,72 @@ extension SettingsView {
 }
 
 extension SettingsView {
-    /// The live pill over a wallpaper swatch, the swatch picker and the size caption.
+    /// The dark backing behind the preview's labels, enough for white text over the lightest part of either swatch.
+    static let previewBacking = Color.black.opacity(0.65)
+
+    /// The live pill over a wallpaper swatch, with the swatch picker and the style's name.
     var appearancePreview: some View {
-        let scale = PreviewFit.scale(availableWidth: previewWidth)
         let notch = model.skin == .notch
-        return VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { proxy in
-                ZStack(alignment: .bottom) {
-                    PillPreviewStageView(
-                        kind: model.skin, size: model.pillSize, readout: model.readoutColour, wallpaper: model.previewWallpaper,
-                        onStatus: { status in DispatchQueue.main.async { if model.previewStatus != status { model.previewStatus = status } } }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Text(
-                        notch
-                            ? "\(model.skin.title), live preview"
-                            : "\(model.skin.title), live preview, \(model.pillSize.previewTitle) size"
-                    )
-                    .font(DesignFont.sans(12.5)).foregroundStyle(Color.white)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.45)))
-                    .padding(.bottom, 8).accessibilityHidden(true)
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .overlay(alignment: .topTrailing) { wallpaperPicker.padding(10) }
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .preference(key: PreviewWidthKey.self, value: proxy.size.width)
-            }.frame(height: 180)
-            // The stage already names the style and size; these say what it can't.
-            if notch || scale < 0.995 {
-                PageNote(notch ? PreviewFit.notchCaption(scale: scale) : PreviewFit.caption(size: model.pillSize, scale: scale))
-                    .accessibilityIdentifier("settings-pill-size-caption")
+        return GeometryReader { proxy in
+            ZStack(alignment: .bottom) {
+                PillPreviewStageView(
+                    kind: model.skin, size: model.pillSize, readout: model.readoutColour, wallpaper: model.previewWallpaper,
+                    onStatus: { status in DispatchQueue.main.async { if model.previewStatus != status { model.previewStatus = status } } }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                previewLabel(
+                    notch
+                        ? "\(model.skin.title), live preview"
+                        : "\(model.skin.title), live preview, \(model.pillSize.previewTitle) size"
+                )
+                .padding(.bottom, 8).accessibilityHidden(true)
             }
-            if let line = GlassPreviewCaption.text(model.previewStatus) { PageNote(line).accessibilityIdentifier("settings-glass-caption") }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .overlay(alignment: .topTrailing) { wallpaperPicker.padding(10) }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .preference(key: PreviewWidthKey.self, value: proxy.size.width)
         }
+        .frame(height: 180)
         .onPreferenceChange(PreviewWidthKey.self) { previewWidth = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(model.skin.title) floating pill preview")
     }
 
+    func previewLabel(_ text: String) -> some View {
+        Text(text).font(DesignFont.sans(12.5)).foregroundStyle(Color.white)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Self.previewBacking))
+    }
+
+    /// What the preview can't say for itself, under the tiles. Every style keeps the room of the longest lines, so picking a
+    /// tile or turning on Glass moves nothing on the page.
+    private var appearanceCaption: some View {
+        let scale = PreviewFit.scale(availableWidth: previewWidth)
+        let notch = model.skin == .notch
+        return ZStack(alignment: .topLeading) {
+            // Never seen or read: they only hold the room.
+            ZStack(alignment: .topLeading) {
+                PageNote(PreviewFit.notchCaption(scale: scale))
+                VStack(alignment: .leading, spacing: 6) {
+                    if scale < 0.995 { PageNote(PreviewFit.caption(size: .automatic, scale: scale)) }
+                    PageNote("Glass \u{00B7} solid: material unavailable")
+                }
+            }
+            .hidden()
+            VStack(alignment: .leading, spacing: 6) {
+                // The stage already names the style and size; these say what it can't.
+                if notch || scale < 0.995 {
+                    PageNote(notch ? PreviewFit.notchCaption(scale: scale) : PreviewFit.caption(size: model.pillSize, scale: scale))
+                        .accessibilityIdentifier("settings-pill-size-caption")
+                }
+                if let line = GlassPreviewCaption.text(model.previewStatus) { PageNote(line).accessibilityIdentifier("settings-glass-caption") }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     /// Light and Dark buttons on a dark backing, so they read over either swatch.
-    private var wallpaperPicker: some View {
+    var wallpaperPicker: some View {
         HStack(spacing: 2) {
             ForEach(PreviewWallpaper.allCases) { wallpaper in
                 let selected = wallpaper == model.previewWallpaper
@@ -184,7 +212,7 @@ extension SettingsView {
                 .accessibilityLabel("\(wallpaper.title) preview background").accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(2).background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.45)))
+        .padding(2).background(RoundedRectangle(cornerRadius: 8).fill(Self.previewBacking))
         .accessibilityElement(children: .contain).accessibilityLabel("Preview background")
         .accessibilityIdentifier("settings-preview-wallpaper")
     }

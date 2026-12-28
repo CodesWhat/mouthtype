@@ -111,15 +111,15 @@ import Testing
     }
 
     private func testModel(
-        canStart: Bool = true, startError: (any Error)? = nil, onTick: @escaping @MainActor () -> Void = {}
+        canStart: Bool = true, startError: (any Error)? = nil,
+        samples: [Float] = (0..<16_000).map { 0.3 * sin(Float($0) * 0.2) }, onTick: @escaping @MainActor () -> Void = {}
     ) throws -> (MicrophoneSettingsModel, SetupTestTake, TestTakeCapture) {
         let suite = TestDefaults.name("microphone-settings-test-take")
         let defaults = try #require(TestDefaults.suite(suite))
-        let samples = (0..<16_000).map { 0.3 * sin(Float($0) * 0.2) }
         let capture = TestTakeCapture(
             audio: CapturedAudio(
                 samples: samples, sampleRate: 16_000, deviceUID: nil, deviceName: "Desk Mic", deviceTransport: "usb",
-                firstSampleMs: 0, firstNonzeroMs: nil, captureStartMs: 0, audioMs: 1_000))
+                firstSampleMs: 0, firstNonzeroMs: nil, captureStartMs: 0, audioMs: Double(samples.count) / 16))
         capture.startError = startError
         let take = SetupTestTake(
             capture: capture, engine: TestTakeEngine(), readLevel: { -20 }, canStart: { canStart }, language: { .english },
@@ -147,6 +147,20 @@ import Testing
         guard case let .finished(outcome) = take.state else { Issue.record("not finished: \(take.state)"); return }
         #expect(outcome.transcript == "testing one two" && outcome.micName == "Desk Mic")
         #expect(capture.started == 1)
+    }
+
+    /// Five soft bursts with silence on both sides, so the trimmed audio is well short of the take.
+    @Test func aSoftTestTakeIsTimedByItsWholeLength() async throws {
+        let burst = (0..<1_600).map { 0.0056 * sin(Float($0) * 2 * .pi * 220 / 16_000) } + [Float](repeating: 0, count: 1_600)
+        let samples =
+            [Float](repeating: 0, count: 8_000) + [Float]((0..<5).map { _ in burst }.joined()) + [Float](repeating: 0, count: 16_000)
+        let (model, take, _) = try testModel(samples: samples)
+        #expect(AudioFeatures.compute(samples: samples).quiet)
+        model.testTake?.start()
+        await settle(take)
+        guard case let .finished(outcome) = take.state else { Issue.record("not finished: \(take.state)"); return }
+        #expect(outcome.transcript == "testing one two")
+        #expect(outcome.speechMs == 2_500)
     }
 
     @Test func aTestTakeIsRefusedWhileADictationIsActive() throws {

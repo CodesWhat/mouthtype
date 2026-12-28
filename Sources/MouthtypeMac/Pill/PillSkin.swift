@@ -96,6 +96,8 @@ enum PillReadoutColour: String, CaseIterable, Sendable {
 
     struct Palette: Equatable, Sendable {
         var normal: String, hot: String, peak: String, text: String
+        /// The lit button label on a Hi-Fi card: the text colour, lifted on Red, which is too dim on the grey cap.
+        var label: String
         /// The error message colour. Red readouts would hide it, so they take the cool-white ink instead.
         var error: String
 
@@ -111,9 +113,10 @@ enum PillReadoutColour: String, CaseIterable, Sendable {
     /// `base` is the layout's own (amber) colours.
     func palette(base: PillLayout.Colors) -> Palette {
         switch self {
-        case .amber: Palette(normal: base.segmentNormal, hot: base.segmentHot, peak: base.segmentPeak, text: base.text, error: base.error)
-        case .coolWhite: Palette(normal: "#e8f1ff", hot: "#9cc0ff", peak: "#ffffff", text: "#e8f1ff", error: base.error)
-        case .red: Palette(normal: "#ff3d32", hot: "#ff8a7d", peak: "#ffd9d4", text: "#ff3d32", error: "#e8f1ff")
+        case .amber:
+            Palette(normal: base.segmentNormal, hot: base.segmentHot, peak: base.segmentPeak, text: base.text, label: base.text, error: base.error)
+        case .coolWhite: Palette(normal: "#e8f1ff", hot: "#9cc0ff", peak: "#ffffff", text: "#e8f1ff", label: "#e8f1ff", error: base.error)
+        case .red: Palette(normal: "#ff3d32", hot: "#ff8a7d", peak: "#ffd9d4", text: "#ff3d32", label: "#ff8a7d", error: "#e8f1ff")
         }
     }
 }
@@ -319,6 +322,8 @@ protocol PillSkinView: NSView {
     var isLocked: Bool { get }
     /// How far the current message has to scroll, 0 when it sits still.
     var messageScrollDistance: Int { get }
+    /// The length of the window the message scrolls through, along the way it moves.
+    var messageScrollPage: Int { get }
     /// How fast a sideways marquee crosses that distance, in points a second.
     var messageScrollSpeed: Double { get }
     /// Drawn frames of the controls in this view's coordinates; empty unless a locked recording is showing.

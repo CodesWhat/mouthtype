@@ -32,7 +32,7 @@ The editor rejects blank or duplicate rules, keeps your other entries, and holds
 
 ## Suggestions
 
-At the top of the page, Mouthtype looks at your last 1,000 takes and suggests words to save: names it keeps mishearing, brand names that come out lowercase, and compounds that get split like "dry doc" for Drydock. It never reads takes from secure fields and never suggests an everyday word as something you said.
+At the top of the page, Mouthtype looks at your last 1,000 takes and suggests words to save: names it keeps mishearing, brand names that come out lowercase, and compounds that get split like "dry doc" for Drydock. It never reads takes discarded for a detected password field and never suggests an everyday word as something you said.
 
 Each suggestion shows what it would save. **Examples** shows how often it was heard, with short fragments from your takes.
 
@@ -45,7 +45,22 @@ Mouthtype also flags saved words that backfire, like an everyday word that rewri
 > [!TIP]
 > You can also get a nudge while you work. When you correct a dictated word, Mouthtype may ask "Remember this spelling?". Turn that off with **Learn from my corrections** in Settings → Advanced.
 
-## Import CSV
+## Import words
+
+The **More…** menu next to **Import CSV…** brings words over from other apps:
+
+- Wispr Flow (CSV)
+- VoiceInk (JSON)
+- FluidVoice (JSON)
+- TypeWhisper (JSON)
+- Aqua Voice (TXT, CSV or JSON)
+- Plain word lists (TXT)
+
+Each one shows the same preview as a CSV import. The [settings reference](../SETTINGS.md#import-from-another-app) says what each file can hold.
+
+To export, choose **More… > Export Dictionary as CSV…**. **Import CSV…** reads that file back.
+
+### CSV
 
 Choose **Import CSV…** to load many words at once. Quoted commas, doubled quotes and multiline fields work.
 

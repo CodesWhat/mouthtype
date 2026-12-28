@@ -101,7 +101,7 @@ struct WordsErrorLine: View {
     let text: String
 
     var body: some View {
-        Label(text, systemImage: "exclamationmark.circle").font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideDanger)
+        Label(text, systemImage: "exclamationmark.circle").font(DesignFont.sans(13)).foregroundStyle(DesignPalette.danger)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -142,7 +142,7 @@ struct WordsSheet<Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if unsaved { Text("Unsaved changes").font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph) }
             }
-            .padding(.trailing, 28)
+            .padding(.trailing, 48)
             content()
         }
         .padding(24)

@@ -166,6 +166,8 @@ import MouthtypeCore
         #expect(result.out.contains("mouthtype serve [--port 8787]"))
         for verb in AutomationCommand.verbs { #expect(result.out.contains(verb)) }
         for page in AutomationPage.allCases { #expect(result.out.contains(page.rawValue)) }
+        for name in AutomationURL.pageAliases.keys { #expect(result.out.contains(name)) }
+        #expect(result.out.contains("defaults write com.codeswhat.mouthtype automationEnabled -bool true"))
     }
 }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import MouthtypeCore
 
 /// The "Your transforms" tab: one row per saved instruction. A row opens the same kind of sheet the phrases use, so save, cancel
-/// and delete follow the editor's rules. The page's title row holds New custom transform and sets `sheetOpen`.
+/// and delete follow the editor's rules. The page's title row holds New transform and sets `sheetOpen`.
 struct CustomTransformsList: View {
     @Bindable var editor: CustomTransformEditor
     @Binding var sheetOpen: Bool
@@ -80,7 +80,7 @@ struct CustomTransformsList: View {
     }
 }
 
-/// The New custom transform and Edit custom transform sheet.
+/// The New transform and Edit transform sheet for a custom transform.
 struct CustomTransformSheet: View {
     @Bindable var editor: CustomTransformEditor
     var close: () -> Void
@@ -91,7 +91,7 @@ struct CustomTransformSheet: View {
 
     var body: some View {
         WordsSheet(
-            title: editor.original == nil ? "New custom transform" : "Edit custom transform", unsaved: editor.isDirty,
+            title: editor.original == nil ? "New transform" : "Edit transform", unsaved: editor.isDirty,
             closeIdentifier: "custom-transform-close", escapeCloses: true, close: cancel
         ) {
             WordsField(label: "Name", note: "Shown in the Transform Selection menu and panel. Up to \(CustomTransform.maxNameLength) characters.") {

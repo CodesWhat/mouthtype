@@ -9,7 +9,8 @@ import Testing
     @Test(arguments: Scene.allCases, ["light", "dark"])
     func panelRenders(scene: Scene, appearance: String) async throws {
         let editor = SceneEditor(replaces: scene != .refused)
-        let transformer = SceneTransformer(reason: scene == .modelMissing ? "AI transforms need the Thorough cleanup model. Download it in Settings, then try again." : nil)
+        let missing = "AI transforms need the Thorough model. Choose Thorough under Style, Cleanup tab, and download it. You can switch back afterward."
+        let transformer = SceneTransformer(reason: scene == .modelMissing ? missing : nil)
         let model = SelectionCleanupModel(editor: editor, transformer: transformer, appName: { _ in "Slack" })
         switch scene {
         case .normal, .modelMissing: await model.prepare()

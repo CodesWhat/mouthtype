@@ -51,3 +51,17 @@ When a pull request changes the FluidAudio or WhisperKit pin, the Swift build co
 Run `python3 -I scripts/speech-wer.py BASE_BENCH NEW_BENCH` with the two paths to `mouthtype-bench`. Keep each executable beside its SwiftPM resource bundles. Both workers need the `--fixture-languages` flag.
 
 The boost comparison measures Parakeet before boosting, with target names, with names plus distractors, and with three distractor list sizes on plain speech. The multilingual comparison measures Parakeet v3 and Whisper Turbo across all fixture languages. Each score pools word edits over the reference word count. Missing multilingual fixtures or a higher word error rate in any comparison fail the check. Synthetic voices make this a regression test. They do not predict accuracy on real recordings.
+
+## Paste boundary log
+
+Mouthtype also writes a `paste boundary` entry to the existing app unified log. It contains fixed categories for the boundary source, preceding-character kind, continuation-cache eligibility and separator added, plus frontmost and focused Accessibility owner process IDs. It contains no transcript, surrounding text, window title or audio.
+
+These entries support a future coordinated paste investigation. They do not prove delivery or change the destination, spacing policy or retry behavior.
+
+## Settings checks
+
+The ordinary `swift test --jobs 4` command includes all package test targets, including `MouthtypeSettingsUITests`. Settings rendering runs in its own test process so synchronous AppKit drawing does not block the functional cleanup tests' MainActor deadlines. It opens no visible window and changes no real preferences.
+
+For native checks without running Core model replays, run `swift test --jobs 4 --filter 'MouthtypeMacTests|MouthtypeSettingsUITests|FnRemapKitTests'`. That includes the functional macOS tests, the offscreen render tests and the Fn tests. For only the rendering checks, run `swift test --jobs 4 --filter MouthtypeSettingsUITests`. All rendering tests run even when no PNG output directory is set.
+
+To save the actual-view PNGs, run `MOUTHTYPE_SETTINGS_PREVIEWS=/tmp/mouthtype-settings-previews swift test --jobs 4 --filter MouthtypeSettingsUITests`. Change the output directory as needed. The settings render cases cover all six pages and the General, Microphone, Mac, Health and Advanced pages of the Settings modal in light and dark, plus the Style tabs, Large pill size and a Health attention state at 860×590pt. The Import CSV sheet adds all-valid, invalid-with-warnings and many-row cases in light and dark. Setup uses the app palette, type and buttons, and adds individual permission, microphone preparation/failure, speech loading/failure, shortcut and ready cards, including the minimum window, without invoking permission or hardware actions. Font overrides add Default, Custom, unavailable-family/minimum-width and disabled-state renders without opening the font panel. Functional settings model/menu/setup/font tests remain in `MouthtypeMacTests`.

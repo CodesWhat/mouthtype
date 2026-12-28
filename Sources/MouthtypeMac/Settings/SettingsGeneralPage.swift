@@ -17,7 +17,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-recording-mode")
             }
-            if let error = model.recordingModeError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.recordingModeError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.recordingModeNotice { ModalCardNote(text: notice) }
             SettingsRow(.language, info: DictationLanguageSetting.infoText, infoIdentifier: "settings-dictation-language-info") {
                 SettingsPopup(
@@ -62,7 +62,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-mouse-trigger")
             }
-            if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.mouseTriggerNotice { ModalCardNote(text: notice) }
         }
     }

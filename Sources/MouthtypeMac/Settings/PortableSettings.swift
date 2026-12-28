@@ -187,22 +187,38 @@ import MouthtypeCore
                     model.setDictationLanguage(setting)
                     return nil
                 }),
-            .make(
-                "language.autoDetect", "Auto-detect languages", keys: [DictationLanguageSetting.autoDetectKey],
-                read: { DictationLanguageSetting.candidates(defaults: $0).map(\.rawValue) },
-                normalize: allowed { codes in
-                    !codes.isEmpty && Set(codes).count == codes.count && codes.allSatisfy { DictationLanguage(rawValue: $0) != nil }
-                },
-                describe: { $0.compactMap { DictationLanguage(rawValue: $0)?.englishName }.joined(separator: ", ") },
-                differences: { listChanges($0, $1, ordered: true) { DictationLanguage(rawValue: $0)?.englishName ?? $0 } },
-                apply: { codes, model in
-                    model.setAutoDetectLanguages(codes.compactMap { DictationLanguage(rawValue: $0) })
-                    return nil
-                }),
+            autoDetectLanguages,
             toggle(
                 "language.matchKeyboard", "Match keyboard", MatchKeyboardLanguageSetting.key,
                 read: MatchKeyboardLanguageSetting.isEnabled, set: { $0.setMatchKeyboardLanguage($1) }),
         ]
+    }
+
+    private static var autoDetectLanguages: PortableSetting {
+        let read: (UserDefaults) -> [String]? = { (defaults: UserDefaults) -> [String]? in
+            let candidates: [DictationLanguage] = DictationLanguageSetting.candidates(defaults: defaults)
+            return candidates.map { (language: DictationLanguage) -> String in language.rawValue }
+        }
+        let normalize: ([String]) -> [String]? = { (codes: [String]) -> [String]? in
+            guard !codes.isEmpty, Set(codes).count == codes.count else { return nil }
+            let known: Bool = codes.allSatisfy { (code: String) -> Bool in DictationLanguage(rawValue: code) != nil }
+            return known ? codes : nil
+        }
+        let describe: ([String]) -> String = { (codes: [String]) -> String in
+            let names: [String] = codes.compactMap { (code: String) -> String? in DictationLanguage(rawValue: code)?.englishName }
+            return names.joined(separator: ", ")
+        }
+        let differences: ([String], [String]) -> [String] = { (old: [String], new: [String]) -> [String] in
+            listChanges(old, new, ordered: true) { (code: String) -> String in DictationLanguage(rawValue: code)?.englishName ?? code }
+        }
+        let apply: ([String], SettingsModel) -> String? = { (codes: [String], model: SettingsModel) -> String? in
+            let languages: [DictationLanguage] = codes.compactMap { (code: String) -> DictationLanguage? in DictationLanguage(rawValue: code) }
+            model.setAutoDetectLanguages(languages)
+            return nil
+        }
+        return PortableSetting.make(
+            "language.autoDetect", "Auto-detect languages", keys: [DictationLanguageSetting.autoDetectKey],
+            read: read, normalize: normalize, describe: describe, differences: differences, apply: apply)
     }
 
     // MARK: Cleanup and style
@@ -589,26 +605,42 @@ import MouthtypeCore
                     for id in ids where !model.formattedPasteBundleIDs.contains(id) { model.addFormattedPaste(bundleID: id) }
                     return nil
                 }),
-            .make(
-                "delivery.splitPasteTerminals", "Split long pastes in these terminals", keys: [PasteSettings.key],
-                read: { defaults in
-                    PasteSettings.supportedTerminals.map(\.bundleID).filter { PasteSettings.chunksEnabled($0, defaults: defaults) }.sorted()
-                },
-                normalize: { ids in
-                    Set(ids).count == ids.count && ids.allSatisfy(PasteSettings.supportsChunking) ? ids.sorted() : nil
-                },
-                describe: { ids in
-                    let names = PasteSettings.supportedTerminals.filter { ids.contains($0.bundleID) }.map(\.name)
-                    return names.isEmpty ? "None" : names.joined(separator: ", ")
-                },
-                differences: { old, new in
-                    listChanges(old, new) { id in PasteSettings.supportedTerminals.first { $0.bundleID == id }?.name ?? id }
-                },
-                apply: { ids, model in
-                    for terminal in PasteSettings.supportedTerminals { model.setChunks(ids.contains(terminal.bundleID), bundleID: terminal.bundleID) }
-                    return nil
-                }),
+            splitPasteTerminals,
         ]
+    }
+
+    private static var splitPasteTerminals: PortableSetting {
+        let read: (UserDefaults) -> [String]? = { (defaults: UserDefaults) -> [String]? in
+            let supported: [String] = PasteSettings.supportedTerminals.map { $0.bundleID }
+            let enabled: [String] = supported.filter { (id: String) -> Bool in PasteSettings.chunksEnabled(id, defaults: defaults) }
+            return enabled.sorted()
+        }
+        let normalize: ([String]) -> [String]? = { (ids: [String]) -> [String]? in
+            guard Set(ids).count == ids.count else { return nil }
+            let supported: Bool = ids.allSatisfy { (id: String) -> Bool in PasteSettings.supportsChunking(id) }
+            return supported ? ids.sorted() : nil
+        }
+        let describe: ([String]) -> String = { (ids: [String]) -> String in
+            let chosen = PasteSettings.supportedTerminals.filter { ids.contains($0.bundleID) }
+            let names: [String] = chosen.map { $0.name }
+            return names.isEmpty ? "None" : names.joined(separator: ", ")
+        }
+        let differences: ([String], [String]) -> [String] = { (old: [String], new: [String]) -> [String] in
+            listChanges(old, new) { (id: String) -> String in
+                let terminal = PasteSettings.supportedTerminals.first { $0.bundleID == id }
+                return terminal?.name ?? id
+            }
+        }
+        let apply: ([String], SettingsModel) -> String? = { (ids: [String], model: SettingsModel) -> String? in
+            for terminal in PasteSettings.supportedTerminals {
+                let chunks: Bool = ids.contains(terminal.bundleID)
+                model.setChunks(chunks, bundleID: terminal.bundleID)
+            }
+            return nil
+        }
+        return PortableSetting.make(
+            "delivery.splitPasteTerminals", "Split long pastes in these terminals", keys: [PasteSettings.key],
+            read: read, normalize: normalize, describe: describe, differences: differences, apply: apply)
     }
 
     // MARK: Recording and recognition
@@ -784,7 +816,7 @@ import MouthtypeCore
                 "app.advancedOptions", "Advanced options", SettingsModel.advancedOptionsKey,
                 read: { $0.bool(forKey: SettingsModel.advancedOptionsKey) }, set: { $0.setAdvancedOptions($1) }),
             toggle(
-                "trophies.achievements", "Achievements", AchievementStore.enabledKey,
+                "trophies.achievements", "Trophies", AchievementStore.enabledKey,
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
             toggle(
                 "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,
