@@ -188,7 +188,8 @@ struct HistoryImportView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             Text(footnote)
-                .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
+                .font(DesignFont.sans(reading.caption))
+                .foregroundStyle(blockedReason == nil ? reading.secondary : DesignPalette.danger)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if isDone {
@@ -204,12 +205,15 @@ struct HistoryImportView: View {
         }
     }
 
-    private var footnote: String {
+    /// Why Import can't start, when the file otherwise has takes to add.
+    var blockedReason: String? { importer.canImport ? importer.writeBlockReason : nil }
+
+    var footnote: String {
         if isDone { return "" }
         if importer.isCancelling { return "Cancelling\u{2026}" }
         if importer.isImporting { return "Importing\u{2026}" }
-        if importer.canImport, let reason = importer.writeBlockReason { return reason }
-        return "Nothing is written until you import."
+        if let blockedReason { return blockedReason }
+        return importer.canImport ? "Nothing is written until you import." : ""
     }
 
     private func line(_ text: String, color: Color) -> some View {

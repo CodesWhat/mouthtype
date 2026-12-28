@@ -49,6 +49,8 @@ struct SettingEntry: Identifiable {
     var keywords = ""
     /// The row to show for this setting. Differs from `id` while the setting is hidden behind the one that turns it on.
     var anchor: SettingID
+    /// The detail reports a failure the app calls serious, so the row draws it as an error.
+    var failed = false
 
     var place: String {
         guard let page else { return "Bottom of this panel" }
@@ -113,9 +115,11 @@ struct SettingsCatalog {
     @MainActor private static func entry(_ id: SettingID, model: SettingsModel, actions: SettingsActions) -> SettingEntry? {
         func make(
             _ page: SettingsModalPage?, _ section: String, _ title: String, _ detail: String = "", keywords: String = "",
-            anchor: SettingID? = nil
+            anchor: SettingID? = nil, failed: Bool = false
         ) -> SettingEntry {
-            SettingEntry(id: id, page: page, section: section, title: title, detail: detail, keywords: keywords, anchor: anchor ?? id)
+            SettingEntry(
+                id: id, page: page, section: section, title: title, detail: detail, keywords: keywords, anchor: anchor ?? id,
+                failed: failed)
         }
         let diagnostics = actions.diagnostics
         let tone = "Tone details"
@@ -148,7 +152,7 @@ struct SettingsCatalog {
         case .quietAudio:
             return make(.general, "While recording", "Quiet other audio", "Lower or mute other sound while recording, on supported devices.")
         case .microphone:
-            return make(.microphone, "", "Microphone", model.microphone.status, keywords: "input")
+            return make(.microphone, "", "Microphone", model.microphone.status, keywords: "input", failed: model.microphone.statusFailed)
         case .inputs:
             return make(.microphone, "", "Inputs", "\(model.microphone.inputs.count) connected", keywords: "Refresh inputs microphone")
         case .bluetoothReady:
@@ -190,15 +194,19 @@ struct SettingsCatalog {
             guard let diagnostics else { return nil }
             return make(
                 .health, "Permissions", "Microphone", MicrophoneAccess.statusText(for: diagnostics.microphoneStatus),
-                keywords: "permission Microphone Settings")
+                keywords: "permission Microphone Settings",
+                // Not asked yet is no failure.
+                failed: diagnostics.isSerious(.microphone) && diagnostics.microphoneStatus != .notDetermined)
         case .accessibilityPermission:
             guard let diagnostics else { return nil }
             return make(
                 .health, "Permissions", "Accessibility", AccessibilityAccess.statusText(granted: diagnostics.accessibilityGranted, copyOnly: diagnostics.copyOnly),
-                keywords: "permission Accessibility Settings")
+                keywords: "permission Accessibility Settings", failed: diagnostics.isSerious(.accessibility))
         case .speechModel:
             guard let diagnostics else { return nil }
-            return make(.health, "Local models", "Speech recognition", diagnostics.engineStatus, keywords: "model")
+            return make(
+                .health, "Local models", "Speech recognition", diagnostics.engineStatus, keywords: "model",
+                failed: diagnostics.isSerious(.speech))
         case .cleanupModel:
             guard diagnostics != nil, let cleaner = actions.cleaner else { return nil }
             var text = cleanupStatus(cleaner)
@@ -206,7 +214,9 @@ struct SettingsCatalog {
             return make(.health, "Local models", "Cleanup", text, keywords: "model download")
         case .shortcutListener:
             guard let diagnostics else { return nil }
-            return make(.health, "Dictation input", "Shortcut listener", diagnostics.inputDescription, keywords: "Change shortcut")
+            return make(
+                .health, "Dictation input", "Shortcut listener", diagnostics.inputDescription, keywords: "Change shortcut",
+                failed: diagnostics.isSerious(.input))
         case .howDictationWorks:
             guard diagnostics != nil else { return nil }
             return make(.health, "Dictation input", "How dictation works", model.recordingInstructions)

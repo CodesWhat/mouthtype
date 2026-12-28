@@ -122,7 +122,7 @@ struct HomeStats: Equatable {
 /// What the stats card beside the Home list holds. The card is always there, so the list keeps one width.
 enum HomeStatsCard: Equatable {
     case numbers(HomeStats)
-    case firstTime, loading, unavailable, nothingRecent
+    case firstTime, loading, unavailable, failed, nothingRecent
 
     @MainActor init(_ stats: StatsModel?) {
         guard let stats, stats.store != nil else {
@@ -134,17 +134,38 @@ enum HomeStatsCard: Equatable {
         } else if stats.snapshot != nil {
             self = .nothingRecent
         } else {
-            self = stats.error == nil ? .loading : .unavailable
+            self = stats.error == nil ? .loading : .failed
         }
     }
 
-    /// The words under the outline. Loading has none.
+    /// What the card says. Loading says nothing.
     var message: String? {
         switch self {
         case .numbers, .loading: nil
         case .firstTime: HomeStats.emptyText
-        case .unavailable: "Stats aren’t available right now."
+        case .unavailable, .failed: "Stats aren’t available right now."
         case .nothingRecent: "Nothing this week yet."
+        }
+    }
+}
+
+/// "Try again" on stats that didn't load. One read at a time, however often it's pressed.
+@MainActor @Observable final class HomeStatsRetry {
+    private(set) var isRunning = false
+
+    /// Nil while a read is already out.
+    @discardableResult
+    func start(_ stats: StatsModel) -> Task<Void, Never>? {
+        guard !isRunning else { return nil }
+        isRunning = true
+        return Task { @MainActor in
+            defer { isRunning = false }
+            await stats.load()
+            // The failure ended the model's watch on the store. A good read starts it again.
+            if stats.error == nil, stats.isActive {
+                stats.deactivate()
+                stats.activate()
+            }
         }
     }
 }
@@ -200,6 +221,7 @@ struct HomePage: View {
     @State private var isSelectingTakes = false
     @State private var selectedTakeIDs: Set<String> = []
     @State private var confirmingSelectionDelete = false
+    @State private var statsRetry = HomeStatsRetry()
 
     func wide(_ value: Bool) -> HomePage {
         var page = self
@@ -220,7 +242,7 @@ struct HomePage: View {
             }
             .padding(.trailing, sideSpace)
             if isWide {
-                HomeStatsPanel(card: HomeStatsCard(stats))
+                HomeStatsPanel(card: HomeStatsCard(stats), retrying: statsRetry.isRunning, retry: { retryStats() })
                     .modifier(HomeFrameReport(part: .card, report: onFrame))
             }
         }
@@ -245,6 +267,10 @@ struct HomePage: View {
             selectedTakeIDs.formIntersection(ids)
             if selectedTakeIDs.isEmpty { confirmingSelectionDelete = false }
         }
+    }
+
+    private func retryStats() {
+        if let stats { statsRetry.start(stats) }
     }
 
     // MARK: Above the list
@@ -291,7 +317,7 @@ struct HomePage: View {
             }
             .padding(.top, DesignFrame.headerGap).padding(.bottom, 14)
             ForEach([model.exportError, model.playbackError, model.deleteError].compactMap { $0 }, id: \.self) { error in
-                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.sideGlyph)
+                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.danger)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
             }
         }
@@ -382,7 +408,9 @@ struct HomePage: View {
 
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            HomeEmptyList(message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline)
+            HomeEmptyList(
+                message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline,
+                clearSearch: model.showsClearSearch ? { model.clearSearch() } : nil)
         } else {
             let items = HomeListItem.items(HomeDayGroup.group(model.takes))
             VStack(alignment: .leading, spacing: 20) {
@@ -466,15 +494,24 @@ private struct HomeOutlineBar: View {
 private struct HomeEmptyList: View {
     let message: String
     let showsOutline: Bool
+    /// Set when a search found nothing, as the way back.
+    var clearSearch: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(message)
-                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .frame(minHeight: 53, alignment: .top)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(message)
+                    .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let clearSearch {
+                    Button("Clear search", action: clearSearch)
+                        .buttonStyle(.designSecondary)
+                        .accessibilityIdentifier("home-clear-search")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(minHeight: 53, alignment: .top)
             if showsOutline {
                 ForEach(Array([0.9, 0.65, 0.8].enumerated()), id: \.offset) { _, share in
                     row(share)
@@ -549,6 +586,16 @@ private struct HomeSearchField: View {
                 .textFieldStyle(.plain).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
                 .accessibilityLabel("Search saved takes")
                 .accessibilityIdentifier("home-search")
+                .onExitCommand(perform: text.isEmpty ? nil : { text = "" })
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(DesignPalette.sideGlyph)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Clear search")
+                .accessibilityIdentifier("home-search-clear")
+            }
         }
         .padding(.horizontal, 11).frame(minHeight: 34)
         .frame(maxWidth: 320)
@@ -585,6 +632,9 @@ struct HomeQuietButtonStyle: ButtonStyle {
 /// The stats column beside the list.
 struct HomeStatsPanel: View {
     let card: HomeStatsCard
+    /// A second read is out, so "Try again" waits for it.
+    var retrying = false
+    var retry: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -601,6 +651,12 @@ struct HomeStatsPanel: View {
                     if !numbers.figures.isEmpty { DesignHairline().padding(.vertical, 6) }
                     note(saved)
                 }
+            } else if card == .failed {
+                // No outline here, which would look like it was still loading.
+                if let message = card.message { note(message, color: DesignPalette.danger) }
+                Button("Try again", action: retry)
+                    .buttonStyle(.designSecondary).disabled(retrying)
+                    .accessibilityIdentifier("home-stats-retry")
             } else {
                 outline
                     .accessibilityElement(children: .ignore)
@@ -631,8 +687,8 @@ struct HomeStatsPanel: View {
         }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
+    private func note(_ text: String, color: Color = DesignPalette.sideGlyph) -> some View {
+        Text(text).font(DesignFont.sans(13)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -658,7 +714,8 @@ struct HomeNotice<Content: View>: View {
 /// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health. A serious problem is red, with
 /// a warning triangle and "Problem" for VoiceOver, so the colour isn't the only sign.
 struct HomeAttentionBanner: View {
-    static let fillOpacity = 0.1
+    /// Light enough that the danger red on it holds 4.5:1.
+    static let fillOpacity = 0.08
 
     let attention: SettingsDiagnostics.Attention
     let fix: () -> Void
@@ -680,7 +737,7 @@ struct HomeAttentionBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(spoken)
             }
-            .foregroundStyle(serious ? DesignPalette.sideDanger : DesignPalette.ink)
+            .foregroundStyle(serious ? DesignPalette.danger : DesignPalette.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Fix", action: fix)
                 .buttonStyle(.designSecondary).fixedSize()
@@ -790,7 +847,7 @@ struct HomeTakeRow: View {
                         .accessibilityIdentifier("home-imported-" + take.id)
                 }
                 if confirmingDelete {
-                    Button("Click again to delete") { model.requestDelete(take) }
+                    Button("Click again to delete", role: .destructive) { model.requestDelete(take) }
                         .buttonStyle(.designSecondary)
                         .accessibilityLabel("Click again to delete this take")
                         .accessibilityIdentifier("home-delete-" + take.id)

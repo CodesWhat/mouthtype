@@ -261,5 +261,7 @@ struct SpellingWord: Identifiable, Equatable {
     var starred: Bool { !rules.isEmpty && rules.allSatisfy(\.starred) }
     /// Everyday-word warning for the first heard form that needs one.
     var warning: String? { rules.lazy.compactMap { OrdinaryWords.warning(for: $0) }.first }
+    /// The warning in two words, shown under the word in the list.
+    var warningReason: String? { warning == nil ? nil : (hasEverydayPhrase ? "Everyday phrase" : "Everyday word") }
     var hasEverydayPhrase: Bool { rules.contains { OrdinaryWords.warning(for: $0) != nil && $0.heard.trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isWhitespace) } }
 }

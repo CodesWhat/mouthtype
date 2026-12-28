@@ -173,7 +173,7 @@ import Testing
         }
     }
 
-    @Test func setupErrorsHaveTextContrastAcrossTheSidebarGradient() throws {
+    @Test func theSidebarErrorInkHasTextContrastAcrossTheGradient() throws {
         func luminance(_ color: NSColor) -> CGFloat {
             let channels = [color.redComponent, color.greenComponent, color.blueComponent].map {
                 $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
@@ -195,7 +195,7 @@ import Testing
                     let background = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
                     let ground = luminance(background)
                     let ratio = (max(foreground, ground) + 0.05) / (min(foreground, ground) + 0.05)
-                    #expect(ratio >= 4.5, "Setup error text contrast at (\(x), \(y)), dark: \(dark)")
+                    #expect(ratio >= 4.5, "Sidebar error text contrast at (\(x), \(y)), dark: \(dark)")
                 }
             }
         }

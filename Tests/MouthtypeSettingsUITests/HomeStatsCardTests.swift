@@ -68,13 +68,14 @@ import Testing
         }
         #expect(cards["first-time"] == .firstTime)
         #expect(cards["loading"] == .loading)
-        #expect(cards["failed"] == .unavailable)
+        #expect(cards["failed"] == .failed)
         #expect(cards["no-store"] == .unavailable)
         #expect(cards["nothing-recent"] == .nothingRecent)
         #expect(HomeStatsCard(nil) == .unavailable)
         #expect(HomeStatsCard.loading.message == nil)
         #expect(HomeStatsCard.firstTime.message == HomeStats.emptyText)
         #expect(HomeStatsCard.unavailable.message == "Stats aren’t available right now.")
+        #expect(HomeStatsCard.failed.message == "Stats aren’t available right now.")
         #expect(HomeStatsCard.nothingRecent.message == "Nothing this week yet.")
     }
 

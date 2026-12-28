@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The microphone settings on Mac said a device change during a take cancels it. Recording stops there, what was recorded is kept, and you're asked whether to insert it.
 - AI transforms on Mac now tell you to choose and download the Thorough model. The old message could send you to the wrong download.
 - On Mac, the confirm button for deleting a take on Home now has the same spoken name as its label, so Voice Control can press it.
+- Serious problems and errors on Mac are now one readable red, and faint labels, bars and buttons are easier to see and read.
+- On Mac, failed stats can be tried again, a search on Home that finds nothing can be cleared, and a mistyped website address no longer locks the Style page.
+- On Mac, several windows no longer clip, crowd or repeat themselves, including Setup, Transform Selection and Transcribe Audio File.
 
 ## [0.14.0] - 2026-12-28
 

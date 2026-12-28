@@ -219,7 +219,8 @@ struct SettingsModalView: View {
             trailing()
         }
         .frame(minHeight: DesignReading.controlHeight)
-        .padding(.horizontal, 48).padding(.top, 26).padding(.bottom, 8)
+        // The wider trailing side keeps a menu beside the title 24 pt short of the close button.
+        .padding(.leading, 48).padding(.trailing, 66).padding(.top, 26).padding(.bottom, 8)
     }
 
     private var pageBody: some View {

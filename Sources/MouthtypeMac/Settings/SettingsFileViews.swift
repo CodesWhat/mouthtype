@@ -200,7 +200,7 @@ struct SettingsImportView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text(transfer.result == nil ? "Nothing changes until you import." : "")
+            Text(footnote)
                 .font(DesignFont.sans(reading.caption)).foregroundStyle(reading.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -214,6 +214,9 @@ struct SettingsImportView: View {
             }
         }
     }
+
+    /// Only said while there's something to import.
+    var footnote: String { transfer.canImport ? "Nothing changes until you import." : "" }
 
     private func line(_ text: String, color: Color) -> some View {
         Text(text).font(DesignFont.sans(reading.detail)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)

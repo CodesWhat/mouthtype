@@ -25,7 +25,7 @@ struct SendAfterInsertSection: View {
                 appRow(bundleID)
             }
             SettingsRow(.sendApps) { addButton }
-            if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }.id(AdvancedSection.send)
         SettingsSection(title: "Send by voice") {
             SettingsToggleRow(
