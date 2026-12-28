@@ -1,6 +1,6 @@
 # Headless KDE Plasma Wayland session on Fedora 44 for the Mouthtype portal work.
 # Runs kwin_wayland --virtual plus xdg-desktop-portal-kde, no GPU, no systemd.
-FROM fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+FROM fedora:46@sha256:78bb31de333664aa76c4bf54306791cd294c0bd4fbcfc4346e2286261de544c4
 
 ARG UID=1000
 
