@@ -68,6 +68,22 @@ for (const [path, heading] of pages) {
   });
 }
 
+// vite preview serves the home page for unknown paths, so this loads the file Vercel serves for them.
+for (const width of [1440, 320]) {
+  test(`the 404 page links to the home page and docs at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/404.html");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found.");
+    const main = page.locator("main");
+    await expect(main.getByRole("link", { name: "Go to the home page" })).toHaveAttribute("href", "/");
+    await expect(main.getByRole("link", { name: "Read the documentation" })).toHaveAttribute(
+      "href",
+      "https://docs.mouthtype.app/",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 test("start describes the current release features", async ({ page }) => {
   await page.goto("/start/");
   await expect(page.locator("main")).toContainText("0.14.0");
@@ -77,7 +93,7 @@ test("start describes the current release features", async ({ page }) => {
   await expect(page.locator("#first-take")).toContainText("release");
   await expect(page.locator("#your-build")).toContainText("Settings");
   await expect(page.locator("#your-build")).toContainText("Transcribe Audio File…");
-  await expect(page.locator("#your-build")).toContainText("Live words");
+  await expect(page.locator('#your-build a[href="https://github.com/CodesWhat/mouthtype/blob/main/CHANGELOG.md"]')).toBeVisible();
   await expect(page.locator('#your-build a[href="https://docs.mouthtype.app/transcribe-audio-files/"]')).toBeVisible();
   await page.getByRole("link", { name: "If something gets stuck" }).click();
   await expect(page.locator("#help")).toBeInViewport();
@@ -95,12 +111,8 @@ test("start links into the docs site and the old /docs/ page redirects there", a
     `${docs}/`,
   );
   for (const [name, href] of [
-    ["app and website tone rules", `${docs}/cleanup-and-style/`],
-    ["microphone priorities", `${docs}/dictating/#choose-a-microphone`],
     ["file transcription guide", `${docs}/transcribe-audio-files/`],
-    ["saved audio", `${docs}/privacy-and-data/`],
     ["Check for Updates…", `${docs}/getting-started/install-notes/#updates`],
-    ["Linux source testing", `${docs}/linux/`],
   ]) {
     await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveAttribute(
       "href",

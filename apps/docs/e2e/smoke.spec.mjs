@@ -244,6 +244,16 @@ for (const [width, colorScheme] of [
       expect(await fitsWidth(page)).toBe(true);
     });
 
+    test("the 404 page links home and opens search", async ({ page }) => {
+      await page.goto("/404.html");
+      await expect(page.getByRole("link", { name: "Go to the docs home" })).toHaveAttribute(
+        "href",
+        "/",
+      );
+      await page.getByRole("button", { name: /Search the docs/ }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+    });
+
     test("the 404 page shows the notice", async ({ page }) => {
       await page.goto("/404.html");
       await expect(notices(page)).toHaveCount(1);

@@ -15,7 +15,7 @@ For a larger pill in any style but Notch, choose **Pill size → Large** on the 
 
 ## Run from source
 
-1. Install Xcode with Swift 6.2.
+1. Install Xcode 27.
 2. Run `bash scripts/run-app.sh`. The script builds and opens a signed app bundle.
 3. Run `swift test` to check the core, macOS integration logic and Fn guardian.
 
@@ -44,7 +44,7 @@ If the screen locks, the display sleeps or the Mac goes to sleep while you're re
 
 ## Permissions and models
 
-Allow Microphone and Accessibility access when macOS asks. Settings > Health has permission repair links; the menu also has **How to Use Mouthtype**. Fn remapping is enabled by default while Mouthtype runs; it hides the emoji picker and preserves Fn navigation combinations.
+Allow Microphone access when macOS asks. Accessibility is optional: without it, you paste each take with ⌘V. Settings > Health has permission repair links; the menu also has **How to Use Mouthtype**. Fn remapping is enabled by default while Mouthtype runs; it hides the emoji picker and preserves Fn navigation combinations.
 
 The speech model and a small speech detector download on first launch. The detector keeps empty recordings from becoming invented words. Download and loading status are in Settings > Health; an attention item in the menu opens it when preparation fails.
 
@@ -102,7 +102,7 @@ Replacements expand after cleanup, so their spelling, capitalization, spaces, an
 
 ## Send after inserting
 
-Choose **Send shortcut** in this section to use Return (the default), Command–Return or Control–Return. The same shortcut applies to all listed apps and to voice sends.
+Choose **Send shortcut** in **Settings > Advanced** to use Return (the default), Command–Return or Control–Return. The same shortcut applies to all listed apps and to voice sends.
 
 To send a message as soon as you stop talking, open **Settings > Advanced > Send after inserting** and add the app. After a normal dictation pastes there, Mouthtype uses the send shortcut once. It does that when it can confirm the text landed in a text field, and not if you typed or clicked after the paste, started another recording, or the take was recovered. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste. In a terminal, Mouthtype can send after something reads the clipboard following the paste. It can't tell who read it or whether the text landed, so a clipboard manager can trigger the send early. In any app, sending is skipped if Mouthtype detects a password field or Secure Input is on, after a recovered take, or if you typed or clicked after the paste. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste. The list starts empty, so nothing is sent until you add an app.
 
@@ -146,7 +146,7 @@ For a terminal that loses text from large pastes, open **Settings > Advanced > D
 > [!NOTE]
 > Split pastes preserve the text exactly and add no Return between parts. If the app is on the Send after inserting list, one send shortcut can follow the whole paste. Mouthtype confirms it first except in terminals, where it sends after the clipboard is read, without knowing that the terminal read it. A clipboard manager can trigger the send too early. A read permits advancing the clipboard; it does not prove insertion.
 
-Per-app paste shortcut selection is deferred. Per-app cleanup styles are available on the **Style** page. Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
+Per-app cleanup styles are available on the **Style** page. Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
 
 Mouthtype also waits for the preceding ordinary paste’s clipboard read before replacing its text. A missing read leaves the next take recoverable instead of overwriting the unread clipboard. A newer user copy remains untouched. Normal Quit first preserves active and queued capture audio, then settles the clipboard change Mouthtype still owns. If preservation fails, the app stays open for a Quit retry. Shutdown blocks late transcription delivery. These checks do not prove that the destination inserted the text; inspect the field before retrying.
 
@@ -163,11 +163,12 @@ Open the **Cleanup** tab on the **Style** page to choose the cleanup path: Off k
 | Formal | Keeps sentence capitalization and punctuation, and removes or softens swearing at Basic, Fast and Thorough (Off bypasses cleanup). |
 | Casual | Keeps sentence capitalization and drops the final period. |
 | Very Casual | Also relaxes sentence capitalization while protecting names and technical spellings. |
+| Excited | Ends a short message with an exclamation mark. English only. |
 
 > [!NOTE]
 > Formal drops exclamations, emphasis and dismissals like "fuck off", and swear nouns and verbs become a plain word ("asshole" becomes "jerk", "fucking around" becomes "messing around").
 
-Questions still keep their question marks. These presets don't add enthusiasm or rewrite your personality.
+Questions still keep their question marks. Tone doesn't otherwise rewrite your sentences.
 
 To change the tone for one take, turn on **Switch tone by voice** on the Cleanup tab. It is off by default. Then start a take with "formal mode", "casual mode" or "very casual mode", and pause after it (the comma or period in the text comes from the pause), and that take is cleaned in that tone instead of the app's. The phrase is cut from the text and History keeps the text without it. Only the start of a take counts, so "Casual Friday is fun" and "I'm in formal mode now" are left alone, and a take that is only the phrase delivers nothing. With cleanup Off the phrase is still cut but no tone applies. Your saved tones don't change.
 
@@ -177,7 +178,9 @@ To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual 
 
 **Settings → Microphone** follows System Default or remembers a named input for Mouthtype. A missing chosen microphone is reported instead of silently using another input. The choice applies to the next take and does not change the Mac’s system input.
 
-**Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before), and **Live words** is optional and off by default. It mutes the current output while you record, or lowers it to 20% if you choose Lower, then restores what Mouthtype still owns. If a crash skips that, the next launch restores it. Live words shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
+**Quiet other audio** is on by default from 0.4.0 (it stays off if you turned it off before). Quiet other audio mutes the current output while you record, or lowers it to 20% if you choose Lower, then restores what Mouthtype still owns. If a crash skips that, the next launch restores it.
+
+**Live words** is optional and off by default. It shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
 Choose **Transcribe Audio File…** from the menu, which opens the **Transcribe Audio File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT. It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear Finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
 
@@ -205,7 +208,7 @@ If delivery fails, check the card for a Copy button. **Paste Last Take** and **C
 
 A recording interrupted by a crash can be recovered on the next launch. **Saved Recordings** makes older interrupted or failed recordings available to recover without pasting into the wrong app. Audio that has no history entry is listed there too. A take with a history entry is recovered in the language it was recorded in; audio without one uses your current language setting. Failed recovery keeps a Recover action so it can be retried, and Recover and Discard stay done. Recovery pauses new recordings until it finishes.
 
-Click is the default sound set: a bright key-down thunk to start, a duller key-up thunk to stop, and matching lock and error cues. **Settings > General > Recording sounds** turns cues on or off. Other sound sets and a picker are deferred.
+Click is the default sound set: a bright key-down thunk to start, a duller key-up thunk to stop, and matching lock and error cues. **Settings > General > Recording sounds** turns cues on or off.
 
 ## Data
 

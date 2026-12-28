@@ -102,7 +102,7 @@ New takes show up as they finish without reopening the window. Takes discarded f
 
 ## Stats
 
-Stats is built from the dictation log on this Mac (nothing extra is stored). It updates as takes finish while the page is open, never shows transcript text and leaves out takes discarded for a detected password field. With no takes yet the page says so. Records no longer has its own page.
+Stats is built from the dictation log on this Mac (nothing extra is stored). It updates as takes finish while the page is open, never shows transcript text and leaves out takes discarded for a detected password field. With no takes yet the page says so.
 
 | Panel | What it shows |
 | --- | --- |
@@ -117,7 +117,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them. It also has Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 
@@ -160,7 +160,7 @@ While it runs, macOS keeps showing the microphone indicator and headphone sound 
 
 An unavailable saved microphone stays selected and visible. Reconnect it or explicitly select another input; Mouthtype does not silently record from a different microphone. An unreadable saved choice is retained until you explicitly choose a replacement.
 
-Changing the setting applies to the next dictation and does not replace an active capture. Preparation coalesces one newer selection, rejects stale completion and remains unready if choices keep changing.
+Changing the setting applies to the next dictation and does not replace an active capture.
 
 > [!NOTE]
 > Physical device switching and Bluetooth acceptance remain unverified.
@@ -180,7 +180,7 @@ Changing the setting applies to the next dictation and does not replace an activ
 - Preview text is never added to history or inserted into another app.
 - The current Parakeet engine reuses loaded model weights; no additional model download is required.
 
-Preview and final recognition share one inference permit. New previews are skipped while the model is busy. A final request waits for an already-active preview to finish or acknowledge cancellation, then takes priority over new previews. Final requests retain their order and normal full-take cleanup and insertion.
+Live words pause while the finished take is being transcribed.
 
 Preview input is bounded to eight seconds of audio; that is not an eight-second processing deadline. The wait depends on model execution and hardware.
 
@@ -203,7 +203,7 @@ A device that was already muted is left alone. If you or something else changes 
 > A crash or force-quit cannot run normal restoration. Mouthtype records what it changed before changing it, and the next launch restores that output if it is still muted, or still at the lowered volume. A muted output that is gone at launch isn't retried, so check its mute yourself.
 
 > [!NOTE]
-> Core Audio exposes property notifications, not the identity of the person or app making a change, or an atomic compare-and-set. Mouthtype registers its change listener after its own write and restores only if no later change was observed. Same-value writes and changes inside the registration and restore windows cannot be attributed exactly. This option does not pause media players or prevent call apps from hearing the microphone. Lower has not been checked on Bluetooth or USB outputs.
+> If you change the volume while recording, Mouthtype leaves your change alone when it can tell. This option does not pause media players or prevent call apps from hearing the microphone. Lower has not been checked on Bluetooth or USB outputs.
 
 ### Show in Dock
 
@@ -464,7 +464,7 @@ Notch is a black tab that sits flush with the top of the screen and grows out of
 
 - The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
 - While Mouthtype transcribes, three dots light in turn on the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card at the Standard size.
-- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centerd on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
+- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centered on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
 - Pill size and Pill position don't apply. Both rows are grayed out while Notch is selected, and the pill is always at the top, sized to your notch.
 - The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.
 - The Appearance preview draws the tab inside the preview frame rather than flush with a screen edge.
@@ -512,12 +512,6 @@ Role sizes, weights and tabular figures are retained. These choices affect the C
 - The Globe conflict (Remap Fn is under Advanced). Custom shortcuts leave Fn behavior alone.
 
 Secure Input is explained without bypassing it. File errors retain access to their raw files. Status refreshes when the menu opens, Settings activates or Refresh status is clicked; model progress and listener health update through the existing observable services.
-
-### Paste boundary log
-
-Mouthtype also writes a `paste boundary` entry to the existing app unified log. It contains fixed categories for the boundary source, preceding-character kind, continuation-cache eligibility and separator added, plus frontmost and focused Accessibility owner process IDs. It contains no transcript, surrounding text, window title or audio.
-
-These entries support a future coordinated paste investigation. They do not prove delivery or change the destination, spacing policy or retry behavior.
 
 ## Dictionary
 
@@ -632,13 +626,3 @@ Saved Recordings loads on demand in pages; older saved audio remains reachable.
 > Use Download to repair an incomplete cleanup-model cache.
 
 See [writing tools](WRITING-TOOLS.md) for website tone, selected-text cleanup and microphone priorities.
-
-## For maintainers
-
-### Checks
-
-The ordinary `swift test --jobs 4` command includes all package test targets, including `MouthtypeSettingsUITests`. Settings rendering runs in its own test process so synchronous AppKit drawing does not block the functional cleanup tests' MainActor deadlines. It opens no visible window and changes no real preferences.
-
-For native checks without running Core model replays, run `swift test --jobs 4 --filter 'MouthtypeMacTests|MouthtypeSettingsUITests|FnRemapKitTests'`. That includes the functional macOS tests, the offscreen render tests and the Fn tests. For only the rendering checks, run `swift test --jobs 4 --filter MouthtypeSettingsUITests`. All rendering tests run even when no PNG output directory is set.
-
-To save the actual-view PNGs, run `MOUTHTYPE_SETTINGS_PREVIEWS=/tmp/mouthtype-settings-previews swift test --jobs 4 --filter MouthtypeSettingsUITests`. Change the output directory as needed. The settings render cases cover all six pages and the General, Microphone, Mac, Health and Advanced pages of the Settings modal in light and dark, plus the Style tabs, Large pill size and a Health attention state at 860×590pt. The Import CSV sheet adds all-valid, invalid-with-warnings and many-row cases in light and dark. Setup uses the app palette, type and buttons, and adds individual permission, microphone preparation/failure, speech loading/failure, shortcut and ready cards, including the minimum window, without invoking permission or hardware actions. Font overrides add Default, Custom, unavailable-family/minimum-width and disabled-state renders without opening the font panel. Functional settings model/menu/setup/font tests remain in `MouthtypeMacTests`.

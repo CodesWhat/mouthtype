@@ -82,10 +82,13 @@ Instructions only change tone, wording style and formatting. Thorough is still t
 
 The app where recording starts decides the rule for that take. Tone and cleanup level each fall through on their own, in this order:
 
-1. Website rules, longest matching domain first. Your own rule beats a context's site, which beats a built-in one.
-2. App rules. Your own rule beats the app's context.
-3. Other, for the cleanup level only.
-4. The global default.
+1. Your website rule, longest matching domain first.
+2. Your app rule.
+3. The context that lists the site.
+4. The context that lists the app.
+5. The default.
+
+For the cleanup level only, an app that no context lists, on a site that no context lists, uses Other's level before the default.
 
 Instructions follow the same order for your own website and app rules, then fall back to the instructions for everywhere. Contexts don't carry instructions.
 

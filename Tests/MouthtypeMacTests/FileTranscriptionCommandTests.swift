@@ -73,7 +73,16 @@ private struct CommandTestSpeakers: SpeakerDiarizing {
     @Test func rejectsMissingInput() throws {
         let path = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).wav").path
         let options = try Command.Options([path])
-        #expect(throws: CocoaError(.fileReadNoSuchFile)) { _ = try options.inputURL() }
+        #expect(throws: Command.InputError("Can't open \(path): no such file")) { _ = try options.inputURL() }
+    }
+
+    @Test func saysWhenInputCannotBeReadForLackOfPermission() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data().write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        let options = try Command.Options([url.path])
+        #expect(throws: Command.InputError("Can't open \(url.path): permission denied")) { _ = try options.inputURL() }
     }
 
     @Test func rejectsOversizedInputBeforePreparingEngine() async throws {

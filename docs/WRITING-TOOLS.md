@@ -10,15 +10,17 @@ The Style page has website rules (add an app or website). A rule sets a tone, a 
 
 1. On the Style page, choose to add an app or website.
 2. Add an ASCII domain such as `slack.com`.
-3. Choose a tone (the existing Formal, Casual or Very Casual presentation), a cleanup level (Off, Basic, Fast or Thorough) or both.
+3. Choose a tone (Formal, Casual, Very Casual or Excited), a cleanup level (Off, Basic, Fast or Thorough) or both.
 
 ### Precedence
 
-1. The most specific matching domain wins.
-2. The app rule.
-3. The default.
+1. Your website rule, longest matching domain first.
+2. Your app rule.
+3. The context that lists the site.
+4. The context that lists the app.
+5. The default.
 
-A rule's cleanup level replaces the global cleanup level for takes on that site, and a field left on Use default falls back to the app rule, then the default. A level that needs a model that isn't installed runs as Basic.
+A rule's cleanup level replaces the global cleanup level for takes on that site, and a field left on Use default falls back to the next one in this list. A level that needs a model that isn't installed runs as Basic.
 
 Tone changes capitalization and ending punctuation. It does not add a freeform rewrite prompt.
 

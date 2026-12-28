@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The website's speed test no longer runs your typed words off the card, and an old error clears when you start again.
+- `mouthtype transcribe` now names the file it can't open and says whether it's missing or you lack permission.
 - On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
 - The history and storage note on Mac said new limits applied at the next launch. They also apply about every six hours, and the note now says so.
 - A failed dictionary export on Mac showed a success checkmark. It now shows an error.
@@ -21,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
+- `mouthtype --help` says which commands need automation on and how to turn it on.
+- The website has its own page-not-found page, and the docs one links to the docs home and search.
 - The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
 
 ## [0.14.0] - 2026-12-28
