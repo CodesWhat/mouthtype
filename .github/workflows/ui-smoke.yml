@@ -26,7 +26,7 @@ jobs:
       # Pull requests run the smoke only when something the app compiles, a test reads, or this job runs changed. Same paths as
       # swift.yml plus the UI test project and this file. Pushes and manual runs always run.
       - id: gate
-        uses: CodesWhat/.github/actions/changes-gate@684a6b931e7802f1985e2cb4f6ea0c95861988e3
+        uses: CodesWhat/.github/actions/changes-gate@9b49f002479b945204b61cc62c184f318b5de40c
         with:
           patterns: |
             Sources/**
