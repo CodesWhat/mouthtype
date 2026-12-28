@@ -841,6 +841,19 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         }
     }
 
+    /// The setting is at its default here, so it reads the same after the preferences are erased.
+    @Test func aSettingEditedAfterPreferencesAreErasedBeforeAWriteIsKept() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try await syncAll(a, b)
+        a.model.setLevel(.medium)
+        try await a.sync()
+        b.hooks.on(.beforeWrite) { b.erasePreferences() }
+        try await b.sync()
+        b.model.setLevel(.light)
+        try await syncAll(b, a)
+        for mac in [a, b] { #expect(CleanupSettings.load(mac.defaults).level == .light) }
+    }
+
     @Test(arguments: [SyncRunner.Step.savedBeforeWriting, .wrote(.setting), .savedAfterWriting, .sent, .savedAfterSending])
     func aStopAfterAnyStepLosesNothing(_ stop: SyncRunner.Step) async throws {
         let a = try mac("a"), b = try mac("b")

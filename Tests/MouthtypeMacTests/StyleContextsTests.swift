@@ -177,11 +177,13 @@ import MouthtypeCore
         let loaded = try AppCleanupStyles.load(d)
         #expect(loaded == styles)
         #expect(loaded.contexts.tone(.email) == .casual && loaded.contexts.level(.other) == .basic)
-        // Back to the built-ins removes the stored key.
+        // Back to the built-ins leaves an empty document, so a reset can be told from a lost one.
         var reset = loaded
         reset.contexts = StyleContexts()
         try reset.save(to: d)
-        #expect(d.object(forKey: StyleContexts.preferenceKey) == nil)
+        let empty = try #require(d.data(forKey: StyleContexts.preferenceKey))
+        #expect(String(decoding: empty, as: UTF8.self).contains("\"contexts\":{}"))
+        #expect(try AppCleanupStyles.load(d).contexts.isDefault)
     }
 
     @Test func unreadableContextDataFallsBackToBuiltIns() throws {
@@ -190,6 +192,26 @@ import MouthtypeCore
         let styles = try AppCleanupStyles.load(d)
         #expect(styles.contexts.isDefault)
         #expect(styles.resolve(bundleID: "com.apple.MobileSMS", fallback: .formal) == casual)
+    }
+
+    @Test func savingRulesLeavesUnchangedContextsAsStored() throws {
+        let d = defaults()
+        d.set(Data("not json".utf8), forKey: StyleContexts.preferenceKey)
+        var styles = try AppCleanupStyles.load(d)
+        try styles.set(bundleID: "org.example.Chat", appName: "Chat", style: casual)
+        try styles.save(to: d)
+        #expect(d.data(forKey: StyleContexts.preferenceKey) == Data("not json".utf8))
+        styles.contexts.setLevel(.work, .off)
+        try styles.save(to: d)
+        #expect(try AppCleanupStyles.load(d).contexts == styles.contexts)
+    }
+
+    @Test func contextsAreReadWithNoRulesDocument() throws {
+        let d = defaults()
+        var contexts = StyleContexts()
+        contexts.setLevel(.work, .off)
+        try contexts.save(to: d)
+        #expect(try AppCleanupStyles.load(d).contexts == contexts)
     }
 
     /// The format shipped before contexts: app and website rules, some with cleanup levels, some without.

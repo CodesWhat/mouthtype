@@ -93,7 +93,7 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
             var there = styles(to)
             #expect(there.entries.map(\.bundleID) == ["test.one"] && there.websites.map(\.domain) == ["example.com"])
             #expect(there.contexts == styles(from).contexts && there.contexts.context(bundleID: slack) == nil)
-            #expect(await value(member("removed:work:app:\(slack)")) == "{}")
+            #expect(await value(member("removed:work:key:\(slack)")) == "{}")
             #expect(await value(member("app:test.two")) == "{\"appName\":\"Two\",\"context\":\"work\"}")
             #expect(await value(app("test.one")) == "{\"appName\":\"One\",\"capitalisation\":\"sentence\",\"endingPunctuation\":\"keep\"}")
             try await expectSettled(from, to)
@@ -118,7 +118,7 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
             there = styles(to)
             #expect(there.entries.isEmpty && there.websites.isEmpty && there.contexts.isDefault)
             #expect(await value(context(.email)) == "{}")
-            #expect(await styleRecords()[member("removed:work:app:\(slack)")]?.value == nil)
+            #expect(await styleRecords()[member("removed:work:key:\(slack)")]?.value == nil)
             try await expectSettled(from, to)
         }
     }
@@ -184,9 +184,11 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         try await syncAll(a, b)
         for mac in [a, b] { #expect(teams.allSatisfy { styles(mac).contexts.context(bundleID: $0) == nil }) }
         try await expectSettled(a, b)
+        // With both gone the app holds one mark for the whole of it, so putting it back brings both.
+        #expect(styles(a).contexts.config(.work).removed == ["app:\(teams[0])"])
         a.model.updateAppStyles { $0.contexts.addApp(.work, bundleID: teams[0], appName: "Microsoft Teams") }
         try await syncAll(a, b)
-        #expect(styles(b).contexts.context(bundleID: teams[0]) == .work && styles(b).contexts.context(bundleID: teams[1]) == nil)
+        #expect(teams.allSatisfy { styles(b).contexts.context(bundleID: $0) == .work })
         try await expectSettled(a, b)
     }
 
@@ -237,7 +239,6 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         #expect(!CleanupSettings.load(b.defaults).fillers)
     }
 
-    /// The app ignores them until a rules document is there; sync reads them anyway.
     @Test func contextsWithNoRulesDocumentAreRead() async throws {
         let a = try mac()
         save("{\"version\":1,\"contexts\":{\"work\":{\"level\":\"off\",\"removed\":[],\"apps\":[],\"sites\":[]}}}", StyleContexts.preferenceKey, on: a)
@@ -287,10 +288,14 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         a.model.setAppInstructions(bundleIDs: ["test.one"], appName: "Caf\u{65}\u{301}", instructions: "Sign off with Cafe\u{301}")
         a.model.setWebsiteCleanupLevel(domain: "example.com", level: .medium)
         a.model.setWebsiteStyle(domain: "test.example", tone: .excited)
+        a.model.setWebsiteInstructions(domain: "example.com", instructions: "Keep it Cafe\u{301}")
         try await syncAll(a, b)
         let expected = "{\"appName\":\"Caf\u{E9}\",\"instructions\":\"Sign off with Caf\u{E9}\"}"
         #expect(await cloud.records[app("test.one")]?.value?.bytes == Data(expected.utf8))
-        #expect(await value(site("example.com")) == "{\"level\":\"medium\"}")
+        let website = "{\"instructions\":\"Keep it Caf\u{E9}\",\"level\":\"medium\"}"
+        #expect(await cloud.records[site("example.com")]?.value?.bytes == Data(website.utf8))
+        #expect(styles(b).websiteRule(domain: "example.com")?.instructions == "Keep it Caf\u{E9}")
+        #expect(styles(b).resolveInstructions(bundleID: "com.google.Chrome", websiteHost: "example.com") == "Keep it Caf\u{E9}")
         #expect(styles(b).websiteRule(domain: "test.example")?.style?.excited == true)
         try await expectSettled(a, b)
     }
@@ -346,6 +351,143 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         #expect(StyleSync.read(a.defaults) == styles(a))
         try await syncAll(a, b)
         #expect(StyleSync.records(styles(b)) == StyleSync.records(styles(a)))
+        try await expectSettled(a, b)
+    }
+
+    /// Two Macs with an app rule, a site rule, a Work level, Slack taken out of Work and a site added to it.
+    private func sharingEverything() async throws -> (Mac, Mac) {
+        let a = try mac(), b = try mac()
+        a.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .formal)
+        a.model.addWebsiteRule(domain: "example.com", tone: .casual, level: nil)
+        a.model.setContextLevel(.work, .off)
+        a.model.removeContextMember(try builtIn("Slack", in: .work), from: .work)
+        a.model.addContextSite(.work, domain: "test.example")
+        try await syncAll(a, b)
+        return (a, b)
+    }
+
+    private func expectEverything(_ a: Mac, _ b: Mac, _ before: AppCleanupStyles) async throws {
+        try await syncAll(a, b)
+        #expect(styles(a) == before && styles(b) == before)
+        #expect(await styleRecords().values.allSatisfy { $0.value != nil })
+        try await expectSettled(a, b)
+    }
+
+    @Test(arguments: [["cleanupAppStyles"], ["styleContexts"], ["cleanupAppStyles", "styleContexts"]])
+    func aLostDocumentIsPutBack(_ keys: [String]) async throws {
+        let (a, b) = try await sharingEverything()
+        let before = styles(a)
+        for key in keys { a.defaults.removeObject(forKey: key) }
+        try await a.sync()
+        #expect(styles(a) == before)
+        try await expectEverything(a, b, before)
+    }
+
+    @Test func aLostWebsitesListIsPutBack() async throws {
+        let (a, b) = try await sharingEverything()
+        let before = styles(a)
+        let rule = "{\"bundleID\":\"test.one\",\"appName\":\"One\",\"capitalisation\":\"sentence\",\"endingPunctuation\":\"keep\"}"
+        save("{\"version\":1,\"entries\":[\(rule)]}", AppCleanupStyles.preferenceKey, on: a)
+        try await a.sync()
+        #expect(styles(a) == before)
+        try await expectEverything(a, b, before)
+    }
+
+    @Test func emptyListsAreDeletes() async throws {
+        let (a, b) = try await sharingEverything()
+        a.model.removeAppStyle(bundleID: "test.one")
+        a.model.removeWebsiteStyle(domain: "example.com")
+        a.model.updateAppStyles { $0.contexts = StyleContexts() }
+        try await syncAll(a, b)
+        #expect(styles(a) == AppCleanupStyles() && styles(b) == AppCleanupStyles())
+        try await expectSettled(a, b)
+    }
+
+    /// Only a context is planned to be written, so the rules that go wouldn't otherwise be looked at.
+    @Test(arguments: ["cleanupAppStyles", "styleContexts"]) func aDocumentLostBetweenThePlanAndTheWriteIsPutBack(_ key: String) async throws {
+        let (a, b) = try await sharingEverything()
+        if key == "cleanupAppStyles" { a.model.setContextLevel(.email, .medium) } else { a.model.setAppStyle(bundleID: "test.two", appName: "Two", tone: .casual) }
+        try await a.sync()
+        b.hooks.on(.beforeWrite) { b.defaults.removeObject(forKey: key) }
+        try await b.sync()
+        #expect(styles(b) == styles(a))
+        try await expectEverything(a, b, styles(a))
+    }
+
+    @Test func whatCannotAllBePutBackIsLeftAlone() async throws {
+        let (a, b) = try await sharingEverything()
+        let records = await styleRecords()
+        try a.remember(newer("{\"appName\":\"Bad\",\"level\":\"heavy\"}"), at: app("test.bad"))
+        a.defaults.removeObject(forKey: AppCleanupStyles.preferenceKey)
+        let report = try await a.sync()
+        #expect(report.held == Dictionary(uniqueKeysWithValues: kinds.map { ($0, SyncHold.unreadable) }))
+        #expect(a.defaults.data(forKey: AppCleanupStyles.preferenceKey) == nil)
+        try await b.sync()
+        #expect(await styleRecords() == records)
+    }
+
+    @Test func aRuleEditLeavesDamagedContextsAsTheyAre() async throws {
+        let (a, b) = try await sharingEverything()
+        let records = await styleRecords(), shared = styles(b)
+        save("not json", StyleContexts.preferenceKey, on: a)
+        a.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .casual)
+        #expect(a.defaults.data(forKey: StyleContexts.preferenceKey) == Data("not json".utf8))
+        let report = try await a.sync()
+        #expect(report.held == Dictionary(uniqueKeysWithValues: kinds.map { ($0, SyncHold.unreadable) }))
+        try await b.sync()
+        #expect(await styleRecords() == records)
+        #expect(styles(b) == shared)
+    }
+
+    @Test func contextsPutBackToDefaultAreSavedAsEmptyAndTransferAsNone() async throws {
+        let a = try mac(), b = try mac()
+        a.model.setContextLevel(.work, .off)
+        a.model.setContextLevel(.work, nil)
+        #expect(a.defaults.data(forKey: StyleContexts.preferenceKey).map { String(decoding: $0, as: UTF8.self) }?.contains("\"contexts\":{}") == true)
+        let setting = try #require(PortableSettings.named("style.contexts"))
+        #expect(setting.read(a.defaults) == setting.read(b.defaults))
+        b.model.setContextLevel(.work, .off)
+        let none = try #require(setting.read(a.defaults)), some = try #require(setting.read(b.defaults))
+        #expect(setting.apply(some, a.model) == nil && styles(a).contexts.level(.work) == .off)
+        #expect(setting.apply(none, a.model) == nil && styles(a).contexts.isDefault)
+    }
+
+    @Test func aBuiltInAppLeftPartlyOutOnEachSideKeepsBothChoices() async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        let both = try builtIn("Microsoft Teams", in: .work)
+        a.model.removeContextMember(both, bundleIDs: [teams[0]], from: .work)
+        try await syncAll(a, b)
+        a.model.removeContextMember(both, bundleIDs: [teams[1]], from: .work)
+        b.model.updateAppStyles { $0.contexts.addApp(.work, bundleID: teams[0], appName: "Microsoft Teams") }
+        try await a.runner.notice()
+        try await b.runner.notice()
+        try await syncAll(a, b)
+        for mac in [a, b] {
+            #expect(styles(mac).contexts.context(bundleID: teams[0]) == .work && styles(mac).contexts.context(bundleID: teams[1]) == nil)
+        }
+        try await expectSettled(a, b)
+    }
+
+    @Test func contextsWithNoRulesDocumentResolveTheSameOnBothMacs() async throws {
+        let a = try mac(), b = try mac()
+        save("{\"version\":1,\"contexts\":{\"work\":{\"tone\":\"formal\",\"removed\":[],\"apps\":[],\"sites\":[]}}}", StyleContexts.preferenceKey, on: a)
+        try await syncAll(a, b)
+        for mac in [a, b] { #expect(styles(mac).resolve(bundleID: slack, fallback: StyleOptions()) == StylePreset.formal.options) }
+        try await expectSettled(a, b)
+    }
+
+    /// The rule is new to this Mac, so its rules read the same after they're erased.
+    @Test func aRuleEditedAfterPreferencesAreErasedBeforeAWriteIsKept() async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        a.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .formal)
+        try await a.sync()
+        b.hooks.on(.beforeWrite) { b.erasePreferences() }
+        try await b.sync()
+        b.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .excited)
+        try await syncAll(b, a)
+        for mac in [a, b] { #expect(styles(mac).entries.map(\.style) == [StylePreset.excited.options]) }
         try await expectSettled(a, b)
     }
 
@@ -406,12 +548,13 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
 
     @Test func aChangeBetweenThePlanAndTheWriteIsKept() async throws {
         let a = try mac(), b = try mac()
-        try await syncAll(a, b)
         a.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .formal)
+        try await syncAll(a, b)
+        a.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .casual)
         try await a.sync()
-        b.hooks.on(.beforeWrite) { b.model.setAppStyle(bundleID: "test.two", appName: "Two", tone: .casual) }
+        b.hooks.on(.beforeWrite) { b.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .excited) }
         try await syncAll(b, a)
-        #expect(styles(a).entries.map(\.bundleID) == ["test.one", "test.two"])
+        for mac in [a, b] { #expect(styles(mac).entries.map(\.style) == [StylePreset.excited.options]) }
         try await expectSettled(a, b)
     }
 

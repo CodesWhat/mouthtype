@@ -94,7 +94,11 @@ struct AppCleanupStyles: Equatable, Sendable {
     }
 
     static func load(_ defaults: UserDefaults = .standard) throws -> AppCleanupStyles {
-        guard let stored = defaults.object(forKey: preferenceKey) else { return AppCleanupStyles() }
+        guard let stored = defaults.object(forKey: preferenceKey) else {
+            var result = AppCleanupStyles()
+            result.contexts = StyleContexts.load(defaults)
+            return result
+        }
         guard let data = stored as? Data else { throw ValidationError.invalidPreferences }
         do {
             let document = try JSONDecoder().decode(Document.self, from: data)
@@ -141,7 +145,8 @@ struct AppCleanupStyles: Equatable, Sendable {
                     excited: $0.style?.excited == true ? true : nil, instructions: $0.instructions)
             })
         defaults.set(try JSONEncoder().encode(document), forKey: Self.preferenceKey)
-        try contexts.save(to: defaults)
+        // Unchanged ones are left, so contexts this version can't read aren't replaced by the built-ins it showed instead.
+        if contexts != StyleContexts.load(defaults) { try contexts.save(to: defaults) }
     }
 
     /// A rule that sets none of tone, level and instructions is removed, the same as choosing "Use default" for all of them.

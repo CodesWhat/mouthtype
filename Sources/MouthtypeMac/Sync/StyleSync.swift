@@ -29,7 +29,7 @@ enum StyleSync {
     // MARK: Reading
 
     /// Both saved documents, or nil when either holds anything this version wouldn't save again: then nothing is known about
-    /// what's there. The app's own loading is looser, and skips the contexts when there are no rules.
+    /// what's there. The app's own loading is looser.
     static func read(_ defaults: UserDefaults) -> AppCleanupStyles? {
         var rules: [String: Any] = [:]
         guard
@@ -123,7 +123,8 @@ enum StyleSync {
         for id in StyleContextID.allCases {
             let config = styles.contexts.config(id)
             keys[.contextMember, default: []] +=
-                config.apps.map { "app:" + $0.bundleID } + config.sites.map { "site:" + $0 } + config.removed.map { "removed:\(id.rawValue):\($0)" }
+                config.apps.map { "app:" + $0.bundleID } + config.sites.map { "site:" + $0 }
+                + marks(config.removed, in: id).map { "removed:\(id.rawValue):\($0)" }
         }
         return Dictionary(
             uniqueKeysWithValues: keys.map { kind, keys in
@@ -175,7 +176,7 @@ enum StyleSync {
                 return SyncFile.encode(Member(context: id.rawValue))
             }
         case "removed":
-            if let (id, mark) = removal(name), contexts.config(id).removed.contains(mark) { return SyncFile.encode(Member()) }
+            if let (id, mark) = removal(name), marks(contexts.config(id).removed, in: id).contains(mark) { return SyncFile.encode(Member()) }
         default: break
         }
         return nil
@@ -186,6 +187,45 @@ enum StyleSync {
         let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let id = StyleContextID(rawValue: parts[0]), id.hasList else { return nil }
         return (id, parts[1])
+    }
+
+    // MARK: Built-ins taken out
+
+    /// A built-in app taken out syncs as one mark for each bundle ID, so two Macs can each change one of them.
+    private static func marks(_ removed: [String], in id: StyleContextID) -> [String] {
+        let apps = StyleContexts.builtIns(id).filter { $0.kind == .app }
+        return removed.flatMap { mark in apps.first { $0.id == mark }?.keys.map { "key:" + $0 } ?? [mark] }
+    }
+
+    /// Back as the app saves them: one mark for the whole of an app once every bundle ID of it is out.
+    private static func removed(_ marks: [String], in id: StyleContextID) -> [String] {
+        var result = marks
+        for app in StyleContexts.builtIns(id) where app.kind == .app {
+            let keys = Set(app.keys.map { "key:" + $0 })
+            guard keys.isSubset(of: marks) else { continue }
+            result.removeAll { keys.contains($0) || $0 == app.id }
+            result.append(app.id)
+        }
+        return result
+    }
+
+    // MARK: Lost
+
+    /// The writes that give back what memory holds and a lost document doesn't. The app writes an empty list when the last rule
+    /// goes and keeps an empty contexts document, so one that's missing was lost and nothing in it was deleted.
+    static func lost(_ memory: SyncMemory, from styles: AppCleanupStyles, in defaults: UserDefaults) -> [SyncWrite] {
+        var gone: Set<SyncKind> = []
+        if let data = defaults.data(forKey: AppCleanupStyles.preferenceKey) {
+            let document = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if document?["websites"] == nil { gone = [.siteRule] }
+        } else {
+            gone = [.appRule, .siteRule]
+        }
+        if defaults.object(forKey: StyleContexts.preferenceKey) == nil { gone.formUnion([.contextStyle, .contextMember]) }
+        return memory.entries.sorted { $0.key < $1.key }.compactMap { id, entry in
+            guard gone.contains(id.kind), let held = entry.record.value, value(id, in: styles) != held else { return nil }
+            return SyncWrite(id: id, value: held)
+        }
     }
 
     // MARK: Writing
@@ -272,11 +312,11 @@ enum StyleSync {
         case "removed":
             guard let (id, mark) = removal(name) else { return }
             var config = configs[id] ?? StyleContextConfig()
-            if new == nil {
-                config.removed.removeAll { $0 == mark }
-            } else if !config.removed.contains(mark) {
-                config.removed.append(mark)
-            }
+            var taken = marks(config.removed, in: id)
+            // Already as wanted, so what's saved stays as it is.
+            guard taken.contains(mark) != (new != nil) else { return }
+            if new == nil { taken.removeAll { $0 == mark } } else { taken.append(mark) }
+            config.removed = removed(taken, in: id)
             configs[id] = config
         default: return
         }

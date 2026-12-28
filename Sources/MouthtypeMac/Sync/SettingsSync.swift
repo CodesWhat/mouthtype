@@ -58,12 +58,17 @@ import MouthtypeCore
         // Nothing is lost elsewhere by starting over, since a first sync only adds.
         if mark == nil, memory != SyncMemory(macID: memory.macID) { return nil }
         if mark != appVersion { model.defaults.set(appVersion, forKey: Self.readKey) }
+        putBackStyles(memory)
         // A value that was set reads the same whether or not it reached the disk.
         if !flush() { throw SyncStop.unconfirmed }
         return state(memory)
     }
 
     @MainActor func write(_ plan: SyncPlan, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncWriteResult {
+        // Preferences erased since they were read: nothing is written or sent, and the next read starts over as a first sync.
+        guard model.defaults.object(forKey: Self.readKey) != nil else {
+            return .stale(Dictionary(uniqueKeysWithValues: ([.setting] + StyleSync.kinds).map { ($0, .unreadable) }))
+        }
         // What this run has read stays reported, so going back to a default is an edit and never a delete.
         let local = state(plan.beforeWriting, alsoReporting: plan.read)
         guard plan.stillApplies(to: local), plan.writes.isEmpty || canApply else {
@@ -98,7 +103,8 @@ import MouthtypeCore
         // Saved values that can't be read leave what memory holds.
         for setting in Self.settings { settings[setting.name] = Self.value(setting, in: model.defaults) }
         var local: SyncLocalState = [.setting: .records(neverDeleted(.setting, settings, unset: unset, memory, read))]
-        guard let styles = StyleSync.read(model.defaults) else {
+        // What couldn't be put back is left alone, since what's missing wasn't deleted.
+        guard let styles = StyleSync.read(model.defaults), StyleSync.lost(memory, from: styles, in: model.defaults).isEmpty else {
             for kind in StyleSync.kinds { local[kind] = .unreadable }
             return local
         }
@@ -131,7 +137,20 @@ import MouthtypeCore
     private func applyStyles(_ writes: [SyncWrite]) {
         guard !writes.isEmpty, let saved = StyleSync.read(model.defaults) else { return }
         let styles = StyleSync.applying(writes, to: saved)
-        guard styles != saved else { return }
+        if styles != saved { save(styles) }
+    }
+
+    /// Gives a lost document what memory holds, as a lost library gets its file back: without asking `canApply`, and all or
+    /// nothing.
+    private func putBackStyles(_ memory: SyncMemory) {
+        guard let saved = StyleSync.read(model.defaults) else { return }
+        let writes = StyleSync.lost(memory, from: saved, in: model.defaults)
+        let styles = StyleSync.applying(writes, to: saved)
+        guard !writes.isEmpty, writes.allSatisfy({ StyleSync.value($0.id, in: styles) == $0.value }) else { return }
+        save(styles)
+    }
+
+    private func save(_ styles: AppCleanupStyles) {
         model.dropUnchangedDrafts()
         // What fails to save reads back as before, and is left out.
         try? styles.save(to: model.defaults)

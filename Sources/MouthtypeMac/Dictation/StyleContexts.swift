@@ -276,8 +276,10 @@ struct StyleContexts: Equatable, Sendable {
         return result
     }
 
+    /// A Mac that never changed the built-ins stores nothing. One put back to them keeps an empty document, so a reset can be
+    /// told from a lost one.
     func save(to defaults: UserDefaults = .standard) throws {
-        guard !isDefault else { defaults.removeObject(forKey: Self.preferenceKey); return }
+        guard !isDefault || defaults.object(forKey: Self.preferenceKey) != nil else { return }
         let document = Document(contexts: Dictionary(uniqueKeysWithValues: configs.map { ($0.key.rawValue, $0.value) }))
         defaults.set(try JSONEncoder().encode(document), forKey: Self.preferenceKey)
     }
