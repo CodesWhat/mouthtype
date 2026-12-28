@@ -5402,12 +5402,10 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.isEmpty)
     }
 
-    @Test func softSpeechBehindClicksIsDeliveredAndAsksForNoReturn() async {
-        #expect(AudioFeatures.compute(samples: capturedClicksThenSoft().samples).quiet)
+    @Test func softSpeechBehindClicksIsDelivered() async {
         let rig = Rig(audio: capturedClicksThenSoft())
         await rig.dictate()
         #expect(rig.inserter.delivered == ["Hello world."])
-        #expect(rig.inserter.returnsPressed.isEmpty)
     }
 
     @Test func undoNeverAsksForAReturn() async {
@@ -5596,12 +5594,13 @@ private final class SlowCapture: DictationCapturing {
         #expect(rig.inserter.returnsPressed.isEmpty)
     }
 
-    @Test func softSpeechBehindClicksKeepsThePhraseAndNeverSends() async {
+    /// The clicks pass the guard on their own, so the take isn't `quiet` and the phrase works as it did before.
+    @Test func softSpeechBehindClicksStillSendsOnThePhrase() async {
         let rig = Rig(audio: capturedClicksThenSoft(), spokenSend: phrases)
         rig.engine.texts = ["Sounds good, send it."]
         await rig.dictate()
-        #expect(rig.inserter.delivered == ["Sounds good, send it."])
-        #expect(rig.inserter.returnsPressed.isEmpty)
+        #expect(rig.inserter.delivered == ["Sounds good."])
+        #expect(rig.inserter.sendRequests == [true])
     }
 
     @Test func aTakeWithoutThePhraseAsksWithNoSendRequest() async {

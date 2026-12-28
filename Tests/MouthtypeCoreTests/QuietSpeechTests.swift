@@ -89,17 +89,14 @@ import Testing
         #expect(features.voicedMs == 0)
     }
 
-    /// Four 10 ms clicks 100 ms apart make 160 ms with their hangover, over the guard's minimum by themselves.
-    @Test func clicksThatPassOnTheirHangoverLeaveTheTakeSoft() throws {
-        let click = [Float](repeating: 0.5, count: 160) + Self.silence(0.09)
-        let clicks = [Float]((0..<4).map { _ in click }.joined())
-        let audio = Self.silence(0.5) + clicks + Self.silence(1.5) + Self.bursts(5)
+    /// Soft speech may only poke over -45 dBFS, here 40 ms at a time, and pass on the hangover. Such a take sent before soft
+    /// speech was counted a second time, so it isn't `quiet` and still sends.
+    @Test func softSpeechThatSentBeforeStillSends() {
+        let syllable = Self.tone(0.04, rms: 0.008) + Self.tone(0.06, rms: Self.soft) + Self.silence(0.1)
+        let audio = Self.silence(0.5) + [Float]((0..<3).map { _ in syllable }.joined())
         let features = AudioFeatures.compute(samples: audio)
-        #expect(features.quiet)
-        #expect(abs(features.voicedMs - 160) < 1)
-        let range = try #require(SilenceTrimmer.voicedRange(audio))
-        // The last burst ends one 100 ms gap before the take does.
-        #expect(range.upperBound >= audio.count - 1_600)
+        #expect(!features.quiet)
+        #expect(abs(features.voicedMs - 210) < 1)
     }
 
     /// A second of speech, and a short word.

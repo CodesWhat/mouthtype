@@ -8,8 +8,7 @@ import Foundation
 /// count, even beside a cough or the start cue. Frames count in runs of 50 ms or more, so clicks don't, and only where 50 ms
 /// in a row of the audio around them rises above its own quiet level by `SilentSpans`' ratios, so hum doesn't, nor one spike
 /// in it. A level can't tell the user's soft speech from a TV or another person about as loud, so those count too, which is
-/// why a take let through here is marked `AudioFeatures.quiet` and never sends by itself. So is one whose own count passes
-/// only on the hangover around short sounds, since clicks would otherwise let the soft audio behind them send.
+/// why a take let through here is marked `AudioFeatures.quiet` and never sends by itself.
 enum QuietSpeech {
     /// The shortest run of frames that counts, 50 ms.
     static let minimumRun = 5

@@ -226,9 +226,9 @@ It's the same LibriSpeech utterance for both, typed almost word for word.
 
 ## After
 
-The same 1097 clips and both engines with the soft speech fix, commit `2095387b`, same machine. Network denied, models cloned into a temporary home. No clip errored. Everything above is from before the fix.
+The same 1097 clips with the soft speech fix, same machine. Both engines ran all 1097 at `2095387b`, with network denied and models cloned into a temporary home, and no clip errored. The final rule differs from that commit: what rises around a run has to hold for 50 ms in a row, and the second count takes the trimmer's own levels. Every clip's guard result and kept range came out the same, so no clip was run through an engine again and the engine text is reused. Voiced time and which takes don't send were computed for all 1097 with the final rule. Everything above is from before the fix.
 
-Two things changed. A take with under 150 ms over the guard's floor is now counted a second time: frames over the trimmer's floor and 1.4 times the take's own quiet level, in runs of 50 ms or more, where 50 ms of the audio around them rises above its own quiet level. And the trimmer's 5% threshold is set by the loudest level held for 150 ms, not the loudest frame, or for 50 ms where nothing is held that long. The second count's 20 dB peak term uses that same held level. The trimmer's 0.003 floor didn't move. A take that only passes the second count never sends by itself.
+Two things changed. A take with under 150 ms over the guard's floor is now counted a second time: frames over the trimmer's floor and 1.4 times the take's own quiet level, in runs of 50 ms or more, where 50 ms in a row of the audio around them rises above its own quiet level. And the trimmer's 5% threshold is set by the loudest level held for 150 ms, not the loudest frame, or for 50 ms where nothing is held that long. The second count's 20 dB peak term uses that same held level. The trimmer's 0.003 floor didn't move. A take that only passes the second count never sends by itself.
 
 ### What the app types
 
@@ -308,7 +308,7 @@ The three that got worse are `say` voices at -30 whose range grew by under 0.2 s
 ### Noise and long tails
 
 - Nothing was typed on the 25 noise clips, before or after, and their voiced time didn't change.
-- Long tails went from 35 to 36 of 36 on both. The new one is a -46 take that had 40 ms over the guard's floor and now has 2310 ms, and it types exactly what was said. No long-tail take gained a word that wasn't spoken.
+- Long tails went from 35 to 36 of 36 on both. The new one is a -46 take that had 40 ms over the guard's floor and now has 1890 ms, and it types exactly what was said. No long-tail take gained a word that wasn't spoken.
 
 ### Background speech
 
@@ -320,6 +320,25 @@ The three that got worse are `say` voices at -30 whose range grew by under 0.2 s
 
 This is the cost. Speech at -50 is between soft speech at -49 and at -53, and a level can't tell them apart.
 
+### Takes that don't send by themselves
+
+These are typed as usual, without the Return. All 22 sources as recorded and every -30 and -40 take still send.
+
+| Case | Level | Pass the guard | Don't send |
+|---|---|---|---|
+| level | -46 | 154 | 3 |
+| level | -49 | 154 | 86 |
+| level | -53 | 26 | 26 |
+| click | -46 | 18 | 2 |
+| click | -53 | 2 | 0 |
+| long-tail | -46 | 18 | 1 |
+| background | -50 | 7 | 6 |
+| noise | | 8 | 0 |
+
+Every take the old rule let through still sends. A take is held back only when the second count alone let it through, and these are the same takes as at `2095387b`. Of the speech takes typed, 117 of Parakeet's 731 don't send and 118 of Whisper's 738.
+
+Clicks with soft speech behind them pass the old count, so those takes can still send, as before. Some of them are only typed since this change, because a click used to set the trim and cut the speech off. They send too: 6 takes on Parakeet and 5 on Whisper, all click takes at -46.
+
 ### What is still left out
 
 - At -53 the guard passes 26 of 154 takes, all real recordings, and at -58 none.
@@ -327,4 +346,4 @@ This is the cost. Speech at -50 is between soft speech at -49 and at -53, and a 
 
 ### How it was checked
 
-A Python copy of the new rule and trim gives the same voiced time and the same kept range as the Swift on all 1097 clips. The limits under "Not shown" still apply. The background clips in particular are clean copies of speech, not a TV or a person across a room.
+The gate and trim sources of the final rule, compiled on their own, give the voiced time, the kept range and whether a take sends. The same build of `2095387b` matches the engine run's voiced time and kept range on all 2194 results. A Python copy of the final rule agrees with it on all three for all 1097 clips. The limits under "Not shown" still apply. The background clips in particular are clean copies of speech, not a TV or a person across a room.
