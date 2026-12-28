@@ -110,7 +110,7 @@ public actor CloudTransport: SyncTransport {
         let account = try await accountHash()
         var state = try loadState()
         if let state, state.account != account { throw CloudError.accountChanged }
-        var reset = false, reread = false, lostRace = false, remade = false
+        var reset = false, reread = false, named = false, remade = false
         while true {
             do {
                 var token = cache?.token
@@ -132,9 +132,11 @@ public actor CloudTransport: SyncTransport {
                     // To a joined Mac this is another's new zone, still without its key, and filling it would bring everything back.
                     if state?.joined == true, state?.key != nil { throw CloudError.deletedElsewhere }
                     // The first Mac here makes the names item, with the key it already knows if there is one. One that loses the
-                    // race reads the winner's.
+                    // race reads the winner's. Once only, so another Mac that keeps starting the zone over can't hold this one here.
+                    if named { throw CloudError.conflict }
                     let key = state?.key ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-                    do { _ = try await store.save([Self.names(key)]) } catch CloudError.conflict where !lostRace { lostRace = true }
+                    do { _ = try await store.save([Self.names(key)]) } catch CloudError.conflict {}
+                    named = true
                     continue
                 }
                 try join(account, &state, key: next.key)
@@ -143,6 +145,7 @@ public actor CloudTransport: SyncTransport {
             } catch let error as CloudError where error == .zoneMissing || error == .zoneDeletedByUser {
                 // Deleted from another Mac or in iCloud settings, and this one mustn't bring it all back. One that hasn't joined
                 // has only now had sync turned on.
+                if error == .zoneDeletedByUser { try stopIfKeyHeld(account, &state) }
                 if state?.joined == true { throw CloudError.deletedElsewhere }
                 // A key here is from a reset, which joins only once it has read the key back. Either way it's made once.
                 if remade { throw error }
@@ -157,7 +160,10 @@ public actor CloudTransport: SyncTransport {
                 let leaving = State(account: account, joined: false, key: state?.key)
                 try saveState(leaving)
                 state = leaving
-                try await deleteZoneIfThere()
+                // The user can have deleted it in iCloud settings since the read.
+                do { try await store.deleteZone() } catch CloudError.zoneMissing {} catch CloudError.zoneDeletedByUser {
+                    try stopIfKeyHeld(account, &state)
+                }
                 try await store.makeZone()
             } catch CloudError.expiredToken where !reread {
                 reread = true
@@ -317,6 +323,14 @@ public actor CloudTransport: SyncTransport {
         } catch { throw CloudError.unreadable }
         guard let state = try? JSONDecoder().decode(State.self, from: data) else { throw CloudError.unreadable }
         return state
+    }
+
+    /// For when the user has deleted the data in iCloud settings. A Mac holding its key had joined it, part way through a reset
+    /// or not, so it's saved as joined and stays stopped after a relaunch too.
+    private func stopIfKeyHeld(_ account: String, _ state: inout State?) throws {
+        guard state?.key != nil else { return }
+        try join(account, &state)
+        throw CloudError.deletedElsewhere
     }
 
     private func join(_ account: String, _ state: inout State?, key: Data? = nil) throws {

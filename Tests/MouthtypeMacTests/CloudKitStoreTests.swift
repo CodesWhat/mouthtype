@@ -64,6 +64,13 @@ import Testing
         #expect(CloudKitStore.failure(for: partial([error(.batchRequestFailed), error(.serverRecordChanged)])) as? CloudError == .conflict)
     }
 
+    @Test func oneFailedRecordRefusesThePage() throws {
+        let good = try CloudKitStore.record(CloudItem(name: "abc", format: 1, payload: Data()))
+        #expect(try CloudKitStore.items([.success(good)]).map(\.name) == ["abc"])
+        // It stays what it was, so that a cancelled one is still a cancel.
+        #expect(throws: CKError.self) { try CloudKitStore.items([.success(good), .failure(error(.operationCancelled))]) }
+    }
+
     @Test func anItemBecomesARecordAndBack() throws {
         let item = CloudItem(name: "abc", format: 1, payload: Data("secret".utf8))
         let record = try CloudKitStore.record(item)

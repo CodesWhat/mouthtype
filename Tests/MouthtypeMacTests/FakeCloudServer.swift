@@ -107,7 +107,15 @@ actor FakeCloudServer {
     /// The user deleted the app's data in iCloud settings.
     func deleteFromSettings(_ account: String = "me") {
         zones[account] = nil
+        needsReset.remove(account)
         deletedByUser.insert(account)
+    }
+
+    /// Another Mac deletes the zone and makes it again, with nothing in it yet.
+    func replaceZone(_ account: String = "me") {
+        guard zones[account] != nil else { return }
+        counter += 1
+        zones[account] = Zone(generation: counter)
     }
 
     private func newTag() -> Data {
@@ -159,6 +167,7 @@ actor FakeCloudServer {
 
     func deleteZone(_ account: String) async throws {
         let isLost = try await arrive(.deleteZone)
+        if deletedByUser.contains(account) { throw CloudError.zoneDeletedByUser }
         guard zones.removeValue(forKey: account) != nil else { throw CloudError.zoneMissing }
         needsReset.remove(account)
         if isLost { throw CloudError.offline }

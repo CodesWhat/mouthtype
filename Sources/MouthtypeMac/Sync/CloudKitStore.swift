@@ -53,10 +53,7 @@ struct CloudKitStore: CloudStore {
         }
         return try await mapped {
             let result = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: since)
-            let changed = try result.modificationResultsByID.values.map { modification in
-                guard case .success(let modification) = modification else { throw CloudError.unreadable }
-                return try Self.item(modification.record)
-            }
+            let changed = try Self.items(result.modificationResultsByID.values.map { $0.map(\.record) })
             return CloudPage(
                 changed: changed, removed: result.deletions.map(\.recordID.recordName),
                 token: try NSKeyedArchiver.archivedData(withRootObject: result.changeToken, requiringSecureCoding: true),
@@ -97,6 +94,9 @@ struct CloudKitStore: CloudStore {
         record.encryptedValues[payloadField] = item.payload
         return record
     }
+
+    /// Every record of a page, or none: the first one that failed is thrown as it is.
+    static func items(_ results: [Result<CKRecord, any Error>]) throws -> [CloudItem] { try results.map { try item($0.get()) } }
 
     static func item(_ record: CKRecord) throws -> CloudItem {
         guard record.recordType == recordType, let format = record[formatField] as? Int64 else { throw CloudError.unreadable }

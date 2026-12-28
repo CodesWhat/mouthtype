@@ -323,8 +323,8 @@ private struct Random: RandomNumberGenerator {
                     deletes += 1
                 }
             default:
-                // An offline fetch fails the run, and so do two refused saves of the names item in a row, which only two faults
-                // queued together do. Anything else is a bug.
+                // An offline fetch fails the run, and so does a refused save of the names item that no other Mac made, which only a
+                // fault does. Anything else is a bug.
                 do { try await sync(mac) } catch CloudError.offline {} catch CloudError.conflict {}
             }
         }

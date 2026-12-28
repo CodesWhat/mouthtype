@@ -484,10 +484,88 @@ private func wait(until condition: () async -> Bool) async throws {
         await server.fail(.save, .error(.offline))
         await #expect(throws: CloudError.offline) { try await a.transport.fetch() }
         let server = server
-        await server.onCall { call in
-            if call == .save { await server.put(CloudItem(name: CloudTransport.namesItem, format: 1, payload: Data(repeating: 1, count: 32))) }
-        }
+        let winner = CloudItem(name: CloudTransport.namesItem, format: 1, payload: Data(repeating: 1, count: 32))
+        await server.onCall { if $0 == .save { await server.put(winner) } }
+        await server.clearLog()
         await #expect(throws: CloudError.deletedElsewhere) { try await a.transport.fetch() }
+        // The save was tried and refused, and the winner's key came from the read after it.
+        #expect(await server.count(.save) == 1)
+        #expect(await server.requests == [[CloudTransport.namesItem]])
+        #expect(await server.log.drop { $0 != .save }.contains(.changes))
+        #expect(await server.items()[CloudTransport.namesItem]?.payload == winner.payload)
+    }
+
+    @Test(arguments: [FakeCloudServer.Call.deleteZone, .makeZone, .save])
+    func aDeleteInSettingsStopsAMacPartWayThroughAReset(stoppedAt: FakeCloudServer.Call) async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        await server.resetEncryption()
+        await server.fail(stoppedAt, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await a.transport.fetch() }
+        #expect(a.state?.contains("\"joined\":false") == true)
+        await server.deleteFromSettings()
+        try await expectStopped(a, a.transport)
+    }
+
+    @Test func aDeleteInSettingsDuringAResetStopsIt() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        await server.resetEncryption()
+        let server = server
+        // Between the read that finds the reset and the delete that answers it.
+        await server.onCall { if $0 == .deleteZone { await server.deleteFromSettings() } }
+        await server.clearLog()
+        await #expect(throws: CloudError.deletedElsewhere) { try await a.transport.fetch() }
+        #expect(await server.count(.deleteZone) == 1)
+        #expect(await server.count(.makeZone) == 0)
+        await server.onCall(nil)
+        await #expect(throws: CloudError.zoneDeletedByUser) { try await a.store.deleteZone() }
+        try await expectStopped(a, a.transport)
+    }
+
+    /// Stopped, after a relaunch too, until sync is turned off and on.
+    private func expectStopped(_ a: Device, _ transport: CloudTransport) async throws {
+        await server.clearLog()
+        for transport in [transport, CloudTransport(store: a.store, folder: a.folder)] {
+            await #expect(throws: CloudError.deletedElsewhere) { try await transport.fetch() }
+            #expect(try await transport.send(many(1)).isEmpty)
+        }
+        #expect(await server.count(.makeZone) == 0)
+        #expect(await server.count(.save) == 0)
+        #expect(await !server.hasZone())
+        #expect(a.state?.contains("\"joined\":true") == true)
+        #expect(a.state?.contains("\"key\"") == true)
+        try await transport.forget()
+        #expect(try await transport.fetch().isEmpty)
+        #expect(try await transport.send(many(1)).count == 1)
+    }
+
+    @Test func aResetByAMacWithNoKeyCarriesOnOverADeleteInSettings() async throws {
+        let a = Device(server), b = Device(server)
+        _ = try await a.transport.fetch()
+        await server.resetEncryption()
+        let server = server
+        await server.onCall { if $0 == .deleteZone { await server.deleteFromSettings() } }
+        #expect(try await b.transport.fetch().isEmpty)
+        #expect(await server.hasZone())
+    }
+
+    @Test func deleteAllAfterADeleteInSettingsIsNoError() async throws {
+        let a = Device(server)
+        _ = try await a.transport.fetch()
+        await server.deleteFromSettings()
+        try await a.transport.deleteAll()
+        #expect(a.state == nil)
+    }
+
+    /// Without a cap this would go on for as long as the other Mac does.
+    @Test(.timeLimit(.minutes(1)))
+    func aZoneReplacedAfterEveryNamesSaveEndsTheFetch() async throws {
+        let a = Device(server)
+        let server = server
+        await server.onCall { if $0 == .changes { await server.replaceZone() } }
+        await #expect(throws: CloudError.conflict) { try await a.transport.fetch() }
+        #expect(await server.count(.save) == 1)
     }
 
     enum Since: CaseIterable { case sameToken, expiredToken, relaunch }
