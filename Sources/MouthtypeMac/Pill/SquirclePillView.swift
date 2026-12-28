@@ -134,6 +134,7 @@ class SquirclePillView: NSView, PillSkinView {
     var messageSize: CGSize { CGSize(width: block.width, height: block.height) }
     /// How far a message too tall for the panel has to scroll, 0 when it all fits.
     var messageScrollDistance: Int { Int(block.overflow.rounded(.up)) }
+    var messageScrollPage: Int { Int(block.height - 2 * metrics.messageVerticalPadding) }
     /// The message's lines in the capsule's coordinates as drawn now, scrolled.
     var messageLineFrames: [CGRect] {
         lineLayers.prefix(block.lines.count).map { $0.frame.offsetBy(dx: textGroup.position.x, dy: textGroup.position.y) }
@@ -168,6 +169,15 @@ class SquirclePillView: NSView, PillSkinView {
     }
     /// The light readout window's outline, nil where the skin draws none.
     var windowRect: CGRect? { windowShape.layer.isHidden ? nil : windowShape.mask.path?.boundingBoxOfPath }
+    var windowPath: CGPath? { windowShape.layer.isHidden ? nil : windowShape.mask.path }
+    /// The warning sign's box, in the same coordinates as the window.
+    var warningBox: CGRect {
+        let side = metrics.markSize
+        return CGRect(
+            x: capsuleRect.minX + lampGroup.position.x - side / 2, y: capsuleRect.minY + lampGroup.position.y - side / 2,
+            width: side, height: side)
+    }
+    var lampGlow: Float { lamp.shadowOpacity }
     var recTextWidth: CGFloat { (recLabel.string as? NSAttributedString)?.size().width ?? 0 }
     var clockColour: NSColor? { (clockLabel.string as? NSAttributedString)?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
     var meterLayers: (ghost: CAShapeLayer, lit: CAShapeLayer, idle: CAShapeLayer) { (ghost, lit, idle) }
@@ -386,7 +396,8 @@ class SquirclePillView: NSView, PillSkinView {
                 windowEdge.isHidden = true
             }
             lamp.shadowColor = p.rec.cgColor
-            lamp.shadowOpacity = isBars ? 0 : 1
+            // The light readout window takes no glow: on the green it reads as a smudge.
+            lamp.shadowOpacity = isBars || p.window != nil ? 0 : 1
             ghost.fillColor = p.ink.withAlphaComponent(p.ghostAlpha).cgColor
             ghost.isHidden = isBars
             for layer in [lit, idle] {
@@ -425,7 +436,7 @@ class SquirclePillView: NSView, PillSkinView {
             let size = long ? metrics.longClockFontSize : metrics.clockFontSize
             return NSFont(name: FontRegistry.monoName, size: size) ?? .monospacedSystemFont(ofSize: size, weight: .medium)
         case .minimal:
-            return .monospacedDigitSystemFont(ofSize: metrics.clockFontSize, weight: .semibold)
+            return .monospacedDigitSystemFont(ofSize: long ? metrics.longClockFontSize : metrics.clockFontSize, weight: .semibold)
         }
     }
 
@@ -500,7 +511,8 @@ class SquirclePillView: NSView, PillSkinView {
         PillMotion.set(rim, "path", MatrixPillLayout.squirclePath(rect.insetBy(dx: hairline / 2, dy: hairline / 2), reference: reference), timing)
         // A card's row is as wide as the card, so its window runs right across.
         let window = MatrixPillLayout.windowFrame(capsule: cardWidth == nil ? rect : row, locked: mode == .locked, metrics: metrics)
-        let windowPath = MatrixPillLayout.squirclePath(window, reference: window.height)
+        // A taller window keeps the one line corner, as the case does.
+        let windowPath = MatrixPillLayout.squirclePath(window, reference: min(window.height, metrics.height - 2 * metrics.windowInset))
         PillMotion.set(windowShape.mask, "path", windowPath, timing)
         PillMotion.set(windowEdge, "path", windowPath, timing)
         PillMotion.set(content, "position", NSValue(point: rect.origin), timing)
@@ -631,7 +643,7 @@ class SquirclePillView: NSView, PillSkinView {
             var width = metrics.clockSlot
             // `MM:SS` gets a wider slot, then only as much tracking as it still needs.
             if long {
-                width = flavor == .matrix ? metrics.matrixLongClockSlot : metrics.longClockSlot
+                width = metrics.longClockSlot
                 let natural = NSAttributedString(string: clockText, attributes: attributes).size().width
                 attributes[.kern] = min(0, (width - natural) / CGFloat(clockText.count))
             }

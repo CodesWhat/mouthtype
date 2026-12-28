@@ -14,7 +14,7 @@ struct TypedDeliverySection: View {
                 appRow(bundleID)
             }
             SettingsRow(.typedApps) { addButton }
-            if let error = model.typedDeliveryError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.typedDeliveryError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 

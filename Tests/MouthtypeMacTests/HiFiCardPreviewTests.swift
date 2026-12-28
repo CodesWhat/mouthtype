@@ -4,7 +4,8 @@ import Testing
 @testable import MouthtypeMac
 
 /// Writes the Hi-Fi delivery card at Standard and Large to PNG files when `MOUTHTYPE_HIFI_CARD_PREVIEWS` names a
-/// directory: each scene with the Hi-Fi pill under it on the dark desktop backdrop, each readout colour once, and when
+/// directory: each scene with the Hi-Fi pill under it on the dark desktop backdrop (a countdown also half way through),
+/// each readout colour once, and when
 /// `MOUTHTYPE_HIFI_DECK_REFERENCE` names the Hi-Fi deck mock-up, a side-by-side with it at the mock-up's 3x.
 @MainActor
 @Suite struct HiFiCardPreviewTests {
@@ -36,14 +37,15 @@ import Testing
     }
 
     /// The card over the Hi-Fi pill, which says the card's detail line.
-    private func composite(card: DeliveryCard, scale: PillScale, readout: PillReadoutColour, backing: CGFloat) throws -> CGImage {
+    private func composite(card: DeliveryCard, scale: PillScale, readout: PillReadoutColour, backing: CGFloat, spent: Double = 0) throws -> CGImage {
         _ = NSApplication.shared
         FontRegistry.registerBundledFonts()
         let k = scale.factor
         let view = DeliveryCardView(frame: .zero)
         view.configure(style: .hifi, scale: scale, embedded: false, readout: readout)
         view.appearance = NSAppearance(named: .darkAqua)
-        let size = view.render(CardViewState(card: card), typography: Typography.current())
+        let size = view.render(
+            CardViewState(card: card), typography: Typography.current(), countdownStart: CACurrentMediaTime() - (card.countdown ?? 0) * spent)
         let pillZone = PillGeometry.verticalMargin + PillSkinKind.hifi.pillHeight * k + CardLayout.pillGap * k
         let canvasSize = CGSize(width: size.width + 24, height: pillZone + size.height - CardLayout.shadowMargin * k + 8)
         let context = try canvas(canvasSize, backing: backing)
@@ -83,6 +85,9 @@ import Testing
                 let image = try composite(card: scene.card, scale: scale, readout: .amber, backing: 2)
                 #expect(image.width > 0 && image.height > 0)
                 if let directory { try write(image, to: directory, name: "\(size)-\(scene.rawValue)") }
+                guard scene.card.countdown != nil else { continue }
+                let halfway = try composite(card: scene.card, scale: scale, readout: .amber, backing: 2, spent: 0.5)
+                if let directory { try write(halfway, to: directory, name: "\(size)-\(scene.rawValue)-halfway") }
             }
             for readout in PillReadoutColour.allCases {
                 let image = try composite(card: Scene.failed.card, scale: scale, readout: readout, backing: 2)

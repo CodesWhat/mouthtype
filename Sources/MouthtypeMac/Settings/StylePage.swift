@@ -18,6 +18,16 @@ enum StyleTab: Hashable, CaseIterable {
     }
 }
 
+extension SettingsModel {
+    /// The saved rules can't be read. Nothing on the page may write over them, so it locks and offers Reload.
+    var styleRulesUnreadable: Bool { appStylesError != nil && (try? AppCleanupStyles.load(defaults)) == nil }
+
+    /// A website address that isn't one. It's said under the box it was typed in, and locks nothing.
+    var styleAddressMistake: String? {
+        appStylesError == AppCleanupStyles.ValidationError.invalidDomain.errorDescription ? appStylesError : nil
+    }
+}
+
 struct StylePage: View {
     @Bindable var model: SettingsModel
     var actions = SettingsActions()
@@ -74,7 +84,7 @@ struct StylePage: View {
             Label("Add an app or website", systemImage: "plus")
         }
         .menuStyle(.button).buttonStyle(.designPrimaryLarge).menuIndicator(.hidden).fixedSize()
-        .disabled(model.appStylesError != nil)
+        .disabled(model.styleRulesUnreadable)
         .accessibilityLabel("Add an app or website to \(context.noun)").accessibilityIdentifier("style-add-member")
     }
 }
@@ -150,10 +160,12 @@ struct StyleContextTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Above the cards, so what the header's Add menu opens is on screen at any window size.
-            if addingSite || model.appStylesError != nil {
+            // A mistyped address is said under the open box, not up here as well.
+            let error = addingSite && model.styleAddressMistake != nil ? nil : model.appStylesError
+            if addingSite || error != nil {
                 DesignList {
                     if addingSite { StyleSiteField(model: model, context: context, adding: $addingSite) }
-                    if let error = model.appStylesError { errorRow(error) }
+                    if let error { errorRow(error) }
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -191,7 +203,7 @@ struct StyleContextTab: View {
         HStack {
             Text(error).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.danger).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button("Reload") { model.refresh() }.buttonStyle(.designSecondary)
+            if model.styleRulesUnreadable { Button("Reload") { model.refresh() }.buttonStyle(.designSecondary) }
         }.padding(.horizontal, 14).padding(.vertical, 8)
     }
 
@@ -244,13 +256,20 @@ struct StyleSiteField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            TextField("Domain, e.g. slack.com", text: $domain).textFieldStyle(.roundedBorder).accessibilityLabel("Website domain")
-                .accessibilityIdentifier("style-website-domain").onSubmit(commit)
-                .focused($focused).onExitCommand(perform: cancel)
-            Button("Add", action: commit).buttonStyle(.designPrimary)
-                .disabled(domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Cancel", action: cancel).buttonStyle(.designSecondary)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                TextField("Domain, e.g. slack.com", text: $domain).textFieldStyle(.roundedBorder).accessibilityLabel("Website domain")
+                    .accessibilityIdentifier("style-website-domain").onSubmit(commit)
+                    .focused($focused).onExitCommand(perform: cancel)
+                Button("Add", action: commit).buttonStyle(.designPrimary)
+                    .disabled(domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", action: cancel).buttonStyle(.designSecondary)
+            }
+            if let mistake = model.styleAddressMistake {
+                Text(mistake).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("style-website-error")
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .onAppear { focused = true }
@@ -293,7 +312,7 @@ struct StyleToneCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 ChoiceCardTitle(title: preset.title, selected: selected)
-                PageNote(preset.blurb).frame(minHeight: 56, alignment: .topLeading)
+                PageNote(preset.blurb).frame(minHeight: 76, alignment: .topLeading)
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(rendered.indices, id: \.self) { index in
                         Text(Self.attributed(rendered[index])).fixedSize(horizontal: false, vertical: true)
@@ -398,7 +417,7 @@ struct StyleMembersCard: View {
             )
             .accessibilityIdentifier("style-member-cleanup")
         }
-        .disabled(model.appStylesError != nil)
+        .disabled(model.styleRulesUnreadable)
     }
 
     private func instructionsEditor(_ row: StyleRows.Row) -> some View {
@@ -415,7 +434,7 @@ struct StyleMembersCard: View {
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 10)
-        .disabled(model.appStylesError != nil)
+        .disabled(model.styleRulesUnreadable)
     }
 
     private func toneChoices(_ row: StyleRows.Row, contextTone: StylePreset?) -> [DesignChoice<String>] {
@@ -556,7 +575,7 @@ struct StyleOwnRules: View {
         let isApp = member.kind == .app
         let key = member.keys.first ?? member.name
         return StyleRuleRow(
-            member: member, detail: isApp ? key : "Website", instructionsSet: rule.instructions != nil,
+            member: member, detail: isApp ? "Added by you" : "Website", instructionsSet: rule.instructions != nil,
             instructionsUnsaved: model.unsavedInstructions.contains("style-instructions-" + rule.id),
             instructionsOpen: editingInstructions == rule.id, removeLabel: "Remove rule for \(member.name)",
             toggleInstructions: { editingInstructions = editingInstructions == rule.id ? nil : rule.id },
@@ -586,7 +605,7 @@ struct StyleOwnRules: View {
                         }
                     }), choices: levelChoices, width: StyleRuleRow<EmptyView>.levelWidth, large: true)
         }
-        .disabled(model.appStylesError != nil)
+        .disabled(model.styleRulesUnreadable)
     }
 
     private func instructionsEditor(_ rule: StyleRows.OwnRule) -> some View {
@@ -603,7 +622,7 @@ struct StyleOwnRules: View {
             }
         }
         .padding(.horizontal, 14).padding(.bottom, 10)
-        .disabled(model.appStylesError != nil)
+        .disabled(model.styleRulesUnreadable)
     }
 
     private func toneChoices(_ rule: StyleRows.OwnRule) -> [DesignChoice<String>] {

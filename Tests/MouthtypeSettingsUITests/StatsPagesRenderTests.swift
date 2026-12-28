@@ -149,7 +149,7 @@ import MouthtypeCore
         let wide = TapeRange(takes: [take(5 * 3_600 + 10, words: 5)], nowSeconds: 22 * 3_600)
         #expect(wide.start == 4 && wide.end == 23)
         #expect(wide.fraction(wide.start * 3_600) == 0 && wide.fraction(wide.end * 3_600) == 1)
-        #expect(TapeRange.label(12, edge: false) == "NOON" && TapeRange.label(14, edge: false) == "2" && TapeRange.label(20, edge: true) == "8 PM")
+        #expect(TapeRange.label(12, edge: false) == "Noon" && TapeRange.label(14, edge: false) == "2" && TapeRange.label(20, edge: true) == "8 PM")
     }
 
     @Test func hoverClearsWhenThePointerLeaves() {

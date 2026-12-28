@@ -21,6 +21,8 @@ import Observation
     private(set) var importSource = SpellingImportSource.mouthtype
     private(set) var importError: String?
     private(set) var importMessage: String?
+    /// The failed export shown in `error`, so a later export clears that and leaves other errors.
+    private var exportError: String?
     var showingImport = false
     /// Called after a save, delete or import changed the library file.
     @ObservationIgnored var onLibraryChanged: @MainActor () -> Void = {}
@@ -60,8 +62,13 @@ import Observation
         guard !loadFailed else { return }
         do {
             try Data(SpellingCSV.export(items).utf8).write(to: url, options: .atomic)
+            if error == exportError { error = nil }
             importMessage = "Exported \(items.count) spelling\(items.count == 1 ? "" : "s")."
-        } catch { importMessage = "Could not export: \(error.localizedDescription)" }
+        } catch {
+            importMessage = nil
+            exportError = "Couldn't export the dictionary: \(error.localizedDescription) Your spellings are unchanged."
+            self.error = exportError
+        }
     }
 
     func cancelImport() {
@@ -254,5 +261,7 @@ struct SpellingWord: Identifiable, Equatable {
     var starred: Bool { !rules.isEmpty && rules.allSatisfy(\.starred) }
     /// Everyday-word warning for the first heard form that needs one.
     var warning: String? { rules.lazy.compactMap { OrdinaryWords.warning(for: $0) }.first }
+    /// The warning in two words, shown under the word in the list.
+    var warningReason: String? { warning == nil ? nil : (hasEverydayPhrase ? "Everyday phrase" : "Everyday word") }
     var hasEverydayPhrase: Bool { rules.contains { OrdinaryWords.warning(for: $0) != nil && $0.heard.trimmingCharacters(in: .whitespacesAndNewlines).contains(where: \.isWhitespace) } }
 }

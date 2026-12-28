@@ -349,11 +349,13 @@ def cap(x0, kind, lit):
     ink = "#241000" if lit else P["metal_edge"]
     t = 3 if CAP > 20 else 2 if CAP > 12 else 1
     o = 3 if CAP < 14 else round(CAP * .24)
-    n = CAP - 2 * o - (t - 2)
     if kind == "cancel":
+        n = CAP - 2 * o  # the square the stop cap fills
         for k in range(n):
-            cv.rect(x0 + o + k, y0 + o + k, t if k < n - 1 else t - 1, 1, ink)
-            cv.rect(x0 + CAP - o - 1 - k - (t - 2), y0 + o + k, t if k > 0 else t - 1, 1, ink)
+            # the two arms step in from both ends until they meet, so all four tips are t wide
+            j = min(k, n - 1 - k, (n - t) // 2)
+            cv.rect(x0 + o + j, y0 + o + k, t, 1, ink)
+            cv.rect(x0 + CAP - o - j - t, y0 + o + k, t, 1, ink)
     else:
         cv.rect(x0 + o, y0 + o, CAP - 2 * o, CAP - 2 * o, ink)
     return cv
@@ -450,6 +452,10 @@ def export_pill(OUT):
         cv.png(os.path.join(OUT, name))
         fonts[key] = {"file": name, "cellWidth": cw, "cellHeight": ch, "gap": gap, "chars": chars, "advances": {c: adv[c] for c in chars if c in adv}}
 
+    paused_inset = {"small": 2, "standard": 3, "large": 5}[SIZE]
+    paused = {"x": wx + paused_inset, "y": wy + (wh - msg_h) // 2, "maxWidth": ww - 2 * paused_inset, "font": "f5"}
+    if SIZE == "large":
+        paused["gap"] = 1  # a point closer than the face's own, so PAUSED stays clear of a five character clock
     layout = {
         "version": 1,
         "size": {"w": W, "h": H},
@@ -466,8 +472,7 @@ def export_pill(OUT):
         "pausedTimer": SIZE != "small",
         "warnGap": {"small": 4, "standard": 5, "large": 8}[SIZE],
         "text": {
-            "paused": {"x": wx + {"small": 2, "standard": 3, "large": 5}[SIZE], "y": wy + (wh - msg_h) // 2,
-                       "maxWidth": ww - 2 * {"small": 2, "standard": 3, "large": 5}[SIZE], "font": "f5"},
+            "paused": paused,
             "timer": {"x": timer[0], "y": digit_y, "maxWidth": timer[1], "font": "fd"},
             "timerLocked": {"x": locked[0], "y": digit_y, "maxWidth": locked[1], "font": "fd"},
             "message": {"x": wx + 4, "y": wy + (wh - msg_h) // 2, "maxWidth": ww - 8, "font": "f5"},
@@ -565,7 +570,7 @@ CARDS = {
                   warnGap=5),
     "standard": dict(width=336, close_size=19, titleBar=36, margin=9, plate={"x": 19, "y": 12},
                      close={"right": 9, "y": 8, "hitW": 36, "hitH": 36},
-                     vfd={"gapTop": 0, "ring": 4, "padX": 6, "padY": 7, "lineGap": 6, "barGap": 7, "barH": 4, "barSegW": 5, "barSegGap": 2},
+                     vfd={"gapTop": 0, "ring": 4, "padX": 6, "padY": 7, "lineGap": 6, "barGap": 7, "barH": 4, "barSegW": 4, "barSegGap": 2},
                      button={"h": 28, "minW": 72, "padX": 14, "gap": 8, "gapTop": 9, "labelPressedDy": 1}, bottomPad=9,
                      warnGap=7),
     "large": dict(width=448, close_size=25, titleBar=48, margin=12, plate={"x": 25, "y": 16},

@@ -86,6 +86,7 @@ final class GlassPillView: NSView, PillSkinView {
     var bodyIsGlass: Bool { classic.glassBody }
     var isLocked: Bool { classic.isLocked }
     var messageScrollDistance: Int { classic.messageScrollDistance }
+    var messageScrollPage: Int { classic.messageScrollPage }
     var controlFrames: [PillControl: CGRect] { classic.controlFrames }
     var bodyFrame: CGRect { classic.bodyFrame }
     var messageLines: [ClassicPillLayout.MessageLine] { classic.messageLines }

@@ -589,6 +589,11 @@ private final class FakePill: DictationPill {
         onShowProcessing?()
     }
     private(set) var cancellableMessages: [PillMessage] = []
+    private(set) var clickActions: [@MainActor () -> Void] = []
+    func showClickableMessage(_ message: PillMessage, duration: TimeInterval, onClick: @escaping @MainActor () -> Void) {
+        clickActions.append(onClick)
+        showMessage(message, duration: duration)
+    }
     func showCancellableMessage(_ message: PillMessage, duration: TimeInterval) {
         cancellableMessages.append(message)
         showMessage(message, duration: duration)
@@ -2499,7 +2504,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("engine.transcribe"))
         #expect(rig.store.finishes.map(\.0) == [.failed])
         let last = rig.pill.messages.last
-        #expect(last?.headline == "Speech engine unavailable")
+        #expect(last?.headline == "Speech model unavailable")
         #expect(last?.detail?.hasPrefix("Audio saved") == true)
     }
 
@@ -2586,7 +2591,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("engine.transcribe"))
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.clock.sleeperCount == 0)
-        #expect(rig.pill.messages.last?.headline == "Speech engine unavailable")
+        #expect(rig.pill.messages.last?.headline == "Speech model unavailable")
         #expect(rig.pill.messages.last?.detail == "Try again")
     }
 
@@ -2749,7 +2754,7 @@ private final class FakeCorrections: CorrectionObserving {
         let rig = Rig()
         rig.engine.readiness = .failed
         await rig.controller.handle(.pressed(at: keyDown))
-        #expect(rig.log.all == ["pill.message:Speech engine unavailable"])
+        #expect(rig.log.all == ["pill.message:Speech model unavailable"])
         #expect(rig.controller.phase == .idle)
     }
 
@@ -3570,6 +3575,20 @@ private final class FakeCorrections: CorrectionObserving {
         let idle = Rig()
         idle.controller.showNotice(PillMessage("Copied"))
         #expect(idle.pill.messages.map(\.headline) == ["Copied"])
+    }
+
+    @Test func aNoticeKeepsItsClickOnlyWhenItGetsThePill() async {
+        var opened = 0
+        let idle = Rig()
+        idle.controller.showNotice(AppDelegate.automationOffNotice) { opened += 1 }
+        #expect(idle.pill.messages == [AppDelegate.automationOffNotice])
+        idle.pill.clickActions.last?()
+        #expect(opened == 1)
+
+        let hands = Rig()
+        await hands.lockIn()
+        hands.controller.showNotice(AppDelegate.automationOffNotice) { opened += 1 }
+        #expect(hands.pill.clickActions.isEmpty && hands.pill.notices == ["Automation is off"])
     }
 
     @Test(arguments: [true, false])

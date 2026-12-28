@@ -195,21 +195,27 @@ struct SpellingEditorView: View {
                 editor.select(word)
             } label: {
                 HStack(alignment: .center, spacing: 12) {
-                    Text(word.written).font(DesignFont.sans(15, .medium)).foregroundStyle(DesignPalette.ink)
-                        .fixedSize(horizontal: false, vertical: true).frame(width: 190, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(word.written).font(DesignFont.sans(15, .medium)).foregroundStyle(DesignPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let reason = word.warningReason {
+                            Text(reason).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.warningText)
+                        }
+                    }
+                    .frame(width: 190, alignment: .leading)
                     HeardFlow(spacing: 6) {
                         ForEach(word.heardForms, id: \.self) { HeardChip(text: $0) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if word.warning != nil {
                         Image(systemName: "exclamationmark.triangle").font(.system(size: 14)).foregroundStyle(DesignPalette.warningText)
-                            .help(word.hasEverydayPhrase ? "Everyday phrase" : "Everyday word")
-                            .accessibilityLabel(word.hasEverydayPhrase ? "Everyday phrase" : "Everyday word")
+                            .accessibilityHidden(true)
                     }
                 }
                 .padding(.vertical, 8).frame(minHeight: 53).contentShape(Rectangle())
             }
             .buttonStyle(.plain).focused(focus, equals: 1).disabled(locked)
             .accessibilityLabel("Edit \(word.written), heard as \(word.heardForms.joined(separator: ", "))")
+            .accessibilityValue(word.warningReason ?? "")
             WordsRowActions(
                 shown: shown, focus: focus, disabled: locked, deleteLabel: "Delete \(word.written)",
                 edit: { editor.select(word) }, delete: { deleting = word })

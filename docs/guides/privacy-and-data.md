@@ -64,7 +64,7 @@ Text history is kept forever unless you choose a limit. Recordings are pruned by
 
 Details are in [saved audio](../AUDIO-RETENTION.md).
 
-Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
+Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe File stays where it is and isn't part of the archive.
 
 ## Importing history
 

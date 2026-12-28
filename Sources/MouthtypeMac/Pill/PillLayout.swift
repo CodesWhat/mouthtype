@@ -35,6 +35,8 @@ struct PillLayout: Decodable, Sendable {
     struct TextSlot: Decodable, Equatable, Sendable {
         var x: Int, y: Int, maxWidth: Int
         var font: String
+        /// Art pixels between glyphs, in place of the face's own.
+        var gap: Int?
     }
 
     struct TextSlots: Decodable, Sendable {

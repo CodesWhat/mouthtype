@@ -815,7 +815,7 @@ import MouthtypeCore
                 "app.advancedOptions", "Advanced options", SettingsModel.advancedOptionsKey,
                 read: { $0.bool(forKey: SettingsModel.advancedOptionsKey) }, set: { $0.setAdvancedOptions($1) }),
             toggle(
-                "trophies.achievements", "Achievements", AchievementStore.enabledKey,
+                "trophies.achievements", "Trophies", AchievementStore.enabledKey,
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
             toggle(
                 "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,

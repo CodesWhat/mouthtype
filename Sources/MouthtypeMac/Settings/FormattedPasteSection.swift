@@ -14,7 +14,7 @@ struct FormattedPasteSection: View {
                 appRow(bundleID)
             }
             SettingsRow(.formattedApps) { addButton }
-            if let error = model.formattedPasteError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.formattedPasteError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 

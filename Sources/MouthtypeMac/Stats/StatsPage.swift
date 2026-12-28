@@ -21,7 +21,7 @@ struct StatsHostPage: View {
                 } else {
                     VStack(alignment: .leading, spacing: StatsPage.groupGap) {
                         Text(model.error ?? HomeStats.emptyText)
-                            .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                            .font(DesignFont.sans(15)).foregroundStyle(model.error == nil ? DesignPalette.ink : DesignPalette.danger)
                             .fixedSize(horizontal: false, vertical: true)
                         if let snapshot = model.snapshot, Self.showsTape(snapshot) {
                             StatsTapeSection(
@@ -168,7 +168,7 @@ struct StatsHeading: View {
 }
 
 /// Short bars along a baseline, one per day or hour.
-private struct StatsBars: View {
+struct StatsBars: View {
     let values: [Int]
     /// The bar drawn in the accent.
     let highlight: Int?
@@ -178,7 +178,7 @@ private struct StatsBars: View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(values.indices, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(index == highlight ? DesignPalette.accentMark : DesignPalette.track)
+                    .fill(index == highlight ? DesignPalette.accentMark : DesignPalette.barMuted)
                     .frame(maxWidth: .infinity)
                     // An empty day or hour draws nothing, except the highlighted one, which marks where today is.
                     .frame(height: values[index] == 0 ? 2 : max(3, 56 * CGFloat(values[index]) / CGFloat(top)))
@@ -299,7 +299,7 @@ struct TapeRange: Equatable {
     }
 
     static func label(_ hour: Int, edge: Bool) -> String {
-        if hour == 12 { return "NOON" }
+        if hour == 12 { return "Noon" }
         if edge { return StatsFormat.hourName(hour) }
         return "\(hour % 12 == 0 ? 12 : hour % 12)"
     }
@@ -634,7 +634,7 @@ struct StatsDayColumn: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(
                             "Words by hour of day over the last \(StatsTimeline.hourWindowDays) days, peaking at \(StatsFormat.hourName(peak))")
-                    StatsAxis(labels: ["12 AM", "NOON", "11 PM"])
+                    StatsAxis(labels: ["12 AM", "Noon", "11 PM"])
                 }
                 .padding(.top, 2)
                 secondary("\(Int((Double(hourly[peak]) / Double(total) * 100).rounded()))% of your words, last \(StatsTimeline.hourWindowDays) days")

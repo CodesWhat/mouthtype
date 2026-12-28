@@ -603,7 +603,7 @@ struct AcceptRecheck {
                 message = "Couldn’t read the selection in time. Try again."
                 return
             }
-            message = "Select up to 16,000 characters in an accessible text field, then try again. Password fields aren’t read."
+            message = "Select up to 16,000 characters in a field you can edit, then try again. Password fields aren’t read."
         }
     }
 

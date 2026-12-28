@@ -10,7 +10,7 @@ export default defineConfig({
     rehypeCodeOptions: {
       // Keep GitHub highlighting legible on the docs code-block backgrounds.
       colorReplacements: {
-        "github-light": { "#d73a49": "#bc2638" },
+        "github-light": { "#d73a49": "#bc2638", "#e36209": "#a94a07" },
         "github-dark": { "#6a737d": "#848d97" },
       },
     },

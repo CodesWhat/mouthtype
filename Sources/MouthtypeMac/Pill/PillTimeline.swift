@@ -24,6 +24,10 @@ enum Marquee {
     }
 
     static let hold: TimeInterval = 0.6
+    /// Under Reduce Motion the text doesn't travel: it steps through in pages, each moving on by this share of the window
+    /// and held this long.
+    static let pageShare = 0.8
+    static let pageHold: TimeInterval = 1.2
     /// Points a second, unless the skin's face is wide enough to ask for more (`PillSkinView.messageScrollSpeed`).
     static let pixelsPerSecond: Double = 30
 
@@ -31,14 +35,20 @@ enum Marquee {
         textWidth <= windowWidth ? .centered(offset: (windowWidth - textWidth) / 2) : .scrolling(distance: textWidth - windowWidth)
     }
 
-    /// Under Reduce Motion the text doesn't travel: it is held, then shown at its end.
-    static func duration(distance: Int, speed: Double = pixelsPerSecond, reduceMotion: Bool = false) -> TimeInterval {
-        reduceMotion ? 2 * hold : hold + Double(distance) / speed + hold
+    /// How far each Reduce Motion page moves on in a window `window` points long.
+    private static func pageStep(window: Int) -> Int { max(1, Int(Double(window) * pageShare)) }
+
+    /// `window` is the length of the window along the way the text moves.
+    static func duration(distance: Int, window: Int, speed: Double = pixelsPerSecond, reduceMotion: Bool = false) -> TimeInterval {
+        guard reduceMotion else { return hold + Double(distance) / speed + hold }
+        let step = pageStep(window: window)
+        // The first page, then as many steps as it takes to reach the end.
+        return Double(1 + (distance + step - 1) / step) * pageHold
     }
 
-    /// Horizontal offset of the text at `time`, 0 at the start down to `-distance` at the end.
-    static func offset(distance: Int, at time: TimeInterval, speed: Double = pixelsPerSecond, reduceMotion: Bool = false) -> Int {
-        if reduceMotion { return time < hold ? 0 : -distance }
+    /// Offset of the text at `time`, 0 at the start down to `-distance` at the end.
+    static func offset(distance: Int, window: Int, at time: TimeInterval, speed: Double = pixelsPerSecond, reduceMotion: Bool = false) -> Int {
+        if reduceMotion { return -min(distance, Int(max(0, time) / pageHold) * pageStep(window: window)) }
         let travelled = Int(max(0, time - hold) * speed)
         return -min(distance, travelled)
     }
