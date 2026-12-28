@@ -106,8 +106,12 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored private var fetchEpoch = 0
     /// Takes with a delete in flight. They refuse Play and Recover until it settles.
     @ObservationIgnored private var deletingIDs: Set<String> = []
-    /// Whether the store holds takes past `visibleLimit`. Known from fetching one extra row.
-    private(set) var hasMore = false
+    /// Takes the running batch delete has removed, so a list read before can't bring one back.
+    @ObservationIgnored private var batchDeleted: Set<String> = []
+    /// Whether the store holds takes past `visibleLimit`, known from fetching one extra row. Only for an answer to what is
+    /// asked now: the list on screen may still be the one for another range or search.
+    var hasMore: Bool { moreRows && answered == asked }
+    private var moreRows = false
 
     @ObservationIgnored var store: TranscriptStore? {
         didSet { if store !== oldValue, isActive { observe() } }
@@ -201,6 +205,10 @@ struct HomeTake: Identifiable, Equatable {
     /// The same read with a search or a date range.
     @ObservationIgnored var fetchMatches: @Sendable (TranscriptStore, Int, String, HistoryDays?) throws -> HistoryMatches = {
         store, limit, query, days in try store.historyMatches(limit: limit, query: query, days: days, includingAudioOnly: true)
+    }
+    /// The off-main delete behind `delete`. Replaceable so a test can hold it.
+    @ObservationIgnored var deleteTake: @Sendable (TranscriptStore, String, AudioArchive?) throws -> Void = { store, id, archive in
+        try store.delete(id, archive: archive)
     }
     /// The live read behind the open page. Replaceable so a test can hold a delivery.
     @ObservationIgnored var observeMatches: ObserveMatches = { store, limit, query, days, onError, onChange in
@@ -361,7 +369,6 @@ struct HomeTake: Identifiable, Equatable {
         textTakes = []
         recordings = []
         takes = []
-        hasMore = false
     }
 
     /// Rows read for another range never show under this one: the range changed, or the day did.
@@ -407,8 +414,7 @@ struct HomeTake: Identifiable, Equatable {
             },
             { [weak self] matches in
                 MainActor.assumeIsolated {
-                    // A batch delete ignores what was read along the way and observes again when it is done.
-                    guard let self, self.isActive, !self.isDeletingSelection, generation == self.observationGeneration else { return }
+                    guard let self, self.isActive, generation == self.observationGeneration else { return }
                     // A read that started before this write must not put the old rows back.
                     self.fetchEpoch += 1
                     self.apply(matches, failure: nil, asked: asked)
@@ -500,7 +506,8 @@ struct HomeTake: Identifiable, Equatable {
         if savedScanActive { savedScanPending = true; return }
         savedScanActive = true
         savedTask = Task { @MainActor [weak self] in
-            while let self, self.isActive {
+            // A batch that began since this was queued scans for itself when it ends.
+            while let self, !self.isDeletingSelection {
                 self.savedScanPending = false
                 await self.refreshSaved()
                 if !self.savedScanPending { break }
@@ -517,7 +524,7 @@ struct HomeTake: Identifiable, Equatable {
     }
 
     private func apply(_ matches: HistoryMatches?, failure: String?, asked: Asked) {
-        records = matches?.takes ?? []
+        records = (matches?.takes ?? []).filter { !batchDeleted.contains($0.id) }
         textTakes = Self.takes(from: records)
         plainWords = matches?.plainWords ?? []
         answered = asked
@@ -596,7 +603,7 @@ struct HomeTake: Identifiable, Equatable {
         let sorted = merged.sorted { $0.startedAt > $1.startedAt }
         // The store's own extra row, because rows whose audio is gone draw nothing.
         let more = sorted.count > visibleLimit || records.count > visibleLimit
-        if hasMore != more { hasMore = more }
+        if moreRows != more { moreRows = more }
         let next = Array(sorted.prefix(visibleLimit))
         if next != takes { takes = next }
         if let playingID, !next.contains(where: { $0.id == playingID && $0.recoverable != nil }) { stopPlayback() }
@@ -662,7 +669,7 @@ struct HomeTake: Identifiable, Equatable {
     var emptyMessage: String {
         if let error { return error }
         let asked = asked
-        if hasMore, answered == asked { return "Nothing to show in the newest takes." }
+        if hasMore { return "Nothing to show in the newest takes." }
         if !asked.query.isEmpty {
             return answered == asked ? Self.noMatch(asked.query, rangePhrase) : "Searching…"
         }
@@ -837,7 +844,9 @@ struct HomeTake: Identifiable, Equatable {
             }
         }
         isDeletingSelection = false
-        if isActive { observe() }
+        batchDeleted = []
+        // An open page's new observation asks for the scan with its first read. A closed one has to be asked here.
+        if isActive { observe() } else { scheduleSavedScan() }
         if let firstError {
             let remaining = selected.count - removed.count
             deleteError =
@@ -866,8 +875,9 @@ struct HomeTake: Identifiable, Equatable {
         beforeDelete(id)
         if playingID == id { stopPlayback() }
         let archive = archive
+        let remove = deleteTake
         do {
-            try await OffPool.run { try store.delete(id, archive: archive) }
+            try await OffPool.run { try remove(store, id, archive) }
         } catch {
             deleteError = "Couldn’t delete this take: \(error.localizedDescription)"
             deleteFailed(id)
@@ -877,6 +887,7 @@ struct HomeTake: Identifiable, Equatable {
         // Anything read or scanned before the delete still has the take in it.
         fetchEpoch += 1
         dropSavedScan()
+        if isDeletingSelection { batchDeleted.insert(id) }
         records.removeAll { $0.id == id }
         textTakes.removeAll { $0.id == id }
         recordings.removeAll { $0.id == id }

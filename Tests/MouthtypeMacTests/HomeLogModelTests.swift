@@ -789,6 +789,99 @@ import Testing
         await gate.release()
     }
 
+    @Test func textThatExpiresDuringABatchDeleteIsGoneBeforeItEnds() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let expiring = try dictate(store, minutes: 0, text: "old words")
+        let second = try dictate(store, minutes: 60, text: "selected second")
+        let first = try dictate(store, minutes: 61, text: "selected first")
+        let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(60)))
+        try store.recordTranscription(
+            failed,
+            TranscriptionRecord(transcription: Transcription(text: "um raw", processingSeconds: 0.1, engineID: "test"), rawText: "um raw"))
+        try store.finish(failed, status: .failed)
+        let audio = recording(failed, minutes: 1)
+        let held = TestCell<[@Sendable () -> Void]>([])
+        let probe = FetchProbe()
+        defer { probe.release() }
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                var found = audio
+                found.rawText = try store.dictation(id: failed)?.rawText
+                return [found]
+            }, observing: false)
+        watchSaved(model, store: store)
+        model.purgeCenter = NotificationCenter()
+        model.observeMatches = { store, limit, query, days, onError, onChange in
+            store.observeHistory(
+                limit: limit, query: query, days: days, includingAudioOnly: true, onError: onError,
+                onChange: { matches in
+                    held.value.append { onChange(matches) }
+                    onChange(matches)
+                })
+        }
+        model.deleteTake = { store, id, archive in
+            if id == second { probe.hold() }
+            try store.delete(id, archive: archive)
+        }
+        model.activate()
+        await waitUntil { model.takes.count == 4 && model.savedObservationSettled }
+        let stale = try #require(held.value.first)
+        let batch = Task { await model.deleteSelected([first, second]) }
+        await pollUntil { probe.started }
+        // The read from before the first delete, delivered after it.
+        stale()
+        #expect(!model.takes.contains { $0.id == first }, "a deleted take came back")
+        try store.pruneText(olderThan: base.addingTimeInterval(1_000))
+        await pollUntil(deadline: .seconds(5)) {
+            !model.takes.contains { $0.id == expiring } && model.takes.first { $0.id == failed }?.rawText == nil
+        }
+        #expect(!probe.finished, "the delete was no longer held")
+        probe.release()
+        #expect(await batch.value == [first, second])
+        model.deactivate()
+    }
+
+    @Test(arguments: [false, true])
+    func aBatchDeletePutsTheScanOffAndRunsItOnceAfter(closing: Bool) async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "one")
+        let scan = DownloadGate()
+        let probe = FetchProbe()
+        defer { probe.release() }
+        var calls = 0
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                calls += 1
+                if calls == 1 { await scan.wait() }
+                return []
+            }, observing: false)
+        model.purgeCenter = NotificationCenter()
+        model.deleteTake = { store, id, archive in
+            probe.hold()
+            try store.delete(id, archive: archive)
+        }
+        model.activate()
+        await waitUntil { calls == 1 && model.takes.count == 1 }
+        // Queues a follow-up behind the held scan.
+        model.purgeCenter.post(name: .savedRecordingsMayHaveChanged, object: nil)
+        let batch = Task { await model.deleteSelected([id]) }
+        await pollUntil { probe.started }
+        if closing { model.deactivate() }
+        await scan.release()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(calls == 1, "a queued scan started during the batch")
+        probe.release()
+        #expect(await batch.value == [id])
+        await pollUntil(deadline: .seconds(5)) { calls == 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(calls == 2)
+        model.deactivate()
+    }
+
     @Test func deletingSeveralRestartsTheListAndTheScanOnce() async throws {
         let (store, dir) = try makeStore()
         defer { try? FileManager.default.removeItem(at: dir) }

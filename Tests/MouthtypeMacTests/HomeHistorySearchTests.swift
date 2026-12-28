@@ -368,6 +368,24 @@ import Testing
         #expect(model.takes.isEmpty && !model.hasMore)
     }
 
+    /// Going back to Any Time or clearing a search keeps the old list on screen until the full one answers.
+    @Test func showOlderTakesWaitsForTheAnswerToWhatIsAsked() async throws {
+        for n in 0...HomeLogModel.limit { try take("older \(n)", daysAgo: 7 + Double(n) / 1_000) }
+        let model = model()
+        model.range = .lastWeek
+        await model.reload()
+        #expect(model.hasMore)
+        model.range = .anyTime
+        #expect(!model.takes.isEmpty && !model.hasMore)
+        await model.reload()
+        #expect(model.hasMore)
+        model.query = "older"
+        await model.reload()
+        #expect(model.hasMore)
+        model.query = ""
+        #expect(!model.takes.isEmpty && !model.hasMore)
+    }
+
     @Test func takesSitUnderTheDayTheyWereMade() async throws {
         // Made at 9 p.m. on the 15th here, which was already the 16th in Tokyo.
         let tokyo = TimeZone(identifier: "Asia/Tokyo")!
