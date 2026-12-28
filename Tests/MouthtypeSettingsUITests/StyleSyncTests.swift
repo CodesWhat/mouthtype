@@ -52,7 +52,7 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
 }
 
 /// Keeps the order of what's saved.
-private final class Recorder: UserDefaults, @unchecked Sendable {
+private final class Recorder: UserDefaults {
     var keys: [String] = []
 
     override func set(_ value: Any?, forKey key: String) {
@@ -815,6 +815,21 @@ struct RuleParts: Sendable {
         expectEverythingAnd(.context, on: [a, b])
         #expect(await styleRecords().values.allSatisfy { $0.value != nil })
         try await expectSettled(a, b)
+    }
+
+    @Test func theNoteStaysWhileWhatWasLostCannotAllBePutBack() async throws {
+        let (a, b) = try await sharingEverything()
+        let records = await styleRecords()
+        try a.remember(newer("{\"appName\":\"Bad\",\"level\":\"heavy\"}"), at: app("test.bad"))
+        a.defaults.removeObject(forKey: AppCleanupStyles.preferenceKey)
+        make(.rule, on: a)
+        for _ in 0..<2 {
+            let report = try await a.sync()
+            #expect(report.held == Dictionary(uniqueKeysWithValues: kinds.map { ($0, SyncHold.unreadable) }))
+            #expect(a.defaults.object(forKey: StyleSync.lostKey) != nil)
+        }
+        try await b.sync()
+        #expect(await styleRecords() == records)
     }
 
     @Test func aDeleteAfterWhatWasLostIsBackIsSent() async throws {
