@@ -42,9 +42,7 @@ public actor FluidSpeakerDiarizer: SpeakerDiarizing {
             await report(.progress(ModelDownloadProgress(fraction: 0, knownTotalBytes: Self.downloadBytes)))
         }
         let compiling = OSAllocatedUnfairLock(initialState: false)
-        let models = try await ModelKeeper.keeping(
-            ModelCacheAdoption.cacheFolder(for: .diarizer), pin: ModelPins.diarizer, required: Self.requiredFiles
-        ) {
+        let models = try await ModelKeeper.keeping(ModelCacheAdoption.cacheFolder(for: .diarizer), pin: ModelPins.diarizer) {
             try await OfflineDiarizerModels.load(
                 progressHandler: { progress in
                     switch progress.phase {

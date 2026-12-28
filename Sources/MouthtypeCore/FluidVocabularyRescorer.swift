@@ -140,9 +140,11 @@ typealias CtcModelStore = ModelStore<CtcModels>
 
 /// Whether the Names (CTC) model is already on disk.
 public enum VocabularyBoostModel {
-    public static var isCached: Bool {
-        ModelKeeper.recover(ModelCacheAdoption.cacheFolder(for: .parakeetCtc110m), pin: ModelPins.ctc110m)
-        return CtcModels.modelsExist(at: CtcModels.defaultCacheDirectory(for: .ctc110m))
+    public static var isCached: Bool { isCached(in: CtcModels.defaultCacheDirectory(for: .ctc110m)) }
+
+    /// A clone still waiting counts: the next load puts it back. Views read this while drawing, so nothing is hashed here.
+    static func isCached(in folder: URL) -> Bool {
+        CtcModels.modelsExist(at: folder) || FileManager.default.fileExists(atPath: ModelKeeper.cloneURL(of: folder).path)
     }
 }
 

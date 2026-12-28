@@ -6,16 +6,16 @@ import Foundation
 /// back from it what a failed load took.
 ///
 /// A file only goes back when it matches its digest in `ModelManifest.json`. A model with no digests there gets back only
-/// what's missing, and nothing over a file that differs. A clone left by a killed load is used the same way by `recover`.
+/// what's missing, nothing over a file that differs, and only between folders at the pinned revision. A clone left by a
+/// killed load is used the same way by `recover`.
 enum ModelKeeper {
     typealias File = ModelCacheAdoption.Manifest.File
 
     /// Runs `load`, which can delete files in `folder`. Its result or error comes back unchanged.
     ///
-    /// `required` are the files that make the model worth copying, by default the pinned ones inside its bundles. Loads of
-    /// one folder take turns, for up to `wait`. Where no clone can be made, `load` runs without one.
+    /// Loads of one folder take turns, for up to `wait`. Where no clone can be made, `load` runs without one.
     static func keeping<T: Sendable>(
-        _ folder: URL, pin: ModelPins.Pin, required: [String]? = nil,
+        _ folder: URL, pin: ModelPins.Pin,
         manifest: ModelCacheAdoption.Manifest? = ModelCacheAdoption.bundledManifest,
         clone: @Sendable (URL, URL) -> Bool = ModelKeeper.apfsClone,
         wait: Duration = .seconds(30),
@@ -33,36 +33,38 @@ enum ModelKeeper {
             try await Task.sleep(for: .milliseconds(50))
         }
 
-        let pinned = files(of: pin, in: manifest)
         let copy = cloneURL(of: folder)
-        putBack(from: copy, to: folder, pinned: pinned)
+        putBack(from: copy, to: folder, pin: pin, manifest: manifest)
 
-        let needed = required ?? pinned.map(\.path).filter { $0.contains(".mlmodelc/") }
-        let allThere = !needed.isEmpty && needed.allSatisfy { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
-        var kept = false
-        // A copy still here couldn't be put back, so it isn't replaced.
-        if allThere, !fm.fileExists(atPath: copy.path) {
-            kept = clone(folder, copy)
-            if !kept { try? fm.removeItem(at: copy) }
+        // Any bundle at all: one missing small file mustn't leave a good encoder unprotected. The digests decide what goes
+        // back. A copy still here couldn't be put back, so it isn't replaced.
+        let inside = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        if inside.contains(where: { $0.hasSuffix(".mlmodelc") }), !fm.fileExists(atPath: copy.path), !clone(folder, copy) {
+            try? fm.removeItem(at: copy)
         }
         do {
             let loaded = try await load()
-            if kept { try? fm.removeItem(at: copy) }
+            // The model works, so no clone is needed, including one an earlier failed restore left.
+            try? fm.removeItem(at: copy)
             return loaded
         } catch {
-            if kept { putBack(from: copy, to: folder, pinned: pinned) }
+            putBack(from: copy, to: folder, pin: pin, manifest: manifest)
             throw error
         }
     }
 
     /// Uses a clone a killed load left behind. Call before anything decides whether the model is there. Does nothing
-    /// while a load of this folder is running, which deals with its own.
-    static func recover(_ folder: URL, pin: ModelPins.Pin, manifest: ModelCacheAdoption.Manifest? = ModelCacheAdoption.bundledManifest) {
+    /// while a load of this folder is running, which deals with its own. It can hash hundreds of megabytes, so never
+    /// call it on the main thread.
+    static func recover(
+        _ folder: URL, pin: ModelPins.Pin, manifest: ModelCacheAdoption.Manifest? = ModelCacheAdoption.bundledManifest,
+        swap: (URL, URL) -> Bool = ModelKeeper.atomicSwap
+    ) {
         let copy = cloneURL(of: folder)
         guard FileManager.default.fileExists(atPath: copy.path), let lock = Lock(folder) else { return }
         defer { lock.close() }
         guard lock.take() else { return }
-        putBack(from: copy, to: folder, pinned: files(of: pin, in: manifest))
+        putBack(from: copy, to: folder, pin: pin, manifest: manifest, swap: swap)
     }
 
     /// Where the clone goes: hidden, beside the model's folder, so it's never read as a model.
@@ -75,6 +77,11 @@ enum ModelKeeper {
         clonefile(source.path, target.path, 0) == 0
     }
 
+    /// Exchanges two items in one step.
+    static func atomicSwap(_ first: URL, _ second: URL) -> Bool {
+        renamex_np(first.path, second.path, UInt32(RENAME_SWAP)) == 0
+    }
+
     // MARK: - Putting back
 
     private static func files(of pin: ModelPins.Pin, in manifest: ModelCacheAdoption.Manifest?) -> [File] {
@@ -82,29 +89,51 @@ enum ModelKeeper {
         return entry.files
     }
 
-    /// Moves back each damaged bundle or file, whole, then removes the clone.
-    private static func putBack(from copy: URL, to folder: URL, pinned: [File]) {
+    private static func marker(_ folder: URL) -> String? {
+        let file = folder.appendingPathComponent(ModelCacheAdoption.markerName)
+        return (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Puts back each damaged bundle or file, whole, then removes the clone.
+    private static func putBack(
+        from copy: URL, to folder: URL, pin: ModelPins.Pin, manifest: ModelCacheAdoption.Manifest?,
+        swap: (URL, URL) -> Bool = ModelKeeper.atomicSwap
+    ) {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: copy.path) else { return }
-        // No folder at all means someone removed the model, which a load never does, so the clone goes too.
-        if fm.fileExists(atPath: folder.path) {
-            guard let names = try? fm.contentsOfDirectory(atPath: copy.path) else { return }
-            var failed = false
-            for name in names where !name.hasPrefix(".") && !isPartial(name) {
-                let inside = pinned.filter { $0.path == name || $0.path.hasPrefix(name + "/") }
-                guard needsPutBack(name, copy: copy, folder: folder, pinned: inside) else { continue }
-                let real = folder.appendingPathComponent(name)
-                do {
-                    if fm.fileExists(atPath: real.path) { try fm.removeItem(at: real) }
-                    try fm.moveItem(at: copy.appendingPathComponent(name), to: real)
-                } catch {
-                    failed = true
-                }
-            }
-            // What couldn't be moved stays for the next try.
-            if failed { return }
+        guard let names = try? fm.contentsOfDirectory(atPath: copy.path) else { return }
+        let pinned = files(of: pin, in: manifest)
+        // With no digests the revision is all there is: files from another one would stay under the new marker for good.
+        if pinned.isEmpty, marker(copy) != pin.revision || (marker(folder) ?? pin.revision) != pin.revision {
+            try? fm.removeItem(at: copy)
+            return
         }
-        try? fm.removeItem(at: copy)
+        // FluidAudio empties and remakes the folder on a revision mismatch, so a folder that's gone is filled again too.
+        let wasGone = !fm.fileExists(atPath: folder.path)
+        var failed = false
+        for name in names where !name.hasPrefix(".") && !isPartial(name) {
+            let inside = pinned.filter { $0.path == name || $0.path.hasPrefix(name + "/") }
+            guard needsPutBack(name, copy: copy, folder: folder, pinned: inside) else { continue }
+            let kept = copy.appendingPathComponent(name)
+            let real = folder.appendingPathComponent(name)
+            do {
+                if fm.fileExists(atPath: real.path) {
+                    // Swapped, so a kill leaves a whole bundle on one side or the other. The damaged one goes with the clone.
+                    if !swap(kept, real) { failed = true }
+                } else {
+                    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try fm.moveItem(at: kept, to: real)
+                }
+            } catch {
+                failed = true
+            }
+        }
+        // The marker comes back with the files, or the next download empties the folder again.
+        if wasGone, marker(copy) == pin.revision {
+            let name = ModelCacheAdoption.markerName
+            try? fm.copyItem(at: copy.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        // What couldn't be moved stays for the next try.
+        if !failed { try? fm.removeItem(at: copy) }
     }
 
     /// `name` is a bundle or a file at the top of the folder.
