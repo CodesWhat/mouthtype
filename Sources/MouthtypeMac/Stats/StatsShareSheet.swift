@@ -42,6 +42,7 @@ import UniformTypeIdentifiers
         let asked = closes
         closePanel = choose(window) { url in
             guard asked == self.closes else { return }
+            self.closePanel = nil
             guard let url else {
                 self.isSaving = false
                 return
