@@ -54,6 +54,7 @@ import Testing
         let groups = HomeDayGroup.group([after, skipped], now: now, calendar: apia)
         #expect(groups.map(\.id) == ["2011-12-31", "2011-12-30"])
         #expect(groups.map(\.title).last?.contains("30") == true)
+        #expect(HomeListItem.items(groups).map(\.id).contains("day-2011-12-30"))
     }
 
     @MainActor @Test func aCheckboxIsNamedByItsRowsTimeAndDayHeading() {

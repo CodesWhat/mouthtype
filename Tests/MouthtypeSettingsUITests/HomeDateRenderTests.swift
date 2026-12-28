@@ -64,12 +64,14 @@ import Testing
         return found
     }
 
-    private func drawn(_ model: HomeLogModel) async throws -> [String: String] {
+    private func drawn(_ model: HomeLogModel, selecting: Bool = false) async throws -> [String: String] {
         _ = NSApplication.shared
         // SwiftUI only builds its accessibility tree for a process that says an assistive client is there.
         NSApp.perform(
             NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
-        let (view, window) = SettingsRender.host(HomeScreen(page: HomePage(model: model)), dark: false, size: NSSize(width: 684, height: 700))
+        var page = HomePage(model: model)
+        page.startsSelecting = selecting
+        let (view, window) = SettingsRender.host(HomeScreen(page: page), dark: false, size: NSSize(width: 684, height: 700))
         defer { withExtendedLifetime(window) {} }
         #expect(await awaitCondition { self.elements(view)["home-date-range"] != nil })
         #expect(!window.isVisible)
@@ -90,6 +92,13 @@ import Testing
 
         let empty = try await drawn(await home(store, range: .yesterday))
         #expect(empty["home-empty-any-time"] != nil, "\(empty)")
+    }
+
+    @Test func aCheckboxOnThePageIsNamedByItsRowAndDayHeading() async throws {
+        let model = await home(try store("home-date-select"), range: .anyTime)
+        let take = try #require(model.takes.first)
+        let shown = try await drawn(model, selecting: true)
+        #expect(shown["home-select-\(take.id)"]?.contains(HomePage.selectionLabel(take)) == true, "\(shown)")
     }
 
     /// The date menu's items, as AppKit would show them.
