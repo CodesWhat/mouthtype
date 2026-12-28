@@ -103,8 +103,8 @@ import Testing
         #expect(outcome.stage == .engineEmpty)
     }
 
-    /// About -47.5 dBFS: over the trimmer's floor and under the voiced floor.
-    @Test func speechBetweenTheTwoFloorsIsDroppedByTheGuard() async {
+    /// About -47.5 dBFS: over the trimmer's floor and under the voiced floor. It never rises or falls, so it isn't soft speech.
+    @Test func steadySoundBetweenTheTwoFloorsIsDroppedByTheGuard() async {
         let outcome = await Self.run(Self.take(0.006), Self.clip(), Self.hearing("hello there"))
         #expect(outcome.stage == .guarded)
         #expect(outcome.engineText == "hello there")

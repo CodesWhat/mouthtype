@@ -1,0 +1,103 @@
+import Foundation
+import Testing
+
+@testable import MouthtypeCore
+
+@Suite struct QuietSpeechTests {
+    /// -48 dBFS RMS: over the trimmer's floor and under the voiced floor.
+    private static let soft: Float = 0.004
+
+    private static func tone(_ seconds: Double, rms: Float, frequency: Float = 220) -> [Float] {
+        (0..<Int(seconds * 16_000)).map { rms * Float(2).squareRoot() * sin(Float($0) * 2 * .pi * frequency / 16_000) }
+    }
+
+    private static func silence(_ seconds: Double) -> [Float] {
+        [Float](repeating: 0, count: Int(seconds * 16_000))
+    }
+
+    /// Evenly spread noise of this RMS, the same every run.
+    private static func hiss(_ seconds: Double, rms: Float, seed: UInt64 = 1) -> [Float] {
+        var state = seed
+        return (0..<Int(seconds * 16_000)).map { _ in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return rms * Float(3).squareRoot() * (Float(state >> 40) / Float(1 << 23) - 1)
+        }
+    }
+
+    /// Bursts with gaps, as syllables have.
+    private static func bursts(_ count: Int, length: Double = 0.1, rms: Float = QuietSpeechTests.soft) -> [Float] {
+        [Float]((0..<count).map { _ in tone(length, rms: rms) + silence(0.1) }.joined())
+    }
+
+    private static func add(_ sound: [Float], to bed: [Float], at start: Int = 16_000) -> [Float] {
+        var out = bed
+        for (index, value) in sound.enumerated() where start + index < out.count { out[start + index] += value }
+        return out
+    }
+
+    private static func isQuietSpeech(_ audio: [Float]) -> Bool {
+        AudioFeatures.compute(samples: audio).quiet
+    }
+
+    @Test func softBurstsPass() {
+        let features = AudioFeatures.compute(samples: Self.silence(0.5) + Self.bursts(5))
+        #expect(features.quiet)
+        #expect(abs(features.voicedMs - 500) < 1)
+        #expect(features.voicedMs >= TranscriptGuard.minVoicedMs)
+    }
+
+    @Test func softBurstsOverHissPass() {
+        #expect(Self.isQuietSpeech(Self.add(Self.bursts(5), to: Self.hiss(3, rms: 0.0015))))
+    }
+
+    @Test func nothingUnderTheTrimmersFloorCounts() {
+        #expect(!Self.isQuietSpeech(Self.silence(0.5) + Self.bursts(5, rms: SilenceTrimmer.minimumLevel * 0.9)))
+        #expect(!Self.isQuietSpeech(Self.silence(3)))
+    }
+
+    @Test(arguments: [Float(0.0032), 0.004, 0.005]) func steadyNoiseNeverCounts(rms: Float) {
+        #expect(!Self.isQuietSpeech(Self.hiss(5, rms: rms)))
+        #expect(!Self.isQuietSpeech(Self.silence(1) + Self.hiss(4, rms: rms)))
+        for frequency in [Float(50), 60, 120] {
+            #expect(!Self.isQuietSpeech(Self.tone(5, rms: rms, frequency: frequency)))
+        }
+    }
+
+    /// One bump makes the take as a whole uneven. The noise around it still doesn't count.
+    @Test func steadyNoiseBesideAShortSoundDoesNotCount() {
+        for bed in [Self.hiss(5, rms: Self.soft), Self.tone(5, rms: Self.soft, frequency: 60)] {
+            #expect(!Self.isQuietSpeech(Self.add(Self.tone(0.06, rms: 0.02), to: bed)))
+            #expect(!Self.isQuietSpeech(Self.add([Float](repeating: 0.7, count: 80), to: bed)))
+        }
+    }
+
+    @Test func clicksDoNotCount() {
+        #expect(!Self.isQuietSpeech(Self.silence(0.5) + Self.bursts(10, length: 0.04)))
+    }
+
+    @Test func aTakeTooShortToJudgeDoesNotCount() {
+        #expect(!Self.isQuietSpeech(Self.tone(0.19, rms: Self.soft)))
+    }
+
+    /// The mic hears the start cue at the top of a take, and a model reads it as a word.
+    @Test(arguments: [Float(1), 0.5, 0.3, 0.1, 0.05]) func theStartCueAloneDoesNotPass(gain: Float) throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/MouthtypeMac/Resources/Sounds/Click/start.wav")
+        let cue = try AudioLoading.loadSamples(from: url).map { $0 * gain }
+        for bed in [Self.silence(2), Self.hiss(2, rms: 0.0018), Self.hiss(2, rms: Self.soft)] {
+            let features = AudioFeatures.compute(samples: Self.add(cue, to: bed, at: 320))
+            #expect(!features.quiet)
+            #expect(features.voicedMs < TranscriptGuard.minVoicedMs)
+        }
+    }
+
+    /// A take the guard already passes keeps the count it had.
+    @Test func aTakeThatPassesAlreadyIsLeftAlone() {
+        let audio = Self.silence(0.5) + Self.tone(1, rms: 0.1) + Self.silence(0.3) + Self.bursts(5)
+        let features = AudioFeatures.compute(samples: audio)
+        #expect(!features.quiet)
+        // The loud second and its 30 ms hangover; the soft bursts are under today's floor.
+        #expect(abs(features.voicedMs - 1_030) < 1)
+    }
+}

@@ -47,11 +47,12 @@ package struct QuietLevels: Sendable, Codable, Equatable {
     package var voicedThresholdDb: Double
 
     package static func of(_ samples: [Float], features: AudioFeatures) -> QuietLevels {
-        let loudest = SilentSpans.levels(of: samples, preEmphasis: 0).prefix(samples.count / SilenceTrimmer.frameLength).max() ?? 0
+        let levels = Array(SilentSpans.levels(of: samples, preEmphasis: 0).prefix(samples.count / SilenceTrimmer.frameLength))
+        let loudest = levels.max() ?? 0
         let loudestDb = max(AudioFeatures.silenceDb, 20 * log10(max(Double(loudest), 1e-9)))
         return QuietLevels(
             loudestFrame: loudest,
-            trimThreshold: max(SilenceTrimmer.minimumLevel, loudest * SilenceTrimmer.relativeLevel),
+            trimThreshold: SilenceTrimmer.threshold(levels),
             voicedThresholdDb: max(
                 AudioFeatures.absoluteThresholdDb,
                 min(features.noiseFloorDb + AudioFeatures.marginDb, loudestDb - AudioFeatures.peakMarginDb)))

@@ -73,6 +73,14 @@ Likely cause: no text field had focus, or the app didn't report the paste.
 > [!WARNING]
 > Long pastes into a terminal can lose text. Turn on split pastes for that app under Settings > Advanced > Delivery. If a split paste is interrupted, some text may already be there. Check the field before copying the full text.
 
+## Soft speech isn't typed, or a TV is
+
+Mouthtype goes by loudness to decide whether a take holds speech, and it can't tell your voice from anyone else's that way. Soft speech is typed, so a TV or another person about as loud as soft speech can be typed too.
+
+- If soft speech comes back empty, move closer to the microphone, or raise its input level in **System Settings > Sound > Input**. Very soft speech is left out.
+- If words you didn't say appear, turn the TV down or use a microphone that sits closer to your mouth, such as a headset.
+- A fan, hiss or hum that stays at one level doesn't count as soft speech.
+
 ## Recovering a take
 
 Likely cause: the microphone disconnected, Mouthtype crashed or was force-quit, or a recording was interrupted.
