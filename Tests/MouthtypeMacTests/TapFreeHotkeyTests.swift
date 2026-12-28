@@ -630,7 +630,7 @@ final class UntrustedSystem: HotkeySystem {
             let service = try #require(rig.services.first)
             #expect(service.source == (remapped ? .remapped(keyCode: 80) : .fnFlag))
             var events = service.events.makeAsyncIterator()
-            func fn(down: Bool, milliseconds: UInt64) {
+            @MainActor func fn(down: Bool, milliseconds: UInt64) {
                 let time = milliseconds * 1_000_000
                 service.process(
                     remapped
