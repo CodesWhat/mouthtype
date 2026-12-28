@@ -39,6 +39,8 @@ public struct SyncMemory: Sendable, Equatable, Codable {
     /// The kinds whose first sync has finished.
     public var joinedKinds: Set<SyncKind> = []
     var writing: [SyncID: SyncIncoming] = [:]
+    /// A write was noted and hasn't been seen to land.
+    package var isWriting: Bool { !writing.isEmpty }
     /// First entries a store refused to take. While it still holds `replacing`, iCloud wins the ID.
     var refused: [SyncID: SyncIncoming] = [:]
 

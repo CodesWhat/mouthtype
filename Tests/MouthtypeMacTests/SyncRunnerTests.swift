@@ -1187,3 +1187,45 @@ extension Mac {
         #expect(b.memory == nil)
     }
 }
+
+extension SyncRunnerTests {
+    /// The batch check has passed, so only the store's own read can tell that its file has gone.
+    @Test(arguments: [Library.phrases, .transforms])
+    private func aFileThatGoesJustBeforeItsWriteIsntStartedAgain(_ library: Library) async throws {
+        let a = try mac("a"), b = try mac("b")
+        for each in Library.allCases { try a.add("one", to: each) }
+        try await syncAll(a, b)
+        for each in Library.allCases { try a.add("two", to: each) }
+        try await a.sync()
+        let earlier: SyncKind = library == .phrases ? .spelling : .phrase
+        await b.runner.onStep { step in
+            if step == .wrote(earlier) { try FileManager.default.removeItem(at: b.url(of: library)) }
+        }
+        await #expect(throws: SyncStop.self) { try await b.sync() }
+        #expect(!FileManager.default.fileExists(atPath: b.url(of: library).path))
+        await b.runner.onStep { _ in }
+        try await syncAll(b, a)
+        for mac in [a, b] {
+            for each in Library.allCases { #expect(mac.names(in: each) == ["one", "two"]) }
+        }
+    }
+
+    @Test(arguments: Library.allCases)
+    private func aMarkerThatCantBeWrittenOverIsUsedAsItIs(_ library: Library) async throws {
+        let a = try mac("a")
+        try a.add("one", to: library)
+        try await a.sync()
+        try FileManager.default.removeItem(at: a.url(of: library))
+        let kind: SyncKind =
+            switch library {
+            case .spellings: .spelling
+            case .phrases: .phrase
+            case .transforms: .transform
+            }
+        let marker = SyncMarker.url(kind, in: a.folder)
+        #expect(FileManager.default.createFile(atPath: marker.path, contents: nil, attributes: [.posixPermissions: 0o400]))
+        try a.add("two", to: library)
+        try await a.sync()
+        #expect(a.names(in: library) == ["one", "two"] && a.markers.isEmpty)
+    }
+}

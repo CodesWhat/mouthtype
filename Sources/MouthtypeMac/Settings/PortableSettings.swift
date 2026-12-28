@@ -88,6 +88,7 @@ import MouthtypeCore
             AchievementStore.counterDaysKey: "Achievement progress.",
             SettingsModel.sidebarHiddenKey: "This Mac's window layout.",
             "AppleActionOnDoubleClick": "A macOS setting the app only reads.",
+            SettingsSync.readKey: "Sync bookkeeping.",
         ]
         for counter in AchievementStore.Counter.allCases { keys[counter.key] = "Achievement progress." }
         return keys
