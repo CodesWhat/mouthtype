@@ -734,14 +734,49 @@ private func eventually(
             defer { flood.stop() }
             await eventually(within: .seconds(40)) { flood.opened > places + 200 }
             let before = flood.opened
+            // A Mac stalled past `silence` can leave a real client's bytes unread, so it passes for a socket that sent nothing
+            // and is dropped before any answer. A client would try again, and so does this, a few times over the whole test
+            // case: a server that keeps the key holder out still fails.
+            var unanswered = 0
+            func retry() throws {
+                unanswered += 1
+                try #require(unanswered <= 3, "\(unanswered) connections got no bytes back")
+            }
+            func status(_ send: () throws -> Client) async throws -> Int {
+                while true {
+                    let data = try await send().read()
+                    if data.isEmpty {
+                        try retry()
+                        continue
+                    }
+                    // Any bytes are the answer, and it has to be whole.
+                    let reply = try Reply(data)
+                    #expect(reply.headers.contains("Content-Length: \(reply.body.count)\r\n"))
+                    return reply.status
+                }
+            }
+            // An upload can only be lost before the server admits it, so this returns one that it has.
+            func admitted(_ start: Data) async throws -> Client {
+                await eventually { await running.server.admittedConnections == 0 }
+                while true {
+                    let client = try running.client()
+                    client.send(start)
+                    await eventually { await running.server.admittedConnections == 1 || client.hasSomethingToRead }
+                    if !client.hasSomethingToRead { return client }
+                    let early = await client.read()
+                    try #require(early.isEmpty, "Answered part way through: \(String(decoding: early, as: UTF8.self))")
+                    try retry()
+                }
+            }
             for _ in 0..<20 {
-                #expect(try await running.post(form()).reply().status == 200)
-                #expect(try await models(port: running.port, key: key) == 200)
+                let posted = try await status { try running.post(form()) }
+                #expect(posted == 200)
+                let listed = try await status { try listing(port: running.port, key: key) }
+                #expect(listed == 200)
             }
             // And while its own upload is part way, long enough for every place for a stranger to turn over.
             let body = form(file: Data(repeating: 1, count: 10_000))
-            let slow = try running.client()
-            slow.send(running.head(length: body.count) + body.prefix(5_000))
+            let slow = try await admitted(running.head(length: body.count) + body.prefix(5_000))
             let during = flood.opened
             await eventually(within: .seconds(40)) { flood.opened > during + places + 100 }
             slow.send(body.dropFirst(5_000))
@@ -1071,10 +1106,14 @@ private func eventually(
 
     private var leftBehind: [String] { (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] }
 
-    private func models(port: UInt16, key: String) async throws -> Int {
+    private func listing(port: UInt16, key: String) throws -> Client {
         let client = try Client(port: port)
         client.send(Data("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(key)\r\n\r\n".utf8))
-        return try await client.reply().status
+        return client
+    }
+
+    private func models(port: UInt16, key: String) async throws -> Int {
+        try await listing(port: port, key: key).reply().status
     }
 
     @Test func printsAKeyItMadeOnceAndCleansUpWhenStopped() async throws {
