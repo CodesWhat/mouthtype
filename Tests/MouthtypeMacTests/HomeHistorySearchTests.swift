@@ -342,6 +342,32 @@ import Testing
         #expect(model.rangeLabel == "Dec 16")
     }
 
+    /// Samoa skipped 30 December 2011, and a take can still be stored under it.
+    @Test func aDayTheTimeZoneSkippedStillReadsAsItself() throws {
+        let model = model()
+        model.calendar = {
+            var calendar = Self.calendar
+            calendar.timeZone = TimeZone(identifier: "Pacific/Apia")!
+            return calendar
+        }
+        model.range = .dates(HistoryDays(first: "2011-12-30", last: "2011-12-30"))
+        #expect(model.rangeLabel == "Dec 30, 2011")
+    }
+
+    @Test func aNewSearchOrRangeDropsTheOldShowOlderTakes() async throws {
+        for n in 0...HomeLogModel.limit { try take("older \(n)", daysAgo: Double(n) / 1_000) }
+        let model = model()
+        await model.reload()
+        #expect(model.hasMore)
+        model.query = "zebra"
+        #expect(model.takes.isEmpty && !model.hasMore)
+        model.query = ""
+        await model.reload()
+        #expect(model.hasMore)
+        model.range = .lastMonth
+        #expect(model.takes.isEmpty && !model.hasMore)
+    }
+
     @Test func takesSitUnderTheDayTheyWereMade() async throws {
         // Made at 9 p.m. on the 15th here, which was already the 16th in Tokyo.
         let tokyo = TimeZone(identifier: "Asia/Tokyo")!

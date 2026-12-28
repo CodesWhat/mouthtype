@@ -622,9 +622,9 @@ import Testing
         await waitUntil { holding.value }
 
         try store.pruneText(olderThan: base.addingTimeInterval(1_000))
-        model.copyRaw(drawn)
-        #expect(copied.isEmpty, "copied \(copied) after it expired")
         await waitUntil { model.takes.first?.rawText == nil }
+        #expect(!model.copyRaw(drawn))
+        #expect(copied.isEmpty, "copied \(copied) after it expired")
         released.value = true
         await waitUntil { returned.value }
         for _ in 0..<50 { await Task.yield() }
@@ -653,10 +653,168 @@ import Testing
         try store.pruneText(olderThan: base.addingTimeInterval(1_000))
         model.delay = { _ in }
         await waitUntil { model.lastCopiedID == nil }
-        model.copy(take)
-        model.copyRaw(take)
-        model.copyRerun(take)
+        #expect(!model.copy(take))
+        #expect(model.takes.isEmpty, "the row still offers Copy")
+        #expect(!model.copyRaw(take))
+        #expect(!model.copyRerun(take))
         #expect(copied.count == 3 && model.lastCopiedID == nil, "copied \(copied.dropFirst(3)) after it expired")
+    }
+
+    @Test func aRerunReplacedSinceItWasDrawnIsNotCopied() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "Words.")
+        #expect(try store.saveRerun(id: id, original: "Words.", text: "Shown."))
+        var copied: [String] = []
+        let model = HomeLogModel(store: store, copy: { copied.append($0) }, observing: false)
+        await model.loadText()
+        let drawn = try #require(model.takes.first)
+        #expect(try store.saveRerun(id: id, original: "Words.", text: "Newer."))
+        #expect(!model.copyRerun(drawn))
+        #expect(copied.isEmpty, "copied \(copied) instead of what was shown")
+        let redrawn = try #require(model.takes.first)
+        #expect(redrawn.rerunText == "Newer.")
+        #expect(model.copyRerun(redrawn))
+        #expect(copied == ["Newer."])
+    }
+
+    @Test func changesDuringASavedScanQueueOneMoreAndNeverRunTwo() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = try dictate(store, minutes: 1, text: "kept")
+        let audio = recording(id, minutes: 1)
+        let first = DownloadGate(), second = DownloadGate()
+        var calls = 0, running = 0, most = 0
+        let changes = TestCell(0)
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                calls += 1
+                let call = calls
+                running += 1
+                most = max(most, running)
+                defer { running -= 1 }
+                await (call == 1 ? first : second).wait()
+                return call == 1 ? [audio] : []
+            }, observing: false)
+        model.observeSaved = { [base] onChange, onError in
+            store.observeSavedRecordings(
+                before: base, onError: { error in MainActor.assumeIsolated { onError(error) } },
+                onChange: {
+                    MainActor.assumeIsolated {
+                        onChange()
+                        changes.value += 1
+                    }
+                })
+        }
+        model.purgeCenter = NotificationCenter()
+        model.activate()
+        await waitUntil { calls == 1 && model.savedObservationSettled }
+        for minutes in [2.0, 3.0] {
+            let seen = changes.value
+            let failed = try store.begin(DictationStart(startedAt: base.addingTimeInterval(minutes * 60)))
+            try store.finish(failed, status: .failed)
+            await waitUntil { changes.value > seen }
+        }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(calls == 1, "a second scan started beside the first")
+        await first.release()
+        await waitUntil { calls == 2 }
+        #expect(model.takes.first?.recoverable == nil, "the stale scan's result was applied")
+        await second.release()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(calls == 2 && most == 1)
+        model.deactivate()
+    }
+
+    @Test func aReloadDuringASavedScanWaitsItsTurn() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let gate = DownloadGate()
+        var calls = 0
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                calls += 1
+                await gate.wait()
+                return []
+            }, observing: false)
+        model.purgeCenter = NotificationCenter()
+        model.activate()
+        await waitUntil { calls == 1 }
+        model.startReload()
+        let reload = model.reloadTask
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(calls == 1, "the reload started a second scan beside the first")
+        await gate.release()
+        await reload?.value
+        #expect(calls == 2)
+        model.deactivate()
+    }
+
+    @Test func expiryTakesCopyBeforeCleanupOnlyFromTheTakeThatExpired() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var ids: [String] = []
+        for (minutes, words) in [(0.0, "old words"), (60.0, "new words")] {
+            let id = try store.begin(DictationStart(startedAt: base.addingTimeInterval(minutes * 60)))
+            try store.recordTranscription(
+                id, TranscriptionRecord(transcription: Transcription(text: words, processingSeconds: 0.1, engineID: "test"), rawText: words))
+            try store.finish(id, status: .failed)
+            ids.append(id)
+        }
+        let audio = [recording(ids[0], minutes: 0), recording(ids[1], minutes: 60)]
+        let gate = DownloadGate()
+        let hold = TestCell(false)
+        // The next scan is held, so only the change itself can have altered the rows.
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                if hold.value { await gate.wait() }
+                return try audio.map { found in
+                    var found = found
+                    found.rawText = try store.dictation(id: found.id)?.rawText
+                    return found
+                }
+            }, observing: false)
+        watchSaved(model, store: store)
+        model.purgeCenter = NotificationCenter()
+        model.activate()
+        await waitUntil { model.takes.compactMap(\.rawText).count == 2 && model.savedObservationSettled }
+        hold.value = true
+        try store.pruneText(olderThan: base.addingTimeInterval(1_000))
+        await waitUntil { model.takes.compactMap(\.rawText).count < 2 }
+        #expect(model.takes.map(\.rawText) == ["new words", nil])
+        model.deactivate()
+        await gate.release()
+    }
+
+    @Test func deletingSeveralRestartsTheListAndTheScanOnce() async throws {
+        let (store, dir) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ids = try (1...3).map { try dictate(store, minutes: Double($0), text: "take \($0)") }
+        let observed = TestCell(0), scans = TestCell(0)
+        let model = HomeLogModel(
+            store: store,
+            saved: {
+                scans.value += 1
+                return []
+            }, observing: false)
+        model.observeMatches = { store, limit, query, days, onError, onChange in
+            observed.value += 1
+            return store.observeHistory(
+                limit: limit, query: query, days: days, includingAudioOnly: true, onError: onError, onChange: onChange)
+        }
+        model.purgeCenter = NotificationCenter()
+        model.activate()
+        await waitUntil { model.takes.count == 3 && scans.value == 1 }
+        let removed = await model.deleteSelected([ids[0], ids[1]])
+        #expect(removed.count == 2)
+        await waitUntil { scans.value == 2 }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(observed.value == 2 && scans.value == 2, "\(observed.value) lists, \(scans.value) scans")
+        #expect(model.takes.map(\.id) == [ids[2]])
+        model.deactivate()
     }
 
     @Test(arguments: [false, true])

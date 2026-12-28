@@ -18,7 +18,7 @@ public enum PlainQuestion {
             .map { $0.trimmingCharacters(in: .punctuationCharacters) }
             .filter { !$0.isEmpty }
         // "what did I say about", "when did I mention", "where did we talk about", "find the take about", "show me takes about".
-        let question = #/(?:what|when|where) (?:did|have) (?:i|we) (?:(?:say|said|talk|talked) about|mention(?:ed)?(?: about)?)/#
+        let question = #/(?:what|when|where) (?:did|have) (?:i|we) (?:(?:say|said|talk|talked) about|mention(?:ed)?(?: about(?= |$))?)/#
         let request = #/(?:find|show)(?: me)?(?: the| a| my| all)? takes? about/#
         let line = words.joined(separator: " ").lowercased()
         guard let phrase = line.prefixMatch(of: question)?.output ?? line.prefixMatch(of: request)?.output,

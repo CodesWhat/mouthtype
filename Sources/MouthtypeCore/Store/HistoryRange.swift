@@ -43,13 +43,19 @@ public enum HistoryRange: Equatable, Sendable {
         Streaks.localDay(for: date, in: calendar.timeZone)
     }
 
-    /// Noon on a stored day in `calendar`'s time zone, for showing it. Nil if `day` isn't one.
-    public static func date(for day: String, calendar: Calendar) -> Date? {
+    /// `calendar` in GMT, where no day is skipped. Stored days are shown and picked in it, whatever zone the Mac is in.
+    public static func dayCalendar(_ calendar: Calendar) -> Calendar {
+        var fixed = calendar
+        fixed.timeZone = .gmt
+        return fixed
+    }
+
+    /// Noon GMT on a stored day, to show or pick with `dayCalendar`. Nil if `day` isn't one.
+    public static func date(for day: String) -> Date? {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = calendar.timeZone
-        return gregorian.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+        return dayCalendar(Calendar(identifier: .gregorian))
+            .date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 }
 

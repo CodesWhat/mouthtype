@@ -9,6 +9,7 @@ struct PlainQuestionTests {
             ("What did I say about the budget?", ["budget"]),
             ("when did I mention Priya and the agenda", ["Priya", "agenda"]),
             ("When did I mention the launch?", ["launch"]),
+            ("When did I mention aboutness?", ["aboutness"]),
             ("when did we talk about our pricing", ["pricing"]),
             ("where did I talk about my trip to Oslo", ["trip", "Oslo"]),
             ("find the take about “pricing”", ["pricing"]),

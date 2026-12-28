@@ -175,7 +175,6 @@ struct HomeTake: Identifiable, Equatable {
     /// A scan is running or queued. Triggers that arrive meanwhile fold into one more scan.
     @ObservationIgnored private var savedScanActive = false
     @ObservationIgnored private var savedScanPending = false
-    @ObservationIgnored private var savedScanToken = 0
     /// Whether the current query has already had its search index rebuilt, so a rebuild that doesn't help can't loop.
     @ObservationIgnored private var searchRepairAttempted = false
     /// Where archive purges announce themselves. Tests give each model its own, so a purge in one can't rescan another.
@@ -281,10 +280,9 @@ struct HomeTake: Identifiable, Equatable {
         observation?.cancel()
         observation = nil
         stopSavedObservation()
-        cancelSavedScan()
+        dropSavedScan()
         choosingDates = false
         searchRepairAttempted = false
-        savedGeneration += 1
         reloadTask?.cancel()
         reloadTask = nil
         lifecycleGeneration += 1
@@ -320,7 +318,10 @@ struct HomeTake: Identifiable, Equatable {
         let generation = lifecycleGeneration
         await loadText()
         guard generation == lifecycleGeneration, !Task.isCancelled else { return }
-        await refreshSaved()
+        // An open page shares the one queued scan. A closed one has no other to run beside.
+        guard isActive else { return await refreshSaved() }
+        scheduleSavedScan()
+        await savedTask?.value
     }
 
     /// Fetches the newest takes off the main thread.
@@ -349,9 +350,8 @@ struct HomeTake: Identifiable, Equatable {
     /// Whatever was asked for before this can no longer apply.
     private func dropReadsInFlight() {
         lifecycleGeneration += 1
-        savedGeneration += 1
         reloadTask?.cancel()
-        cancelSavedScan()
+        dropSavedScan()
     }
 
     private func clearRows() {
@@ -361,6 +361,7 @@ struct HomeTake: Identifiable, Equatable {
         textTakes = []
         recordings = []
         takes = []
+        hasMore = false
     }
 
     /// Rows read for another range never show under this one: the range changed, or the day did.
@@ -406,7 +407,8 @@ struct HomeTake: Identifiable, Equatable {
             },
             { [weak self] matches in
                 MainActor.assumeIsolated {
-                    guard let self, self.isActive, generation == self.observationGeneration else { return }
+                    // A batch delete ignores what was read along the way and observes again when it is done.
+                    guard let self, self.isActive, !self.isDeletingSelection, generation == self.observationGeneration else { return }
                     // A read that started before this write must not put the old rows back.
                     self.fetchEpoch += 1
                     self.apply(matches, failure: nil, asked: asked)
@@ -444,7 +446,7 @@ struct HomeTake: Identifiable, Equatable {
                 guard let self, self.isActive, generation == self.observationGeneration else { return }
                 // The first delivery is the current state, which the page's own load already scans.
                 guard self.savedObservationSettled else { self.savedObservationSettled = true; return }
-                self.forgetSavedText()
+                self.forgetExpiredText()
                 self.scheduleSavedScan()
             },
             { error in
@@ -480,38 +482,38 @@ struct HomeTake: Identifiable, Equatable {
         clockObservers = []
     }
 
-    /// The rows behind saved recordings changed, and the change may be their text expiring: what was read before goes, and
-    /// the scan that follows reads it again.
-    private func forgetSavedText() {
+    /// The rows behind saved recordings changed: a scan already running read them before, so its result is dropped, and
+    /// text that has expired goes at once.
+    private func forgetExpiredText() {
         savedGeneration += 1
-        cancelSavedScan()
-        for index in recordings.indices { recordings[index].rawText = nil }
+        guard let store else { return }
+        for index in recordings.indices where recordings[index].rawText != nil {
+            if (try? store.take(id: recordings[index].id))?.rawText == nil { recordings[index].rawText = nil }
+        }
         rebuild()
     }
 
     /// One scan at a time. A trigger that arrives while one runs queues a single follow-up instead of starting another.
     private func scheduleSavedScan() {
+        // A batch delete scans once, when it is done.
+        guard !isDeletingSelection else { return }
         if savedScanActive { savedScanPending = true; return }
         savedScanActive = true
-        savedScanToken += 1
-        let token = savedScanToken
         savedTask = Task { @MainActor [weak self] in
-            while let self, self.savedScanToken == token, !Task.isCancelled {
+            while let self, self.isActive {
                 self.savedScanPending = false
                 await self.refreshSaved()
-                guard self.savedScanToken == token, self.savedScanPending else { break }
+                if !self.savedScanPending { break }
             }
-            if let self, self.savedScanToken == token { self.savedScanActive = false }
+            self?.savedScanActive = false
         }
     }
 
-    /// Drops the scan in flight and any queued follow-up, for a change the scan would not have seen.
-    private func cancelSavedScan() {
-        savedTask?.cancel()
-        savedTask = nil
-        savedScanActive = false
+    /// Makes the scan in flight worthless, for a change it would not have seen, and forgets any queued follow-up. It still
+    /// runs to its end, so another never starts beside it.
+    private func dropSavedScan() {
+        savedGeneration += 1
         savedScanPending = false
-        savedScanToken += 1
     }
 
     private func apply(_ matches: HistoryMatches?, failure: String?, asked: Asked) {
@@ -608,18 +610,34 @@ struct HomeTake: Identifiable, Equatable {
         if isActive { observe() }
     }
 
-    /// The take's text as the store holds it now, so text that expired since the row was drawn is never copied. With no
-    /// store there is nothing to ask.
+    /// `drawn` if the store still holds it, so text that expired or changed since the row was drawn is never copied, and the
+    /// row is brought up to date instead. With no store there is nothing to ask.
     private func storedText(_ id: String, _ drawn: String?, _ read: (TakeRecord) -> String?) -> String? {
         guard let drawn else { return nil }
         guard let store else { return drawn }
-        return (try? store.take(id: id)).flatMap(read)
+        let record: TakeRecord?
+        do { record = try store.take(id: id) } catch { return nil }
+        if record.flatMap(read) == drawn { return drawn }
+        redraw(id, from: record)
+        return nil
     }
 
-    func copy(_ take: HomeTake) {
-        guard let text = storedText(take.id, take.text, \.finalText) else { return }
+    /// Draws one take again from its row as stored now, so a button for text that is gone goes with it.
+    private func redraw(_ id: String, from record: TakeRecord?) {
+        records = records.compactMap { $0.id == id ? record : $0 }
+        textTakes = Self.takes(from: records)
+        for index in recordings.indices where recordings[index].id == id { recordings[index].rawText = record?.rawText }
+        if lastCopiedID == id { lastCopiedID = nil }
+        rebuild()
+    }
+
+    /// Returns whether it copied, like `copyRaw` and `copyRerun`.
+    @discardableResult
+    func copy(_ take: HomeTake) -> Bool {
+        guard let text = storedText(take.id, take.text, \.finalText) else { return false }
         copyText(text)
         markCopied(take.id)
+        return true
     }
 
     /// Shows the Copied state, then clears it two seconds later unless another copy has replaced it.
@@ -689,30 +707,36 @@ struct HomeTake: Identifiable, Equatable {
 
     /// The picked days as words. The year shows unless both days are in this one.
     private func words(_ days: HistoryDays) -> (String, String) {
-        let calendar = calendar()
-        let dates = [days.first, days.last].map { HistoryRange.date(for: $0, calendar: calendar) ?? now() }
-        let sameYear = dates.allSatisfy { calendar.isDate($0, equalTo: now(), toGranularity: .year) }
-        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
+        let here = calendar()
+        let fixed = HistoryRange.dayCalendar(here)
+        let today = HistoryRange.date(for: HistoryRange.day(for: now(), calendar: here)) ?? now()
+        let dates = [days.first, days.last].map { HistoryRange.date(for: $0) ?? today }
+        let sameYear = dates.allSatisfy { fixed.isDate($0, equalTo: today, toGranularity: .year) }
+        let style = Date.FormatStyle(locale: fixed.locale ?? .current, calendar: fixed, timeZone: fixed.timeZone)
             .month(.abbreviated).day()
         let words = dates.map { $0.formatted(sameYear ? style : style.year()) }
         return (words[0], words[1])
     }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
-    func copyRaw(_ take: HomeTake) {
-        guard let raw = storedText(take.id, take.rawText, \.rawText) else { return }
+    @discardableResult
+    func copyRaw(_ take: HomeTake) -> Bool {
+        guard let raw = storedText(take.id, take.rawText, \.rawText) else { return false }
         copyText(raw)
         markCopied(take.id)
+        return true
     }
 
     @ObservationIgnored var rerunAudio: (@MainActor (RecoverableDictation, TakeRerunOptions) async throws -> String)?
     private(set) var rerunningID: String?
 
-    func copyRerun(_ take: HomeTake) {
+    @discardableResult
+    func copyRerun(_ take: HomeTake) -> Bool {
         guard let drawn = takes.first(where: { $0.id == take.id })?.rerunText, drawn == take.rerunText,
             let text = storedText(take.id, drawn, \.rerunText)
-        else { return }
+        else { return false }
         copyText(text)
+        return true
     }
 
     enum RerunError: LocalizedError {
@@ -803,7 +827,6 @@ struct HomeTake: Identifiable, Equatable {
         guard !selected.isEmpty else { return [] }
         cancelConfirm()
         isDeletingSelection = true
-        defer { isDeletingSelection = false }
         var removed: Set<String> = []
         var firstError: String?
         for id in selected {
@@ -813,6 +836,8 @@ struct HomeTake: Identifiable, Equatable {
                 firstError = deleteError ?? "Try again when Mouthtype is ready."
             }
         }
+        isDeletingSelection = false
+        if isActive { observe() }
         if let firstError {
             let remaining = selected.count - removed.count
             deleteError =
@@ -851,15 +876,14 @@ struct HomeTake: Identifiable, Equatable {
         if lastCopiedID == id { lastCopiedID = nil }
         // Anything read or scanned before the delete still has the take in it.
         fetchEpoch += 1
-        savedGeneration += 1
-        cancelSavedScan()
+        dropSavedScan()
         records.removeAll { $0.id == id }
         textTakes.removeAll { $0.id == id }
         recordings.removeAll { $0.id == id }
         rebuild()
         refreshRecoverability()
         // The live list may still have a read from before on its way. A new observation leaves it behind.
-        if isActive { observe() }
+        if isActive, !isDeletingSelection { observe() }
         afterDelete(id)
         return true
     }
@@ -892,8 +916,7 @@ struct HomeTake: Identifiable, Equatable {
         lastCopiedID = nil
         // Anything read or scanned before the clear still has the takes in it.
         fetchEpoch += 1
-        savedGeneration += 1
-        cancelSavedScan()
+        dropSavedScan()
         records = []
         textTakes = []
         recordings = []

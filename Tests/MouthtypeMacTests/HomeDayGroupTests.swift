@@ -42,6 +42,29 @@ import Testing
         #expect(groups.map { $0.takes.map(\.id) } == [["b"], ["a", "c"]])
     }
 
+    /// Samoa skipped 30 December 2011, and a take can still be stored under it.
+    @Test func aDayTheTimeZoneSkippedKeepsItsOwnHeading() {
+        var apia = calendar
+        apia.timeZone = TimeZone(identifier: "Pacific/Apia")!
+        var skipped = take("a", Date(timeIntervalSince1970: 1_325_239_000))
+        skipped.day = "2011-12-30"
+        var after = take("b", Date(timeIntervalSince1970: 1_325_282_400))
+        after.day = "2011-12-31"
+        let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 20, hour: 15))!
+        let groups = HomeDayGroup.group([after, skipped], now: now, calendar: apia)
+        #expect(groups.map(\.id) == ["2011-12-31", "2011-12-30"])
+        #expect(groups.map(\.title).last?.contains("30") == true)
+    }
+
+    @MainActor @Test func aCheckboxIsNamedByItsRowsTimeAndDayHeading() {
+        let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 20, hour: 15))!
+        var traveled = take("a", now.addingTimeInterval(-3_600))
+        traveled.day = "2026-10-19"
+        #expect(
+            HomePage.selectionLabel(traveled, now: now, calendar: calendar)
+                == "Select take at \(HomeTakeRow.time(traveled)), Yesterday")
+    }
+
     @Test func emptyInputMakesNoGroups() {
         #expect(HomeDayGroup.group([], now: Date(), calendar: calendar).isEmpty)
     }

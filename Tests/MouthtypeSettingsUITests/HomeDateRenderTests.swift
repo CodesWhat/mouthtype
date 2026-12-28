@@ -137,6 +137,12 @@ import Testing
     /// screen, so `SettingsKeyboardAccessTests` covers it.
     @Test(arguments: [true, false]) func chooseDatesShowsThePickedDaysAndEscapeChangesNothing(shows: Bool) async throws {
         let model = await home(try store("home-date-choose-\(shows)"), range: .lastWeek)
+        // Samoa skipped 30 December 2011, which the form still has to pick and save as itself.
+        model.calendar = {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "Pacific/Apia")!
+            return calendar
+        }
         let (menu, menuWindow) = try menu(model)
         defer { withExtendedLifetime(menuWindow) {} }
         let item = try #require(menu.items.firstIndex { $0.title == "Choose Dates\u{2026}" })
@@ -148,9 +154,8 @@ import Testing
         defer { withExtendedLifetime(window) {} }
         #expect(await awaitCondition { self.datePickers(view).count == 2 })
         let pickers = datePickers(view).sorted { $0.convert(NSPoint.zero, to: nil).y > $1.convert(NSPoint.zero, to: nil).y }
-        let calendar = model.calendar()
-        for (picker, day) in zip(pickers, [9, 3]) {
-            picker.dateValue = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 12)))
+        for (picker, day) in zip(pickers, ["2011-12-30", "2011-12-28"]) {
+            picker.dateValue = try #require(HistoryRange.date(for: day))
             #expect(picker.sendAction(picker.action, to: picker.target))
         }
         try await Task.sleep(for: .milliseconds(100))
@@ -158,7 +163,7 @@ import Testing
         #expect(window.performKeyEquivalent(with: press))
         #expect(await awaitCondition { !model.choosingDates })
         if shows {
-            #expect(model.range.days(now: Date(), calendar: calendar) == HistoryDays(first: "2026-12-03", last: "2026-12-09"))
+            #expect(model.range == .dates(HistoryDays(first: "2011-12-28", last: "2011-12-30")))
         } else {
             #expect(model.range == .lastWeek)
         }

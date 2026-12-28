@@ -4,48 +4,56 @@ import MouthtypeCore
 
 /// One day of takes on Home, newest day first.
 struct HomeDayGroup: Identifiable, Equatable {
+    /// As `local_day` writes it.
+    var day: String
     var title: String
     var takes: [HomeTake]
-    var id: String { title }
+    var id: String { day }
 
     /// Groups takes already sorted newest first by the day each was made, newest day first. Today and Yesterday are named,
     /// older days show the date.
     static func group(_ takes: [HomeTake], now: Date = Date(), calendar: Calendar = .current) -> [HomeDayGroup] {
         var days: [String: [HomeTake]] = [:]
-        for take in takes {
-            days[take.day ?? HistoryRange.day(for: take.startedAt, calendar: calendar), default: []].append(take)
-        }
+        for take in takes { days[day(of: take, calendar: calendar), default: []].append(take) }
         return days.sorted { $0.key > $1.key }.map { day, takes in
-            let date = HistoryRange.date(for: day, calendar: calendar) ?? takes[0].startedAt
-            return HomeDayGroup(title: title(for: date, now: now, calendar: calendar), takes: takes)
+            HomeDayGroup(day: day, title: title(for: day, now: now, calendar: calendar), takes: takes)
         }
     }
 
-    static func title(for date: Date, now: Date, calendar: Calendar) -> String {
-        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+    /// The day a take is listed under: the stored one, or the day here when it has no row.
+    static func day(of take: HomeTake, calendar: Calendar) -> String {
+        take.day ?? HistoryRange.day(for: take.startedAt, calendar: calendar)
+    }
+
+    static func title(for day: String, now: Date, calendar: Calendar) -> String {
+        let today = HistoryRange.day(for: now, calendar: calendar)
+        if day == today { return "Today" }
+        if let before = calendar.date(byAdding: .day, value: -1, to: now), day == HistoryRange.day(for: before, calendar: calendar) {
             return "Yesterday"
         }
-        let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
-        return date.formatted(sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year())
+        guard let date = HistoryRange.date(for: day) else { return day }
+        let sameYear = HistoryRange.dayCalendar(calendar).isDate(date, equalTo: HistoryRange.date(for: today) ?? now, toGranularity: .year)
+        var style: Date.FormatStyle = sameYear ? .dateTime.weekday(.wide).month(.wide).day() : .dateTime.month(.wide).day().year()
+        style.timeZone = .gmt
+        return date.formatted(style)
     }
 }
 
 /// One lazily built element of the Home list: a day's heading, or one take with its place in that day.
 enum HomeListItem: Identifiable, Equatable {
-    case header(String)
+    case header(day: String, title: String)
     case take(HomeTake, isFirst: Bool, isLast: Bool)
 
     var id: String {
         switch self {
-        case .header(let title): "day-" + title
+        case .header(let day, _): "day-" + day
         case .take(let take, _, _): "take-" + take.id
         }
     }
 
     static func items(_ groups: [HomeDayGroup]) -> [HomeListItem] {
         groups.flatMap { group in
-            [HomeListItem.header(group.title)]
+            [HomeListItem.header(day: group.day, title: group.title)]
                 + group.takes.enumerated().map { index, take in
                     .take(take, isFirst: index == 0, isLast: index == group.takes.count - 1)
                 }
@@ -403,7 +411,7 @@ struct HomePage: View {
                     ForEach(items) { item in
                         Group {
                             switch item {
-                            case .header(let title):
+                            case .header(_, let title):
                                 HomeDayHeading(text: title, follows: item.id != items.first?.id)
                             case .take(let take, let isFirst, _):
                                 takeRow(take, separated: !isFirst)
@@ -425,6 +433,12 @@ struct HomePage: View {
         }
     }
 
+    /// A take's checkbox by name: the time its row shows and the day heading it sits under.
+    static func selectionLabel(_ take: HomeTake, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let day = HomeDayGroup.day(of: take, calendar: calendar)
+        return "Select take at \(HomeTakeRow.time(take)), \(HomeDayGroup.title(for: day, now: now, calendar: calendar))"
+    }
+
     @ViewBuilder private func takeRow(_ take: HomeTake, separated: Bool) -> some View {
         // In selection mode the line runs above the checkbox too, so the outer stack draws it.
         let row = HomeTakeRow(take: take, model: model, separated: separated && !isSelectingTakes) {
@@ -433,7 +447,7 @@ struct HomePage: View {
         if isSelectingTakes {
             HStack(alignment: .top, spacing: 0) {
                 Toggle(
-                    "Select take at \(take.startedAt.formatted(date: .abbreviated, time: .shortened))",
+                    Self.selectionLabel(take),
                     isOn: Binding(
                         get: { selectedTakeIDs.contains(take.id) },
                         set: { selected in
@@ -657,9 +671,11 @@ struct HomeDateMenu: View {
 
     /// The Choose Dates form, wired to the list.
     var form: HomeDatesForm {
-        let calendar = model.calendar()
+        // The pickers and Show's conversion share one zone that skips no day.
+        let calendar = HistoryRange.dayCalendar(model.calendar())
+        let today = HistoryRange.date(for: HistoryRange.day(for: model.now(), calendar: model.calendar())) ?? model.now()
         return HomeDatesForm(
-            range: model.range, now: model.now(), calendar: calendar,
+            range: model.range, now: today, calendar: calendar,
             show: { [model] from, to in
                 model.choosingDates = false
                 model.range = .picked(from, to, calendar: calendar)
@@ -679,8 +695,8 @@ struct HomeDatesForm: View {
         // Reopened, it starts from the days already picked.
         var (first, last) = (now, now)
         if case .dates(let days) = range {
-            first = HistoryRange.date(for: days.first, calendar: calendar) ?? now
-            last = HistoryRange.date(for: days.last, calendar: calendar) ?? now
+            first = HistoryRange.date(for: days.first) ?? now
+            last = HistoryRange.date(for: days.last) ?? now
         }
         _from = State(initialValue: first)
         _to = State(initialValue: last)
