@@ -9,17 +9,18 @@ extension FileVocabulary: SyncStore {
     func syncState() -> SyncFileState { SyncFile.read(url) { syncRecords(in: $0) } }
 
     /// Additions alone leave the text already in the file as it was. Anything else rewrites the list, as saving does.
-    func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID> {
+    func syncApply(_ writes: [SyncWrite], over expected: [String: SyncValue], restoring: Bool) throws -> Set<SyncID> {
         let original: Data?
         do { original = try Data(contentsOf: url) } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             original = nil
         } catch { return [] }
         guard let entries = try? managedEntries(contents: original), let before = original.map({ syncRecords(in: $0) }) ?? [:] else { return [] }
+        guard before == expected else { throw SyncStop.changed }
 
         var slots: [[String: Any]?] = entries
         let positions = Dictionary(uniqueKeysWithValues: entries.enumerated().map { (Self.heardKey(Self.rule($1).heard), $0) })
         var added: [[String: Any]] = []
-        var expected = before
+        var wanted = before
         var accepted: [SyncWrite] = []
         var isAppendOnly = true
         for write in writes {
@@ -36,7 +37,7 @@ extension FileVocabulary: SyncStore {
                 slots[position] = nil
                 isAppendOnly = false
             }
-            expected[write.id.key] = write.value
+            wanted[write.id.key] = write.value
             accepted.append(write)
         }
         guard !accepted.isEmpty, !restoring || accepted.count == writes.count else { return [] }
@@ -45,10 +46,10 @@ extension FileVocabulary: SyncStore {
         if isAppendOnly, let original {
             let appended = Self.appending(added.map(Self.line).joined(separator: ",\n  "), to: String(decoding: original, as: UTF8.self))
             // A file that isn't UTF-8 can't be added to as text.
-            if syncRecords(in: Data(appended.utf8)) == expected { text = appended }
+            if syncRecords(in: Data(appended.utf8)) == wanted { text = appended }
         }
         // Nothing is written unless it holds exactly the entries it should.
-        guard syncRecords(in: Data(text.utf8)) == expected, (try? write(text, marks: restoring)) != nil else { return [] }
+        guard syncRecords(in: Data(text.utf8)) == wanted, (try? write(text, marks: restoring)) != nil else { return [] }
         return try SyncFile.confirm(accepted, at: url, state: syncState)
     }
 

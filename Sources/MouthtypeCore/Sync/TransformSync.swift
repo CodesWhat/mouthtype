@@ -7,17 +7,22 @@ extension CustomTransformStore: SyncStore {
 
     public func syncState() -> SyncFileState {
         SyncFile.read(url) { data in
-            guard let transforms = try? Self.transforms(in: data) else { return nil }
-            var records: [String: SyncValue] = [:]
-            for transform in transforms {
-                guard let value = SyncFile.encode(transform), records.updateValue(value, forKey: transform.id) == nil else { return nil }
-            }
-            return records
+            (try? Self.transforms(in: data)).flatMap(Self.records)
         }
     }
 
-    public func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID> {
-        guard syncState() != .unreadable, var transforms = try? all() else { return [] }
+    /// Nil when two share an ID.
+    private static func records(_ transforms: [CustomTransform]) -> [String: SyncValue]? {
+        var records: [String: SyncValue] = [:]
+        for transform in transforms {
+            guard let value = SyncFile.encode(transform), records.updateValue(value, forKey: transform.id) == nil else { return nil }
+        }
+        return records
+    }
+
+    public func syncApply(_ writes: [SyncWrite], over expected: [String: SyncValue], restoring: Bool) throws -> Set<SyncID> {
+        guard var transforms = try? all(), let found = Self.records(transforms) else { return [] }
+        guard found == expected else { throw SyncStop.changed }
         var accepted: [SyncWrite] = []
         for write in writes {
             let index = transforms.firstIndex { $0.id == write.id.key }
