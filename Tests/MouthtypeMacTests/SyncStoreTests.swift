@@ -264,6 +264,15 @@ private func records(_ store: any SyncStore) -> [String: String] {
 }
 
 /// Putting a lost library back, and a file that can't be checked once it's replaced.
+extension SyncStore {
+    /// Writes over whatever the file holds now, for tests with no plan to hold it to.
+    fileprivate func syncApply(_ writes: [SyncWrite], restoring: Bool = false) throws -> Set<SyncID> {
+        var found: [String: SyncValue] = [:]
+        if case .records(let records) = syncState() { found = records }
+        return try syncApply(writes, over: found, restoring: restoring)
+    }
+}
+
 @Suite struct SyncStoreWriteTests {
     private struct Case {
         var store: any SyncStore
@@ -697,5 +706,27 @@ private func records(_ store: any SyncStore) -> [String: String] {
         try store.save(heard: "a", written: "A")
         #expect(try store.allRules().count == 1)
         #expect(LibraryLock.required(in: folder) { true } == nil)
+    }
+}
+
+/// What a store is told the file held has to be what it builds the new one from.
+@Suite struct SyncStoreExpectationTests {
+    private func stores(_ folder: URL) throws -> [any SyncStore] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return [
+            FileVocabulary(url: folder.appendingPathComponent("dictionary.json")),
+            FilePhrases(url: folder.appendingPathComponent("phrases.json")),
+            CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json")),
+        ]
+    }
+
+    @Test func aFileThatHoldsSomethingElseIsLeftAsItIs() throws {
+        let folder = TestScratch.folder("sync-expected")
+        for store in try stores(folder) {
+            let delete = [SyncWrite(id: SyncID(store.syncKind, "gone"), value: nil)]
+            let expected = ["gone": SyncValue(Data("{}".utf8))]
+            #expect(throws: SyncStop.changed) { try store.syncApply(delete, over: expected, restoring: false) }
+            #expect(!FileManager.default.fileExists(atPath: store.url.path), "\(store.syncKind.rawValue)")
+        }
     }
 }

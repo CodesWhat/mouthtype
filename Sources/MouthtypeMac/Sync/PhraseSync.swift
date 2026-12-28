@@ -7,19 +7,23 @@ extension FilePhrases: SyncStore {
 
     func syncState() -> SyncFileState {
         SyncFile.read(url) { data in
-            guard let entries = try? Self.entries(in: data) else { return nil }
-            var records: [String: SyncValue] = [:]
-            for entry in entries {
-                guard let value = SyncFile.encode(entry) else { return nil }
-                records[Self.triggerKey(entry.trigger)] = value
-            }
-            return records
+            (try? Self.entries(in: data)).flatMap(Self.records)
         }
     }
 
+    private static func records(_ entries: [Snippet]) -> [String: SyncValue]? {
+        var records: [String: SyncValue] = [:]
+        for entry in entries {
+            guard let value = SyncFile.encode(entry) else { return nil }
+            records[triggerKey(entry.trigger)] = value
+        }
+        return records
+    }
+
     /// A phrase that would take the library past its size limit is left out, and deletes go first to make room.
-    func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID> {
-        guard let entries = try? read() else { return [] }
+    func syncApply(_ writes: [SyncWrite], over expected: [String: SyncValue], restoring: Bool) throws -> Set<SyncID> {
+        guard let entries = try? read(), let found = Self.records(entries) else { return [] }
+        guard found == expected else { throw SyncStop.changed }
         var slots: [Snippet?] = entries
         var positions = Dictionary(uniqueKeysWithValues: entries.enumerated().map { (Self.triggerKey($1.trigger), $0) })
         // What each takes in the file, which also has 3 bytes of its own.

@@ -94,3 +94,12 @@ private func write(_ key: String, _ value: SyncValue?) -> SyncWrite { SyncWrite(
         #expect(store.syncState() == .unreadable)
     }
 }
+
+extension SyncStore {
+    /// Writes over whatever the file holds now, for tests with no plan to hold it to.
+    fileprivate func syncApply(_ writes: [SyncWrite], restoring: Bool = false) throws -> Set<SyncID> {
+        var found: [String: SyncValue] = [:]
+        if case .records(let records) = syncState() { found = records }
+        return try syncApply(writes, over: found, restoring: restoring)
+    }
+}
