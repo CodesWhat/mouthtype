@@ -59,7 +59,7 @@ When a transcript has speaker labels, **Name speakers** appears above it. It ope
 
 - **Where names show.** The transcript, **Copy**, the Text, SRT and WebVTT saves and **Save All…** use them. The words and their timings stay as they were.
 - **Saving again.** A transcript you had already copied or saved counts as unsaved once you name someone. Copy or save it again to get the names.
-- **What a name can hold.** One line of up to 60 characters. Line breaks become spaces, and invisible characters and `< > { } \` are dropped, so a name can't break a subtitle file. The invisible joiners that Persian and Indic names and joined emoji are spelled with stay, between letters or emoji. An empty box goes back to `Speaker 1`.
+- **What a name can hold.** One line of up to 60 characters. Line breaks become spaces, and invisible characters and `< > { } \` are dropped, so a name can't break a subtitle file. The invisible joiners that Persian and Indic names and joined emoji are spelled with stay, between letters or emoji and at the end of a Malayalam chillu typed the older way. An empty box goes back to `Speaker 1`.
 - **Input methods.** While you're still composing text, for example before picking a Japanese conversion, <kbd>Command</kbd>+<kbd>Return</kbd>, <kbd>Escape</kbd> and <kbd>Tab</kbd> go to the input method.
 - **Same name twice.** Two speakers with the same name stay two speakers in the sheet, so you can tell them apart again later.
 - **This transcript only.** Names aren't remembered for other files, and nothing is stored beyond the transcript in the window. Running the file again starts over with `Speaker 1`.

@@ -43,13 +43,23 @@ struct SpeakerNamesSheet: View {
     @Bindable var naming: SpeakerNaming
     var close: () -> Void
     @FocusState private var focused: Int?
-    /// The field editor while an input method has marked text in it. Command-Return, Escape and Tab are the input method's then.
-    @State private var composing: NSTextView?
+    /// True while an input method has marked text in the focused name field. Command-Return and Escape are its own then, as
+    /// Tab is.
+    @State private var composing = false
+    /// A view in the sheet, to tell the sheet's window from the app's others.
+    @State private var anchor = NSView()
+
+    /// The focused name field's editor. The names are the only fields the sheet has.
+    private var editor: NSTextView? {
+        guard let editor = anchor.window?.firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+        return editor
+    }
+    private var editorHasMarkedText: Bool { editor?.hasMarkedText() == true }
 
     var body: some View {
         let blocker = queue.namingBlocker(naming)
         WordsSheet(
-            title: "Name speakers", unsaved: naming.isDirty, closeIdentifier: "speaker-names-close", escapeCloses: composing == nil, close: close
+            title: "Name speakers", unsaved: naming.isDirty, closeIdentifier: "speaker-names-close", escapeCloses: !composing, close: close
         ) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(naming.filename).font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink)
@@ -70,24 +80,25 @@ struct SpeakerNamesSheet: View {
             if let blocker { WordsErrorLine(text: blocker).accessibilityIdentifier("speaker-names-blocked") }
             WordsSheetFooter(cancel: close) {
                 Button("Save", action: save)
-                    .disabled(blocker != nil).keyboardShortcut(composing == nil ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                    .disabled(blocker != nil).keyboardShortcut(composing ? nil : KeyboardShortcut(.return, modifiers: .command))
                     .accessibilityLabel("Save speaker names").accessibilityIdentifier("speaker-names-save")
             }
         }
         .onAppear { focused = naming.speakers.first?.number }
-        // Marking text and committing it both move the selection.
+        .background(SheetAnchor(view: anchor))
+        // Marking text and committing it both move the selection. Other text views' moves are none of the sheet's business.
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
-            let editor = note.object as? NSTextView
-            composing = editor?.hasMarkedText() == true ? editor : nil
+            guard let editor, note.object as? NSTextView === editor else { return }
+            composing = editor.hasMarkedText()
         }
     }
 
     private func save() {
         // A click on Save can land while text is still marked. Commit it, so what shows in the field is what is saved.
-        if let composing, composing.hasMarkedText() {
-            composing.unmarkText()
-            composing.inputContext?.discardMarkedText()
-            composing.didChangeText()
+        if let editor, editor.hasMarkedText() {
+            editor.unmarkText()
+            editor.inputContext?.discardMarkedText()
+            editor.didChangeText()
         }
         if queue.apply(naming) { close() }
     }
@@ -104,7 +115,7 @@ struct SpeakerNamesSheet: View {
                     .accessibilityLabel("Name for Speaker \(number)").accessibilityHint("First line: \(speaker.firstLine)")
                     .accessibilityIdentifier("speaker-name-\(number)")
                     .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) {
-                        composing == nil ? step(from: number, back: $0.modifiers.contains(.shift)) : .ignored
+                        editorHasMarkedText ? .ignored : step(from: number, back: $0.modifiers.contains(.shift))
                     }
             }
             Text(speaker.firstLine).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.ink2)
@@ -122,4 +133,11 @@ struct SpeakerNamesSheet: View {
         focused = numbers[index + (back ? -1 : 1)]
         return .handled
     }
+}
+
+/// Puts `view` where the sheet is, so the sheet can ask it for its window.
+private struct SheetAnchor: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

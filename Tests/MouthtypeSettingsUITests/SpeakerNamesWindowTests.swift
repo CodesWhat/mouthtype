@@ -207,12 +207,60 @@ private final class ComposingProbeWindow: NSWindow {
         #expect(queue.items[0].model.text == "Hello. Hi.")
     }
 
+    /// A sheet keeps the window open against every close a person has, so only the app itself could close it under one.
+    @Test func theWindowCannotBeClosedUnderTheNamesSheet() async throws {
+        let queue = await queue()
+        let (controller, window) = open(queue)
+        defer { close(controller) }
+        await press("accessibilityIdentifier", "file-name-speakers", in: window)
+        let sheet = try #require(await sheet(over: window))
+        let naming = try #require(queue.openNaming)
+        naming.names[1] = "Ana"
+        _ = sheet.performKeyEquivalent(with: try key("w", code: 13, modifiers: .command, in: sheet))
+        sheet.performClose(nil)
+        _ = window.performKeyEquivalent(with: try key("w", code: 13, modifiers: .command, in: window))
+        window.performClose(nil)
+        window.standardWindowButton(.closeButton)?.performClick(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.isVisible && window.attachedSheet === sheet && queue.openNaming === naming && queue.hasUnsavedNames)
+    }
+
+    /// Orders the closed window back in, without activating the app, and waits long enough for a sheet to come back.
+    private func reopen(_ window: NSWindow) async throws {
+        window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(500))
+        window.attachedSheet?.alphaValue = 0
+    }
+
+    @Test func closingTheWindowDropsTheDraft() async throws {
+        let queue = await queue()
+        let (controller, window) = open(queue)
+        defer { close(controller) }
+        await press("accessibilityIdentifier", "file-name-speakers", in: window)
+        _ = try #require(await sheet(over: window))
+        try #require(queue.openNaming).names[1] = "Ana"
+        window.close()
+        #expect(!window.isVisible && queue.openNaming == nil && !queue.hasUnsavedNames)
+        try await reopen(window)
+        #expect(window.attachedSheet == nil && window.sheets.isEmpty && queue.openNaming == nil)
+        #expect(queue.items[0].model.text == Self.unnamed)
+    }
+
     @Test(arguments: [false, true])
-    func closingTheWindowCancelsAnOpenQuestion(behindAnotherSheet: Bool) async throws {
+    func closingTheWindowAnswersEachOpenQuestionOnce(behindAnotherSheet: Bool) async throws {
         let queue = await queue(["one.wav", "two.wav"])
         queue.setIdentifySpeakers(false)
         let (controller, window) = open(queue)
         defer { close(controller) }
+        // Count what the window's questions answer.
+        let ask = try #require(queue.askToReplace)
+        var answers: [String: [Bool]] = [:]
+        queue.askToReplace = { names, answer in
+            ask(names) {
+                answers[names[0], default: []].append($0)
+                answer($0)
+            }
+        }
         if behindAnotherSheet {
             await press("accessibilityIdentifier", "file-name-speakers", in: window)
             _ = try #require(await sheet(over: window))
@@ -220,12 +268,11 @@ private final class ComposingProbeWindow: NSWindow {
         queue.retry(queue.items[0].id)
         queue.retry(queue.items[1].id)
         _ = try #require(await sheet(over: window))
-        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
-        if behindAnotherSheet { queue.openNaming = nil }
-        await awaitCondition { window.sheets.isEmpty }
-        #expect(window.sheets.isEmpty)
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(window.sheets.isEmpty && !queue.isBusy)
+        window.close()
+        #expect(answers == ["one.wav": [false], "two.wav": [false]])
+        try await reopen(window)
+        #expect(window.attachedSheet == nil && window.sheets.isEmpty && queue.openNaming == nil && !queue.isBusy)
+        #expect(answers == ["one.wav": [false], "two.wav": [false]])
         #expect(queue.items.map(\.model.state) == [.finished, .finished] && queue.unsavedCount == 2)
         // Both count as cancelled, so both can be asked about again.
         var asked: [[String]] = []
@@ -323,5 +370,104 @@ private final class ComposingProbeWindow: NSWindow {
         await awaitCondition { closed == 1 }
         #expect(closed == 1 && !editor.hasMarkedText())
         #expect(queue.items[0].model.text.hasPrefix("\u{65E5}\u{672C}: Hello."))
+    }
+
+    /// The sheet with two fields in a window of its own, the first one focused.
+    private func probe(
+        _ queue: FileTranscriptionQueue, _ naming: SpeakerNaming, close: @escaping () -> Void
+    ) async -> ComposingProbeWindow {
+        let window = ComposingProbeWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 460), styleMask: [], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SpeakerNamesSheet(queue: queue, naming: naming, close: close))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        await awaitCondition { fields(window).count == 2 && fields(window)[0].currentEditor() != nil }
+        return window
+    }
+
+    /// A text view of some other window, as an editor elsewhere in the app is.
+    private func elsewhere() -> (NSWindow, NSTextView) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        window.contentView = view
+        window.makeFirstResponder(view)
+        return (window, view)
+    }
+
+    private func markText(_ text: String, in editor: NSTextView) async throws {
+        editor.setMarkedText(
+            text, selectedRange: NSRange(location: text.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(editor.hasMarkedText())
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    @Test func composingElsewhereLeavesTheSheetsKeysAlone() async throws {
+        let queue = await queue()
+        let naming = try #require(queue.speakerNaming(queue.items[0].id))
+        var closed = 0
+        let window = await probe(queue, naming) { closed += 1 }
+        let (other, view) = elsewhere()
+        defer { withExtendedLifetime((window, other)) {} }
+        try await markText("\u{306B}", in: view)
+        #expect(window.performKeyEquivalent(with: try key("\u{1b}", code: 53, in: window)))
+        await awaitCondition { closed == 1 }
+        #expect(closed == 1)
+        #expect(window.performKeyEquivalent(with: try key("\r", code: 36, modifiers: .command, in: window)))
+        await awaitCondition { closed == 2 }
+        #expect(closed == 2 && view.hasMarkedText())
+    }
+
+    @Test func textElsewhereDoesNotEndTheSheetsComposing() async throws {
+        let queue = await queue()
+        let naming = try #require(queue.speakerNaming(queue.items[0].id))
+        var closed = 0
+        let window = await probe(queue, naming) { closed += 1 }
+        let (other, view) = elsewhere()
+        defer { withExtendedLifetime((window, other)) {} }
+        let editor = try #require(fields(window)[0].currentEditor() as? NSTextView)
+        try await markText("\u{306B}", in: editor)
+        view.insertText("typed", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(100))
+        _ = window.performKeyEquivalent(with: try key("\r", code: 36, modifiers: .command, in: window))
+        _ = window.performKeyEquivalent(with: try key("\u{1b}", code: 53, in: window))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(closed == 0 && editor.hasMarkedText() && queue.items[0].model.text == Self.unnamed)
+    }
+
+    @Test func saveCommitsTheSheetsFieldToItsSpeakerAndNoOtherEditor() async throws {
+        let queue = await queue()
+        let naming = try #require(queue.speakerNaming(queue.items[0].id))
+        var closed = 0
+        let window = await probe(queue, naming) { closed += 1 }
+        let (other, view) = elsewhere()
+        defer { withExtendedLifetime((window, other)) {} }
+        let second = fields(window)[1]
+        #expect(window.makeFirstResponder(second))
+        let editor = try #require(second.currentEditor() as? NSTextView)
+        try await markText("\u{65E5}\u{672C}", in: editor)
+        // Marked after the sheet's, so it is the last one heard from.
+        try await markText("\u{306B}", in: view)
+        await press("accessibilityIdentifier", "speaker-names-save", in: window)
+        await awaitCondition { closed == 1 }
+        #expect(closed == 1 && !editor.hasMarkedText() && view.hasMarkedText())
+        #expect(queue.items[0].model.text == "Speaker 1: Hello.\n\n\u{65E5}\u{672C}: Hi.")
+    }
+
+    /// Moving to another field commits what was marked, and the keys are the sheet's again.
+    @Test func leavingAComposingFieldGivesTheSheetItsKeysBack() async throws {
+        let queue = await queue()
+        let naming = try #require(queue.speakerNaming(queue.items[0].id))
+        var closed = 0
+        let window = await probe(queue, naming) { closed += 1 }
+        defer { withExtendedLifetime(window) {} }
+        let editor = try #require(fields(window)[0].currentEditor() as? NSTextView)
+        try await markText("\u{306B}", in: editor)
+        #expect(window.makeFirstResponder(fields(window)[1]))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(window.performKeyEquivalent(with: try key("\u{1b}", code: 53, in: window)))
+        await awaitCondition { closed == 1 }
+        #expect(closed == 1)
     }
 }

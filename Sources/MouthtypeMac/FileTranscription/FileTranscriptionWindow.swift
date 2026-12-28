@@ -5,8 +5,13 @@ import SwiftUI
 /// Closing it cancels the running file and pauses the queue; the choose and save panels and the clear question attach to it.
 @MainActor final class FileTranscriptionWindow: NSWindowController, NSWindowDelegate {
     let queue: FileTranscriptionQueue
+    /// A replace question and where its answer goes.
+    private struct Question {
+        let alert: NSAlert
+        let answer: @MainActor (Bool) -> Void
+    }
     /// The replace questions that are up, or waiting for another sheet to go.
-    private var questions: [NSWindow] = []
+    private var questions: [Question] = []
 
     init(queue: FileTranscriptionQueue) {
         self.queue = queue
@@ -39,11 +44,10 @@ import SwiftUI
         queue.askToReplace = { [weak self] filenames, answer in
             guard let self, let window = self.window else { return answer(false) }
             let alert = FileTranscriptionPanels.replaceAlert(filenames)
-            questions.append(alert.window)
+            questions.append(Question(alert: alert, answer: answer))
             // AppKit holds it back while another sheet is up.
             alert.beginSheetModal(for: window) { [weak self] response in
-                self?.questions.removeAll { $0 === alert.window }
-                answer(response == .alertSecondButtonReturn)
+                self?.settle(alert, replace: response == .alertSecondButtonReturn)
             }
         }
     }
@@ -57,9 +61,21 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// Answers a question the first time it is settled, and never again.
+    private func settle(_ alert: NSAlert, replace: Bool) {
+        guard let index = questions.firstIndex(where: { $0.alert === alert }) else { return }
+        questions.remove(at: index).answer(replace)
+    }
+
     func windowWillClose(_ notification: Notification) {
-        // An open question counts as Cancel, one still waiting for another sheet included.
-        for question in questions { window?.endSheet(question, returnCode: .alertFirstButtonReturn) }
+        // An open question counts as Cancel. It is answered here, as AppKit doesn't say that the handler of a sheet still
+        // waiting behind another is run.
+        for question in questions {
+            settle(question.alert, replace: false)
+            window?.endSheet(question.alert.window)
+        }
+        // Only the app can close the window under the names sheet, which would otherwise come back with it.
+        queue.openNaming = nil
         queue.cancel()
     }
 }

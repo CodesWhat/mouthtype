@@ -54,6 +54,27 @@ import Testing
         #expect(cleaned(String(repeating: "a", count: 60) + "\(joiner)b") == scalars(String(repeating: "a", count: 60)))
     }
 
+    /// Na, nna, ra, la, lla and ka, which with a virama and a joiner spell a legacy chillu.
+    @Test(arguments: ["\u{0D28}", "\u{0D23}", "\u{0D30}", "\u{0D32}", "\u{0D33}", "\u{0D15}"])
+    func aMalayalamChilluKeepsItsJoinerAtTheEndOfAWord(consonant: String) {
+        let chillu = "\(consonant)\u{0D4D}\u{200D}"
+        for typed in [chillu, "\u{0D05}\(chillu)", "\(chillu) Kumar", "\(chillu), jr", "(\(chillu))", String(repeating: "a", count: 59) + chillu] {
+            #expect(scalars(SpeakerName.clean(typed)) == scalars(typed), "\(scalars(typed))")
+        }
+        #expect(scalars(SpeakerName.clean("\(chillu)\u{200D}")) == scalars(chillu))
+    }
+
+    @Test(arguments: [
+        // Another Malayalam consonant, a chillu consonant without its virama, a non-joiner, and another script's virama.
+        "\u{0D2E}\u{0D4D}\u{200D}", "\u{0D28}\u{200D}", "\u{0D28}\u{0D4D}\u{200C}", "\u{0915}\u{094D}\u{200D}",
+        "\u{0D4D}\u{200D}",
+    ])
+    func anyOtherJoinerAtTheEndOfAWordIsDropped(typed: String) {
+        let kept = Array(scalars(typed).dropLast())
+        #expect(scalars(SpeakerName.clean(typed)) == kept)
+        #expect(scalars(SpeakerName.clean("\(typed) Ana")) == kept + scalars(" Ana"))
+    }
+
     private func scalars(_ text: String?) -> [UInt32] { (text ?? "").unicodeScalars.map(\.value) }
 
     @Test(arguments: [

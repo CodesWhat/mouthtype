@@ -39,9 +39,13 @@ public enum SpeakerName {
     private static let markup: Set<Unicode.Scalar> = ["<", ">", "{", "}", "\\"]
     /// The zero width non-joiner and joiner, which Persian and Indic names and joined emoji are spelled with.
     private static let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
+    /// Na, nna, ra, la, lla and ka. With a virama and a joiner each spells a Malayalam chillu the older way, which can end a
+    /// word.
+    private static let chilluConsonants: Set<Unicode.Scalar> = ["\u{0D28}", "\u{0D23}", "\u{0D30}", "\u{0D32}", "\u{0D33}", "\u{0D15}"]
 
     /// `raw` as one trimmed line of at most 60 characters with nothing invisible in it, or nil when nothing is left. A joiner
-    /// stays between two letters or emoji, as does the selector that draws an emoji as one.
+    /// stays between two letters or emoji or at the end of a Malayalam chillu, and the selector that draws an emoji as one
+    /// stays too.
     public static func clean(_ raw: String) -> String? {
         var kept: [Unicode.Scalar] = []
         for scalar in raw.unicodeScalars {
@@ -64,7 +68,7 @@ public enum SpeakerName {
         let scalars = Array(scalars)
         var result = String.UnicodeScalarView()
         for (index, scalar) in scalars.enumerated() {
-            if joiners.contains(scalar) {
+            if joiners.contains(scalar), !(scalar == "\u{200D}" && endsInChilluConsonant(result)) {
                 guard let before = result.last, isJoinable(before),
                     let after = scalars[(index + 1)...].first(where: { !joiners.contains($0) }), isJoinable(after)
                 else { continue }
@@ -72,6 +76,12 @@ public enum SpeakerName {
             result.append(scalar)
         }
         return String(result)
+    }
+
+    /// True when `text` ends in one of the chillu consonants and a virama.
+    private static func endsInChilluConsonant(_ text: String.UnicodeScalarView) -> Bool {
+        let last = text.suffix(2)
+        return last.last == "\u{0D4D}" && last.first.map(chilluConsonants.contains) == true
     }
 
     /// A letter, a mark such as a virama, or an emoji.
