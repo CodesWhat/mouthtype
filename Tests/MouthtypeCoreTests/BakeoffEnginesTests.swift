@@ -39,4 +39,13 @@ import Testing
         #expect(try BenchEngines.make(id: ParakeetVariantEngine.rawV3ID) is ParakeetVariantEngine)
         #expect(try BenchEngines.make(id: "parakeet-tdt-v3") is ParakeetEngine)
     }
+
+    @Test func ribbonBuildsAreListedAndRefuseToRunWithoutThePatchedLibrary() async throws {
+        for build in [RibbonEngine.Build.verbatim, .clean] {
+            #expect(BenchEngines.extraIDs.contains(build.rawValue))
+            #expect(build.zipSHA256.count == 64)
+            let engine = try BenchEngines.make(id: build.rawValue)
+            await #expect(throws: RibbonError.self) { try await engine.prepare() }
+        }
+    }
 }

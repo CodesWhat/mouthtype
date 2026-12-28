@@ -1,3 +1,4 @@
+import CryptoKit
 import FluidAudio
 import Foundation
 import HuggingFace
@@ -9,7 +10,7 @@ import MouthtypeCore
 enum BenchEngines {
     static let extraIDs = [
         ParakeetVariantEngine.ultraID, NemotronUnifiedEngine.engineID, CohereNanoEngine.englishID, CohereNanoEngine.autoID,
-        ParakeetVariantEngine.rawV3ID, FluidSpeechProEngine.engineID,
+        ParakeetVariantEngine.rawV3ID, FluidSpeechProEngine.engineID, RibbonEngine.Build.verbatim.rawValue, RibbonEngine.Build.clean.rawValue,
     ]
 
     static func make(id: String) throws -> any Transcriber {
@@ -20,6 +21,8 @@ enum BenchEngines {
         case CohereNanoEngine.autoID: return CohereNanoEngine(language: nil)
         case ParakeetVariantEngine.rawV3ID: return ParakeetVariantEngine(version: .v3, id: id, displayName: "Parakeet v3, model only (no VAD gate)")
         case FluidSpeechProEngine.engineID: return FluidSpeechProEngine()
+        case RibbonEngine.Build.verbatim.rawValue: return RibbonEngine(build: .verbatim)
+        case RibbonEngine.Build.clean.rawValue: return RibbonEngine(build: .clean)
         default: return try EngineCatalog.make(id: id)
         }
     }
@@ -239,5 +242,101 @@ actor FluidSpeechProEngine: MeasuredTranscriber {
         return Transcription(
             text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
             engineID: id, modelRevision: "\(Self.repo)@\(Self.revision)")
+    }
+}
+
+enum RibbonError: Error, LocalizedError {
+    case failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .failed(reason): return "Ribbon 1: \(reason)"
+        }
+    }
+}
+
+/// Ribbon 1 (OpenWhispr, AGPL-3.0), a post-training of Parakeet v3 with 8,198 vocabulary pieces, so its blank ID is 8198.
+/// FluidAudio 0.18.8 forces 8192 and decodes it wrongly. These engines only run with the patched library in
+/// `docs/benchmarks/2026-12-27-fluid-speech-ribbon.md`, and refuse to start unless the variable below says so.
+actor RibbonEngine: MeasuredTranscriber {
+    enum Build: String {
+        case verbatim = "ribbon-1"
+        case clean = "ribbon-1-clean"
+
+        var folder: String { self == .verbatim ? "openwhispr-ribbon-1-coreml" : "openwhispr-ribbon-1-clean-coreml" }
+        var zipSHA256: String {
+            self == .verbatim
+                ? "4bfb8d5697be8398c64ebb3bdb19c661ceb69719e977d277e52c08d4eae51022"
+                : "314ec54016f7e34c4ee6e9360b03312b1deb10dbd45a680384e0e22d24a07408"
+        }
+    }
+
+    static let patchedLibraryVariable = "MOUTHTYPE_BENCH_PATCHED_FLUIDAUDIO"
+    /// The `main` commit on 2026-12-27.
+    static let revision = "54e728bc1eaa755c71c825240fd751088f534d08"
+
+    nonisolated let id: String
+    nonisolated let displayName: String
+    nonisolated let modelDirectory: URL
+    private let build: Build
+    private var manager: AsrManager?
+
+    init(build: Build) {
+        self.build = build
+        id = build.rawValue
+        displayName = "Ribbon 1\(build == .clean ? " Clean" : "") (int8 encoder, patched FluidAudio)"
+        modelDirectory = URL(fileURLWithPath: "bench-cache/models/\(build.rawValue)-\(Self.revision.prefix(8))", isDirectory: true)
+    }
+
+    func prepare() async throws { _ = try await prepareMeasured() }
+
+    func prepareMeasured() async throws -> PrepareTimings {
+        guard ProcessInfo.processInfo.environment[Self.patchedLibraryVariable] == "1" else {
+            throw RibbonError.failed("needs the patched FluidAudio; see the 2026-12-27 benchmark page")
+        }
+        if manager != nil { return PrepareTimings(downloadSeconds: 0, loadSeconds: 0, downloaded: false) }
+        let clock = ContinuousClock()
+        let alreadyPresent = FileManager.default.fileExists(atPath: modelDirectory.path)
+        let downloadTime = try await clock.measure {
+            if !alreadyPresent { try await download() }
+        }
+        let next = AsrManager(config: .default)
+        let loadTime = try await clock.measure {
+            try await next.loadModels(AsrModels.loadLocal(from: modelDirectory, version: .v3))
+            var state = TdtDecoderState.make(decoderLayers: await next.decoderLayerCount)
+            _ = try await next.transcribe([Float](repeating: 0, count: 16_000), decoderState: &state, language: nil)
+        }
+        manager = next
+        return PrepareTimings(downloadSeconds: alreadyPresent ? 0 : downloadTime.seconds, loadSeconds: loadTime.seconds, downloaded: !alreadyPresent)
+    }
+
+    /// Fetches the published zip at the pinned commit, checks it, and unpacks only that.
+    private func download() async throws {
+        let fm = FileManager.default
+        let address = "https://huggingface.co/OpenWhispr/ribbon-1/resolve/\(Self.revision)/coreml/\(build.folder).zip"
+        guard let url = URL(string: address) else { throw RibbonError.failed("bad URL") }
+        let staging = modelDirectory.appendingPathExtension("download-\(UUID().uuidString.prefix(8))")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        let (file, _) = try await URLSession.shared.download(from: url)
+        let digest = SHA256.hash(data: try Data(contentsOf: file, options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
+        guard digest == build.zipSHA256 else { throw RibbonError.failed("zip SHA-256 is \(digest)") }
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-xk", file.path, staging.path]
+        try unzip.run()
+        unzip.waitUntilExit()
+        guard unzip.terminationStatus == 0 else { throw RibbonError.failed("could not unpack the zip") }
+        try fm.moveItem(at: staging.appendingPathComponent(build.folder, isDirectory: true), to: modelDirectory)
+    }
+
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        guard let manager else { throw EngineError.notPrepared(id: id) }
+        let start = ContinuousClock.now
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(samples, decoderState: &state, language: nil)
+        return Transcription(
+            text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), processingSeconds: (ContinuousClock.now - start).seconds,
+            engineID: id, modelRevision: "OpenWhispr/ribbon-1@\(Self.revision)")
     }
 }
