@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
-    "vite": "8.4.2"
+    "vite": "8.4.3"
   },
   "dependencies": {
     "posthog-js": "1.458.9",
