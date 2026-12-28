@@ -44,7 +44,7 @@ Natural speech in, clean text out.
 - [Built with](#built-with)
 - [Community and support](#community-and-support)
 - [Star history](#star-history)
-- [CodesWhat ecosystem](#codeswhat-ecosystem)
+- [More Mac apps](#codeswhat-ecosystem)
 - [License](#license)
 
 <hr>
@@ -324,17 +324,13 @@ Open an [issue](https://github.com/CodesWhat/mouthtype/issues) for bugs, or ask 
   </a>
 </div>
 
-<h2 align="center" id="codeswhat-ecosystem">CodesWhat ecosystem</h2>
+<h2 align="center" id="codeswhat-ecosystem">More Mac apps from CodesWhat</h2>
 
 <table>
-  <tr><th>Tool</th><th>Role</th></tr>
-  <tr><td><b>mouthtype</b></td><td>Local dictation for Mac. Hold Fn, speak, release to paste</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/drydock"><b>drydock</b></a></td><td>Container update monitoring, web UI and notification engine</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/portwing"><b>portwing</b></a></td><td>Remote Docker agent, secure socket-level access from Drydock or standalone</td></tr>
-  <tr><td><a href="https://github.com/CodesWhat/sockguard"><b>sockguard</b></a></td><td>Docker socket proxy, default-deny allowlist filter protecting the socket</td></tr>
+  <tr><th>App</th><th>What it does</th></tr>
+  <tr><td><a href="https://github.com/CodesWhat/dilated"><b>dilated</b></a></td><td>Keeps your Mac awake from the menu bar</td></tr>
+  <tr><td><a href="https://github.com/CodesWhat/idlescreen"><b>idlescreen</b></a></td><td>ASCII art screen saver with 20 patterns and a live camera mode</td></tr>
 </table>
-
-Mouthtype is the one desktop app here. The other three tools are for Docker hosts and are designed to layer: sockguard filters the socket, portwing exposes it remotely, and drydock monitors and acts on container state.
 
 <h2 align="center" id="license">License</h2>
 
