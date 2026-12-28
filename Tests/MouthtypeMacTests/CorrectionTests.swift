@@ -387,7 +387,7 @@ private struct Rig {
         let card = try #require(rig.cards.presented.first)
         #expect(rig.cards.onOfferAccepted?(card) == false)
         #expect(try String(contentsOf: rig.dictionary.url, encoding: .utf8) == "[oops")
-        #expect(rig.state.notices == ["dictionary.json has an error"])
+        #expect(rig.state.notices == ["Dictionary not changed"])
         #expect(rig.ledger.learned(in: []).isEmpty)
     }
 

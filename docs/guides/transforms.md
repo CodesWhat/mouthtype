@@ -57,7 +57,7 @@ Nothing pastes automatically.
 
 The AI transforms run on the Thorough model on your Mac, with one fixed instruction each. Your own custom transforms (below) take a free-form instruction you write. Limits:
 
-- Without the Thorough model downloaded, they're disabled and a note says why. Download it in Settings.
+- Without the Thorough model downloaded, they're disabled and a note says why. Choose Thorough under Style, Cleanup tab, and download it.
 - The limit is 16,000 characters.
 - The text stays in memory until the panel closes and never goes into your history.
 

@@ -57,7 +57,7 @@ struct SendAfterInsertSection: View {
             .accessibilityLabel("Add an app that sends after inserting").accessibilityIdentifier("settings-send-after-insert-add")
     }
 
-    static let unconfirmedNote = "Waits for the terminal to read the clipboard before sending."
+    static let unconfirmedNote = "Sends once the terminal takes the paste."
 
     /// The secondary line under an app that can't confirm a paste, nil for the rest.
     static func note(for bundleID: String) -> String? {

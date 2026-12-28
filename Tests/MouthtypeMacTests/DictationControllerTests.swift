@@ -2499,7 +2499,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("engine.transcribe"))
         #expect(rig.store.finishes.map(\.0) == [.failed])
         let last = rig.pill.messages.last
-        #expect(last?.headline == "Speech engine unavailable")
+        #expect(last?.headline == "Speech model unavailable")
         #expect(last?.detail?.hasPrefix("Audio saved") == true)
     }
 
@@ -2586,7 +2586,7 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!rig.log.contains("engine.transcribe"))
         #expect(rig.inserter.delivered.isEmpty)
         #expect(rig.clock.sleeperCount == 0)
-        #expect(rig.pill.messages.last?.headline == "Speech engine unavailable")
+        #expect(rig.pill.messages.last?.headline == "Speech model unavailable")
         #expect(rig.pill.messages.last?.detail == "Try again")
     }
 
@@ -2749,7 +2749,7 @@ private final class FakeCorrections: CorrectionObserving {
         let rig = Rig()
         rig.engine.readiness = .failed
         await rig.controller.handle(.pressed(at: keyDown))
-        #expect(rig.log.all == ["pill.message:Speech engine unavailable"])
+        #expect(rig.log.all == ["pill.message:Speech model unavailable"])
         #expect(rig.controller.phase == .idle)
     }
 

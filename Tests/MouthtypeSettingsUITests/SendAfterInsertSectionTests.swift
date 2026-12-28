@@ -48,7 +48,7 @@ import Testing
             defer { try? FileManager.default.removeItem(at: directory) }
             let model = SettingsModel(defaults: defaults)
             model.addSendAfterInsertApplication(at: directory.appendingPathComponent("notes.txt"))
-            #expect(model.sendAfterInsertError == "That application has no readable bundle identifier.")
+            #expect(model.sendAfterInsertError == "Mouthtype can't identify that app, so it wasn't added. Choose another app.")
             model.addSendAfterInsertApplication(at: try fakeApp(named: "Anon", bundleID: nil, in: directory))
             #expect(model.sendAfterInsertError != nil)
             #expect(model.sendAfterInsertBundleIDs.isEmpty)

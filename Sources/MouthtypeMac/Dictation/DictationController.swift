@@ -404,7 +404,7 @@ final class DictationController {
             }
         case .failed:
             pill.showMessage(
-                PillMessage("Speech engine unavailable", detail: "Choose Retry Speech Model in the menu", isError: true), duration: 3
+                PillMessage("Speech model unavailable", detail: "Choose Retry Speech Model in the menu", isError: true), duration: 3
             )
             return
         }
@@ -1790,7 +1790,7 @@ final class DictationController {
                 case .listed: "Audio saved. Recover it from Saved Recordings"
                 case .unlisted: "Audio saved on this Mac"
                 }
-            return PillMessage(error == .failed ? "Speech engine unavailable" : "Speech model still loading", detail: detail, isError: true)
+            return PillMessage(error == .failed ? "Speech model unavailable" : "Speech model still loading", detail: detail, isError: true)
         }
         guard let error = error as? CaptureError else {
             let detail =

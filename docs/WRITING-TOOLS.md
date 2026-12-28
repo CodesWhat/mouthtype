@@ -114,5 +114,5 @@ Limits:
 
 - There is no automatic paste and no whole-field replacement.
 - After Accept, press <kbd>Command</kbd>+<kbd>Z</kbd> in the original app to undo, or use **Copy original**. Whether <kbd>Command</kbd>+<kbd>Z</kbd> restores the text depends on the target app, since the edit goes through Accessibility.
-- Without the downloaded Thorough model the AI chips are disabled and a note under them says why. Download it in Settings.
+- Without the downloaded Thorough model the AI chips are disabled and a note under them says why. Choose Thorough under Style, Cleanup tab, and download it.
 - S1-mini does not run transforms.

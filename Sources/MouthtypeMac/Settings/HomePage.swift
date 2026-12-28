@@ -792,7 +792,7 @@ struct HomeTakeRow: View {
                 if confirmingDelete {
                     Button("Click again to delete") { model.requestDelete(take) }
                         .buttonStyle(.designSecondary)
-                        .accessibilityLabel("Confirm deleting this take")
+                        .accessibilityLabel("Click again to delete this take")
                         .accessibilityIdentifier("home-delete-" + take.id)
                 }
             }

@@ -58,12 +58,12 @@ struct SettingEntry: Identifiable {
 
 /// The notes under the sections and lists. The page draws each one and search reads it, so they can't drift apart.
 enum SettingsFootnote {
-    static let priority = "A device change during recording still cancels that take."
+    static let priority = "If the microphone changes during a take, recording stops there. Mouthtype keeps what it recorded and asks whether to insert it."
     static let tone = "Cleanup is Off, so these options don\u{2019}t apply yet."
     static let sendAfterInsert =
-        "Mouthtype checks that the text landed before sending. In terminals, it waits for the app to read the clipboard. It never sends in password fields."
+        "Mouthtype sends only after it sees your text in the field or, in terminals, after the app takes the paste. If it can't tell, or you type or switch fields first, it doesn't send. It never sends in password fields."
     static let typed =
-        "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't confirm typed text landed, so Send after inserting doesn't follow it."
+        "For apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types the text in short bursts and never uses the clipboard. Line breaks are typed as Shift+Return. Remote desktop and VM clients may need paste instead. It can't check typed text, so Send after inserting is skipped in these apps."
     static let formatted =
         "Markdown like bold, links and lists pastes as formatted text in these apps. Terminals and split pastes stay plain. Type instead of paste wins if an app is on both lists."
     static let hook = "Runs your script when a recording starts, stops and finishes. Mouthtype doesn\u{2019}t wait for it."
@@ -181,7 +181,9 @@ struct SettingsCatalog {
             guard let updater = actions.updater else { return nil }
             return make(.mac, "Updates", "Updates", updater.statusText, keywords: "Check for Updates Review Update version")
         case .achievements:
-            return make(.mac, "Trophies", "Achievements", "Trophies on the Stats page, worked out on this Mac. Off hides them and stops the work.")
+            return make(
+                .mac, "Trophies", "Show trophies", "On the Stats page, worked out on this Mac. Off hides them and stops the work.",
+                keywords: "achievements")
         case .microphonePermission:
             guard let diagnostics else { return nil }
             return make(
@@ -241,10 +243,13 @@ struct SettingsCatalog {
                 "Older takes lose their text, search entry and word timings. Their recordings follow the audio limit below.",
                 keywords: "retention " + AudioRetentionSection.footnote)
         case .keepAudio:
-            return make(.advanced, "History and storage", "Keep finished audio for", "Recovery audio is kept 30 days first.", keywords: "retention recordings " + AudioRetentionSection.footnote)
+            return make(
+                .advanced, "History and storage", AudioRetentionSection.ageTitle,
+                "Failed or unfinished takes are kept for 30 days first, so you can recover them.",
+                keywords: "retention recordings " + AudioRetentionSection.footnote)
         case .audioSize:
             return make(
-                .advanced, "History and storage", "Completed audio size limit", "Oldest recordings are removed first.",
+                .advanced, "History and storage", AudioRetentionSection.sizeTitle, "Oldest recordings are removed first.",
                 keywords: "storage GB " + AudioRetentionSection.footnote)
         case .importHistory:
             return make(.advanced, "History and storage", "Import history", "Bring in past takes from another app. Audio isn\u{2019}t imported.")
@@ -304,7 +309,8 @@ struct SettingsCatalog {
         case .spokenSend:
             return make(
                 .advanced, "Send by voice", "Say a phrase at the end to send",
-                "Mouthtype removes the phrase and uses the send shortcut once it confirms the paste, or once a terminal reads it. It doesn\u{2019}t send in apps on the Type instead of paste list.")
+                "Mouthtype leaves the phrase out and presses the send shortcut once your text is in the field. If it can\u{2019}t tell the text went in, it doesn\u{2019}t send. It never sends in apps on the Type instead of paste list."
+            )
         case .spokenPhrases:
             return make(
                 .advanced, "Send by voice", "Phrases",

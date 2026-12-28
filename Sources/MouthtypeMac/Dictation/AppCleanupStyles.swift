@@ -33,7 +33,7 @@ struct AppCleanupStyles: Equatable, Sendable {
         var errorDescription: String? {
             switch self {
             case .invalidDomain: "Enter a domain such as slack.com, without a scheme, path or wildcard."
-            case .invalidBundleID: "Choose an application with a valid bundle identifier."
+            case .invalidBundleID: "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             case .missingAppName: "The application needs a name."
             case .invalidPreferences: "Saved app styles couldn't be read. Existing preferences have been kept."
             }

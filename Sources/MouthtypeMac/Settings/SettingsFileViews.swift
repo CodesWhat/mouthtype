@@ -127,7 +127,7 @@ struct SettingsImportView: View {
             }
         }
         var rows = section("Settings that will change", changes, count: plan.changes.count)
-        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", starred" : "")") })
+        rows += section("New spellings", plan.spellings.map { entry($0.heard, "Written as \($0.written)\($0.starred ? ", favored while recognizing" : "")") })
         rows += section("New phrases", plan.phrases.map { .entry(ShownText.line($0.trigger), ShownText.block($0.expansion)) })
         rows += section("Kept as they are", plan.kept.map { entry($0.label, $0.reason) })
         rows += section("Skipped", plan.skipped.map { entry($0.label, $0.reason) })
