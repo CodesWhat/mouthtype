@@ -248,6 +248,33 @@ import MouthtypeCore
         #expect(replaced == loaded)
     }
 
+    private let telegram = "ru.keepcoder.Telegram", telegramDesktop = "com.tdesktop.Telegram"
+
+    @Test func restoringOneIDLeavesASiblingListedElsewhereOut() throws {
+        var contexts = StyleContexts()
+        let app = try #require(StyleContexts.builtIns(.personal).first { $0.name == "Telegram" })
+        contexts.remove(app, keys: [telegram], from: .personal)
+        contexts.addApp(.work, bundleID: telegram, appName: "Telegram")
+        contexts.addApp(.personal, bundleID: telegramDesktop, appName: "Telegram")
+        #expect(contexts.config(.personal).removed == ["key:\(telegram)"])
+        #expect(contexts.members(.personal).first { $0.name == "Telegram" }?.keys == [telegramDesktop])
+        #expect(contexts.context(bundleID: telegram) == .work && contexts.context(bundleID: telegramDesktop) == .personal)
+    }
+
+    /// 0.13.8 could save the whole app out with a mark for one ID beside it, or with no mark for an ID at all.
+    @Test(arguments: [["app:ru.keepcoder.Telegram"], ["key:ru.keepcoder.Telegram", "app:ru.keepcoder.Telegram"], []])
+    func restoringFromSavedContextsLeavesASiblingListedElsewhereOut(_ removed: [String]) throws {
+        let d = defaults()
+        let marks = removed.map { "\"\($0)\"" }.joined(separator: ",")
+        let json =
+            "{\"version\":1,\"contexts\":{\"personal\":{\"removed\":[\(marks)],\"apps\":[],\"sites\":[]},"
+            + "\"work\":{\"removed\":[],\"apps\":[{\"bundleID\":\"\(telegram)\",\"appName\":\"Telegram\"}],\"sites\":[]}}}"
+        d.set(Data(json.utf8), forKey: StyleContexts.preferenceKey)
+        var contexts = StyleContexts.load(d)
+        contexts.addApp(.personal, bundleID: telegramDesktop, appName: "Telegram")
+        #expect(contexts.config(.personal).removed == ["key:\(telegram)"])
+    }
+
     /// Marks for a built-in are saved and synced by these IDs.
     @Test func builtInAppsKeepTheirIDs() {
         let apps = StyleContextID.allCases.flatMap { id in

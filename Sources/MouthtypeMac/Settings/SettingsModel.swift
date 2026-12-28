@@ -70,6 +70,8 @@ struct InputChange {
     }
     private(set) var instructionDrafts: [String: InstructionDraft] = [:]
     @ObservationIgnored private var draftsStarted = 0
+    /// Counts the style edits that couldn't be saved. `appStylesError` can still show an earlier one's.
+    @ObservationIgnored private var refusedStyleEdits = 0
     var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
     /// The editor whose row Style should open, after Keep Editing.
     var revealedInstructions: String?
@@ -101,8 +103,9 @@ struct InputChange {
     /// Saves or clears what `editor` holds (nil clears) and drops its draft unless the save was refused. The box can't do this
     /// itself by watching what is saved: clearing can take the row, and the box with it.
     func commitInstructions(_ editor: String, _ text: String?, save: (String?) -> Void) {
+        let refused = refusedStyleEdits
         save(text)
-        if appStylesError == nil { instructionDrafts[editor] = nil }
+        if refusedStyleEdits == refused { instructionDrafts[editor] = nil }
     }
 
     /// The Style context whose tab holds `editor`'s row; nil when no row does, as for the box on the Cleanup tab.
@@ -790,7 +793,10 @@ struct InputChange {
             try current.save(to: defaults)
             appStyles = current
             appStylesError = nil
-        } catch { appStylesError = error.localizedDescription }
+        } catch {
+            appStylesError = error.localizedDescription
+            refusedStyleEdits += 1
+        }
     }
 
     /// Setting the tone keeps the rule's cleanup level; nil is "Use default" and drops the rule once neither is set.

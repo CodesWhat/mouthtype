@@ -208,6 +208,15 @@ struct StyleContexts: Equatable, Sendable {
                 config.apps.append(.init(bundleID: bundleID, appName: appName))
             }
         }
+        if let builtIn { keepOutListedElsewhere(builtIn, from: id) }
+    }
+
+    /// A built-in put back leaves out each of its IDs that another context lists, so the app isn't in both.
+    mutating func keepOutListedElsewhere(_ app: StyleMember, from id: StyleContextID) {
+        let listed = app.keys.filter { key in
+            StyleContextID.allCases.contains { $0 != id && config($0).apps.contains { $0.bundleID == key } }
+        }
+        remove(app, keys: listed, from: id)
     }
 
     /// Adds a website to a context, leaving any other context it was in. Returns false for a malformed domain.

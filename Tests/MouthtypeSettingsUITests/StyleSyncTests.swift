@@ -526,6 +526,27 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         try await expectSettled(a, b)
     }
 
+    /// One Mac restores Telegram while the other, not yet knowing, has put one of its IDs in Work.
+    @Test(arguments: [true, false]) func aRestoreThatArrivesLeavesASiblingListedElsewhereOut(_ isRestoreFirst: Bool) async throws {
+        let ids = ["ru.keepcoder.Telegram", "com.tdesktop.Telegram"]
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        a.model.removeContextMember(try builtIn("Telegram", in: .personal), from: .personal)
+        try await syncAll(a, b)
+        a.model.addContextApp(.personal, bundleID: ids[1], appName: "Telegram")
+        b.model.addContextApp(.work, bundleID: ids[0], appName: "Telegram")
+        try await a.runner.notice()
+        try await b.runner.notice()
+        try await syncAll(isRestoreFirst ? a : b, isRestoreFirst ? b : a)
+        try await syncAll(a, b)
+        for mac in [a, b] {
+            let contexts = styles(mac).contexts
+            #expect(contexts.config(.personal).removed == ["key:\(ids[0])"])
+            #expect(contexts.context(bundleID: ids[0]) == .work && contexts.context(bundleID: ids[1]) == .personal)
+        }
+        try await expectSettled(a, b)
+    }
+
     @Test func manyDeletesAreHeld() async throws {
         let a = try mac(), b = try mac()
         for index in 0..<12 { a.model.setAppStyle(bundleID: "test.\(index)", appName: "App \(index)", tone: .formal) }

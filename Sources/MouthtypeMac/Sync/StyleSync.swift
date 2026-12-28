@@ -209,6 +209,19 @@ enum StyleSync {
         return result
     }
 
+    /// A restore that arrived can bring back an ID that another context lists here. Taking it out again is this Mac's own edit,
+    /// so it's made after the writes have read back, and the next run sends it.
+    static func keepingOutListedElsewhere(after writes: [SyncWrite], in styles: AppCleanupStyles) -> AppCleanupStyles {
+        var result = styles
+        for write in writes where write.id.kind == .contextMember && write.value == nil && write.id.key.hasPrefix("removed:") {
+            guard let (id, mark) = removal(String(write.id.key.dropFirst("removed:".count))),
+                let app = StyleContexts.builtIns(id).first(where: { $0.keys.count > 1 && $0.keys.map { "key:" + $0 }.contains(mark) })
+            else { continue }
+            result.contexts.keepOutListedElsewhere(app, from: id)
+        }
+        return result
+    }
+
     // MARK: Lost
 
     /// The writes that give back what memory holds and a lost document doesn't. The app writes an empty list when the last rule

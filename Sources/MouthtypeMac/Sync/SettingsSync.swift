@@ -91,6 +91,10 @@ import MouthtypeCore
             default: return styles.map { StyleSync.value(write.id, in: $0) == write.value } == true
             }
         }
+        if let styles {
+            let kept = StyleSync.keepingOutListedElsewhere(after: plan.writes.filter(verified.contains), in: styles)
+            if kept != styles { save(kept) }
+        }
         guard flush() else { throw SyncStop.unconfirmed }
         try step(.wrote(.setting))
         return .wrote(Set(verified.map(\.id)))
