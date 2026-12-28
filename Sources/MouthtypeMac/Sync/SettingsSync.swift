@@ -103,8 +103,10 @@ import MouthtypeCore
         // Saved values that can't be read leave what memory holds.
         for setting in Self.settings { settings[setting.name] = Self.value(setting, in: model.defaults) }
         var local: SyncLocalState = [.setting: .records(neverDeleted(.setting, settings, unset: unset, memory, read))]
-        // What couldn't be put back is left alone, since what's missing wasn't deleted.
-        guard let styles = StyleSync.read(model.defaults), StyleSync.lost(memory, from: styles, in: model.defaults).isEmpty else {
+        // What couldn't be put back, or went after this run read it, is left alone, since what's missing wasn't deleted.
+        guard let styles = StyleSync.read(model.defaults), StyleSync.lost(memory, from: styles, in: model.defaults).isEmpty,
+            !StyleSync.isGone(read, in: model.defaults)
+        else {
             for kind in StyleSync.kinds { local[kind] = .unreadable }
             return local
         }

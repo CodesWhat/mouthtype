@@ -59,8 +59,18 @@ import Testing
 
         type("Be long.", into: try #require(box(again)))
         #expect(await awaitCondition { !model.instructionDrafts.isEmpty })
+        // A changed draft stays when what's saved changes under it, and is compared with the new text.
         model.setInstructions("")
-        #expect(await awaitCondition { model.instructionDrafts.isEmpty && box(again)?.string == "" })
+        #expect(await !awaitCondition(timeout: .seconds(1)) { model.instructionDrafts.isEmpty })
+        #expect(box(again)?.string == "Be long." && model.unsavedInstructions == [Self.global])
+        model.setInstructions("Be long.")
+        #expect(await awaitCondition { model.instructionDrafts.isEmpty })
+
+        // An unchanged one follows the saved text.
+        type("Be long. ", into: try #require(box(again)))
+        #expect(await awaitCondition { !model.instructionDrafts.isEmpty && model.unsavedInstructions.isEmpty })
+        model.setInstructions("Be short.")
+        #expect(await awaitCondition { model.instructionDrafts.isEmpty && box(again)?.string == "Be short." })
         _ = window
     }
 

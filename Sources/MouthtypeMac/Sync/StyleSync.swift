@@ -214,6 +214,25 @@ enum StyleSync {
     /// The writes that give back what memory holds and a lost document doesn't. The app writes an empty list when the last rule
     /// goes and keeps an empty contexts document, so one that's missing was lost and nothing in it was deleted.
     static func lost(_ memory: SyncMemory, from styles: AppCleanupStyles, in defaults: UserDefaults) -> [SyncWrite] {
+        let gone = missing(in: defaults)
+        return memory.entries.sorted { $0.key < $1.key }.compactMap { id, entry in
+            guard gone.contains(id.kind), let held = entry.record.value, value(id, in: styles) != held else { return nil }
+            return SyncWrite(id: id, value: held)
+        }
+    }
+
+    /// Whether a document that held any of `read` is gone, so reading it now would give defaults and deletes for them. Memory
+    /// doesn't have them all: on a first sync it has none.
+    static func isGone(_ read: SyncLocalState, in defaults: UserDefaults) -> Bool {
+        let unset = records(AppCleanupStyles())
+        return missing(in: defaults).contains { kind in
+            guard case .records(let records) = read[kind] else { return false }
+            return records.contains { unset[kind]?[$0.key] != $0.value }
+        }
+    }
+
+    /// The kinds whose document, or list in it, isn't there.
+    private static func missing(in defaults: UserDefaults) -> Set<SyncKind> {
         var gone: Set<SyncKind> = []
         if let data = defaults.data(forKey: AppCleanupStyles.preferenceKey) {
             let document = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -222,10 +241,7 @@ enum StyleSync {
             gone = [.appRule, .siteRule]
         }
         if defaults.object(forKey: StyleContexts.preferenceKey) == nil { gone.formUnion([.contextStyle, .contextMember]) }
-        return memory.entries.sorted { $0.key < $1.key }.compactMap { id, entry in
-            guard gone.contains(id.kind), let held = entry.record.value, value(id, in: styles) != held else { return nil }
-            return SyncWrite(id: id, value: held)
-        }
+        return gone
     }
 
     // MARK: Writing

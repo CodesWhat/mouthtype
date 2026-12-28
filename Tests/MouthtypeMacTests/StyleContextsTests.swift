@@ -214,6 +214,60 @@ import MouthtypeCore
         #expect(try AppCleanupStyles.load(d).contexts == contexts)
     }
 
+    private let teamsNew = "com.microsoft.teams2", teamsClassic = "com.microsoft.teams"
+
+    private func withoutClassicTeams() throws -> StyleContexts {
+        var contexts = StyleContexts()
+        let teams = try #require(StyleContexts.builtIns(.work).first { $0.name == "Microsoft Teams" })
+        contexts.remove(teams, keys: [teamsClassic], from: .work)
+        return contexts
+    }
+
+    @Test func takingAWholeAppOutDropsTheMarksForItsIDs() throws {
+        var contexts = try withoutClassicTeams()
+        contexts.addApp(.personal, bundleID: teamsNew, appName: "Microsoft Teams")
+        #expect(contexts.config(.work).removed == ["app:\(teamsNew)"])
+    }
+
+    @Test func addingOneIDBackToItsListLeavesTheOtherOut() throws {
+        var contexts = try withoutClassicTeams()
+        contexts.addApp(.work, bundleID: teamsNew, appName: "Microsoft Teams")
+        #expect(contexts.context(bundleID: teamsNew) == .work && contexts.context(bundleID: teamsClassic) == nil)
+    }
+
+    @Test func aSavedMixOfMarksReadsAsTheWholeApp() throws {
+        let d = defaults()
+        let json = "{\"version\":1,\"contexts\":{\"work\":{\"removed\":[\"key:\(teamsClassic)\",\"app:\(teamsNew)\"],\"apps\":[],\"sites\":[]}}}"
+        d.set(Data(json.utf8), forKey: StyleContexts.preferenceKey)
+        let loaded = StyleContexts.load(d)
+        #expect(loaded.config(.work).removed == ["app:\(teamsNew)"])
+        var replaced = StyleContexts()
+        var config = StyleContextConfig()
+        config.removed = ["key:\(teamsClassic)", "app:\(teamsNew)"]
+        replaced.replaceConfigs([.work: config])
+        #expect(replaced == loaded)
+    }
+
+    /// Marks for a built-in are saved and synced by these IDs.
+    @Test func builtInAppsKeepTheirIDs() {
+        let apps = StyleContextID.allCases.flatMap { id in
+            StyleContexts.builtIns(id).filter { $0.kind == .app }.map { "\(id.rawValue) \($0.id) \($0.keys.joined(separator: " "))" }
+        }
+        #expect(
+            apps == [
+                "personal app:com.apple.MobileSMS com.apple.MobileSMS",
+                "personal app:net.whatsapp.WhatsApp net.whatsapp.WhatsApp",
+                "personal app:ru.keepcoder.Telegram ru.keepcoder.Telegram com.tdesktop.Telegram",
+                "personal app:com.hnc.Discord com.hnc.Discord",
+                "personal app:org.whispersystems.signal-desktop org.whispersystems.signal-desktop",
+                "work app:com.tinyspeck.slackmacgap com.tinyspeck.slackmacgap",
+                "work app:com.microsoft.teams2 com.microsoft.teams2 com.microsoft.teams",
+                "email app:com.apple.mail com.apple.mail",
+                "email app:com.microsoft.Outlook com.microsoft.Outlook",
+            ],
+            "Removing or renaming a built-in app or one of its bundle IDs needs a sync mapping for its old marks first.")
+    }
+
     /// The format shipped before contexts: app and website rules, some with cleanup levels, some without.
     private let legacy = """
         {"version":1,"entries":[

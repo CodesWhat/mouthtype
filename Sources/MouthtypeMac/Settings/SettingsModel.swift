@@ -87,6 +87,12 @@ struct InputChange {
             order: instructionDrafts[editor]?.order ?? draftsStarted)
     }
 
+    /// What's saved under `editor` changed. A changed draft stays, to be compared with the new text; an unchanged one goes.
+    func followSaved(_ editor: String, _ saved: String?) {
+        let draft = instructionDrafts[editor]
+        keepInstructions(editor, draft?.isChange == true ? draft?.text : nil, saved: saved, name: draft?.name)
+    }
+
     /// Forgets the drafts saving wouldn't change anything with, for `editor` or for all of them.
     func dropUnchangedDrafts(_ editor: String? = nil) {
         instructionDrafts = instructionDrafts.filter { $0.value.isChange || (editor != nil && $0.key != editor) }

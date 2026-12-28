@@ -142,6 +142,16 @@ struct StyleContexts: Equatable, Sendable {
     /// Swaps in a whole set of changes, dropping the contexts that change nothing.
     mutating func replaceConfigs(_ new: [StyleContextID: StyleContextConfig]) {
         configs = new.filter { !$0.value.isDefault }
+        for (id, config) in configs { configs[id] = Self.tidied(config, in: id) }
+    }
+
+    /// An app taken out whole has no marks for its single IDs. Both could be saved before.
+    private static func tidied(_ config: StyleContextConfig, in id: StyleContextID) -> StyleContextConfig {
+        var config = config
+        for app in builtIns(id) where app.kind == .app && config.removed.contains(app.id) {
+            config.removed.removeAll { mark in app.keys.contains { keyMark($0) == mark } }
+        }
+        return config
     }
 
     // MARK: Members
@@ -189,7 +199,7 @@ struct StyleContexts: Equatable, Sendable {
     /// Adds an app to a context. An app counts as one context at a time, so it leaves any other context first.
     mutating func addApp(_ id: StyleContextID, bundleID: String, appName: String) {
         guard id.hasList else { return }
-        detachApp(bundleID: bundleID)
+        detachApp(bundleID: bundleID, joining: id)
         let builtIn = Self.builtIns(id).first { $0.kind == .app && $0.keys.contains(bundleID) }
         update(id) { config in
             if let builtIn {
@@ -235,13 +245,15 @@ struct StyleContexts: Equatable, Sendable {
         }
     }
 
-    private mutating func detachApp(bundleID: String) {
+    /// The list it's joining keeps what else is out of it, such as the app's other ID.
+    private mutating func detachApp(bundleID: String, joining target: StyleContextID) {
         for id in StyleContextID.allCases where id.hasList {
             update(id) { config in
                 config.apps.removeAll { $0.bundleID == bundleID }
-                for built in Self.builtIns(id) where built.kind == .app && built.keys.contains(bundleID) && !config.removed.contains(built.id) {
+                for built in Self.builtIns(id) where id != target && built.kind == .app && built.keys.contains(bundleID) && !config.removed.contains(built.id) {
                     config.removed.append(built.id)
                 }
+                config = Self.tidied(config, in: id)
             }
         }
     }
@@ -271,7 +283,7 @@ struct StyleContexts: Equatable, Sendable {
         else { return StyleContexts() }
         var result = StyleContexts()
         for (key, config) in document.contexts {
-            if let id = StyleContextID(rawValue: key), !config.isDefault { result.configs[id] = config }
+            if let id = StyleContextID(rawValue: key), !config.isDefault { result.configs[id] = tidied(config, in: id) }
         }
         return result
     }

@@ -491,6 +491,41 @@ private func member(_ key: String) -> SyncID { SyncID(.contextMember, key) }
         try await expectSettled(a, b)
     }
 
+    /// On its first sync, memory doesn't yet hold what already matches iCloud.
+    @Test(arguments: ["cleanupAppStyles", "styleContexts"]) func aDocumentLostDuringAFirstSyncSendsNoDefaults(_ key: String) async throws {
+        let a = try mac(), b = try mac()
+        for mac in [a, b] {
+            mac.model.setAppStyle(bundleID: "test.one", appName: "One", tone: .formal)
+            mac.model.setContextLevel(.email, .off)
+        }
+        a.model.setContextLevel(.work, .medium)
+        try await a.sync()
+        let records = await styleRecords()
+        b.hooks.on(.beforeWrite) { b.defaults.removeObject(forKey: key) }
+        try await b.sync()
+        try await syncAll(a, b)
+        #expect(await styleRecords() == records)
+        for mac in [a, b] {
+            let styles = styles(mac)
+            #expect(styles.entries.map(\.bundleID) == ["test.one"])
+            #expect(styles.contexts.level(.email) == .off && styles.contexts.level(.work) == .medium)
+        }
+        try await expectSettled(a, b)
+    }
+
+    @Test func anAppMovedAwayWithOneIDAlreadyOutComesBackTheSameOnBothMacs() async throws {
+        let a = try mac(), b = try mac()
+        try await syncAll(a, b)
+        a.model.removeContextMember(try builtIn("Microsoft Teams", in: .work), bundleIDs: [teams[1]], from: .work)
+        a.model.addContextApp(.personal, bundleID: teams[0], appName: "Microsoft Teams")
+        try await syncAll(a, b)
+        #expect(styles(a).contexts == styles(b).contexts)
+        a.model.addContextApp(.work, bundleID: teams[0], appName: "Microsoft Teams")
+        try await syncAll(a, b)
+        for mac in [a, b] { #expect(teams.allSatisfy { styles(mac).contexts.context(bundleID: $0) == .work }) }
+        try await expectSettled(a, b)
+    }
+
     @Test func manyDeletesAreHeld() async throws {
         let a = try mac(), b = try mac()
         for index in 0..<12 { a.model.setAppStyle(bundleID: "test.\(index)", appName: "App \(index)", tone: .formal) }
