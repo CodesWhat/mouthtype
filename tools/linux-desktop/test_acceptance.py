@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import math
 from pathlib import Path
 import struct
@@ -9,7 +12,7 @@ import wave
 import types
 
 import consent_atspi
-from acceptance import consent_dialog, fixture_transcript, activated_snapshot, wait_for, tone_metrics, verify_recognized_paste
+from acceptance import consent_dialog, fixture_transcript, activated_snapshot, wait_for, wait_for_target_focus, tone_metrics, verify_recognized_paste
 
 
 class FocusTests(unittest.TestCase):
@@ -49,6 +52,60 @@ class FocusTests(unittest.TestCase):
         refocus.assert_called_once_with()
         self.assertEqual(keyboard.tap.call_count, 2)
         keyboard.tap.assert_called_with(0xffe1)
+
+
+class FocusRecoveryTests(unittest.TestCase):
+    TARGET = {'class': 'editor', 'pid': 431}
+
+    def setUp(self):
+        self.now = 0.0
+        clock = types.SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        patcher = patch('acceptance.time', clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.portal = Mock()
+        self.portal.call.return_value = (True, json.dumps(json.dumps([240, 198, 800, 437, True, 4, 1])))
+        self.clicks = []
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def wait(self, attempt):
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            try:
+                return wait_for_target_focus(self.portal, attempt, self.clicks), output.getvalue()
+            finally:
+                self.log = output.getvalue()
+
+    def test_focus_that_arrives_at_once_needs_no_recovery(self):
+        target, log = self.wait(lambda: self.TARGET)
+        self.assertEqual(target, self.TARGET)
+        self.portal.call.assert_not_called()
+        self.assertEqual((self.clicks, log), ([], ''))
+
+    def test_focus_the_client_never_got_is_dropped_and_clicked_inside_the_frame(self):
+        # The client only gets the keyboard from the recovery click.
+        target, log = self.wait(lambda: self.TARGET if self.clicks == [(640, 416)] else None)
+        self.assertEqual(target, self.TARGET)
+        self.portal.call.assert_called_once()
+        script = self.portal.call.call_args.args[3][0]
+        self.assertIn('unset_input_focus', script)
+        self.assertIn('Main.overview.hide()', script)
+        self.assertIn('focus recovery: overview=True', log)
+
+    def test_focus_that_never_arrives_still_times_out_within_the_same_bound(self):
+        with self.assertRaises(TimeoutError):
+            self.wait(lambda: None)
+        self.assertLess(self.now, 20.1)
+        self.assertEqual(self.portal.call.call_count, 4)
+
+    def test_a_window_the_shell_does_not_focus_is_left_alone(self):
+        self.portal.call.return_value = (True, '')
+        with self.assertRaises(TimeoutError):
+            self.wait(lambda: None)
+        self.assertEqual(self.clicks, [])
+        self.assertIn('focus recovery skipped', self.log)
 
 
 class ToneTests(unittest.TestCase):
