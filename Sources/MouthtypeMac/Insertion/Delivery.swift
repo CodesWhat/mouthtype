@@ -22,7 +22,8 @@ enum DeliveryDecision: Equatable {
 
 struct DeliveryResult: Sendable {
     /// `typed` is key events posted into the app, with no clipboard. It is never confirmed, so no Return follows it.
-    enum Method: Sendable, Equatable { case paste, typed, clipboardOnly, none }
+    /// `scratchpad` is our own editor, which the controller fills without the inserter.
+    enum Method: Sendable, Equatable { case paste, typed, clipboardOnly, scratchpad, none }
     enum Outcome: Sendable, Equatable { case unknown, secureDiscard, failed(String), partialPaste }
 
     /// Why a delivery was held back because the screen was locked or asleep.
@@ -66,7 +67,8 @@ struct DeliveryResult: Sendable {
     var stoppedByScreenAway: Bool = false
 
     /// Text reached a field, or may have: a paste or typing, whether confirmed, unconfirmed or partial. Held, refused,
-    /// clipboard-only and discarded results put nothing in one.
+    /// clipboard-only and discarded results put nothing in one. A Scratchpad insert is left out on purpose, so a take meant
+    /// for a password field is scrubbed whatever it reports.
     var wentIn: Bool { method == .paste || method == .typed }
 
     /// The store's `insert_method` vocabulary.
@@ -75,6 +77,7 @@ struct DeliveryResult: Sendable {
         case .paste: "paste"
         case .typed: "typed"
         case .clipboardOnly: "clipboard only"
+        case .scratchpad: "scratchpad"
         case .none: "none"
         }
     }

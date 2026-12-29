@@ -22,9 +22,17 @@ import Observation
 struct UpdateInstallHold: Equatable {
     var waitingFiles = false
     var unsavedTranscripts = false
+    /// Text in the Scratchpad, or a take on its way there.
+    var scratchpad = false
 
     /// What the user has to do before the install can go. Nil when nothing holds it.
     var advice: String? {
+        let pad = scratchpad ? "Copy what you need from the Scratchpad and clear it before the update installs." : nil
+        let lines = [filesAdvice, pad].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    private var filesAdvice: String? {
         switch (waitingFiles, unsavedTranscripts) {
         case (true, true): "Finish or remove the waiting files, and copy or save the transcripts, before the update installs."
         case (true, false): "Finish or remove the waiting files before the update installs."

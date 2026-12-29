@@ -262,6 +262,22 @@ extension DictationInserting {
     }
 }
 
+/// The Scratchpad as a dictation sees it.
+@MainActor
+protocol ScratchpadReceiving: AnyObject {
+    /// The app is active, the pad's window is key with no sheet, and its editor has focus.
+    var hasFocus: Bool { get }
+    /// Moves on at Clear and when the window closes. A take from before goes to a Copy card.
+    var generation: Int { get }
+    var context: InsertionContext? { get }
+    /// Adds `text` after what is there. False when AppKit refuses the edit.
+    func insert(_ text: String) -> Bool
+    /// A take is on its way to the pad.
+    func takeStarted(_ id: String)
+    /// The take is over, wherever it went.
+    func takeEnded(_ id: String)
+}
+
 @MainActor
 protocol DictationPill: AnyObject {
     func showRecording()

@@ -82,6 +82,7 @@ final class DictationController {
     @ObservationIgnored private var limitStopped: Set<String> = []
     @ObservationIgnored private let clock: any DictationClock
     @ObservationIgnored private let cards: any DictationCards
+    @ObservationIgnored private let scratchpad: (any ScratchpadReceiving)?
     @ObservationIgnored private let openSoundSettings: @MainActor () -> Void
     @ObservationIgnored private var silentWarning = SilentTakeWarning()
 
@@ -223,8 +224,10 @@ final class DictationController {
         screenInterruptions: ScreenInterruptionObserver? = nil,
         keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
         translator: any TakeTranslating = AppleTakeTranslator(),
-        missingTranslationSources: MissingTranslationSources = MissingTranslationSources()
+        missingTranslationSources: MissingTranslationSources = MissingTranslationSources(),
+        scratchpad: (any ScratchpadReceiving)? = nil
     ) {
+        self.scratchpad = scratchpad
         self.translator = translator
         self.missingTranslationSources = missingTranslationSources
         self.keyboardLanguage = keyboardLanguage
@@ -429,6 +432,9 @@ final class DictationController {
         corrections?.dictationStarted()
 
         var startFocus = inserter.snapshotApplication()
+        // Asked with the app, before anything waits: the pad takes a take only if it had focus at this moment.
+        let startedInScratchpad = scratchpad?.hasFocus == true
+        let scratchpadGeneration = scratchpad?.generation ?? 0
         let appStyles = pipeline.appStyles()
         let cleanupStyle = appStyles.resolve(bundleID: startFocus.bundleID, fallback: pipeline.settings().style)
         let cleanupLevel = appStyles.resolveLevel(bundleID: startFocus.bundleID)
@@ -451,6 +457,9 @@ final class DictationController {
         // Settled here for the whole take: an engine that loads while it records doesn't move its limit.
         current.limit = limits.take(readBy: engine.readingEngineID(for: languageRequest) ?? languageRequest.speechEngineID)
         current.historyPaused = pipeline.historyPaused()
+        current.startedInScratchpad = startedInScratchpad
+        current.scratchpadGeneration = scratchpadGeneration
+        if startedInScratchpad { scratchpad?.takeStarted(current.id) }
         // A take that starts on the lock screen may be the login password. Asked at the press, so a lock that lands later
         // doesn't make this look like one; the start read settles it below.
         let presence: Bool? = if let screen = screenInterruptions { screen.presence() } else { true }
@@ -480,6 +489,7 @@ final class DictationController {
         } catch CaptureError.busy {
             // Another consumer holds the microphone. Refused like the admission check above: nothing was recorded, so no row is opened.
             captureStarting = false
+            scratchpad?.takeEnded(current.id)
             pill.showMessage(Self.busyMessage, duration: 2.5)
             finished()
             return
@@ -972,6 +982,8 @@ final class DictationController {
     private func released(at nanos: UInt64, holdDelivery: Bool = false, byLock: Bool = false) {
         guard phase == .recording, var current = session else { return }
         if byLock, current.lockScreen == .whenAway { current.lockScreen = .away }
+        current.releasedInScratchpad = scratchpad?.hasFocus == true
+        if !current.releasedInScratchpad { scratchpad?.takeEnded(current.id) }
         session = nil
         let saving = endTimers(reportingStopped: false)
         endHandsFree()
@@ -999,12 +1011,23 @@ final class DictationController {
         let releaseFocus = readFocus(noting: current.report, lockScreen: endsLocked ? .counts : current.lockScreen)
         current.sawSecureInput = current.sawSecureInput || secureInputBefore || inserter.isSecureInputEnabled
         current.releasedInPasswordField = releaseFocus.isSecure
+        current.passwordPossible = Self.passwordPossible(current, reads: [current.startFocus, releaseFocus])
         reportStopped()
         enqueue { [self, current] previous in
             defer { letGoAfterReturn(limitStoppedTake: current.id) }
             await process(
                 current, releasedAt: nanos, releaseFocus: releaseFocus, stopped: stopped, saving: saving, after: previous,
                 returnEpoch: epoch, holdDelivery: holdDelivery, awayEpoch: awayEpoch)
+        }
+    }
+
+    /// The inserter's Secure Input checks, for a take the pad is part of and so may never reach them. The pad is our own
+    /// editor, but another app's panel can hold the keyboard over it, so a read that saw no field clears nothing.
+    private static func passwordPossible(_ session: DictationSession, reads: [FocusSnapshot?]) -> Bool {
+        guard session.touchesScratchpad, session.sawSecureInput else { return false }
+        return reads.contains { read in
+            guard let read else { return true }
+            return read.element == nil || read.readsFailed || read.secureUnread
         }
     }
 
@@ -1165,7 +1188,10 @@ final class DictationController {
         // A held take never sends, so its phrase stays in the text.
         // The rules are read once: the same ones exclude phrases here and build the boost terms in the pipeline.
         let rules = pipeline.vocabulary.dictionary()
-        let phrases = returnEpoch == nil || holdDelivery || screenHeld(since: awayEpoch) ? nil : spokenSend()?.excluding(rules: rules)
+        // A take pressed in the Scratchpad goes to no app that could send it, so its words stay.
+        let phrases =
+            returnEpoch == nil || holdDelivery || session.startedInScratchpad || screenHeld(since: awayEpoch)
+            ? nil : spokenSend()?.excluding(rules: rules)
         let toneMatcher = spokenTone()?.excluding(rules: rules)
         guard
             var transcribed = try await pipeline.transcribe(
@@ -1204,7 +1230,8 @@ final class DictationController {
         // A spoken tone phrase wins over a tone shortcut, and either wins over the app's tone, for this take only.
         let inputs = pipeline.cleanupInputs(
             style: transcribed.toneOverride?.options ?? session.shortcutTone?.options ?? session.cleanupStyle, level: session.cleanupLevel, instructions: session.cleanupInstructions)
-        let context = inputs.settings.enabled ? inserter.insertionContext() : nil
+        let context: InsertionContext? =
+            if !inputs.settings.enabled { nil } else if session.forScratchpad { scratchpad?.context } else if session.startedInScratchpad { nil } else { inserter.insertionContext() }
         let clipboard: String?
         if !inputs.needsClipboard {
             clipboard = nil
@@ -1239,7 +1266,7 @@ final class DictationController {
         var translationFailure: TakeTranslationError?
         // Text meant for a password field, or with one focused now, never reaches the translator.
         var withheldFromTranslation: FocusSnapshot?
-        if let target = session.translationTarget {
+        if let target = session.translationTarget, !(session.touchesScratchpad && session.meantSecure) {
             withheldFromTranslation = meantSecure ?? inserter.secureDestination(lockScreen: lockRule(session, since: awayEpoch))
             if withheldFromTranslation == nil {
                 do {
@@ -1270,11 +1297,26 @@ final class DictationController {
         // elsewhere is pasted nowhere and waits on a Copy card.
         // Read now, after every wait: a take queued behind others, or one that waited on the engine, is held too.
         // A take started on the lock screen is discarded even if the user unlocked before the key came up.
-        let hold = holdDelivery || session.lockScreen == .counts || screenHeld(since: awayEpoch)
+        // The pad has no inserter to ask the system at the last moment, so it is asked here.
+        let hold =
+            holdDelivery || session.lockScreen == .counts || screenHeld(since: awayEpoch) || session.forScratchpad && screenIsAway
         // A take run again has no release read, so where it is about to go is read here.
         if session.report?.runsAgain == true { noteFocus(for: session.report) }
+        // The pad skips the inserter, so its password checks are made here, ahead of the pad, the remembered words and any
+        // Copy card. A take run again has no release read to have found the field focused now.
+        let scratchpadSecure =
+            session.touchesScratchpad
+            && (session.meantSecure
+                || releaseFocus == nil && inserter.secureDestination(lockScreen: lockRule(session, since: awayEpoch)) != nil)
+        // Pressed in the pad and released elsewhere never goes into the other app; pressed elsewhere and released in the pad
+        // never pastes into our own window.
+        let keptFromApps =
+            session.touchesScratchpad && !session.forScratchpad
+            && (session.startedInScratchpad || inserter.snapshotApplication().pid == ProcessInfo.processInfo.processIdentifier)
+        // Cleared or closed since the press.
+        let scratchpadGone = session.forScratchpad && scratchpad?.generation != session.scratchpadGeneration
         var result: DeliveryResult
-        if hold || translationFailure != nil || withheldFromTranslation != nil {
+        if hold || translationFailure != nil || withheldFromTranslation != nil || scratchpadSecure || keptFromApps || scratchpadGone {
             // A take cut for a send before the screen went away sends nothing, so the words it said go back into the text.
             // A translation takes no untranslated words: they go back into the original History keeps.
             if sendRequested, !transcribed.sendPhrase.isEmpty {
@@ -1292,7 +1334,7 @@ final class DictationController {
             let discarding =
                 meantSecure ?? (hold ? current : nil)
                 ?? (withheldFromTranslation ?? current).flatMap { releaseFocus?.hasChanged(to: $0) == true ? nil : $0 }
-            if session.meantSecure || discarding != nil {
+            if session.meantSecure || scratchpadSecure || discarding != nil {
                 result = DeliveryResult(
                     method: .none, outcome: .secureDiscard, focusMoved: false, target: discarding, finalText: "",
                     withholdsTranscript: true)
@@ -1303,6 +1345,16 @@ final class DictationController {
                     outcome: .failed(
                         translationFailure?.reason ?? (hold ? DeliveryResult.screenAwayReason : DeliveryResult.focusChangedReason)),
                     focusMoved: true, target: nil, finalText: cleaned.text)
+            }
+        } else if let scratchpad, session.forScratchpad {
+            // No await since the checks above.
+            inserter.remember(cleaned.text, take: LastTranscriptTake(id: session.id, startedAt: session.startedAt, text: cleaned.text))
+            if scratchpad.insert(cleaned.text) {
+                result = DeliveryResult(method: .scratchpad, outcome: .unknown, focusMoved: false, target: nil, finalText: cleaned.text)
+            } else {
+                result = DeliveryResult(
+                    method: .none, outcome: .failed("The Scratchpad didn't take the text"), focusMoved: false, target: nil,
+                    finalText: cleaned.text)
             }
         } else {
             result = await inserter.deliver(
@@ -1427,6 +1479,7 @@ final class DictationController {
 
     /// The take is over. A take deleted from History meanwhile gives no text.
     private func reportFinished(_ session: DictationSession, _ outcome: TakeEvent.Outcome, text: String? = nil) {
+        scratchpad?.takeEnded(session.id)
         let kept = wasDiscarded(session.id) ? nil : text
         guard let event = session.report?.finish(outcome, text: kept, at: clock.now()) else { return }
         onTakeEvent?(event)
@@ -1552,15 +1605,16 @@ final class DictationController {
     /// The card's Undo: runs the normal pipeline on the kept audio and delivers wherever focus is now. While an earlier
     /// take is still processing it queues behind it, so the two paste in spoken order.
     func undoCancel() async {
-        guard !shuttingDown, phase != .recording, canStartRecording(), let pending = undo else { return }
+        guard !shuttingDown, phase != .recording, canStartRecording(), var pending = undo else { return }
         pending.timer.cancel()
         undo = nil
+        pending.session = ranAgain(pending.session)
         captureFinalizations += 1
         insertingIDs.insert(pending.session.id)
         pending.session.report?.reopen()
         // Now as well as at delivery, so a run that fails or is cancelled first still knows where it was asked for.
         noteFocus(for: pending.session.report)
-        enqueue { [self] previous in
+        enqueue { [self, pending] previous in
             // Like process(): the audio is reopened and archived before waiting on the earlier take, so Quit behind a
             // long one finds it already saved.
             defer {
@@ -1583,6 +1637,16 @@ final class DictationController {
             }
         }
         await processing?.value
+    }
+
+    /// A kept take has no release of its own, so the click that runs it stands in for one.
+    private func ranAgain(_ session: DictationSession) -> DictationSession {
+        var session = session
+        session.releasedInScratchpad = scratchpad?.hasFocus == true
+        session.scratchpadGeneration = scratchpad?.generation ?? 0
+        session.passwordPossible = Self.passwordPossible(session, reads: [session.startFocus])
+        if session.forScratchpad { scratchpad?.takeStarted(session.id) }
+        return session
     }
 
     // MARK: Microphone lost
@@ -1703,12 +1767,13 @@ final class DictationController {
 
     /// The card's Insert: runs the saved recording like any other and delivers wherever focus is now.
     func insertInterrupted() async {
-        guard !shuttingDown, canStartRecording(), let pending = interrupted else { return }
+        guard !shuttingDown, canStartRecording(), var pending = interrupted else { return }
         interrupted = nil
+        pending.session = ranAgain(pending.session)
         insertingIDs.insert(pending.session.id)
         pending.session.report?.reopen()
         noteFocus(for: pending.session.report)
-        enqueue { [self] previous in
+        enqueue { [self, pending] previous in
             defer {
                 archivedTakes.remove(pending.session.id)
                 insertingIDs.remove(pending.session.id)
@@ -1739,6 +1804,7 @@ final class DictationController {
     /// A recording that never got going.
     private func fail(_ session: DictationSession, _ error: Error) async {
         Log.app.error("dictation failed: \(String(describing: error), privacy: .public)")
+        scratchpad?.takeEnded(session.id)
         let saving = endTimers()
         await capture.cancel()
         await saving?.value
