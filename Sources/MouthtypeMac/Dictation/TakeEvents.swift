@@ -22,7 +22,7 @@ extension TakeEvent.Outcome {
         switch result.outcome {
         case .unknown:
             switch result.method {
-            case .paste: self = .inserted
+            case .paste, .scratchpad: self = .inserted
             // No text left means the take was forgotten partway through typing, so only part of it went in.
             case .typed: self = result.finalText.isEmpty ? .kept : .inserted
             case .clipboardOnly: self = .kept
