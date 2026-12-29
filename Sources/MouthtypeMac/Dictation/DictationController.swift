@@ -139,8 +139,6 @@ final class DictationController {
     @ObservationIgnored private var terminationCapture: (session: DictationSession, audio: CapturedAudio, keyUpMs: Int)?
     /// Takes whose audio is safely archived, so a failure can say where to find it. Cleared when the take's job ends.
     @ObservationIgnored private var archivedTakes: Set<String> = []
-    /// Takes meant for a password field whose audio a job may still have on disk. Quit removes it.
-    @ObservationIgnored private var secureAudio: Set<String> = []
     @ObservationIgnored private var unsavedQueuedAudio: [String: (session: DictationSession, audio: CapturedAudio, keyUpMs: Int)] = [:]
     @ObservationIgnored private var interruptedDuringStart = false
     /// The screen locked or the Mac went to sleep while the capture was still coming up. The recording ends, undelivered, once it can.
@@ -358,8 +356,6 @@ final class DictationController {
                 guard await pipeline.preserveForTermination(pending.audio, session: pending.session, keyUpMs: pending.keyUpMs) else { return false }
                 unsavedQueuedAudio[pending.session.id] = nil
             }
-            // A job still transcribing would leave its audio behind. Its row is marked, so the next launch scrubs it.
-            for id in secureAudio { pipeline.removeAudio(of: id) }
             undo?.timer.cancel()
             undo = nil
             limitStopped = []
@@ -1133,7 +1129,6 @@ final class DictationController {
         defer {
             if savingCapture { captureFinalizations -= 1 }
             archivedTakes.remove(session.id)
-            secureAudio.remove(session.id)
         }
         do {
             // A capture cut short by the input going away still holds what was said; it goes through like any other.
@@ -1170,9 +1165,8 @@ final class DictationController {
 
     private func captureForProcessing(_ audio: CapturedAudio, session: DictationSession, keyUpMs: Int) async -> AudioFeatures {
         let captured = await pipeline.recordCaptureAndArchive(audio, session: session, keyUpMs: keyUpMs)
-        if session.meantSecure { secureAudio.insert(session.id) }
-        // A paused take is never archived, so it has no saved audio to point at and nothing to preserve at quit.
-        if !session.historyPaused {
+        // A paused or secure take is never archived, so it has no saved audio to point at and nothing to preserve at quit.
+        if !session.historyPaused, !session.meantSecure {
             if captured.durable { archivedTakes.insert(session.id) } else { unsavedQueuedAudio[session.id] = (session, audio, keyUpMs) }
         }
         return captured.features
@@ -1263,7 +1257,7 @@ final class DictationController {
         var cleaned = await pipeline.clean(
             transcribed, inputs: inputs, context: context, clipboard: clipboard, destination: destination,
             appName: session.startFocus?.appName, codingTarget: session.codingTarget,
-            hintNames: hintNames)
+            hintNames: hintNames, secure: session.meantSecure)
         if cleaned.cleanup.ms != nil { cleaned.cleanup.doneMs = pipeline.elapsedMs(since: session) }
         releasePrewarm(session)
         // Cleanup can turn what was said into only a list marker; a send needs words.
@@ -1418,9 +1412,7 @@ final class DictationController {
             || result.outcome == .failed(DeliveryResult.screenAwayReason) || lockedWhileTyping
         // Before anything suspends: the read-back can end while the row is still being written.
         if let id = result.verificationID { verifying[id] = PendingVerification(id: id, session: session, text: result.finalText) }
-        await pipeline.recordInsertion(result, session: session, cleaned: cleaned)
-        // Settled: a delivered take keeps what it has, and a discarded one has none.
-        secureAudio.remove(session.id)
+        await pipeline.recordInsertion(result, session: session, cleaned: cleaned, heldBack: transcribed.heldBack)
         session.report?.note(result, screenAway: screenIsAway || screenHeld(since: awayEpoch))
         reportFinished(session, TakeEvent.Outcome(result), text: result.finalText)
         // Offered corrections store the heard and corrected words, so a paused take isn't watched for them.
@@ -1652,7 +1644,6 @@ final class DictationController {
             defer {
                 archivedTakes.remove(pending.session.id)
                 insertingIDs.remove(pending.session.id)
-                secureAudio.remove(pending.session.id)
             }
             await pipeline.reopen(pending.session)
             showProcessing()
@@ -1889,8 +1880,7 @@ final class DictationController {
 
     /// Saved Recordings lists a failed row that isn't secure. A take whose row never opened has its WAV in the archive only.
     private func savedAudio(for session: DictationSession) -> SavedAudio {
-        // A take meant for a password field has lost its audio by now.
-        guard archivedTakes.contains(session.id), !session.meantSecure else { return .none }
+        guard archivedTakes.contains(session.id) else { return .none }
         return session.rowOpen ? .listed : .unlisted
     }
 
