@@ -101,7 +101,7 @@ extension SettingsView {
         }
     }
 
-    /// Settings modal, Mac: launch at login and updates.
+    /// Settings modal, Mac: launch at login, iCloud sync and updates.
     @ViewBuilder var generalMac: some View {
         SettingsSection(title: "Startup") {
             SettingsRow(.launchAtLogin) {
@@ -120,6 +120,7 @@ extension SettingsView {
                 .accessibilityIdentifier("settings-show-in-dock")
             }
         }
+        if let sync = actions.sync { SyncSettingsSection(sync: sync) }
         if let updater = actions.updater {
             SettingsSection(title: "Updates") {
                 SettingsRow(.autoUpdates) {

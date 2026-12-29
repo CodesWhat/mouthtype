@@ -7,7 +7,7 @@ import Foundation
 /// also tells the data this Mac joined from any that took its place. No records are kept on disk, only which account this Mac
 /// syncs with and the key of the data it joined, so every launch reads everything.
 public actor CloudTransport: SyncTransport {
-    static let stateFileName = "sync-cloud.json"
+    package static let stateFileName = "sync-cloud.json"
     /// The item that holds the name key. It's never a record.
     static let namesItem = "names"
     static let format: Int64 = 1
@@ -94,6 +94,14 @@ public actor CloudTransport: SyncTransport {
             if let state = try loadState(), state.account != account { throw CloudError.accountChanged }
             try await deleteZoneIfThere()
             try removeState()
+        }
+    }
+
+    /// Whether this Mac syncs with an account other than the one signed in. False when it has none yet.
+    public func isForAnotherAccount() async throws -> Bool {
+        try await alone { () async throws -> Bool in
+            guard let state = try loadState() else { return false }
+            return try await accountHash() != state.account
         }
     }
 

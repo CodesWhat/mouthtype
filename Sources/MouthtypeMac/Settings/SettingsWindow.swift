@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor final class SettingsWindow: NSWindowController, NSWindowDelegate {
     let model: SettingsModel
     private let refreshDiagnostics: () -> Void
-    private var actions: SettingsActions
+    private(set) var actions: SettingsActions
     private let reduceTransparency: () -> Bool
     private let fullKeyboardAccess: @MainActor () -> Bool
     private let favicons: SiteFaviconStore
@@ -441,5 +441,7 @@ final class SettingsNSWindow: NSWindow {
     var editPhrasesFile: () -> Void = {}
     var chooseFont: () -> Void = {}
     var updater: AppUpdater?
+    /// Nil in a build without the iCloud entitlement.
+    var sync: SyncSettings?
 
 }

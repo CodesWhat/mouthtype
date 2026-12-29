@@ -16,13 +16,17 @@ struct CloudKitStore: CloudStore {
 
     private var database: CKDatabase { container.privateCloudDatabase }
 
+    /// Whether this build has the iCloud entitlement. Makes no container.
+    static var isEntitled: Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+            let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil)
+        else { return false }
+        return (value as? [String])?.contains(containerID) == true
+    }
+
     /// Nil in a build without the iCloud entitlement, where making the container would crash the app.
     static func make() -> CloudKitStore? {
-        guard let task = SecTaskCreateFromSelf(nil),
-            let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil),
-            (value as? [String])?.contains(containerID) == true
-        else { return nil }
-        return CloudKitStore(container: CKContainer(identifier: containerID))
+        isEntitled ? CloudKitStore(container: CKContainer(identifier: containerID)) : nil
     }
 
     func account() async throws -> String {

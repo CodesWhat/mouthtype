@@ -26,6 +26,14 @@ enum SyncPreference {
     private(set) var status = Status.off
     /// From each runner's last report.
     private(set) var held: [SyncKind: SyncHold] = [:]
+    /// The preference, where a view can watch it.
+    private(set) var isOn: Bool
+    /// No pass may start until a wait ends, whatever asks for one.
+    private(set) var isHeld = false
+    /// The last clean pass of this start. Not saved.
+    private(set) var lastSynced: Date?
+    /// Calls that turn sync on or off, delete or stop, which haven't finished.
+    private var turns = 0
 
     static let startDelay = Duration.seconds(5)
     static let interval = Duration.seconds(30 * 60)
@@ -81,6 +89,17 @@ enum SyncPreference {
         self.librariesChanged = librariesChanged
         self.workspaceNotifications = workspaceNotifications
         self.settingsArea = settingsArea
+        isOn = SyncPreference.isOn(defaults)
+    }
+
+    var isSwitching: Bool { turns > 0 }
+
+    /// Whether this Mac has synced with data that's still in iCloud, as far as it knows.
+    var hasCloudData: Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(CloudTransport.stateFileName).path) }
+
+    private func setOn(_ isOn: Bool) {
+        SyncPreference.set(isOn, in: defaults)
+        self.isOn = isOn
     }
 
     /// An owner let go without `quit` still closes the folder and ends its timers.
@@ -120,7 +139,8 @@ enum SyncPreference {
 
     func turnOn() async {
         try? await inTurn { [self] in
-            SyncPreference.set(true, in: defaults)
+            setOn(true)
+            await startOverIfAccountChanged()
             begin()
         }
     }
@@ -149,6 +169,8 @@ enum SyncPreference {
     }
 
     private func inTurn(_ body: @escaping @MainActor () async throws -> Void) async throws {
+        turns += 1
+        defer { turns -= 1 }
         let previous = lastTurn
         let task = Task {
             await previous?.value
@@ -177,6 +199,7 @@ enum SyncPreference {
         let session = Session(libraries: libraries, settings: settingsRunner, mayApply: mayApply)
         self.session = session
         status = .waiting
+        isHeld = false
         listen(session)
         session.startTimer = timer(Self.startDelay, session) { [weak self] in self?.trigger(session) }
         session.periodic = Task { [weak self, weak session, sleep] in
@@ -190,7 +213,7 @@ enum SyncPreference {
 
     /// The preference goes first, and `off` isn't reported until nothing from the session can still write.
     private func end() async {
-        SyncPreference.set(false, in: defaults)
+        setOn(false)
         if let session {
             self.session = nil
             session.stopListening()
@@ -201,7 +224,21 @@ enum SyncPreference {
             await session.noticing?.value
         }
         held = [:]
+        isHeld = false
+        lastSynced = nil
         status = .off
+    }
+
+    /// Turning sync on with another account signed in starts a first sync there, and leaves the old account's data as it is.
+    /// When it can't tell or can't finish, the first pass says why.
+    private func startOverIfAccountChanged() async {
+        guard session == nil, hasCloudData, let store = makeStore() else { return }
+        let transport = CloudTransport(store: store, folder: folder)
+        do {
+            guard try await transport.isForAnotherAccount() else { return }
+            try await resetMemory(transport)
+            try await transport.forget()
+        } catch {}
     }
 
     /// Each memory goes, and only then may `sync-cloud.json`: without it, memory would be sent into whatever takes the data's
@@ -216,6 +253,7 @@ enum SyncPreference {
     /// iCloud's data was deleted somewhere else, and two looks agree.
     private func stop(_ session: Session, _ message: String) {
         session.isStopping = true
+        isHeld = true
         Task {
             try? await inTurn { [self] in
                 guard session === self.session else { return }
@@ -240,8 +278,24 @@ enum SyncPreference {
         if let session { trigger(session) }
     }
 
+    /// Lets the deletes a held kind showed through. `ids` are only the ones shown, so a batch that has grown is held again.
+    func approve(_ ids: [SyncID]) {
+        guard let session else { return }
+        session.approved.formUnion(ids)
+        trigger(session)
+    }
+
+    /// Brings back what's held as deleted: forgets that kind, and the first sync that follows adds what iCloud has.
+    func putBack(_ kind: SyncKind) {
+        guard let session else { return }
+        session.putBack.insert(kind)
+        session.approved = session.approved.filter { $0.kind != kind }
+        held[kind] = nil
+        trigger(session)
+    }
+
     private func trigger(_ session: Session) {
-        guard session === self.session, !isHeld(session) else { return }
+        guard session === self.session, !isBlocked(session) else { return }
         guard session.pass == nil else {
             session.isAskedAgain = true
             return
@@ -250,12 +304,12 @@ enum SyncPreference {
             repeat {
                 session.isAskedAgain = false
                 await pass(session)
-            } while session.isAskedAgain && session === self.session && !isHeld(session)
+            } while session.isAskedAgain && session === self.session && !isBlocked(session)
             session.pass = nil
         }
     }
 
-    private func isHeld(_ session: Session) -> Bool { session.isHeld || session.isStopping }
+    private func isBlocked(_ session: Session) -> Bool { isHeld || session.isStopping }
 
     private func timer(_ delay: Duration, _ session: Session, _ body: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         Task { [weak self, weak session, sleep] in
@@ -376,11 +430,17 @@ enum SyncPreference {
     private func pass(_ session: Session) async {
         status = .syncing
         rewatchIfReplaced(session)
+        await forgetPutBack(session)
+        guard session === self.session else { return }
         await notice(session).value
         if !session.found.contains(where: { $0.error is CloudError || $0.report?.sendFailure != nil }) {
             for isLibrary in [true, false] {
                 guard session === self.session else { return }
-                if await call(session, isLibrary: isLibrary, { try await $0.sync() }) != nil { break }
+                let approved = session.approved.filter { isLibraryKind($0.kind) == isLibrary }
+                let error = await call(session, isLibrary: isLibrary) { try await $0.sync(approved: approved) }
+                // The runner has them now, and keeps them until a write goes through.
+                session.approved.subtract(approved)
+                if error != nil { break }
             }
         }
         // A notice that was already under way may have done a run that was asked for here.
@@ -389,6 +449,20 @@ enum SyncPreference {
         let found = session.found
         session.found = []
         settle(found, session, isPass: true)
+    }
+
+    private func isLibraryKind(_ kind: SyncKind) -> Bool { stores.contains { $0.syncKind == kind } }
+
+    /// Before anything reads memory for this pass.
+    private func forgetPutBack(_ session: Session) async {
+        guard !session.putBack.isEmpty else { return }
+        await session.noticing?.value
+        while session === self.session, let kind = session.putBack.popFirst() {
+            let isLibrary = isLibraryKind(kind)
+            do { try await (isLibrary ? session.libraries : session.settings).forget(kind) } catch {
+                session.found.append(Outcome(isLibrary: isLibrary, error: error))
+            }
+        }
     }
 
     private func settle(_ outcomes: [Outcome], _ session: Session, isPass: Bool) {
@@ -417,7 +491,9 @@ enum SyncPreference {
         } else if isUnfinished || isPutOff {
             status = .waiting
         } else if isPass, reports.count == 2 {
-            status = .synced(now())
+            let time = now()
+            status = .synced(time)
+            lastSynced = time
         }
 
         let busy = cloud.compactMap { if case .busy(let after) = $0 { after ?? Self.busyDelay } else { nil } }.first
@@ -431,7 +507,7 @@ enum SyncPreference {
             }
         } else if errors.isEmpty, isPass, reports.count == 2 {
             session.retries = 0
-            session.isHeld = false
+            isHeld = false
             session.retry?.cancel()
             session.retry = nil
         }
@@ -453,10 +529,10 @@ enum SyncPreference {
 
     private func wait(_ seconds: Double, _ session: Session, holding: Bool) {
         session.retry?.cancel()
-        session.isHeld = holding
+        isHeld = holding
         session.retry = timer(.seconds(seconds), session) { [weak self] in
             session.retry = nil
-            session.isHeld = false
+            self?.isHeld = false
             self?.trigger(session)
         }
     }
@@ -497,8 +573,9 @@ enum SyncPreference {
         var retries = 0
         /// How many looks in a row found the data deleted.
         var deletions = 0
-        /// No pass until the retry timer ends it. A date would move with the Mac's clock.
-        var isHeld = false
+        /// Held deletes the user let through, and kinds to bring back, for the next pass.
+        var approved: Set<SyncID> = []
+        var putBack: Set<SyncKind> = []
         var isStopping = false
         var fingerprint: Fingerprint?
         var watch: (any DispatchSourceFileSystemObject)?

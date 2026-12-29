@@ -895,7 +895,177 @@ private struct HeldReads: SyncArea {
     }
 }
 
+/// What Settings asks of the owner.
+extension SyncOwnerTests {
+    private func phrase(_ index: Int, on mac: Mac) throws {
+        try mac.phrases.save(original: nil, phrase: Snippet(trigger: "trigger \(index)", expansion: "Text \(index)"))
+    }
+
+    private func removePhrases(_ count: Int, on mac: Mac) throws {
+        for snippet in try mac.phrases.all().prefix(count) { _ = try mac.phrases.remove(snippet) }
+    }
+
+    private func heldIDs(_ kind: SyncKind, on mac: Mac) -> [SyncID] {
+        if case .manyDeletes(let ids) = mac.owner.held[kind] { ids } else { [] }
+    }
+
+    /// Two Macs with the same 20 words and 20 phrases.
+    private func pair() async throws -> (Mac, Mac) {
+        let a = mac(), b = mac()
+        for index in 0..<20 {
+            try a.word("heard \(index)", "Written \(index)")
+            try phrase(index, on: a)
+        }
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        #expect(b.wordList.count == 20 && b.phraseList.count == 20)
+        return (a, b)
+    }
+
+    @Test func approvingSendsOnlyWhatWasShownAndAGrownBatchIsHeldAgain() async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        #expect(shown.count == 14)
+        try removePhrases(2, on: a)
+        a.owner.approve(shown)
+        try await a.idle()
+        #expect(heldIDs(.phrase, on: a).count == 16)
+        try await b.pass()
+        #expect(b.phraseList.count == 20)
+        a.owner.approve(heldIDs(.phrase, on: a))
+        try await a.idle()
+        #expect(a.owner.held.isEmpty)
+        try await b.pass()
+        #expect(b.phraseList.count == 4 && b.wordList.count == 20)
+    }
+
+    @Test func puttingBackRestoresOneKindAndKeepsTheOthers() async throws {
+        let (a, b) = try await pair()
+        try removePhrases(20, on: a)
+        try a.words.removeAll(try a.words.allRules())
+        try await a.pass()
+        #expect(heldIDs(.phrase, on: a).count == 20 && heldIDs(.spelling, on: a).count == 20)
+        a.owner.putBack(.phrase)
+        #expect(a.owner.held[.phrase] == nil)
+        try await a.idle()
+        #expect(a.phraseList.count == 20 && a.wordList.isEmpty)
+        #expect(heldIDs(.spelling, on: a).count == 20 && a.owner.held[.phrase] == nil)
+        try await b.pass()
+        #expect(b.phraseList.count == 20 && b.wordList.count == 20)
+    }
+
+    @Test func puttingBackAStyleKindUsesTheSettingsMemory() async throws {
+        let mac = mac()
+        var styles = AppCleanupStyles()
+        for index in 0..<12 {
+            try styles.set(bundleID: "test.app.\(index)", appName: "App \(index)", style: StylePreset.casual.options)
+        }
+        try styles.save(to: mac.defaults)
+        try await mac.turnOnAndSync()
+        try AppCleanupStyles().save(to: mac.defaults)
+        try await mac.pass()
+        #expect(heldIDs(.appRule, on: mac).count == 12)
+        mac.owner.putBack(.appRule)
+        try await mac.idle()
+        #expect((try AppCleanupStyles.load(mac.defaults)).entries.count == 12)
+        #expect(mac.owner.held.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func aChoiceMadeDuringAPassIsTakenAfterIt(putsBack: Bool) async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        a.owner.trigger()
+        try await until { gate.hasArrived }
+        if putsBack { a.owner.putBack(.phrase) } else { a.owner.approve(shown) }
+        await server.onCall(nil)
+        gate.open()
+        try await a.idle()
+        try await b.pass()
+        #expect(a.phraseList.count == (putsBack ? 20 : 6))
+        #expect(b.phraseList.count == (putsBack ? 20 : 6))
+        #expect(a.owner.held.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func aChoiceMadeWhileTurningOffWritesNothing(putsBack: Bool) async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        a.owner.trigger()
+        try await until { gate.hasArrived }
+        // One already waiting for the pass, and one asked for as sync goes off.
+        if putsBack { a.owner.putBack(.phrase) } else { a.owner.approve(shown) }
+        let off = Task { await a.owner.turnOff() }
+        try await until { !a.owner.isOn }
+        #expect(a.owner.isSwitching)
+        if putsBack { a.owner.putBack(.phrase) } else { a.owner.approve(shown) }
+        await server.onCall(nil)
+        gate.open()
+        await off.value
+        #expect(a.owner.status == .off && !a.owner.isSwitching)
+        let after = a.contents()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(a.contents() == after && a.phraseList.count == 6)
+        try await b.pass()
+        #expect(b.phraseList.count == 20)
+    }
+
+    @Test func offThenOnStartsOverWithANewAccountAndLeavesTheOldOnesData() async throws {
+        let mac = mac()
+        try mac.word("mouth type", "Mouthtype")
+        try await mac.turnOnAndSync()
+        let old = await server.items("me")
+        mac.store.signIn("other")
+        try mac.word("second", "Second")
+        try await mac.pass()
+        #expect(mac.owner.status == .failed(CloudError.accountChanged.localizedDescription))
+        #expect(await server.items("other").isEmpty)
+        await mac.owner.turnOff()
+        try await mac.turnOnAndSync()
+        #expect(mac.isSynced && mac.wordList.count == 2)
+        #expect(await !server.items("other").isEmpty)
+        #expect(await server.items("me") == old)
+    }
+
+    @Test func theOwnerSaysWhenItLastSyncedAndWhetherItsHeld() async throws {
+        let mac = mac()
+        #expect(!mac.owner.isOn && !mac.owner.hasCloudData && mac.owner.lastSynced == nil)
+        try mac.word("mouth type", "Mouthtype")
+        try await mac.turnOnAndSync()
+        let synced = try #require(mac.owner.lastSynced)
+        #expect(mac.owner.isOn && mac.owner.hasCloudData && !mac.owner.isHeld)
+        await server.fail(.changes, .error(.busy(retryAfter: 5)))
+        try await mac.pass()
+        #expect(mac.owner.isHeld && mac.owner.lastSynced == synced)
+        mac.sleeper.fire(.seconds(5))
+        try await until { !mac.owner.isHeld }
+        try await mac.idle()
+        await mac.owner.turnOff()
+        #expect(!mac.owner.isOn && mac.owner.lastSynced == nil && mac.owner.hasCloudData)
+        try await mac.owner.deleteFromCloud()
+        #expect(!mac.owner.hasCloudData)
+    }
+}
+
 @MainActor @Suite(.serialized) struct SyncAppDelegateTests {
+    @Test func settingsHasNoSyncWithoutTheEntitlement() throws {
+        let delegate = AppDelegate.forTesting()
+        #expect(!CloudKitStore.isEntitled && CloudKitStore.make() == nil)
+        #expect(delegate.syncSettings() == nil)
+        #expect(delegate.settingsWindow.actions.sync == nil)
+        let entitled = try #require(delegate.syncSettings(isEntitled: true))
+        #expect(entitled.owner.status == .off)
+        delegate.settingsWindow.close()
+    }
+
     @Test func theSettingsModelBuiltForSyncIsWiredAndMakesNoWindow() throws {
         let delegate = AppDelegate.forTesting()
         #expect(!delegate.settingsModelBuilt && !delegate.settingsWindowBuilt)

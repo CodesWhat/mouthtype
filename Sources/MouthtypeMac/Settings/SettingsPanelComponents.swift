@@ -70,16 +70,22 @@ struct SettingsRow<Controls: View>: View {
     var key: String?
     var info: String?
     var infoIdentifier = ""
+    /// Drawn in place of the catalog's detail, for a line that changes while the page is open.
+    var liveDetail: String?
+    /// A second line under it, never in the failure tone.
+    var note: String?
     @ViewBuilder var controls: () -> Controls
 
     init(
-        _ id: SettingID, key: String? = nil, info: String? = nil, infoIdentifier: String = "",
+        _ id: SettingID, key: String? = nil, info: String? = nil, infoIdentifier: String = "", detail: String? = nil, note: String? = nil,
         @ViewBuilder controls: @escaping () -> Controls
     ) {
         self.id = id
         self.key = key
         self.info = info
         self.infoIdentifier = infoIdentifier
+        liveDetail = detail
+        self.note = note
         self.controls = controls
     }
 
@@ -120,14 +126,18 @@ struct SettingsRow<Controls: View>: View {
                     detail(entry)
                 }
                 .padding(.top, 7).padding(.bottom, 3)
-            } else if !entry.detail.isEmpty {
+            } else if !(liveDetail ?? entry.detail).isEmpty {
                 detail(entry)
+            }
+            if let note {
+                Text(note).font(DesignFont.sans(reading.panelDetail)).foregroundStyle(reading.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     private func detail(_ entry: SettingEntry) -> some View {
-        Text(entry.detail).font(DesignFont.sans(reading.panelDetail)).foregroundStyle(entry.failed ? DesignPalette.danger : reading.secondary)
+        Text(liveDetail ?? entry.detail).font(DesignFont.sans(reading.panelDetail)).foregroundStyle(entry.failed ? DesignPalette.danger : reading.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
