@@ -6825,11 +6825,8 @@ private final class SlowCapture: DictationCapturing {
             if ending != "quit while transcribing" { await rig.controller.waitForProcessing() }
         }
 
-        // Only a read at the release can put the release field in a password field.
-        let released = ["transcription fails", "cancelled while processing", "quit while transcribing", "crash while transcribing"]
-        let secure =
-            kind == "started in a password field" || kind == "started on the lock screen"
-            || (kind == "released in a password field" && released.contains(ending))
+        // Every way of ending a recording reads the field it stopped in, so "released in" covers each ending.
+        let secure = ["started in a password field", "started on the lock screen", "released in a password field"].contains(kind)
         #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !secure)
         #expect(!FileManager.default.fileExists(atPath: archive.partialURL(for: id).path))
         if secure {
@@ -7790,14 +7787,16 @@ private struct RewritingSmart: SmartCleaning {
     // MARK: Reads only the events need
 
     @Test(arguments: ["undo", "insert"])
-    func withNoScriptChosenCancelUndoAndInsertReadNoFocus(path: String) async {
+    func withNoScriptChosenOnlyTheEndOfATakeReadsFocus(path: String) async {
         let rig = Rig()
         _ = watch(rig)
         rig.controller.wantsTakeEvents = { false }
         await endForLater(rig, path)
+        // Whether it ended in a password field matters with no script too.
+        #expect(rig.log.all.filter { $0 == "inserter.identity" }.count == 1)
         await runAgain(rig, path)
         #expect(rig.inserter.delivered == ["Hello world."])
-        #expect(!rig.log.contains("inserter.identity"))
+        #expect(rig.log.all.filter { $0 == "inserter.identity" }.count == 1)
     }
 
     @Test(arguments: ["undo", "insert"])

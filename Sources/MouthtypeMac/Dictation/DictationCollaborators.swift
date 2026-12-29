@@ -29,6 +29,8 @@ protocol DictationCapturing: AnyObject {
     /// `stopSalvaging` for a caller that blocks the main actor next: the stop doesn't wait for the main actor, so the
     /// microphone isn't held open meanwhile.
     func beginStopSalvaging() -> Task<CapturedAudio, any Error>
+    /// `stop` for the same kind of caller.
+    func beginStop() -> Task<CapturedAudio, any Error>
     /// What the recording in progress has captured from sample `offset` on, at most `maxCount` samples of it.
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float]
     func previewSnapshot(maxSamples: Int) async -> PreviewAudio
@@ -44,6 +46,8 @@ extension DictationCapturing {
     func stopSalvaging() async throws -> CapturedAudio { try await stop() }
     /// For fakes: this one does wait for the main actor. A real capture gives its own.
     func beginStopSalvaging() -> Task<CapturedAudio, any Error> { Task { try await stopSalvaging() } }
+    /// Runs as far as its first wait before returning, so the stop is under way however long the caller then blocks.
+    func beginStop() -> Task<CapturedAudio, any Error> { Task.immediate { try await stop() } }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] { [] }
     func partialSamples(from offset: Int) async -> [Float] { await partialSamples(from: offset, maxCount: .max) }
     var onInterrupted: (@MainActor () -> Void)? {
@@ -196,6 +200,14 @@ protocol DictationInserting: AnyObject {
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
         sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult
+    /// Like the delivery with a `hold`, also never pasting or typing while `keepOut` answers true for the process the keys
+    /// would go to: the text then waits on a Copy card. A take that would only be left on the clipboard still is.
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?, keepOut: (@MainActor (pid_t?) -> Bool)?
+    ) async -> DeliveryResult
+    /// The focused element with its role, under a short budget.
+    func snapshotField() -> FocusSnapshot
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
     /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
@@ -240,6 +252,14 @@ extension DictationInserting {
     ) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?, keepOut: (@MainActor (pid_t?) -> Bool)?
+    ) async -> DeliveryResult {
+        await deliver(
+            text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, sawSecureInput: sawSecureInput, hold: hold)
+    }
+    func snapshotField() -> FocusSnapshot { snapshotFocus() }
     func secureDestination() -> FocusSnapshot? { nil }
     func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot { snapshotIdentity() }
     func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? { secureDestination() }
@@ -260,6 +280,22 @@ extension DictationInserting {
         let read = clipboardReader()
         return await BoundedBackgroundRead.run(budget: budget, timedOut: nil, queue: clipboardQueue ?? .global(qos: .userInitiated)) { _ in read() }
     }
+}
+
+/// The Scratchpad as a dictation sees it.
+@MainActor
+protocol ScratchpadReceiving: AnyObject {
+    /// The app is active, the pad's window is key with no sheet, and its editor has focus.
+    var hasFocus: Bool { get }
+    /// Moves on at Clear and when the window closes. A take from before goes to a Copy card.
+    var generation: Int { get }
+    var context: InsertionContext? { get }
+    /// Adds `text` after what is there. False when AppKit refuses the edit.
+    func insert(_ text: String) -> Bool
+    /// A take is on its way to the pad.
+    func takeStarted(_ id: String)
+    /// The take is over, wherever it went.
+    func takeEnded(_ id: String)
 }
 
 @MainActor
@@ -381,11 +417,13 @@ final class MicCapture: DictationCapturing {
     }
     func stop() async throws -> CapturedAudio { try await stop(salvaging: false) }
     func stopSalvaging() async throws -> CapturedAudio { try await stop(salvaging: true) }
-    func beginStopSalvaging() -> Task<CapturedAudio, any Error> {
+    func beginStopSalvaging() -> Task<CapturedAudio, any Error> { beginStop(salvaging: true) }
+    func beginStop() -> Task<CapturedAudio, any Error> { beginStop(salvaging: false) }
+    private func beginStop(salvaging: Bool) -> Task<CapturedAudio, any Error> {
         guard let held else { return Task { throw CaptureError.notRecording } }
         // The claim is read here. The stop itself runs on the capture's actor and never needs the main actor.
         let capture = capture
-        let stop = Task.detached(priority: Task.currentPriority) { try await capture.stop(held, salvaging: true) }
+        let stop = Task.detached(priority: Task.currentPriority) { try await capture.stop(held, salvaging: salvaging) }
         return Task { try settle(held, await stop.result) }
     }
     func partialSamples(from offset: Int, maxCount: Int) async -> [Float] {
