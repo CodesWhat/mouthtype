@@ -58,7 +58,8 @@ import Observation
     func setShelfHidden(_ value: Bool) {
         store.setShelfHidden(value)
         isShelfHidden = value
-        if value { clearSeenFlags() } else { shelfShown() }
+        // Expanding marks nothing: the shelf may be out of sight, and says so itself once it isn't.
+        if value { clearSeenFlags() }
     }
 
     /// The expanded shelf is on screen, so what it shows is recorded as seen and needs no toast. The tiles keep their NEW tag until
