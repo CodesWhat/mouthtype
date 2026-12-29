@@ -61,7 +61,7 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
         let blocks = MeetingNotes.blocks(of: transcript)
         #expect(spoken(blocks) == words)
         #expect(blocks.allSatisfy { TextMetrics.wordCount($0.text) <= MeetingNotes.blockWords })
-        #expect(blocks.count >= 7 && blocks.dropLast().allSatisfy { TextMetrics.wordCount($0.text) > 2_500 })
+        #expect(blocks.count >= 14 && blocks.dropLast().allSatisfy { TextMetrics.wordCount($0.text) > 1_300 })
         // Turns that fit are never cut.
         #expect(blocks.flatMap(\.pieces).count == turns.count)
 
@@ -81,7 +81,7 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
         let words = numbered(9_000)
         let blocks = MeetingNotes.blocks(of: turn(3, words))
         #expect(spoken(blocks) == words)
-        #expect(blocks.count == 4 && blocks.allSatisfy { TextMetrics.wordCount($0.text) <= MeetingNotes.blockWords })
+        #expect(blocks.count == 7 && blocks.allSatisfy { TextMetrics.wordCount($0.text) <= MeetingNotes.blockWords })
         #expect(blocks.allSatisfy { $0.pieces.allSatisfy { $0.speaker == "Speaker 3" } })
         #expect(blocks.allSatisfy { $0.pieces.last?.words.last?.hasSuffix(".") == true })
     }
@@ -158,6 +158,11 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
         #expect(!merge.system.contains("ACTION ITEMS") && !merge.system.lowercased().contains("action item"))
     }
 
+    @Test func itemsThatDifferByMoreThanTheirSentenceEndAreBothKept() {
+        let items = ["Ana updates C.", "Ana updates C#.", "ana updates c#!", "Ana updates C \u{2026}", "Bo ships (v2)", "Bo ships (v2"]
+        #expect(MeetingNotes.unrepeated(items) == ["Ana updates C.", "Ana updates C#.", "Bo ships (v2)", "Bo ships (v2"])
+    }
+
     @Test(arguments: [false, true])
     func aMergeThatFailsTwiceLeavesTheBlockSummariesInOrder(truncated: Bool) async throws {
         let model = ScriptedNotesModel { number, prompt in
@@ -203,7 +208,8 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
 
     @Test(arguments: [
         "", "We met.", "SUMMARY", "Here you go:\nSUMMARY\nWe met.", "SUMMARY\n- We met.", "SUMMARY\nWe met.\nACTION ITEMS\nNONE",
-        "SUMMARY\nWe met.\n## Action items", "SUMMARY\nWe\u{1B}met.", "SUMMARY\n[[MT-NOTES-1-END]]",
+        "SUMMARY\nWe met.\n## Action items", "SUMMARY\nWe\u{1B}met.", "SUMMARY\n[[MT-NOTES-1-END]]", "SUMMARY\nSUMMARY\nWe met.",
+        "SUMMARY\nWe met.\n**Summary:**\nThen left.",
     ])
     func anythingElseIsNotAMergeReply(output: String) {
         #expect(MeetingNotesPrompt.parseSummary(output) == nil)
@@ -329,11 +335,11 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
 
     @Test func theAllowanceCoversASlowMacAndGrowsWithWhatIsRead() {
         let short = MeetingNotesPrompt.block("Speaker 1: Hello.")
-        let long = MeetingNotesPrompt.block(turn(1, numbered(2_998)))
+        let long = MeetingNotesPrompt.block(turn(1, numbered(1_498)))
         #expect(short.maxOutputTokens == 1_024 && long.maxOutputTokens == 1_024)
         // 14 ms a token is what Thorough was measured at; three times that over the whole output still fits.
         #expect(short.timeLimit > .milliseconds(14 * 3 * 1_024))
-        #expect(long.timeLimit > short.timeLimit + .seconds(120) && long.timeLimit < .seconds(240))
+        #expect(long.timeLimit > short.timeLimit + .seconds(60) && long.timeLimit < .seconds(240))
     }
 
     private struct Guess: LanguageDetector {

@@ -118,7 +118,7 @@ public struct MeetingNotesPrompt: Sendable, Equatable, Hashable {
     public static func parseSummary(_ output: String) -> String? {
         guard let lines = lines(of: output), let first = lines.first, heading(first) == "summary" else { return nil }
         let summary = lines.dropFirst()
-        guard !summary.isEmpty, summary.allSatisfy({ listed($0) == nil && heading($0) != "action items" }) else { return nil }
+        guard !summary.isEmpty, summary.allSatisfy({ listed($0) == nil && !["summary", "action items"].contains(heading($0)) }) else { return nil }
         return summary.joined(separator: "\n")
     }
 
