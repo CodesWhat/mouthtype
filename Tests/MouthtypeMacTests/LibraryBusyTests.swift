@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import MouthtypeTestSupport
 import Testing
+import os
 @testable import MouthtypeCore
 @testable import MouthtypeMac
 
@@ -61,5 +62,34 @@ struct HeldLock {
         #expect(editor.importError == busy && editor.showingImport && editor.canImport)
         editor.confirmImport()
         #expect(!editor.showingImport && editor.items.map(\.written) == ["Sean"])
+    }
+
+    /// A plain `open` of a pipe waits for a writer.
+    @Test func aPipeForALockIsntWaitedOn() throws {
+        let folder = try folder()
+        let path = folder.appendingPathComponent(LibraryLock.fileName).path
+        #expect(mkfifo(path, 0o600) == 0)
+        // An `open` that waits would hang here, so write to it in the end and fail.
+        let isRescued = OSAllocatedUnfairLock(initialState: false)
+        // Sendable, so it doesn't inherit the suite's main actor and trap on the other queue.
+        let unblock: @Sendable () -> Void = {
+            let writer = open(path, O_WRONLY | O_NONBLOCK)
+            guard writer >= 0 else { return }
+            isRescued.withLock { $0 = true }
+            close(writer)
+        }
+        let rescue = DispatchWorkItem(block: unblock)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: rescue)
+        defer { rescue.cancel() }
+        #expect(LibraryLock.required(in: folder) { true } == nil)
+        #expect(!isRescued.withLock { $0 })
+    }
+
+    /// A folder can be locked as a file can.
+    @Test func aFolderForALockIsntTaken() throws {
+        let folder = try folder()
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent(LibraryLock.fileName), withIntermediateDirectories: true)
+        #expect(LibraryLock.required(in: folder) { true } == nil)
+        #expect(try LibraryLock.saving(in: folder) { true })
     }
 }

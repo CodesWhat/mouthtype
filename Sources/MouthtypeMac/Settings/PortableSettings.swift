@@ -821,7 +821,7 @@ import MouthtypeCore
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
             toggle(
                 "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,
-                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1) }),
+                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1, isSeen: false) }),
         ]
     }
 

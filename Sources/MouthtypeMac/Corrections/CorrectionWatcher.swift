@@ -377,6 +377,7 @@ final class CorrectionWatcher: CorrectionObserving {
         active = nil
         // The card goes down as declined when the save fails. One the lock kept out wasn't a no, so the pair can be offered again.
         let resolution = isKeptOut ? .replaced : ended
+        if isKeptOut { ledger.clearCooldown(current.offer.kind, heard: current.offer.pair.heard, corrected: current.offer.pair.corrected) }
         isKeptOut = false
         let accepted: Bool? =
             switch resolution {

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import MouthtypeTestSupport
 import Testing
+import os
 @testable import MouthtypeMac
 
 @MainActor
@@ -92,6 +93,22 @@ import Testing
         #expect(TextFontPreference.current(defaults) == .systema)
         defaults.set("bogus", forKey: TextFontPreference.key)
         #expect(TextFontPreference.current(defaults) == .systema)
+    }
+
+    /// The choice and the family are saved apart, and nothing read between them may be a font nobody chose.
+    @Test func choosingAFamilyNeverReadsAsTheOldOne() {
+        let defaults = TestDefaults.make("TypographyOrder")
+        TextFontPreference.set(.custom("Menlo"), in: defaults)
+        TextFontPreference.set(.system, in: defaults)
+        let seen = OSAllocatedUnfairLock(initialState: [String]())
+        let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in
+            let title = TextFontPreference.current(defaults).title
+            seen.withLock { $0.append(title) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        TextFontPreference.set(.custom("Avenir Next"), in: defaults)
+        let titles = seen.withLock { $0 }
+        #expect(titles.last == "Avenir Next" && titles.allSatisfy { $0 == "System" || $0 == "Avenir Next" }, "\(titles)")
     }
 
     @Test func theTextFontMenuListsTheChoicesAndAppliesAPick() throws {

@@ -25,7 +25,8 @@ public struct SyncReport: Sendable, Equatable {
 }
 
 /// Runs sync over one area, following the order `SyncPlan` documents. Runs and notices never overlap, so nothing else saves
-/// memory while one of them waits on the area or iCloud.
+/// memory while one of them waits on the area. The one exception is while a run waits on iCloud: a notice is taken in then, and
+/// the run waits for it before it reads memory again.
 public actor SyncRunner {
     public static let retryLimit = 3
 
@@ -50,6 +51,9 @@ public actor SyncRunner {
     private var isAskedAgain = false
     private var isNoticeDue = false
     private var isOff = false
+    /// The run is waiting on `fetch` or `send`, the only time a notice may be taken in during it.
+    private var isWaiting = false
+    private var waitingNotice: Task<Void, Never>?
     /// Goes up when what a run started from no longer holds, and that run ends at its next step.
     private var generation = 0
 
@@ -100,13 +104,19 @@ public actor SyncRunner {
     }
 
     /// Takes in what's changed here without iCloud, so an edit keeps its time while there's no connection. It counts as a run:
-    /// during one it asks for another, and a run asked for while it reads follows it.
+    /// during one it asks for another, and a run asked for while it reads follows it. While a run waits on iCloud it's also taken
+    /// in at once.
     public func notice(approved: Set<SyncID> = []) async throws {
         guard !isOff else { return }
         self.approved.formUnion(approved)
         isNoticeDue = true
         if isRunning {
             isAskedAgain = true
+            // One already being taken in goes round again for this call, so it isn't waited for here.
+            if isWaiting, waitingNotice == nil {
+                takeWaitingNotice()
+                await waitingNotice?.value
+            }
             return
         }
         isRunning = true
@@ -131,13 +141,40 @@ public actor SyncRunner {
         isNoticeDue = false
         do {
             var memory = try file.load()
+            // Taken before the read, which can wait for the library lock while another Mac makes a later edit. Not taken in
+            // `notice()`, or a retry would date a newer edit with an old time.
+            let readAt = now()
             if let local = try await read(&memory, since: started) {
-                try file.save(memory.noticing(local, now: now(), approved: approved))
+                try file.save(memory.noticing(local, now: readAt, approved: approved))
             }
         } catch {
             isNoticeDue = true
             throw error
         }
+    }
+
+    /// Takes in what's due while the run waits, so an edit made during a slow fetch or send keeps its own time. It stays due for
+    /// the next trip to iCloud too, which also reports what fails here.
+    private func takeWaitingNotice() {
+        let started = generation
+        waitingNotice = Task {
+            while isWaiting, isNoticeDue {
+                do { try await takeNotice() } catch { break }
+            }
+            if generation == started { isNoticeDue = true }
+            waitingNotice = nil
+        }
+    }
+
+    /// Waits on iCloud, and then for any notice taken in meanwhile, so memory is never saved over from an older copy.
+    private func waitingOnCloud<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        isWaiting = true
+        if isNoticeDue { takeWaitingNotice() }
+        let result: Result<T, any Error>
+        do { result = .success(try await body()) } catch { result = .failure(error) }
+        isWaiting = false
+        await waitingNotice?.value
+        return try result.get()
     }
 
     /// Nothing runs until `turnOn()`, and a run in progress ends at its next step. The memory stays, so what's deleted while
@@ -173,7 +210,7 @@ public actor SyncRunner {
             try await takeNotice()
             guard !isOff, generation == started else { return report }
             let remote: [SyncID: SyncRecord]
-            do { remote = try await transport.fetch() } catch {
+            do { remote = try await waitingOnCloud { try await transport.fetch() } } catch {
                 guard generation == started else { return report }
                 throw error
             }
@@ -210,7 +247,9 @@ public actor SyncRunner {
             var accepted: Set<SyncID> = []
             var sendError: String?
             if !plan.sends.isEmpty {
-                do { accepted = try await transport.send(plan.sends) } catch { sendError = error.localizedDescription }
+                do { accepted = try await waitingOnCloud { try await transport.send(plan.sends) } } catch {
+                    sendError = error.localizedDescription
+                }
             }
             // Turned off or reset while sending. Not saving is as safe as a lost reply.
             guard generation == started else { return report }

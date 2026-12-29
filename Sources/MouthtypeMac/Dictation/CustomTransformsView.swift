@@ -7,6 +7,7 @@ struct CustomTransformsList: View {
     @Bindable var editor: CustomTransformEditor
     var undo: DeleteUndo
     @Binding var sheetOpen: Bool
+    @State private var sheetUp = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -39,6 +40,18 @@ struct CustomTransformsList: View {
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             CustomTransformSheet(editor: editor, undo: undo) { sheetOpen = false }
+                .onAppear { sheetUp = true }
+                .onDisappear {
+                    sheetUp = false
+                    editor.endEditing()
+                }
+        }
+        // A list that goes before its sheet is up gets no `onDisappear` from the sheet. The parent keeps `sheetOpen`, so it's shut
+        // too, or coming back would open a sheet over an editor that isn't editing.
+        .onDisappear {
+            guard !sheetUp else { return }
+            sheetOpen = false
+            editor.endEditing()
         }
     }
 

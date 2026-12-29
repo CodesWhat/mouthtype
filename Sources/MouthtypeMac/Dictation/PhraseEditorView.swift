@@ -32,6 +32,8 @@ struct PhraseEditorView: View {
     @State var undo = DeleteUndo()
     @State private var picked: Tab?
     @State private var sheetOpen = false
+    /// True while the phrase sheet is on screen, which `sheetOpen` says before it is.
+    @State private var sheetUp = false
     @State private var customSheetOpen = false
 
     private var tab: Tab { picked ?? startTab }
@@ -56,8 +58,18 @@ struct PhraseEditorView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { DeleteUndoBar(undo: undo) }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
             PhraseFormSheet(editor: editor, undo: undo) { sheetOpen = false }
+                .onAppear { sheetUp = true }
+                // `onDismiss` doesn't run when the page goes from under the sheet.
+                .onDisappear {
+                    sheetUp = false
+                    editor.endEditing()
+                }
         }
-        .onDisappear { undo.dismiss() }
+        .onDisappear {
+            undo.dismiss()
+            // The sheet's own doesn't run if the page goes before it's up.
+            if !sheetUp { editor.endEditing() }
+        }
     }
 
     @ViewBuilder private var actions: some View {
