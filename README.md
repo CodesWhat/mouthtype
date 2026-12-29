@@ -232,7 +232,7 @@ High-level themes only, with no dates. [`CHANGELOG.md`](CHANGELOG.md) has per-re
 | **0.13.x** ✅ | Local speech and recovery | Speaker labels for files, setup improvements and recovery tools |
 | **0.14.x** ✅ | Dictation and automation | Pause and resume a take, try different settings on saved audio, edit the last take by voice, translate dictation, queue longer files and transcribe files from the command line |
 | **0.15** planned | Sync | Optionally sync spellings, phrases, Style rules and settings through private iCloud. Audio and history stay local |
-| **0.16** planned | Meetings and history | Capture meeting notes locally from the mic and system audio without a bot, ask about saved takes and mark up a screenshot while dictating |
+| **0.16** planned | Meetings | Capture meeting notes locally from the mic and system audio without a bot |
 | **Linux** planned | Desktop packages | Test installation and upgrades across supported desktops before publishing binaries |
 
 **Still open:** fresh-install, VoiceOver, and Bluetooth and USB microphone verification, and wider app-compatibility testing. See [known limits](https://docs.mouthtype.app/reference/known-limits/).

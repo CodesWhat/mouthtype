@@ -204,15 +204,6 @@ func handleTapEvent(type: CGEventType, event: CGEvent, context: TapContext) -> U
         }
         return Unmanaged.passUnretained(event)
     }
-    // The trigger key reaches Mouthtype through Carbon. Here it isn't typing, so it's passed on and not counted.
-    if type != .flagsChanged, let sample = TapSample(type: type, event: event),
-        context.shared.isTriggerKey(
-            sample, shortcut: context.shortcut,
-            shortcutDown: context.shared.hotkeyHeld.load(ordering: .relaxed)
-                || context.shared.pending.withLock { $0[sample.keyCode] != nil })
-    {
-        return Unmanaged.passUnretained(event)
-    }
     if context.role == .flags, type == .keyDown {
         if let sample = TapSample(type: type, event: event) { context.countPassiveKey(sample) }
         return Unmanaged.passUnretained(event)

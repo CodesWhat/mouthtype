@@ -9,10 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- On Mac, dictate with a foot pedal or macro key that sends F13 to F18 or F20, while Fn or your shortcut keeps working. Choose it under Settings > General > Pedal or key.
-
 ### Changed
 
 - On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.

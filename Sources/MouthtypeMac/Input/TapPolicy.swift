@@ -13,8 +13,6 @@ enum TapRole: Hashable, Sendable {
 enum TapMessage: Sendable {
     case sample(TapRole, TapSample)
     case mouse(MouseSample)
-    /// From Carbon, not a tap, stamped when it arrived and with the registration it came from.
-    case triggerKey(down: Bool, timestamp: UInt64, registration: Int)
     case disabled(TapRole)
 }
 
@@ -171,8 +169,6 @@ final class TapShared: Sendable {
     let hotkeyHeld = Atomic<Bool>(false)
     let pending = Mutex<[UInt16: TapPending]>([:])
     let shortcutMatcher = Mutex(ShortcutMatcher())
-    /// The key code Carbon holds for the trigger key, or -1.
-    let triggerKeyCode = Atomic<Int>(-1)
     // Counters for the self-test.
     let swallowed = Atomic<Int>(0)
     let emulated = Atomic<Int>(0)
@@ -185,16 +181,6 @@ final class TapShared: Sendable {
     /// The input count, or nil when the taps can't vouch for it.
     var userInputGeneration: UInt64? {
         inputTracked.load(ordering: .relaxed) ? userInput.load(ordering: .relaxed) : nil
-    }
-
-    /// The trigger key's own events. macOS reports them through Carbon, so what the taps see of it isn't typing.
-    func isTriggerKey(_ sample: TapSample, shortcut: DictationShortcut?, shortcutDown: @autoclosure () -> Bool) -> Bool {
-        guard sample.kind != .flagsChanged, Int(sample.keyCode) == triggerKeyCode.load(ordering: .relaxed) else { return false }
-        // When the shortcut is this key with modifiers, only the bare key is the trigger's.
-        guard let shortcut, shortcut.keyCode == sample.keyCode else { return true }
-        // The Fn flag is masked out: function keys carry it on their own.
-        let modifiers = DictationShortcut.modifierMask & ~CGEventFlags.maskSecondaryFn.rawValue
-        return sample.flags & modifiers == 0 && !shortcutDown()
     }
 
     func reset() {

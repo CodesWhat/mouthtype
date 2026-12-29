@@ -3924,21 +3924,20 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
     }
 
-    /// The Fn key, the mouse button and the trigger key on one controller: a second press during a hold adds nothing.
-    @Test(arguments: TriggerKeyTests.Presser.allCases, TriggerKeyTests.Presser.allCases)
-    func overlappingPressesMakeOneTake(first: TriggerKeyTests.Presser, second: TriggerKeyTests.Presser) async throws {
+    /// The Fn key and the mouse button on one controller: a second press during a hold adds nothing.
+    @Test(arguments: MouseHoldTests.Presser.allCases, MouseHoldTests.Presser.allCases)
+    func overlappingPressesMakeOneTake(first: MouseHoldTests.Presser, second: MouseHoldTests.Presser) async throws {
         guard first != second else { return }
         for ownerLetsGoFirst in [true, false] {
             let rig = Rig()
             let time = TestCell(keyDown)
-            let (service, trigger, consumer) = try holdingTheTriggerKey(rig, time: time)
+            let (service, consumer) = try holdingFnAndTheMouse(rig, time: time)
             defer { service.stop(); consumer.cancel() }
-            func set(_ presser: TriggerKeyTests.Presser, down: Bool, at nanos: UInt64) async {
+            func set(_ presser: MouseHoldTests.Presser, down: Bool, at nanos: UInt64) async {
                 time.value = nanos
                 switch presser {
                 case .shortcut: queueFn(service, down: down, at: nanos)
                 case .mouse: service.process(mouse: .init(isDown: down, flags: 0, timestamp: nanos))
-                case .key: down ? trigger.press() : trigger.release()
                 }
                 await handled(service, rig)
             }
@@ -3978,29 +3977,6 @@ private final class FakeCorrections: CorrectionObserving {
         }
     }
 
-    /// The key's release comes from Carbon and Fn from a tap. An Fn press that came first still lands in the key's hold.
-    @Test func anFnPressQueuedBeforeTheKeysReleaseAddsNoTake() async throws {
-        let rig = Rig()
-        let time = TestCell(keyDown)
-        let (service, trigger, consumer) = try holdingTheTriggerKey(rig, time: time)
-        defer { service.stop(); consumer.cancel() }
-        trigger.press()
-        await handled(service, rig)
-        await rig.until { rig.log.contains("capture.start") }
-        await rig.settle()
-        time.value = keyUp
-        queueFn(service, down: true, at: keyUp)
-        trigger.release()
-        queueFn(service, down: false, at: keyUp)
-        await handled(service, rig)
-        await rig.until { rig.controller.phase != .recording }
-        await rig.controller.waitForProcessing()
-        await rig.settle()
-        #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
-        #expect(rig.inserter.delivered == ["Hello world."])
-        #expect(rig.controller.phase == .idle)
-    }
-
     /// A take can end on the controller after the next one has already locked on the hotkey side.
     @Test func endingOneLockedTakeLeavesTheNextOnesLockOn() async throws {
         let rig = Rig()
@@ -4008,7 +3984,7 @@ private final class FakeCorrections: CorrectionObserving {
         system.isProcessTrusted = true
         let service = HotkeyService(
             options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
-            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+            escapeKeys: FakeHotKeys())
         try service.start()
         rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
         rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
@@ -4035,7 +4011,7 @@ private final class FakeCorrections: CorrectionObserving {
         system.isProcessTrusted = true
         let service = HotkeyService(
             options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
-            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+            escapeKeys: FakeHotKeys())
         try service.start()
         rig.controller.canStartRecording = { false }
         rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
@@ -4057,7 +4033,7 @@ private final class FakeCorrections: CorrectionObserving {
         system.isProcessTrusted = true
         let service = HotkeyService(
             options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
-            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+            escapeKeys: FakeHotKeys())
         try service.start()
         let ended = TestCell<[UInt64]>([])
         rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
@@ -4101,8 +4077,7 @@ private final class FakeCorrections: CorrectionObserving {
         let system = UntrustedSystem()
         system.isProcessTrusted = true
         let service = HotkeyService(
-            options: .init(), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(), escapeKeys: FakeHotKeys(),
-            triggerKeys: FakeHotKeys())
+            options: .init(), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(), escapeKeys: FakeHotKeys())
         try service.start()
         rig.controller.canStartRecording = { false }
         rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
@@ -4131,7 +4106,7 @@ private final class FakeCorrections: CorrectionObserving {
         system.isProcessTrusted = true
         let service = HotkeyService(
             options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
-            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+            escapeKeys: FakeHotKeys())
         try service.start()
         rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
         rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
@@ -4152,18 +4127,17 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(!service.holdsLockedTake)
     }
 
-    /// The taps up, with the middle mouse button and F13, wired to the controller as the app wires it.
-    private func holdingTheTriggerKey(_ rig: Rig, time: TestCell<UInt64>) throws -> (HotkeyService, FakeHotKeys, Task<Void, Never>) {
-        let trigger = FakeHotKeys()
+    /// The taps up, with the middle mouse button, wired to the controller as the app wires it.
+    private func holdingFnAndTheMouse(_ rig: Rig, time: TestCell<UInt64>) throws -> (HotkeyService, Task<Void, Never>) {
         let system = UntrustedSystem()
         system.isProcessTrusted = true
         let service = HotkeyService(
-            options: .init(mouseTrigger: .middle, triggerKey: .f13), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
-            escapeKeys: FakeHotKeys(), triggerKeys: trigger, now: { time.value })
+            options: .init(mouseTrigger: .middle), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), now: { time.value })
         try service.start()
         rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
         rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
-        return (service, trigger, Task { @MainActor in await rig.controller.consume(service.events) })
+        return (service, Task { @MainActor in await rig.controller.consume(service.events) })
     }
 
     /// Fn as a tap reports it: in the stream, handled when the service gets to it.
