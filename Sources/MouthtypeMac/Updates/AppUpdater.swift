@@ -26,12 +26,15 @@ struct UpdateInstallHold: Equatable {
     var scratchpad = false
     /// A meeting that is starting or recording.
     var meeting = false
+    var unsavedNames = false
 
     /// What the user has to do before the install can go. Nil when nothing holds it.
     var advice: String? {
+        // The sheet the names are in is on top, so their line comes first and takes the place of the files line.
+        let names = unsavedNames ? "Save or close the speaker names before the update installs." : nil
         let pad = scratchpad ? "Copy what you need from the Scratchpad and clear it before the update installs." : nil
         let call = meeting ? "Stop the meeting recording before the update installs." : nil
-        let lines = [call, filesAdvice, pad].compactMap { $0 }
+        let lines = [names, call, unsavedNames ? nil : filesAdvice, pad].compactMap { $0 }
         return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 

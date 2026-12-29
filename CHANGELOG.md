@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Make notes on the transcript writes a summary and action items with the Thorough model, on your Mac. The transcript and notes are saved, and the Meetings menu opens earlier ones. Delete meeting removes one, and Clear history removes them all.
 - On Mac, a Scratchpad window to dictate or type into, opened from the menu. Its text isn't saved; takes you dictate go to History as usual.
 - On Mac, dictate with a foot pedal or macro key that sends F13 to F18 or F20, while Fn or your shortcut keeps working. Choose it under Settings > General > Pedal or key.
+- Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript.
 
 ### Changed
 
