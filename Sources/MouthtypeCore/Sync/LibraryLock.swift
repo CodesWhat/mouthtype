@@ -44,8 +44,15 @@ public enum LibraryLock {
     private static func acquire(_ folder: URL, waiting limit: Duration) -> Attempt {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // `flock` needs no write access, so a lock file that lost its write permission still locks.
-        let descriptor = open(folder.appendingPathComponent(fileName).path, O_RDONLY | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        // Without `O_NONBLOCK` a pipe here would hold `open`, often on the main thread, until something wrote to it.
+        let path = folder.appendingPathComponent(fileName).path
+        let descriptor = open(path, O_RDONLY | O_CREAT | O_CLOEXEC | O_NONBLOCK, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { return .unavailable }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(descriptor)
+            return .unavailable
+        }
         let clock = ContinuousClock()
         let deadline = clock.now + limit
         var onContention = onContention

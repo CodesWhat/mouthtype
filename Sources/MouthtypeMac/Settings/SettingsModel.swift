@@ -72,6 +72,13 @@ struct InputChange {
     @ObservationIgnored private var draftsStarted = 0
     /// Counts the style edits that couldn't be saved. `appStylesError` can still show an earlier one's.
     @ObservationIgnored private var refusedStyleEdits = 0
+    /// What's typed in the spoken send phrases field and not saved yet. Here and not in the view, so an import or sync waits for it.
+    var spokenSendDraft: String?
+    /// False while spoken send is off, which hides the field.
+    var hasSpokenSendDraft: Bool {
+        guard spokenSendEnabled, let spokenSendDraft else { return false }
+        return SendAfterInsertSettings.phrases(typed: spokenSendDraft) != spokenSendPhrases
+    }
     var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
     /// The editor whose row Style should open, after Keep Editing.
     var revealedInstructions: String?
@@ -97,6 +104,9 @@ struct InputChange {
 
     /// Forgets the drafts saving wouldn't change anything with, for `editor` or for all of them.
     func dropUnchangedDrafts(_ editor: String? = nil) {
+        if editor == nil, let draft = spokenSendDraft, SendAfterInsertSettings.phrases(typed: draft) == spokenSendPhrases {
+            spokenSendDraft = nil
+        }
         instructionDrafts = instructionDrafts.filter { $0.value.isChange || (editor != nil && $0.key != editor) }
     }
 
@@ -320,6 +330,13 @@ struct InputChange {
         case spelling, phrase, customTransform
         /// Cleanup instructions, with where they are.
         case instructions(String)
+    }
+
+    /// A word, phrase or transform is open in its editor or has unsaved changes. For sync, which should leave the libraries alone
+    /// and hold its notices while this is true.
+    var isEditingLibrary: Bool {
+        spellings.map { $0.isEditing || $0.isDirty } == true || phrases.map { $0.isEditing || $0.isDirty } == true
+            || customTransforms.map { $0.isEditing || $0.isDirty } == true
     }
 
     /// The draft closing or quitting would lose, if any.
@@ -706,10 +723,13 @@ struct InputChange {
         mouseTrigger = MouseTriggerPreference.current(defaults)
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
-        if savedLanguage != dictationLanguage {
-            dictationLanguage = savedLanguage
-            onDictationLanguageChanged(savedLanguage)
-        }
+        let savedList = DictationLanguageSetting.candidates(defaults: defaults)
+        // The list matters to the engine only where it decides whether Whisper is needed, so other list changes tell nobody.
+        let engineChanged = savedLanguage.usesWhisper(candidates: savedList) != dictationLanguage.usesWhisper(candidates: autoDetectLanguages)
+        let languageChanged = savedLanguage != dictationLanguage
+        dictationLanguage = savedLanguage
+        autoDetectLanguages = savedList
+        if languageChanged || engineChanged { onDictationLanguageChanged(savedLanguage) }
         fontOverrides = TextFontOverrides.load(defaults)
         FontRegistry.ensureRegistered()
         fontFamilies = FontFamilyCache.families()
@@ -1092,7 +1112,22 @@ struct InputChange {
         spokenToneEnabled = enabled
     }
 
+    /// The switch in Settings. Turning it off saves what was typed, as leaving the field does.
+    func switchSpokenSend(_ enabled: Bool) {
+        if !enabled { commitSpokenSendDraft() }
+        setSpokenSendEnabled(enabled)
+    }
+
+    /// Saves what's typed in the spoken send phrases field, if anything is.
+    func commitSpokenSendDraft() {
+        guard let draft = spokenSendDraft else { return }
+        setSpokenSendPhrases(draft)
+        spokenSendDraft = nil
+    }
+
+    /// What an import or sync calls. Turning it off drops what was typed, or that would show over a value that arrives meanwhile.
     func setSpokenSendEnabled(_ enabled: Bool) {
+        if !enabled { spokenSendDraft = nil }
         SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
         spokenSendEnabled = enabled
     }

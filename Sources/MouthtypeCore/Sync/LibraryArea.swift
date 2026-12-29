@@ -15,7 +15,13 @@ struct LibraryArea: SyncArea {
             // A library lost or started again since the plan read it ends the plan, even where the records match.
             let isLostSince = found.contains { plan.read[$0] != .unreadable && isLost($0, $1, in: plan.beforeWriting) }
             let reread = Dictionary(uniqueKeysWithValues: found.map { ($0, merged($1)) })
-            guard !isLostSince, plan.stillApplies(to: reread) else { return .stale(reread) }
+            guard !isLostSince, plan.stillApplies(to: reread) else {
+                // What was reread goes into memory, so it has to be on the disk first.
+                for (store, state) in zip(stores, found.map(\.1)) {
+                    if case .records = state, !SyncFile.flushLibrary(store.url) { throw SyncStop.unconfirmed }
+                }
+                return .stale(reread)
+            }
             var verified: Set<SyncID> = []
             for store in stores {
                 let writes = plan.writes.filter { $0.id.kind == store.syncKind }

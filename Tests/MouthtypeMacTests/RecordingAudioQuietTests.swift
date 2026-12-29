@@ -1,6 +1,7 @@
 import Foundation
 import MouthtypeTestSupport
 import Testing
+import os
 @testable import MouthtypeMac
 
 @MainActor private final class OutputObservation: QuietOutputObservation {
@@ -174,6 +175,22 @@ private enum OutputFailure: Error { case unavailable }
         QuietAudioPreference.set(.lower, in: defaults)
         defaults.set(false, forKey: QuietAudioPreference.key)
         #expect(QuietAudioPreference.mode(defaults) == .off)
+    }
+
+    /// The switch and the mode are saved apart, and nothing read between them may be a mode nobody chose.
+    @Test func turningItOnNeverReadsAsTheOldMode() {
+        let defaults = TestDefaults.make("QuietAudioOrder")
+        QuietAudioPreference.set(.mute, in: defaults)
+        QuietAudioPreference.set(.off, in: defaults)
+        let seen = OSAllocatedUnfairLock(initialState: [QuietAudioMode]())
+        let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: nil) { _ in
+            let mode = QuietAudioPreference.mode(defaults)
+            seen.withLock { $0.append(mode) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        QuietAudioPreference.set(.lower, in: defaults)
+        let modes = seen.withLock { $0 }
+        #expect(modes.last == .lower && modes.allSatisfy { $0 == .off || $0 == .lower }, "\(modes)")
     }
 
     @Test func aCrashedMuteIsRestoredOnNextLaunch() {

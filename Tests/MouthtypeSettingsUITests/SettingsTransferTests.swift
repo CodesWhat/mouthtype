@@ -1102,4 +1102,19 @@ import Testing
         let listed = Set(PortableSettings.all.flatMap(\.keys)).union(PortableSettings.excluded.keys)
         #expect(Set(fixture.saved.keys).subtracting(listed).isEmpty, "\(Set(fixture.saved.keys).subtracting(listed).sorted())")
     }
+
+    /// Only the user looking at the shelf marks its trophies seen.
+    @Test func anImportThatShowsTheShelfMarksNothingSeen() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let store = AchievementStore(defaults: fixture.defaults)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
+        fixture.preview(try Fixture.file(settings: ["trophies.hideShelf": false]))
+        fixture.model.transfer.confirmImport()
+        #expect(!store.isShelfHidden && store.seen.isEmpty)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.model.stats.achievements.setShelfHidden(false)
+        #expect(store.seen == ["four_figures"])
+    }
 }

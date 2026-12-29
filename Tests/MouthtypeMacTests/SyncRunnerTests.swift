@@ -1186,6 +1186,47 @@ extension Mac {
         #expect(!FileManager.default.fileExists(atPath: b.phrases.url.path))
         #expect(b.memory == nil)
     }
+
+    /// A's edit is noticed while A waits on iCloud, and B's comes after it.
+    @Test(arguments: [false, true])
+    func aNoticeWhileWaitingOnICloudKeepsTheEditsTime(duringSend: Bool) async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try await syncAll(a, b)
+        try a.word("other", "to send")
+        let calls = Calls(initialState: 0), isSaved = OSAllocatedUnfairLock(initialState: false)
+        let typed: @Sendable () async throws -> Void = {
+            guard calls.next() == 1 else { return }
+            let before = a.memory?.entries[SyncID(.spelling, "w")]
+            try a.word("w", "from a")
+            try await a.runner.notice()
+            let after = a.memory?.entries[SyncID(.spelling, "w")]
+            isSaved.withLock { $0 = after != before }
+            try b.word("w", "from b, later")
+            try await b.sync()
+        }
+        await cloud.during(fetch: duringSend ? nil : typed, send: duringSend ? typed : nil)
+        try await a.sync()
+        #expect(isSaved.withLock { $0 }, "saved before the wait was over")
+        await cloud.during()
+        try await syncAll(a, b)
+        expectSame(a, b, words: ["w": "from b, later", "other": "to send"])
+    }
+
+    /// What a dropped plan rereads goes into memory, so it's flushed first.
+    @Test func aRereadThatCantBeFlushedIsntNoted() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.phrase("p", "from a")
+        try await a.sync()
+        try b.phrase("p", "before")
+        await b.runner.onStep { step in
+            if step == .savedBeforeWriting { try b.phrase("p", "typed during the run") }
+        }
+        await #expect(throws: SyncStop.unconfirmed) {
+            try await SyncFile.$onLibraryFlush.withValue({ _ in false }) { try await b.sync() }
+        }
+        #expect(b.memory?.entries[SyncID(.phrase, "p")] == nil)
+    }
 }
 
 extension SyncRunnerTests {

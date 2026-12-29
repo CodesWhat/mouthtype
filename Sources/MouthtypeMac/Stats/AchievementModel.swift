@@ -55,10 +55,11 @@ import Observation
         }
     }
 
-    func setShelfHidden(_ value: Bool) {
+    /// `isSeen` is false when a sync or an import shows the shelf, since nobody has looked at it yet.
+    func setShelfHidden(_ value: Bool, isSeen: Bool = true) {
         store.setShelfHidden(value)
         isShelfHidden = value
-        if value { clearSeenFlags() } else { shelfShown() }
+        if value { clearSeenFlags() } else if isSeen { shelfShown() }
     }
 
     /// The expanded shelf is on screen, so what it shows is recorded as seen and needs no toast. The tiles keep their NEW tag until
