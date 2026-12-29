@@ -96,13 +96,13 @@ private struct MenuPicture: View {
         }
     }
 
-    @Test func consentRenders() throws {
+    private func saveAlert(_ make: () -> NSAlert, name: String) throws {
         // The test process has no bundle, so it is given the icon the app's alerts show.
         let packaged = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("packaging/AppIcon.icns")
         let icon = try #require(NSImage(contentsOf: packaged))
         for dark in [false, true] {
-            let alert = MeetingConsent.alert()
+            let alert = make()
             alert.icon = icon
             alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             alert.layout()
@@ -118,8 +118,58 @@ private struct MenuPicture: View {
             NSGraphicsContext.restoreGraphicsState()
             view.cacheDisplay(in: view.bounds, to: bitmap)
             #expect(!alert.window.isVisible)
-            try SettingsRender.save(bitmap, name: "meeting-consent-\(dark ? "dark" : "light")")
+            try SettingsRender.save(bitmap, name: "\(name)-\(dark ? "dark" : "light")")
         }
+    }
+
+    @Test func consentRenders() throws {
+        try saveAlert(MeetingConsent.alert, name: "meeting-consent")
+    }
+
+    @Test func deleteQuestionRenders() throws {
+        try saveAlert(FileTranscriptionPanels.deleteMeetingAlert, name: "meeting-delete-question")
+    }
+
+    @Test func menuWithMeetingsRenders() throws {
+        let recordings = try ["2026-12-29 at 11.05.23", "2026-12-28 at 16.30.00", "2026-12-21 at 09.00.12"].map {
+            let start = try #require(MeetingRecorder.start(ofID: "Meeting \($0)"))
+            return MeetingController.Recording(url: URL(fileURLWithPath: "/not-opened/Meeting \($0).wav"), startedAt: start.date)
+        }
+        let section = MeetingMenuSection(
+            phase: { .idle }, hasRecordings: { true }, start: {}, stop: {}, show: {}, meetings: { recordings })
+        section.refresh()
+        let submenu = try #require(section.items[1].submenu)
+        #expect(submenu.items.count == 5 && section.items[1].title == "Meetings")
+        let rows = submenu.items.map { (title: $0.title, enabled: true, separator: $0.isSeparatorItem) }
+        let height = rows.reduce(12) { $0 + ($1.separator ? 11 : 22) }
+        try save(MenuPicture(rows: rows), name: "meeting-menu-submenu", size: NSSize(width: 260, height: CGFloat(height)))
+    }
+
+    @Test func reopenedRenders() async throws {
+        let support = TestScratch.folder("meeting-render-reopened")
+        let archive = MeetingRecorder.archive(supportDirectory: support)
+        let name = "Meeting 2026-12-29 at 11.05.23"
+        let url = try archive.write(samples: [0.1], id: name).url
+        let store = MeetingTextStore(recordings: archive)
+        let turns = [
+            SpeakerTurn(speaker: 1, words: [WordTiming(word: "Shall we start with the release?", start: 0, end: 1, confidence: 1)]),
+            SpeakerTurn(speaker: 2, words: [WordTiming(word: "Yes, the build is green.", start: 2, end: 3, confidence: 1)]),
+        ]
+        store.save(
+            MeetingText(
+                transcript: "Shall we start with the release? Yes, the build is green.", words: turns.flatMap(\.words),
+                speakerTurns: turns, speakerNotice: nil, speakerStepFailed: false, duration: 1_874,
+                notes: MeetingNotes(summary: "The team went through the release.", actionItems: ["Speaker 2 tags the release."])),
+            id: name)
+        let queue = FileTranscriptionQueue(
+            makeJob: { throw CocoaError(.featureUnsupported) }, defaults: TestDefaults.make("meeting-render"),
+            notesModel: RenderNotesModel(), meetingStore: { store }, copy: { _ in })
+        await queue.openMeeting(url)
+        #expect(queue.shown?.model.notes != nil && !queue.isBusy)
+        try saveNotes(queue, name: "reopened")
+
+        queue.add([URL(fileURLWithPath: "/not-opened/interview.txt")])
+        try saveNotes(queue, name: "reopened-listed")
     }
 
     @Test func indicatorRenders() throws {
@@ -144,7 +194,7 @@ private struct MenuPicture: View {
         daily.add(section: ScratchpadMenuSection {}, startsGroup: false)
         daily.refresh()
         let rows = daily.menu.items.map { (title: $0.title, enabled: $0.isEnabled, separator: $0.isSeparatorItem) }
-        #expect(rows.map(\.title).starts(with: ["Transcribe File\u{2026}", "Stop Meeting Recording", "Show Meeting Recordings", "Scratchpad"]))
+        #expect(rows.map(\.title).starts(with: ["Transcribe File\u{2026}", "Stop Meeting Recording", "Meetings", "Scratchpad"]))
         let height = rows.reduce(12) { $0 + ($1.separator ? 11 : 22) }
         try save(MenuPicture(rows: rows), name: "meeting-menu-recording", size: NSSize(width: 260, height: CGFloat(height)))
     }

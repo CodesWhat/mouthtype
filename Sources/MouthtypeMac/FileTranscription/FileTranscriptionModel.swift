@@ -49,7 +49,7 @@ final class FileTranscriptionModel {
     private(set) var completedWithSpeakers: Bool?
     /// The last completed run asked for speakers and lost them to a failure that another run can fix.
     private(set) var speakerStepFailed = false
-    /// A meeting's notes. They live here and nowhere else.
+    /// A meeting's notes.
     private(set) var notes: MeetingNotes?
     /// Set while notes are being made.
     private(set) var notesProgress: NotesProgress?
@@ -101,6 +101,8 @@ final class FileTranscriptionModel {
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     /// Counts the tries at notes, so one that was cancelled can't report over the next.
     @ObservationIgnored private var notesAttempt = 0
+    /// Told when a run or new notes have changed what there is to keep. True for a new transcript.
+    @ObservationIgnored var resultChanged: @MainActor (Bool) -> Void = { _ in }
 
     init(
         source: URL, makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
@@ -154,6 +156,7 @@ final class FileTranscriptionModel {
                 self.revision += 1
                 self.isUnsaved = !speechless
                 self.state = speechless ? .empty : .finished
+                self.resultChanged(true)
             } catch is CancellationError {
                 self.state = .cancelled
             } catch {
@@ -162,6 +165,33 @@ final class FileTranscriptionModel {
             }
         }
         return true
+    }
+
+    /// The transcript and notes as they are now, to keep on disk. Nil while the file runs or with no transcript.
+    var meetingText: MeetingText? {
+        guard !isBusy, hasResult else { return nil }
+        return MeetingText(
+            transcript: plainText, words: words, speakerTurns: speakerTurns, speakerNotice: speakerNotice,
+            speakerStepFailed: speakerStepFailed, duration: duration, notes: notes)
+    }
+
+    /// Shows what was saved for a meeting as the run that made it left it. Nothing is transcribed.
+    func restore(_ saved: MeetingText) {
+        guard !isBusy else { return }
+        dropNotes()
+        plainText = saved.transcript
+        text = saved.speakerTurns.isEmpty ? saved.transcript : SpeakerLabeling.text(saved.speakerTurns)
+        words = saved.words
+        speakerTurns = saved.speakerTurns
+        speakerNotice = saved.speakerNotice
+        speakerStepFailed = saved.speakerStepFailed
+        duration = saved.duration
+        notes = saved.notes
+        completedWithSpeakers = true
+        errorMessage = nil
+        revision += 1
+        isUnsaved = false
+        state = .finished
     }
 
     /// Reports a file the decoder doesn't read the same way the decoder would.
@@ -240,6 +270,7 @@ final class FileTranscriptionModel {
                 self.revision += 1
                 self.isUnsaved = true
                 self.notesProgress = nil
+                self.resultChanged(false)
             } catch {
                 guard let self, attempt == self.notesAttempt else { return }
                 self.notesMessage = Self.notesFailure(error)

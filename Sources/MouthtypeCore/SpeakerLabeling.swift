@@ -14,7 +14,7 @@ public struct SpeakerSpan: Sendable, Equatable {
 }
 
 /// Consecutive words from one speaker. `speaker` counts from 1 in the order people first speak in the transcript.
-public struct SpeakerTurn: Sendable, Equatable {
+public struct SpeakerTurn: Sendable, Codable, Equatable {
     public var speaker: Int
     public var words: [WordTiming]
 

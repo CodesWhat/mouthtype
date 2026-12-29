@@ -67,6 +67,31 @@ import UniformTypeIdentifiers
         return alert
     }
 
+    /// Delete meeting, which always asks first.
+    static func deleteMeeting(queue: FileTranscriptionQueue, over window: NSWindow?) {
+        guard let window else { return }
+        deleteMeeting(queue: queue) { answer in
+            deleteMeetingAlert().beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+        }
+    }
+
+    static func deleteMeeting(queue: FileTranscriptionQueue, ask: (@escaping @MainActor (Bool) -> Void) -> Void) {
+        guard let item = queue.shown, queue.canDeleteMeeting(item) else { return }
+        ask { delete in
+            if delete { Task { await queue.deleteMeeting(item.id) } }
+        }
+    }
+
+    static func deleteMeetingAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Delete this meeting?"
+        alert.informativeText = "This removes the recording, transcript and notes from this Mac. You can\u{2019}t undo it."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        makeCancelDefault(alert)
+        return alert
+    }
+
     /// Asked when quitting would lose transcripts or unfinished files. At least one count is above zero.
     static func quitAlert(_ losses: FileTranscriptionQueue.QuitLosses) -> NSAlert {
         func files(_ count: Int) -> String { "\(count) \(count == 1 ? "file" : "files")" }
@@ -218,6 +243,7 @@ struct FileTranscriptionView: View {
     var saveAll: () -> Void
     var clearFinished: () -> Void
     var makeNotes: () -> Void = {}
+    var deleteMeeting: () -> Void = {}
 
     private var model: FileTranscriptionModel? { queue.shown?.model }
     /// With one file the window has no list.
@@ -333,6 +359,10 @@ struct FileTranscriptionView: View {
                 if !listed, !queue.isBusy {
                     Button("Choose another\u{2026}", action: choose).buttonStyle(.designSecondary)
                         .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
+                }
+                if queue.canDeleteMeeting(item) {
+                    Button("Delete meeting\u{2026}", action: deleteMeeting).buttonStyle(.designSecondary)
+                        .accessibilityIdentifier("file-delete-meeting")
                 }
                 // The list has a remove button on each row. A single waiting file has no row.
                 if !listed, item.model.state == .idle {

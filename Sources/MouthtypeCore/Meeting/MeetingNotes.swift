@@ -9,7 +9,7 @@ public enum MeetingNotesError: Error, Equatable {
 }
 
 /// A meeting's summary and action items, made a block of the transcript at a time and then merged.
-public struct MeetingNotes: Sendable, Equatable {
+public struct MeetingNotes: Sendable, Codable, Equatable {
     public var summary: String
     public var actionItems: [String]
 

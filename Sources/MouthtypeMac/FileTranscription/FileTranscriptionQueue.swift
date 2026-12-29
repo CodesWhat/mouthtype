@@ -34,6 +34,8 @@ final class FileTranscriptionQueue {
         fileprivate(set) var alwaysIdentifiesSpeakers = false
         /// Why a meeting's recording stopped, or what is missing from it.
         fileprivate(set) var note: String?
+        /// The transcript was made while History was paused, so it is never written.
+        fileprivate var isWithheld = false
 
         /// Meetings are the files listed with speakers always on.
         var isMeeting: Bool { alwaysIdentifiesSpeakers }
@@ -73,6 +75,7 @@ final class FileTranscriptionQueue {
     static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
     static let busyReason = "Mouthtype is busy with dictation, an edit, recovery or an update. Press Resume when it’s done."
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
+    static let deleteFailedNote = "Mouthtype couldn\u{2019}t delete this meeting, so it\u{2019}s still here. Try again."
 
     private(set) var items: [Item] = []
     /// What happened to a recording that left no file to list. It goes when a file is added.
@@ -97,6 +100,8 @@ final class FileTranscriptionQueue {
     /// The model that makes meeting notes. Without one there is nothing to offer.
     @ObservationIgnored let notesModel: (any MeetingNotesModel)?
     @ObservationIgnored private let languageDetector: any LanguageDetector
+    /// Where meetings keep their transcripts and notes. Nil keeps nothing.
+    @ObservationIgnored private let meetingStore: @MainActor () -> MeetingTextStore?
 
     init(
         makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
@@ -106,10 +111,12 @@ final class FileTranscriptionQueue {
         defaults: UserDefaults = .standard,
         notesModel: (any MeetingNotesModel)? = nil,
         languageDetector: any LanguageDetector = NLLanguageDetector(),
+        meetingStore: @escaping @MainActor () -> MeetingTextStore? = { nil },
         copy: @escaping @MainActor (String) -> Void
     ) {
         self.notesModel = notesModel
         self.languageDetector = languageDetector
+        self.meetingStore = meetingStore
         self.makeJob = makeJob
         self.canBegin = canBegin
         self.activityChanged = activityChanged
@@ -183,7 +190,7 @@ final class FileTranscriptionQueue {
                 }
                 continue
             }
-            let model = FileTranscriptionModel(source: url, makeJob: makeJob, makeSpeakerDiarizer: makeSpeakerDiarizer, copy: copyText)
+            let model = makeModel(url)
             if !isSupported { model.reject() }
             items.append(
                 Item(key: key, isSupported: isSupported, model: model, alwaysIdentifiesSpeakers: identifyingSpeakers, note: note))
@@ -193,6 +200,39 @@ final class FileTranscriptionQueue {
     }
 
     func report(_ note: String) { unlistedNote = note }
+
+    /// Shows a recording chosen from the Meetings menu: with what was saved for it, or listed and transcribed as a new one
+    /// is. One already listed as a meeting is only picked.
+    func openMeeting(_ url: URL) async {
+        let key = Self.key(for: url)
+        var saved: MeetingText?
+        if let store = meetingStore(), let name = store.id(for: URL(fileURLWithPath: key)) { saved = await store.load(id: name) }
+        if !items.contains(where: { $0.key == key && $0.isMeeting }) {
+            if let saved {
+                list(saved, at: url)
+            } else {
+                add([url], identifyingSpeakers: true)
+            }
+        }
+        unlistedNote = nil
+        select(url)
+    }
+
+    func canDeleteMeeting(_ item: Item) -> Bool {
+        item.isMeeting && meetingStore()?.id(for: URL(fileURLWithPath: item.key)) != nil
+    }
+
+    /// Removes a meeting's recording and saved text, then its row. The row stays when they can't be removed.
+    func deleteMeeting(_ id: Item.ID) async {
+        guard let item = item(id), item.isMeeting, let store = meetingStore(),
+            let name = store.id(for: URL(fileURLWithPath: item.key))
+        else { return }
+        if await OffPool.run({ (try? store.delete(id: name)) != nil }) {
+            remove(id)
+        } else if let index = items.firstIndex(where: { $0.id == id }) {
+            items[index].note = Self.deleteFailedNote
+        }
+    }
 
     /// Lets the running file finish, then stops.
     func pause() {
@@ -302,6 +342,46 @@ final class FileTranscriptionQueue {
                 return name
             } catch let error as CocoaError where error.code == .fileWriteFileExists && number < 1000 {
                 number += 1
+            }
+        }
+    }
+
+    private func makeModel(_ url: URL) -> FileTranscriptionModel {
+        let model = FileTranscriptionModel(source: url, makeJob: makeJob, makeSpeakerDiarizer: makeSpeakerDiarizer, copy: copyText)
+        model.resultChanged = { [weak self, weak model] isNewTranscript in
+            if let model { self?.keep(model, isNewTranscript: isNewTranscript) }
+        }
+        return model
+    }
+
+    private func list(_ saved: MeetingText, at url: URL) {
+        let key = Self.key(for: url)
+        if let index = items.firstIndex(where: { $0.key == key }) {
+            items[index].alwaysIdentifiesSpeakers = true
+            items[index].model.restore(saved)
+        } else {
+            let model = makeModel(url)
+            model.restore(saved)
+            items.append(Item(key: key, isSupported: true, model: model, alwaysIdentifiesSpeakers: true))
+        }
+        forgetRemoved()
+    }
+
+    /// Saves a meeting's transcript and notes unless History is paused. It counts as saved once it is on disk.
+    private func keep(_ model: FileTranscriptionModel, isNewTranscript: Bool) {
+        guard let index = items.firstIndex(where: { $0.model === model }), items[index].isMeeting else { return }
+        let isPaused = HistoryPauseSetting.isPaused(defaults)
+        if isNewTranscript { items[index].isWithheld = isPaused }
+        // A run without speakers was of a file not yet listed as a meeting, and mustn't replace one that has them.
+        guard !isPaused, !items[index].isWithheld, model.completedWithSpeakers == true, let store = meetingStore(),
+            let name = store.id(for: URL(fileURLWithPath: items[index].key)), let text = model.meetingText
+        else { return }
+        let revision = model.revision
+        store.save(text, id: name) { [weak self, weak model] saved in
+            guard saved else { return }
+            Task { @MainActor [weak self, weak model] in
+                model?.markSaved(revision)
+                self?.activityChanged()
             }
         }
     }

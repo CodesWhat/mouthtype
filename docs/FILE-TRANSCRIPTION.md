@@ -24,11 +24,11 @@ With two or more files, the window lists them with a status for each. You can ad
 - **If Mouthtype is busy** with a dictation, voice edit, selected-text preview, recovery or update when the next file is due, the list pauses and says why. Press Resume when it's done.
 - **If the speech model isn't ready**, the list pauses and the files keep waiting. Press Resume when it has loaded.
 
-The list is kept while Mouthtype is running, and quitting clears it.
+The list is kept while Mouthtype is running, and quitting clears it. A [meeting](MEETINGS.md)'s transcript and notes are saved on your Mac too, and open again from the **Meetings** menu.
 
 ## Unsaved transcripts
 
-A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save all…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save all skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
+A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save all…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save all skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing. A meeting's transcript and notes count as saved once they're written to disk.
 
 - **Quitting** asks first while there are unsaved transcripts, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
 - **Installing an update.** While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes, without reopening it. Once the list is clear, the install goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime.

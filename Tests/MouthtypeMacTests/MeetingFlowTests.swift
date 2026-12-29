@@ -179,7 +179,7 @@ private final class QuietInput: CaptureInputDriving {
         let alert = MeetingConsent.alert()
         #expect(alert.messageText == "Record this meeting?")
         #expect(alert.informativeText.hasPrefix("Mouthtype will record your microphone and everything this Mac plays."))
-        #expect(alert.informativeText.hasSuffix("\n\nThe recording stays on this Mac until you delete it."))
+        #expect(alert.informativeText.hasSuffix("\n\nThe recording and its transcript stay on this Mac until you delete them."))
         #expect(alert.buttons.map(\.title) == ["Cancel", "Record"])
         #expect(alert.buttons[0].keyEquivalent == "\r" && alert.buttons[1].keyEquivalent.isEmpty)
         let escape = try #require(alert.window.contentView?.subviews.compactMap { $0 as? NSButton }.first { $0.keyEquivalent == "\u{1b}" })
@@ -297,7 +297,7 @@ private final class QuietInput: CaptureInputDriving {
         let flow = Flow()
         let store = try TranscriptStore(url: TestScratch.folder("meeting-history").appendingPathComponent("mouthtype.sqlite"))
         let home = HomeLogModel(store: store)
-        home.meetingArchive = flow.archive
+        home.meetingStore = MeetingTextStore(recordings: flow.archive)
         var clearing = false
         home.clearingChanged = { clearing = $0 }
         home.meetingRecovery = {
@@ -625,19 +625,21 @@ private final class QuietInput: CaptureInputDriving {
         #expect(flow.listed.isEmpty && flow.shows == 0)
     }
 
-    @Test func theMenuItemsFollowTheRecording() async {
+    @Test func theMenuItemsFollowTheRecording() async throws {
         let flow = Flow()
         let section = MeetingMenuSection(meeting: flow.meeting)
         let record = section.items[0]
-        let show = section.items[1]
-        #expect(record.title == "Record Meeting\u{2026}" && record.isEnabled && show.isHidden)
+        let meetings = section.items[1]
+        #expect(record.title == "Record Meeting\u{2026}" && record.isEnabled && meetings.isHidden)
         await flow.start()
         section.refresh()
         #expect(record.title == "Stop Meeting Recording" && record.isEnabled)
         flow.pass(1)
         NSApp.sendAction(record.action!, to: record.target, from: record)
         section.refresh()
-        #expect(record.title == "Record Meeting\u{2026}" && !show.isHidden && show.title == "Show Meeting Recordings")
+        #expect(record.title == "Record Meeting\u{2026}" && !meetings.isHidden && meetings.title == "Meetings")
+        let show = try #require(meetings.submenu?.items.last)
+        #expect(show.title == "Show Meeting Recordings")
         NSApp.sendAction(show.action!, to: show.target, from: show)
         #expect(flow.opened == [flow.archive.directory])
     }
@@ -686,7 +688,7 @@ private final class QuietInput: CaptureInputDriving {
         flow.fake(flow.meeting)
         delegate.settingsStore = store
         let home = delegate.settingsWindow.model.home
-        #expect(home.meetingArchive?.directory == flow.archive.directory)
+        #expect(home.meetingStore?.recordings.directory == flow.archive.directory)
 
         await flow.start()
         #expect(await home.clearHistory() == false)

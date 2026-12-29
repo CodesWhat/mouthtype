@@ -28,7 +28,8 @@ import SwiftUI
                 },
                 saveAll: { [weak self] in FileTranscriptionPanels.saveAll(queue: queue, over: self?.window) },
                 clearFinished: { [weak self] in FileTranscriptionPanels.clearFinished(queue: queue, over: self?.window) },
-                makeNotes: { FileTranscriptionPanels.makeNotes(queue: queue) }))
+                makeNotes: { FileTranscriptionPanels.makeNotes(queue: queue) },
+                deleteMeeting: { [weak self] in FileTranscriptionPanels.deleteMeeting(queue: queue, over: self?.window) }))
         hosting.sizingOptions = []
         window.contentView = hosting
         window.setContentSize(FileTranscriptionView.size)

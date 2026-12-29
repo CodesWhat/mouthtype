@@ -9,6 +9,12 @@ import Observation
 final class MeetingController {
     enum Phase: Equatable { case idle, starting, recording }
 
+    /// A recording as the Meetings menu lists it.
+    struct Recording: Equatable {
+        var url: URL
+        var startedAt: Date
+    }
+
     static let leftoverNote = "This meeting recording was cut off. It has been finished now."
     static var limitText: String {
         let minutes = Int(MeetingRecorder.stopAfter) / 60
@@ -31,6 +37,8 @@ final class MeetingController {
     var note: @MainActor (String) -> Void = { _ in }
     var showTranscripts: @MainActor () -> Void = {}
     var openFolder: @MainActor (URL) -> Void = { _ in }
+    /// Shows an earlier recording in Transcribe File.
+    var openRecording: @MainActor (URL) -> Void = { _ in }
     /// `phase` changed.
     var changed: @MainActor () -> Void = {}
 
@@ -38,6 +46,8 @@ final class MeetingController {
     private(set) var leftovers: Task<Void, Never>?
     private let screen: ScreenInterruptionObserver
     private let archive: AudioArchive
+    /// The saved transcripts and notes. The one instance, so that everything done to them is in one order.
+    let textStore: MeetingTextStore
     private var isStarting = false
     private var isQuitting = false
     /// A recording was seen and its result hasn't been handed on.
@@ -58,6 +68,7 @@ final class MeetingController {
         self.recorder = recorder
         self.screen = screen
         self.archive = archive
+        textStore = MeetingTextStore(recordings: archive)
         self.indicator = indicator
         indicator.onStop = { [weak self] in self?.stop() }
         observeReturns(workspaceCenter: workspaceCenter, distributedCenter: distributedCenter)
@@ -73,8 +84,19 @@ final class MeetingController {
 
     var recordingsFolder: URL { archive.directory }
 
-    /// Where the meetings are, for Clear History.
-    var recordings: AudioArchive { archive }
+    /// The newest finished recordings by when they started, told from their names alone: none of them is read.
+    func newestRecordings(limit: Int = 10) -> [Recording] {
+        let names = archive.listedFileNames() ?? []
+        let dated = names.compactMap { name -> (name: String, date: Date, number: Int)? in
+            guard name.hasSuffix(".wav"), !name.hasSuffix(".partial.wav"),
+                let start = MeetingRecorder.start(ofID: String(name.dropLast(".wav".count)))
+            else { return nil }
+            return (name, start.date, start.number)
+        }
+        return dated.sorted { ($0.date, $0.number) > ($1.date, $1.number) }.prefix(limit).map {
+            Recording(url: archive.directory.appendingPathComponent($0.name), startedAt: $0.date)
+        }
+    }
 
     /// Asks, then records. The question is put from the caller's own run-loop turn, as a modal inside a task would hold up
     /// everything else waiting on the main queue.

@@ -169,6 +169,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         },
         makeSpeakerDiarizer: { [weak self] in self?.speakerDiarizer },
         notesModel: cleanerHost,
+        meetingStore: { [weak self] in self?.meeting?.textStore },
         copy: { SystemClipboard().write($0) })
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()
@@ -205,6 +206,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         meeting.note = { [weak self] note in self?.fileTranscriptionQueue.report(note) }
         meeting.showTranscripts = { [weak self] in self?.fileTranscriptionWindow.present() }
         meeting.openFolder = { NSWorkspace.shared.open($0) }
+        meeting.openRecording = { [weak self] url in
+            Task { [weak self] in
+                await self?.fileTranscriptionQueue.openMeeting(url)
+                self?.fileTranscriptionWindow.present()
+            }
+        }
         meeting.changed = { [weak self] in
             guard let self else { return }
             self.meetingSection?.refresh()
@@ -295,7 +302,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.dictation?.phase == .idle && self.dictation?.isStartReserved != true && self.recovery?.isRecovering != true
                 && !self.isTerminating && !self.historyImporting
         }
-        model.home.meetingArchive = meeting?.recordings
+        model.home.meetingStore = meeting?.textStore
         model.home.meetingRecovery = { [weak self] in await self?.meeting?.leftovers?.value }
         model.home.meetingInProgress = { [weak self] in self?.meeting.map { $0.phase != .idle } == true }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
@@ -1110,6 +1117,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         isTerminating = true
         // First, so the meeting is on disk before anything else is torn down.
         meeting?.stopForQuit()
+        // A meeting's text still on its way to disk, after a signal or Quit over the warning.
+        meeting?.textStore.flush()
         dictationHook.quit()
         // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
         micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)

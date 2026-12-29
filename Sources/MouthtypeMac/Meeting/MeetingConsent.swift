@@ -5,7 +5,7 @@ import AppKit
     static let title = "Record this meeting?"
     static let warning =
         "Mouthtype will record your microphone and everything this Mac plays. Make sure everyone knows they\u{2019}re being recorded. In some places they have to agree first."
-    static let kept = "The recording stays on this Mac until you delete it."
+    static let kept = "The recording and its transcript stay on this Mac until you delete them."
 
     /// Return and Escape both cancel, so Record takes a click.
     static func alert() -> NSAlert {
