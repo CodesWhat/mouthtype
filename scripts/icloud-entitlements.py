@@ -4,6 +4,9 @@
 A Mac app signed with these restricted entitlements but no matching embedded profile is killed at
 launch, so scripts/build-app.sh only signs with this output when it also embeds the profile.
 
+Prints the SHA-1 of the Developer ID identity it checked, which is the one to sign with. Without
+--identity (or with an empty one) that is the latest-expiring keychain identity the profile lists.
+
     python3 -I scripts/icloud-entitlements.py PROFILE BASE_ENTITLEMENTS OUTPUT
         [--environment Production|Development] [--identity NAME_OR_SHA1]
 """
@@ -84,20 +87,45 @@ def check_profile(profile, environment='Production', certificate=None, now=None)
     if environment != 'Development' and profile.get('ProvisionsAllDevices') is not True:
         raise ProfileError('The profile is not a Developer ID profile')
     if certificate:
-        listed = {hashlib.sha1(data).hexdigest().upper()
-                  for data in profile.get('DeveloperCertificates', []) if isinstance(data, bytes)}
-        if certificate.upper() not in listed:
+        if certificate.upper() not in certificate_sha1s(profile):
             raise ProfileError(f'The profile does not include the signing certificate {certificate.upper()}')
     if expiry - now < WARN_BEFORE_EXPIRY:
         return f'The profile expires on {expiry:%Y-%m-%d}; renew it soon'
     return None
 
 
-def resolve_identity(identity, listing):
-    """SHA-1 of the team's Developer ID identity that `identity` (a name or SHA-1) names in `listing`."""
+def certificate_sha1s(profile):
+    return {hashlib.sha1(data).hexdigest().upper()
+            for data in profile.get('DeveloperCertificates', []) if isinstance(data, bytes)}
+
+
+def load_sign_identity():
     spec = importlib.util.spec_from_file_location('sign_identity', Path(__file__).with_name('sign-identity.py'))
     sign_identity = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sign_identity)
+    return sign_identity
+
+
+def listed_identity(listing, profile):
+    """SHA-1 of the latest-expiring Developer ID identity in `listing` whose certificate the profile lists."""
+    sign_identity = load_sign_identity()
+    if not sign_identity.developer_id_identities(listing):
+        raise ProfileError('No Developer ID Application identity in the keychain')
+    listed = certificate_sha1s(profile)
+    usable = [line for line in listing.splitlines()
+              if any(sha1 in listed for sha1, _ in sign_identity.developer_id_identities(line))]
+    if not usable:
+        raise ProfileError('The profile lists none of the Developer ID certificates in the keychain')
+    expiries = {}
+    if len(usable) > 1:
+        for _, name in sign_identity.developer_id_identities('\n'.join(usable)):
+            expiries.update(sign_identity.certificate_expiries(name))
+    return sign_identity.choose_identity('\n'.join(usable), expiries)
+
+
+def resolve_identity(identity, listing):
+    """SHA-1 of the team's Developer ID identity that `identity` (a name or SHA-1) names in `listing`."""
+    sign_identity = load_sign_identity()
     matches = {sha1 for sha1, name in sign_identity.developer_id_identities(listing)
                if identity.upper() == sha1 or identity in name}
     if len(matches) != 1:
@@ -116,15 +144,16 @@ def main(argv=None):
     parser.add_argument('base', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--environment', default='Production')
-    parser.add_argument('--identity', help='signing identity to require in the profile, a name or SHA-1')
+    parser.add_argument('--identity', default='', help='signing identity, a name or SHA-1')
     args = parser.parse_args(argv)
     try:
         profile = decode_profile(args.profile)
-        certificate = None
-        if args.identity:
-            listing = subprocess.run(['security', 'find-identity', '-v', '-p', 'codesigning'],
-                                     capture_output=True, text=True, timeout=30).stdout
-            certificate = resolve_identity(args.identity, listing)
+        # The profile first, so its own faults aren't reported as a certificate mismatch.
+        check_profile(profile, args.environment)
+        listing = subprocess.run(['security', 'find-identity', '-v', '-p', 'codesigning'],
+                                 capture_output=True, text=True, timeout=30).stdout
+        certificate = (resolve_identity(args.identity, listing) if args.identity
+                       else listed_identity(listing, profile))
         warning = check_profile(profile, args.environment, certificate)
         with args.base.open('rb') as file:
             base = plistlib.load(file)
@@ -134,6 +163,7 @@ def main(argv=None):
         sys.exit(f'icloud-entitlements: {error}')
     if warning:
         print(f'icloud-entitlements: warning: {warning}', file=sys.stderr)
+    print(certificate)
 
 
 if __name__ == '__main__':

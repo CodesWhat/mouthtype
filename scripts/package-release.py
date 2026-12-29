@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from xml.parsers.expat import ExpatError
 
 
 def run(args, *, cwd=None, timeout=60, log=None):
@@ -132,7 +133,13 @@ def icloud_module():
 def verify_icloud(app):
     """An app with an embedded profile or any iCloud entitlement needs both, matching, for Production."""
     shown = run(['codesign', '-d', '--entitlements', '-', '--xml', str(app)])
-    entitlements = plistlib.loads(shown.encode()) if shown.strip() else {}
+    try:
+        entitlements = plistlib.loads(shown.encode())
+    except (ValueError, ExpatError):
+        entitlements = None
+    # The app always claims the microphone, so a result without it is a failed read, not "no iCloud".
+    if not isinstance(entitlements, dict) or 'com.apple.security.device.audio-input' not in entitlements:
+        raise RuntimeError("Could not read the app's entitlements")
     claimed = {key: value for key, value in entitlements.items() if 'icloud' in key or 'ubiquity' in key}
     embedded = app / 'Contents/embedded.provisionprofile'
     if not claimed and not embedded.is_file():

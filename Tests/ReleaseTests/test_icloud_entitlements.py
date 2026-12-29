@@ -131,6 +131,20 @@ class IdentityAndOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(icloud.ProfileError, 'several'):
             icloud.resolve_identity(NAME, twice)
 
+    def test_the_latest_expiring_listed_identity_is_chosen(self):
+        other = hashlib.sha1(b'another certificate').hexdigest().upper()
+        listing = f'  1) {other} "{NAME}"\n  2) {SHA1} "{NAME}"\n'
+        sign_identity = icloud.load_sign_identity()
+        for latest in (other, SHA1):
+            expiries = {other: 1, SHA1: 1, latest: 2}
+            with unittest.mock.patch.object(sign_identity, 'certificate_expiries', return_value=expiries), \
+                    unittest.mock.patch.object(icloud, 'load_sign_identity', return_value=sign_identity):
+                self.assertEqual(icloud.listed_identity(listing, profile()), latest)
+        with self.assertRaisesRegex(icloud.ProfileError, 'lists none'):
+            icloud.listed_identity(listing, profile(DeveloperCertificates=[]))
+        with self.assertRaisesRegex(icloud.ProfileError, 'No Developer ID'):
+            icloud.listed_identity('', profile())
+
     def test_an_unreadable_profile_is_refused(self):
         failures = [subprocess.CalledProcessError(1, 'security'), FileNotFoundError('security')]
         for failure in failures:
@@ -149,9 +163,14 @@ class IdentityAndOutputTests(unittest.TestCase):
         made = profile(ExpirationDate=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=365))
         for environment in ('Production', 'Development'):
             output = self.root / environment
-            with unittest.mock.patch.object(icloud, 'decode_profile', return_value=made):
+            keychain = subprocess.CompletedProcess([], 0, stdout=LISTING)
+            printed = io.StringIO()
+            with unittest.mock.patch.object(icloud, 'decode_profile', return_value=made), \
+                    unittest.mock.patch.object(icloud.subprocess, 'run', return_value=keychain), \
+                    contextlib.redirect_stdout(printed):
                 icloud.main(['profile', str(ROOT / 'packaging/Mouthtype.entitlements'), str(output),
                              '--environment', environment])
+            self.assertEqual(printed.getvalue(), SHA1 + '\n')
             self.assertEqual(plistlib.loads(output.read_bytes()), {
                 'com.apple.security.device.audio-input': True,
                 'com.apple.application-identifier': '3524374A2S.com.codeswhat.mouthtype',
@@ -184,7 +203,7 @@ class PackagedAppTests(unittest.TestCase):
         current = datetime.now(timezone.utc).replace(tzinfo=None)
         made = made or profile(ExpirationDate=current + timedelta(days=365))
         module = load('icloud_for_release', 'icloud-entitlements.py')
-        shown = plistlib.dumps(entitlements).decode() if entitlements else ''
+        shown = entitlements if isinstance(entitlements, str) else plistlib.dumps(entitlements).decode()
         with unittest.mock.patch.object(release, 'run', return_value=shown), \
                 unittest.mock.patch.object(release, 'app_certificate_sha1', return_value=SHA1), \
                 unittest.mock.patch.object(release, 'icloud_module', return_value=module), \
@@ -194,8 +213,14 @@ class PackagedAppTests(unittest.TestCase):
 
     def test_neither_or_a_matching_pair_passes(self):
         self.verify(self.audio, embedded=False)
-        self.verify(None, embedded=False)
         self.verify(icloud.merged_entitlements(self.audio), embedded=True)
+
+    def test_a_successful_read_without_the_apps_own_entitlements_is_refused(self):
+        for shown in ('', 'not a plist', '<?xml version="1.0"?><plist><dict>', plistlib.dumps(['x']).decode(), {}):
+            for embedded in (False, True):
+                with self.subTest(shown=shown, embedded=embedded):
+                    with self.assertRaisesRegex(RuntimeError, "Could not read the app's entitlements"):
+                        self.verify(shown, embedded=embedded)
 
     def test_one_without_the_other_is_refused(self):
         with self.assertRaisesRegex(RuntimeError, 'no embedded'):
@@ -237,40 +262,56 @@ class BuildScriptTests(unittest.TestCase):
                      'products/Mouthtype', 'products/mouthtype-fn-guard'):
             (self.root / name).write_text('fixture')
         self.log = self.root / 'calls.log'
+        (self.root / 'tmp').mkdir()
         self.stub('PlistBuddy', 'echo 7')
-        self.stub('swift', 'case "$*" in *--show-bin-path*) echo "$FIXTURE/products" ;; esac')
+        self.stub('swift', 'if [ -n "${REPLACE_PROFILE:-}" ]; then echo replaced > "$REPLACE_PROFILE"; fi\n'
+                           'case "$*" in *--show-bin-path*) echo "$FIXTURE/products" ;; esac')
         self.stub('security', 'if [ "$1" = cms ]; then cat "$4"; else cat "$FIXTURE/identities"; fi')
         self.stub('ditto', 'cp -R "$1" "$2"')
         self.stub('xcrun', 'exit 1')
-        for name in ('codesign', 'strip', 'plutil', 'git'):
+        self.stub('codesign', 'if [ -n "${FAIL_SIGNING:-}" ]; then case "$*" in *--sign\\ *) exit 3 ;; esac; fi')
+        for name in ('strip', 'plutil', 'git'):
             self.stub(name, ':')
         (self.root / 'identities').write_text(LISTING)
-        self.profile = self.root / 'made-up.provisionprofile'
+        (self.root / 'made up profiles').mkdir()
+        self.profile = self.root / 'made up profiles/My Profile.provisionprofile'
+        self.write_profile()
+
+    def write_profile(self, **changes):
         current = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
-        self.profile.write_bytes(plistlib.dumps(profile(ExpirationDate=current + timedelta(days=365))))
+        self.profile.write_bytes(plistlib.dumps(profile(ExpirationDate=current + timedelta(days=365), **changes)))
 
     def stub(self, name, body):
         path = self.root / 'bin' / name
-        path.write_text(f'#!/bin/sh\necho "{name} $*" >> "$FIXTURE/calls.log"\n{body}\n')
+        # One line per call, arguments split by a unit separator so spaces stay inside their argument.
+        path.write_text(f'#!/bin/sh\n{{ printf %s {name}; for a in "$@"; do printf \'\\037%s\' "$a"; done; echo; }} '
+                        f'>> "$FIXTURE/calls.log"\n{body}\n')
         path.chmod(0o755)
 
     def build(self, **variables):
         env = {key: value for key, value in os.environ.items() if not key.startswith('MOUTHTYPE_')}
         env.update({'PATH': f'{self.root / "bin"}{os.pathsep}{env["PATH"]}', 'FIXTURE': str(self.root),
-                    'MOUTHTYPE_SIGN_IDENTITY': NAME, 'MOUTHTYPE_TIMESTAMP': 'none', **variables})
+                    'TMPDIR': str(self.root / 'tmp'), 'MOUTHTYPE_SIGN_IDENTITY': NAME,
+                    'MOUTHTYPE_TIMESTAMP': 'none', **variables})
         return subprocess.run(['bash', 'scripts/build-app.sh', '1.2.3'], cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=60)
 
-    def calls(self):
-        return self.log.read_text().splitlines() if self.log.exists() else []
+    def calls(self, name):
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        return [arguments[1:] for arguments in (line.split('\x1f') for line in lines) if arguments[0] == name]
+
+    def signing(self):
+        return [call for call in self.calls('codesign') if '--sign' in call]
 
     def app_signing(self):
-        return [line for line in self.calls()
-                if line.startswith('codesign ') and '--sign' in line and line.endswith(' build/Mouthtype.app')]
+        return [call for call in self.signing() if call[-1] == 'build/Mouthtype.app']
 
-    def signed_with(self, entitlements):
-        return [f'codesign --force --options runtime --timestamp=none --entitlements {entitlements} '
-                f'--sign {NAME} build/Mouthtype.app']
+    def signed_with(self, entitlements, identity):
+        return ['--force', '--options', 'runtime', '--timestamp=none', '--entitlements', entitlements,
+                '--sign', identity, 'build/Mouthtype.app']
+
+    def assert_nothing_left(self):
+        self.assertEqual(list((self.root / 'tmp').glob('mouthtype-profile.*')), [])
 
     def test_without_a_profile_the_app_is_signed_as_before_and_nothing_is_embedded(self):
         for variables in ({}, {'MOUTHTYPE_PROVISION_PROFILE': '', 'MOUTHTYPE_ICLOUD_ENVIRONMENT': 'Development'}):
@@ -278,41 +319,64 @@ class BuildScriptTests(unittest.TestCase):
                 self.log.unlink(missing_ok=True)
                 result = self.build(**variables)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.app_signing(), self.signed_with('packaging/Mouthtype.entitlements'))
+                self.assertEqual(self.app_signing(), [self.signed_with('packaging/Mouthtype.entitlements', NAME)])
                 self.assertFalse((self.root / 'build/Mouthtype.app/Contents/embedded.provisionprofile').exists())
                 self.assertEqual(sorted(path.name for path in (self.root / 'build').iterdir()), ['Mouthtype.app'])
-                self.assertFalse([line for line in self.calls() if line.startswith('security ')])
+                self.assertEqual(self.calls('security'), [])
 
-    def test_with_a_profile_only_the_app_gets_the_merged_entitlements(self):
+    def test_with_a_profile_every_step_signs_with_the_checked_sha1(self):
+        original = self.profile.read_bytes()
         result = self.build(MOUTHTYPE_PROVISION_PROFILE=str(self.profile))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.app_signing(), self.signed_with('build/Mouthtype-icloud.entitlements'))
-        self.assertEqual(len([line for line in self.calls()
-                              if line.startswith('codesign ') and '-icloud.entitlements' in line]), 1)
+        self.assertEqual({call[call.index('--sign') + 1] for call in self.signing()}, {SHA1})
+        [app] = self.app_signing()
+        entitlements = app[app.index('--entitlements') + 1]
+        self.assertEqual(app, self.signed_with(entitlements, SHA1))
+        self.assertTrue(entitlements.startswith(str(self.root / 'tmp/mouthtype-profile.')), entitlements)
+        self.assertEqual([call for call in self.signing() if entitlements in call], [app])
         embedded = self.root / 'build/Mouthtype.app/Contents/embedded.provisionprofile'
-        self.assertEqual(embedded.read_bytes(), self.profile.read_bytes())
-        merged = plistlib.loads((self.root / 'build/Mouthtype-icloud.entitlements').read_bytes())
-        self.assertEqual(merged[ENVIRONMENT], 'Production')
+        self.assertEqual(embedded.read_bytes(), original)
+        self.assertEqual(sorted(path.name for path in (self.root / 'build').iterdir()), ['Mouthtype.app'])
+        self.assert_nothing_left()
+
+    def test_without_a_named_identity_the_one_the_profile_lists_signs(self):
+        newer = hashlib.sha1(b'newer certificate').hexdigest().upper()
+        (self.root / 'identities').write_text(f'  1) {SHA1} "{NAME}"\n  2) {newer} "{NAME}"\n')
+        self.write_profile(DeveloperCertificates=[CERTIFICATE])
+        result = self.build(MOUTHTYPE_PROVISION_PROFILE=str(self.profile), MOUTHTYPE_SIGN_IDENTITY='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({call[call.index('--sign') + 1] for call in self.signing()}, {SHA1})
+
+    def test_a_profile_replaced_during_the_build_is_not_what_gets_embedded(self):
+        original = self.profile.read_bytes()
+        result = self.build(MOUTHTYPE_PROVISION_PROFILE=str(self.profile), REPLACE_PROFILE=str(self.profile))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.profile.read_bytes(), original)
+        embedded = self.root / 'build/Mouthtype.app/Contents/embedded.provisionprofile'
+        self.assertEqual(embedded.read_bytes(), original)
+
+    def test_a_failed_signing_step_keeps_its_status_and_removes_the_copy(self):
+        result = self.build(MOUTHTYPE_PROVISION_PROFILE=str(self.profile), FAIL_SIGNING='1')
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assert_nothing_left()
 
     def test_a_profile_that_cannot_be_used_stops_before_compiling(self):
         given = {'MOUTHTYPE_PROVISION_PROFILE': str(self.profile)}
         cases = [
-            ({**given, 'MOUTHTYPE_UNSIGNED': '1'}, 'MOUTHTYPE_UNSIGNED=1'),
-            ({**given, 'MOUTHTYPE_SIGN_IDENTITY': ''}, 'needs a Developer ID'),
-            ({**given, 'MOUTHTYPE_ICLOUD_ENVIRONMENT': 'Staging'}, 'must be Production or Development'),
-            ({'MOUTHTYPE_PROVISION_PROFILE': str(self.root / 'absent')}, 'Cannot read'),
+            ({**given, 'MOUTHTYPE_UNSIGNED': '1'}, 'MOUTHTYPE_UNSIGNED=1', LISTING),
+            ({**given, 'MOUTHTYPE_SIGN_IDENTITY': ''}, 'No Developer ID', ''),
+            ({**given, 'MOUTHTYPE_ICLOUD_ENVIRONMENT': 'Staging'}, 'must be Production or Development', LISTING),
+            ({'MOUTHTYPE_PROVISION_PROFILE': str(self.root / 'no such file')}, 'Cannot read', LISTING),
         ]
-        for variables, reason in cases:
+        for variables, reason, identities in cases:
             with self.subTest(reason=reason):
-                if variables.get('MOUTHTYPE_SIGN_IDENTITY') == '':
-                    (self.root / 'identities').write_text('')
-                else:
-                    (self.root / 'identities').write_text(LISTING)
+                (self.root / 'identities').write_text(identities)
                 self.log.unlink(missing_ok=True)
                 result = self.build(**variables)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stderr)
-                self.assertFalse([line for line in self.calls() if line.startswith('swift ')])
+                self.assertEqual(self.calls('swift'), [])
+                self.assert_nothing_left()
 
 
 if __name__ == '__main__':
