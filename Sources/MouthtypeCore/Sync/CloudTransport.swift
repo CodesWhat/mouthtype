@@ -59,6 +59,9 @@ public actor CloudTransport: SyncTransport {
     private let store: any CloudStore
     private let stateURL: URL
     private var cache: Cache?
+    /// The last state loaded or saved. A file that goes missing while this is held isn't a Mac that never joined, which would
+    /// bring back data deleted on another.
+    private var heldState: State?
     private var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
@@ -324,9 +327,11 @@ public actor CloudTransport: SyncTransport {
     private func loadState() throws -> State? {
         let data: Data
         do { data = try Data(contentsOf: stateURL) } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            if heldState != nil { throw CloudError.unreadable }
             return nil
         } catch { throw CloudError.unreadable }
         guard let state = try? JSONDecoder().decode(State.self, from: data) else { throw CloudError.unreadable }
+        heldState = state
         return state
     }
 
@@ -353,10 +358,12 @@ public actor CloudTransport: SyncTransport {
         encoder.outputFormatting = .sortedKeys
         try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try encoder.encode(state).write(to: stateURL, options: .atomic)
+        heldState = state
     }
 
     private func removeState() throws {
         cache = nil
         do { try FileManager.default.removeItem(at: stateURL) } catch let error as CocoaError where error.code == .fileNoSuchFile {}
+        heldState = nil
     }
 }
