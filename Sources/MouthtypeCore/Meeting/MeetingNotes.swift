@@ -14,7 +14,8 @@ public struct MeetingNotes: Sendable, Equatable {
     public var summary: String
     public var actionItems: [String]
 
-    public static let blockWords = 3_000
+    /// Less than a prompt could take, on purpose: over longer blocks the model lists fewer of the action items.
+    public static let blockWords = 1_500
     public static let noActionItems = "No action items found."
 
     public init(summary: String, actionItems: [String]) {

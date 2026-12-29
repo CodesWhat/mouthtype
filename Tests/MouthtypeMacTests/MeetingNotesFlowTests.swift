@@ -188,7 +188,7 @@ private struct LongEngine: Transcriber {
     }
 
     @Test func aFailureOnTheThirdBlockKeepsTheTranscriptAndTheEarlierNotes() async throws {
-        let (queue, transcription) = try await meeting(words: 7_000)
+        let (queue, transcription) = try await meeting(words: 3_500)
         let text = transcription.text
         try await make(queue)
         let earlier = try #require(transcription.notes)
@@ -211,7 +211,7 @@ private struct LongEngine: Transcriber {
 
     @Test(arguments: [1, 2])
     func cancelKeepsTheTranscriptAndAnyEarlierNotes(during call: Int) async throws {
-        let (queue, transcription) = try await meeting(words: 7_000)
+        let (queue, transcription) = try await meeting(words: 3_500)
         try await make(queue)
         let earlier = try #require(transcription.notes)
         let before = model.prompts.count

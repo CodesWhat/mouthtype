@@ -28,7 +28,7 @@ On a meeting's transcript, click **Make notes**. Mouthtype reads the transcript 
 - Notes work in the languages Thorough does: English, Dutch, French, German, Italian, Polish, Portuguese, Russian and Spanish.
 - A dictation or an edit you start while notes are being made goes first, and the notes carry on after it.
 
-Read them before you rely on them, since the model can get things wrong. Notes are cleared with the list when Mouthtype quits, so copy or save them.
+Read them before you rely on them, since the model can get things wrong or miss an action item. Notes are cleared with the list when Mouthtype quits, so copy or save them.
 
 ## Where the recordings are
 
