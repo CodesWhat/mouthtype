@@ -48,6 +48,8 @@ export const CTA_IDS = new Set([
 export const WEB_VITAL_NAMES = ["CLS", "FCP", "INP", "LCP"];
 
 const EVENTS = new Set(["$pageview", "$pageleave", "$web_vitals", "cta activated"]);
+// Our own checks of the live site add this so they can be filtered out in PostHog.
+const TEST_UTM_SOURCE = "codeswhat-test";
 
 /** Drops query and fragment, strips the trailing slash, and maps unknown routes to OTHER_PATH. */
 export function canonicalizePath(rawPath) {
@@ -57,6 +59,12 @@ export function canonicalizePath(rawPath) {
   const bare = rawPath.split(/[?#]/u, 1)[0];
   const normalized = bare === "/" ? bare : bare.replace(/\/+$/u, "");
   return ROUTES.has(normalized) ? normalized : OTHER_PATH;
+}
+
+/** Every utm_source in the query string has to be the test value. */
+export function isTestVisit(search) {
+  const sources = new URLSearchParams(search).getAll("utm_source");
+  return sources.length > 0 && sources.every((source) => source === TEST_UTM_SOURCE);
 }
 
 export function isAllowedCta(ctaId) {
@@ -107,8 +115,9 @@ function isAcceptableReferringDomain(value) {
 /**
  * posthog-js `before_send`. Returns a new envelope built from named fields, or null to drop the
  * event. `$referrer` (the full URL), `$set`/`$set_once` and everything unlisted never survive.
+ * `utm_source` is only ever the test constant, never a value copied from the URL or envelope.
  */
-export function sanitizeEvent(envelope) {
+export function sanitizeEvent(envelope, testVisit = false) {
   if (!envelope || typeof envelope.event !== "string" || !EVENTS.has(envelope.event)) return null;
   const input = envelope.properties;
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
@@ -144,6 +153,7 @@ export function sanitizeEvent(envelope) {
     path,
   };
   if (input.distinct_id === COOKIELESS_DISTINCT_ID) properties.distinct_id = COOKIELESS_DISTINCT_ID;
+  if (testVisit) properties.utm_source = TEST_UTM_SOURCE;
 
   if (envelope.event === "$pageview" || envelope.event === "$pageleave") {
     properties.$pathname = path;
@@ -185,7 +195,12 @@ export function isOptedOut(nav) {
   return !!nav && (nav.doNotTrack === "1" || nav.globalPrivacyControl === true);
 }
 
-export function createPostHogOptions(nav = globalThis.navigator) {
+export function createPostHogOptions(
+  nav = globalThis.navigator,
+  search = globalThis.location?.search,
+) {
+  // Read once, so the mark covers this page load.
+  const testVisit = isTestVisit(search);
   return {
     api_host: POSTHOG_API_HOST,
     ui_host: POSTHOG_UI_HOST,
@@ -214,6 +229,6 @@ export function createPostHogOptions(nav = globalThis.navigator) {
     mask_all_element_attributes: true,
     mask_all_text: true,
     capture_performance: false,
-    before_send: (envelope) => (isOptedOut(nav) ? null : sanitizeEvent(envelope)),
+    before_send: (envelope) => (isOptedOut(nav) ? null : sanitizeEvent(envelope, testVisit)),
   };
 }

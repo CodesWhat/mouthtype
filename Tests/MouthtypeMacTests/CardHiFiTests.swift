@@ -295,7 +295,8 @@ private func pixelCount(_ image: CGImage?, hex: String) -> Int {
             #expect(hifi.errorColor != hifi.textColor && palette.error != palette.text && palette.error != palette.normal)
             #expect(hifi.titleColor(for: card) == hifi.errorColor)
             #expect(hifi.titleColor(for: .rememberSpelling(SpellingPair(heard: "Shawn", corrected: "Sean"))) != hifi.errorColor)
-            #expect(pixelCount(hifi.faceImage, hex: palette.error) > 20)
+            #expect(hifi.errorHex == (colour == .red ? "#ff6b5e" : palette.error))
+            #expect(pixelCount(hifi.faceImage, hex: hifi.errorHex) > 20)
         }
     }
 

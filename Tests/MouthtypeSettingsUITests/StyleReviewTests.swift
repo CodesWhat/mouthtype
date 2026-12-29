@@ -59,8 +59,18 @@ import Testing
 
         type("Be long.", into: try #require(box(again)))
         #expect(await awaitCondition { !model.instructionDrafts.isEmpty })
+        // A changed draft stays when what's saved changes under it, and is compared with the new text.
         model.setInstructions("")
-        #expect(await awaitCondition { model.instructionDrafts.isEmpty && box(again)?.string == "" })
+        #expect(await !awaitCondition(timeout: .seconds(1)) { model.instructionDrafts.isEmpty })
+        #expect(box(again)?.string == "Be long." && model.unsavedInstructions == [Self.global])
+        model.setInstructions("Be long.")
+        #expect(await awaitCondition { model.instructionDrafts.isEmpty })
+
+        // An unchanged one follows the saved text.
+        type("Be long. ", into: try #require(box(again)))
+        #expect(await awaitCondition { !model.instructionDrafts.isEmpty && model.unsavedInstructions.isEmpty })
+        model.setInstructions("Be short.")
+        #expect(await awaitCondition { model.instructionDrafts.isEmpty && box(again)?.string == "Be short." })
         _ = window
     }
 
@@ -250,6 +260,29 @@ import Testing
         #expect(model.instructionDrafts.isEmpty && model.unsavedDraft == nil)
     }
 
+    @Test(arguments: ["Be briefer.", nil]) func saveAndClearDropTheirDraftWhileAnEarlierEditsErrorShows(_ text: String?) throws {
+        let (model, _, _) = try makeModel()
+        model.setInstructions("Be brief.")
+        model.addContextSite(.work, domain: "not a domain")
+        let error = try #require(model.appStylesError)
+        model.keepInstructions(Self.global, "Be briefer.", saved: "Be brief.")
+        model.commitInstructions(Self.global, text) { model.setInstructions($0 ?? "") }
+        #expect(model.cleanup.instructions == text ?? "" && model.instructionDrafts.isEmpty)
+        // The other edit's error isn't the editor's to clear.
+        #expect(model.appStylesError == error)
+    }
+
+    @Test func aRefusedSaveKeepsItsDraft() throws {
+        let (model, _, _) = try makeModel()
+        let editor = "style-instructions-site:rule.example.com"
+        model.keepInstructions(editor, "Be brief.", saved: nil)
+        // Refused twice over, so the second refusal shows the same error as the first.
+        for _ in 0..<2 {
+            model.commitInstructions(editor, "Be brief.") { model.setWebsiteInstructions(domain: "not a domain", instructions: $0) }
+            #expect(model.appStylesError != nil && model.instructionDrafts[editor]?.text == "Be brief.")
+        }
+    }
+
     // MARK: Add a website
 
     private func siteField(_ view: NSView) -> NSTextField? {
@@ -270,7 +303,7 @@ import Testing
         let field = try #require(siteField(view))
         #expect(view.bounds.contains(field.convert(field.bounds, to: view)), "\(field.convert(field.bounds, to: view))")
         #expect(await awaitCondition(timeout: .seconds(3)) { field.currentEditor() != nil && window.firstResponder === field.currentEditor() })
-        // A refused domain locks the page until the box is put away.
+        // A refused domain's error stays until the box is put away.
         model.addContextSite(.personal, domain: "not a domain")
         #expect(model.appStylesError != nil)
         // SwiftUI answers Escape a turn or so after the field takes focus, so it is asked until it does.
@@ -302,7 +335,7 @@ import Testing
         model.addContextSite(.personal, domain: "not a domain")
         #expect(model.appStylesError != nil)
         let after = try rows()
-        // The error and its Reload push the cards down, so the picture changes well inside the window.
+        // The error under the box pushes the cards down, so the picture changes well inside the window.
         let first = try #require(zip(before, after).enumerated().first { $0.element.0 != $0.element.1 }?.offset)
         #expect(first < before.count / 2, "\(first) of \(before.count)")
     }
@@ -343,27 +376,23 @@ import Testing
         ) { _ in Color.clear.frame(width: 300, height: 32) }
     }
 
-    @Test func theInstructionsButtonStaysDrawnWhileInstructionsAreSet() throws {
+    @Test func theRowMenuStaysVisibleAndMarksSavedInstructions() throws {
         let size = NSSize(width: 700, height: 53)
-        func inked(set: Bool) throws -> (instructions: Bool, remove: Bool) {
-            let bitmap = try SettingsRender.render(row("a.com", instructionsSet: set), dark: false, size: size)
+        func menuInk(set: Bool) throws -> Int {
+            let bitmap = SettingsRender.srgb(try SettingsRender.render(row("a.com", instructionsSet: set), dark: false, size: size))
             let scale = CGFloat(bitmap.pixelsWide) / size.width
-            func drawn(_ x: ClosedRange<CGFloat>) -> Bool {
-                var shades: Set<Int> = []
-                for px in Int(x.lowerBound * scale)..<Int(x.upperBound * scale) {
-                    for py in Int(14 * scale)..<Int(39 * scale) {
-                        if let colour = bitmap.colorAt(x: px, y: py) { shades.insert(Int((colour.redComponent * 40).rounded())) }
-                    }
+            var ink = 0
+            // The menu is the only control after the clear popup placeholder.
+            for x in Int(635 * scale)..<Int(690 * scale) {
+                for y in Int(8 * scale)..<Int(45 * scale) {
+                    if let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.5, color.greenComponent < 0.9 { ink += 1 }
                 }
-                return shades.count > 1
             }
-            // The two 30 pt buttons end 14 pt from the right edge, 6 pt apart.
-            return (drawn(625...645), drawn(660...682))
+            return ink
         }
-        let unset = try inked(set: false)
-        #expect(!unset.instructions && !unset.remove)
-        let set = try inked(set: true)
-        #expect(set.instructions && !set.remove)
+        let plain = try menuInk(set: false)
+        #expect(plain > 0, "The menu is visible before hover")
+        #expect(try menuInk(set: true) > plain, "Saved instructions add a dot")
     }
 
     @Test func aLongNameWrapsInsteadOfBeingCutOff() {

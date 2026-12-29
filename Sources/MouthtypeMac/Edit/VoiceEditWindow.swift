@@ -160,18 +160,33 @@ struct VoiceEditView: View {
         return outcome.message
     }
 
+    private func outcomeTone(_ outcome: VoiceEditEnd) -> Color {
+        switch outcome {
+        case .accepted: DesignPalette.accentMark
+        case .refused(.modelUnavailable), .refused(.captureTimedOut), .recordingFailed, .speechNotReady,
+            .timedOut, .modelUnavailable, .modelFailed, .stale:
+            DesignPalette.danger
+        case .engineRefused(.emptySelection), .engineRefused(.emptyInstruction), .engineRefused(.unchanged),
+            .refused, .noInstruction:
+            DesignPalette.warningText
+        case .engineRefused:
+            DesignPalette.danger
+        }
+    }
+
     @ViewBuilder private func ended(_ outcome: VoiceEditEnd) -> some View {
+        let tone = outcomeTone(outcome)
         Text(endMessage(outcome))
-            .font(DesignFont.sans(DesignFont.detail, .medium)).foregroundStyle(DesignPalette.ink)
+            .font(DesignFont.sans(DesignFont.detail, .medium)).foregroundStyle(outcome.isFailure ? tone : DesignPalette.ink)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
             .background(
-                (outcome.isFailure ? DesignPalette.orange : DesignPalette.accentMark).opacity(0.16),
+                tone.opacity(0.10),
                 in: RoundedRectangle(cornerRadius: 8)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder((outcome.isFailure ? DesignPalette.orange : DesignPalette.accentMark).opacity(0.55), lineWidth: 1)
+                    .strokeBorder(tone.opacity(0.55), lineWidth: 1)
             )
             .accessibilityElement(children: .combine).accessibilityIdentifier("voice-edit-ended")
         HStack {

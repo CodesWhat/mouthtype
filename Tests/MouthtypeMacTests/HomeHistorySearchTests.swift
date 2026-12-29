@@ -110,6 +110,26 @@ import Testing
         #expect(model.takes.map(\.id) == [today, old])
     }
 
+    @Test func clearingASearchAndDeletingFromTheRowKeepToTheRange() async throws {
+        let today = try take("today", daysAgo: 0)
+        let old = try take("old", daysAgo: 60)
+        let model = model(observing: true)
+        model.range = .today
+        model.query = "zebra"
+        await pollUntil { model.showsClearSearch }
+        model.clearSearch()
+        await pollUntil { model.takes.map(\.id) == [today] }
+        #expect(model.range == .today && !model.showsClearSearch)
+        let row = try #require(model.takes.first)
+        model.requestDelete(row)
+        #expect(model.confirmingDeleteID == today && model.takes.map(\.id) == [today])
+        model.requestDelete(row)
+        await pollUntil { model.takes.isEmpty && model.emptyMessage == "No takes today." }
+        model.range = .anyTime
+        await pollUntil { model.takes.map(\.id) == [old] }
+        model.deactivate()
+    }
+
     @Test func anEmptyRangeSaysWhatWasSearchedAndWhen() async throws {
         try take("budget", daysAgo: 0)
         let model = model()
@@ -145,7 +165,7 @@ import Testing
         #expect(model.emptyMessage == "No takes match \u{201C}zebra\u{201D} this month.")
     }
 
-    /// Going back to Any Time never leaves the old range's empty message under the new label.
+    /// Going back to Any time never leaves the old range's empty message under the new label.
     @Test func leavingAnEmptyRangeWaitsForTheAnswer() async throws {
         try take("old", daysAgo: 60)
         let model = model()
@@ -158,8 +178,8 @@ import Testing
     @Test func theMenuLabelNamesTheChosenRange() {
         let model = model()
         let labels: [(HistoryRange, String)] = [
-            (.anyTime, "Any Time"), (.today, "Today"), (.yesterday, "Yesterday"), (.thisWeek, "This Week"), (.lastWeek, "Last Week"),
-            (.thisMonth, "This Month"), (.lastMonth, "Last Month"),
+            (.anyTime, "Any time"), (.today, "Today"), (.yesterday, "Yesterday"), (.thisWeek, "This week"), (.lastWeek, "Last week"),
+            (.thisMonth, "This month"), (.lastMonth, "Last month"),
             (.picked(date(12, 7), date(12, 1), calendar: Self.calendar), "Dec 1 – Dec 7"),
             (.picked(date(12, 7), date(12, 7), calendar: Self.calendar), "Dec 7"),
             (.picked(date(12, 28, year: 2025), date(1, 3), calendar: Self.calendar), "Dec 28, 2025 – Jan 3, 2026"),
@@ -368,7 +388,7 @@ import Testing
         #expect(model.takes.isEmpty && !model.hasMore)
     }
 
-    /// Going back to Any Time or clearing a search keeps the old list on screen until the full one answers.
+    /// Going back to Any time or clearing a search keeps the old list on screen until the full one answers.
     @Test func showOlderTakesWaitsForTheAnswerToWhatIsAsked() async throws {
         for n in 0...HomeLogModel.limit { try take("older \(n)", daysAgo: 7 + Double(n) / 1_000) }
         let model = model()

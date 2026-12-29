@@ -346,7 +346,7 @@ Open **Settings…** to change the dictation shortcut, recording behavior, sound
 | Quiet other audio | General | Off, Lower or Mute, on supported output devices. Mute is the default from 0.4.0, and it stays Off for anyone who turned it off. |
 | Live words | General | Optional and off by default. Shows provisional words above the pill. |
 | Writing | Style | Cleanup level, global tone, saved spellings, phrases and optional per-app and website rules. |
-| Appearance | Appearance | Classic/Hi-Fi, Hi-Fi sizing and fonts. |
+| Appearance | Appearance | Pill style (Classic, Glass, Matrix, Minimal, Hi-Fi or Notch), pill size and position, and fonts. |
 | Health | Settings > Health | Model, permission and input status. |
 | Advanced | Settings > Advanced | The set-once options. |
 
@@ -384,7 +384,7 @@ Live words finishes through full transcription and inserts once. Preview work is
 - Website domains include subdomains; the most specific domain wins before the app rule and the default when the browser exposes its document URL. Missing URL support falls back, and URLs are not retained.
 - Your own rules start empty. Built-in app and website lists carry their own tones, and everything else uses the default tone.
 - Saved spellings supports Import CSV with name or heard,written headers. Review the preview and confirm before applying; malformed or conflicting rows block the import. More… also imports from Wispr Flow, VoiceInk, FluidVoice, TypeWhisper, Aqua Voice and plain word lists, and exports the Dictionary as CSV.
-- Formal removes swear words used as exclamations or emphasis at Basic, Fast and Thorough (Off bypasses cleanup). Thorough also swaps a swear noun for a plain word, while Basic and Fast only remove exclamations and emphasis; tone does not otherwise authorize paraphrasing.
+- Formal drops swearing used for emphasis and swaps swear nouns and verbs for a plain word, at Basic, Fast and Thorough (Off bypasses cleanup). Tone does not otherwise authorize paraphrasing.
 - Default appearance stays simple; Override individual fonts reveals independent Heading, Body and Readout choices.
 
 ## Clean selected text
@@ -401,13 +401,13 @@ Check the original field after Accept. See [writing tools](https://docs.mouthtyp
 
 ## Transcribe an audio file
 
-Choose **Transcribe Audio File…** in the menu (it opens the Transcribe Audio File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
+Choose **Transcribe File…** in the menu (it opens the Transcribe File window, and Home has a button for it too), then select or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files up to 2 hours and 4 GB each. Several files are transcribed one at a time, in order. Mouthtype uses the speech model already loaded on your Mac. Your original files stay unchanged.
 
 - Preparing and Transcribing show actual work stages.
-- Cancel, or close the Transcribe Audio File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
-- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try Again** puts it back in line.
-- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
-- **Clear Finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
+- Cancel, or close the Transcribe File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
+- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try again** puts it back in line.
+- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save all…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
+- **Clear finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
 Finish any dictation, selected-text editing or recovery before importing; new recording and recovery wait while a file is running or cancelling. While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.

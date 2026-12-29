@@ -17,15 +17,13 @@ public protocol SyncStore: Sendable {
     var url: URL { get }
     /// A plain read, which doesn't need the lock.
     func syncState() -> SyncFileState
-    /// Makes the writes it can in one atomic replacement of the file, and returns their IDs once they read back as asked. A value
+    /// Makes the writes it can in one atomic replacement of the file, and returns their IDs once they read back as asked. `expected`
+    /// is what the writes were planned over (none for a missing file): when the contents the new file would be built from hold
+    /// anything else, it throws `SyncStop.changed` without writing, or a file gone since would come back with these entries alone. A value
     /// it would refuse or change is left out on its own. `restoring` puts back what the file held before: the limits on what's
     /// typed don't apply, it's all of them or none, and a file started this way is marked until it's done. Throws
     /// `SyncStop.unconfirmed` once the file may have changed. Call with the library lock held.
-    func syncApply(_ writes: [SyncWrite], restoring: Bool) throws -> Set<SyncID>
-}
-
-extension SyncStore {
-    public func syncApply(_ writes: [SyncWrite]) throws -> Set<SyncID> { try syncApply(writes, restoring: false) }
+    func syncApply(_ writes: [SyncWrite], over expected: [String: SyncValue], restoring: Bool) throws -> Set<SyncID>
 }
 
 /// A note beside a library that its file was started from nothing while sync had memory. The file before it was lost, so what
@@ -45,7 +43,9 @@ public enum SyncMarker {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent(SyncMemoryFile.fileName).path)
         else { return }
         let marker = url(kind, in: folder)
-        guard (try? Data().write(to: marker)) != nil else { throw Failed() }
+        // One left from before says the same, even where it can't be written over.
+        let isThere = (try? FileManager.default.attributesOfItem(atPath: marker.path))?[.type] as? FileAttributeType == .typeRegular
+        guard isThere || (try? Data().write(to: marker)) != nil else { throw Failed() }
         _ = SyncFile.flush(marker)
     }
 

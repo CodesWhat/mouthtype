@@ -12,10 +12,10 @@ struct SettingsDiagnosticsView: View {
         Group {
             SettingsSection(title: "Permissions") {
                 SettingsRow(.microphonePermission) {
-                    Button("Microphone Settings…", action: actions.openMicSettings).buttonStyle(.settings).fixedSize()
+                    Button("Microphone settings…", action: actions.openMicSettings).buttonStyle(.settings).fixedSize()
                 }
                 SettingsRow(.accessibilityPermission) {
-                    Button("Accessibility Settings…", action: actions.openAccessibilitySettings).buttonStyle(.settings).fixedSize()
+                    Button("Accessibility settings…", action: actions.openAccessibilitySettings).buttonStyle(.settings).fixedSize()
                 }
             }
             SettingsSection(title: "Local models") {
@@ -48,9 +48,9 @@ struct SettingsDiagnosticsView: View {
                     ModalCardNote(text: "Another app keeps changing the Fn key mapping, so Remap Fn was turned off for this session. Dictation is using the plain Fn key.")
                 }
                 SettingsRow(.globeKey) {
-                    Button("Open Advanced") { model.revealAdvanced(.remapFn) }.buttonStyle(.settings).fixedSize()
+                    Button("Open Advanced") { model.revealAdvanced(.remapFn) }.buttonStyle(.settingsPair).fixedSize()
                         .accessibilityIdentifier("health-open-advanced")
-                    Button("Keyboard Settings…", action: actions.openKeyboardSettings).buttonStyle(.settings).fixedSize()
+                    Button("Keyboard settings…", action: actions.openKeyboardSettings).buttonStyle(.settingsPair).fixedSize()
                 }
             }
             if state.dictionaryError != nil || state.phrasesError != nil || state.historyError != nil
@@ -64,10 +64,14 @@ struct SettingsDiagnosticsView: View {
                         Button("Edit phrases file…", action: actions.editPhrasesFile).buttonStyle(.settings).fixedSize()
                     }
                     if let failure = state.historyOpenFailure {
-                        ModalCardNote(text: failure + ". Dictation still works, but takes aren't saved this session.")
+                        ModalCardNote(
+                            text: failure + ". Dictation still works, but takes aren't saved this session.",
+                            tone: state.isSerious(.history) ? DesignPalette.danger : nil)
                     }
                     if state.historyWriteFailure {
-                        ModalCardNote(text: "History isn't saving: the last take couldn't be written. Dictation still works, but takes may be missing from history and stats.")
+                        ModalCardNote(
+                            text: "History isn't saving: the last take couldn't be written. Dictation still works, but takes may be missing from history and stats.",
+                            tone: state.isSerious(.history) ? DesignPalette.danger : nil)
                     }
                     if let notice = state.historyNotice { ModalCardNote(text: notice) }
                     if let error = state.historyError, state.historyOpenFailure == nil { ModalCardNote(text: "Recent takes: " + error) }
@@ -76,7 +80,7 @@ struct SettingsDiagnosticsView: View {
             SettingsSection(title: "Speed and setup") {
                 SettingsRow(.speed) { EmptyView() }
                 SettingsRow(.setup) {
-                    Button("Set Up Mouthtype…") {
+                    Button("Set up Mouthtype…") {
                         model.closeSettings(); actions.openSetup()
                     }
                     .buttonStyle(.settings).fixedSize().accessibilityIdentifier("settings-setup")

@@ -46,6 +46,8 @@ enum DesignPalette {
         /// The capsule of a switch that is off, dark enough to see on the surfaces switches sit on.
         static let switchOff = pair(light: 0x7F7F85, dark: 0x7C7C82)
         static let key = pair(light: 0xFFFFFF, dark: 0x38383B)
+        /// The picked part of a segmented control. In dark it is a lift over the track, where `surface` would sink into it.
+        static let segment = pair(light: (1, 1, 1, 1), dark: (1, 1, 1, 0.2))
         /// The page panel inset in the main window, and its hairline edge.
         static let panel = pair(light: 0xFFFFFF, dark: 0x1F1F21)
         static let panelEdge = pair(light: (0, 0, 0, 0.09), dark: (1, 1, 1, 0.10), contrastLight: (0, 0, 0, 0.45), contrastDark: (1, 1, 1, 0.5))
@@ -95,11 +97,15 @@ enum DesignPalette {
     static let track = Color(nsColor: NS.track)
     static let switchOff = Color(nsColor: NS.switchOff)
     static let key = Color(nsColor: NS.key)
+    static let segment = Color(nsColor: NS.segment)
     /// The chart ramp, one lime hue from light (c0) to dark. Charts draw non-highlighted marks in `track`, not from this ramp.
     static let chart: [Color] = [c0, c1, c2, c3, c4]
 
     /// Chart marks that are not the highlight: grey, so the accent only ever marks the peak or the current item.
     static let neutralMark = ink3.opacity(0.55)
+
+    /// A bar that carries a number and isn't the highlight: grey, 3:1 or better on every page and card.
+    static let barMuted = ink3.opacity(0.8)
 
     /// The card drop shadow (`--shadow`).
     static func shadowColor(dark: Bool) -> Color { Color.black.opacity(dark ? 0.3 : 0.05) }

@@ -11,7 +11,7 @@ public enum HistoryRange: Equatable, Sendable {
         .dates(HistoryDays(first: day(for: min(one, other), calendar: calendar), last: day(for: max(one, other), calendar: calendar)))
     }
 
-    /// The first and last day in range, nil for Any Time. Weeks and months are `calendar`'s, and the days are written the way
+    /// The first and last day in range, nil for Any time. Weeks and months are `calendar`'s, and the days are written the way
     /// `local_day` stores them, so a take stays on the day it was made where it was made.
     public func days(now: Date, calendar: Calendar) -> HistoryDays? {
         func span(_ first: Date, _ last: Date) -> HistoryDays {

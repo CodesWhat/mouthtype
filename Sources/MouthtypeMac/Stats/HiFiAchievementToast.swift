@@ -16,7 +16,7 @@ enum HiFiAchievementToast {
     /// The icon's art is magnified by a whole number: it is one grid for every size.
     static func iconScale(_ size: PillScale) -> Int { size == .small ? 1 : 2 }
     /// Room for the icon beside the text: its width and a gap.
-    static func iconColumn(_ size: PillScale) -> Int { TrophyArt.width * iconScale(size) + 4 }
+    static func iconColumn(_ size: PillScale) -> Int { TrophyArt.width * iconScale(size) + 8 }
 
     /// The window at 1x with the countdown bar at `fraction`, or nil when the pixel faces cannot draw the words as written or the
     /// words need more lines than the VFD holds. The caller then draws the Classic toast: text is never cut short.

@@ -345,13 +345,15 @@ struct DictationPipeline: Sendable {
             }
         }
         func rounded(_ ms: Double?) -> Int? { ms.map { Int($0.rounded()) } }
+        // A soft take's voiced count is far under the time spoken, so none is stored and Stats goes by the take's length.
+        let spokenMs: Double? = features.quiet ? nil : features.voicedMs
         let recorded = await write(session, "recordCapture") { store in
             try await store.recordCapture(
                 session.id,
                 CaptureRecord(
                     captureStartMs: rounded(audio.captureStartMs), firstSampleMs: rounded(audio.firstSampleMs),
                     firstNonzeroMs: rounded(audio.firstNonzeroMs), keyUpMs: keyUpMs, audioMs: rounded(audio.audioMs),
-                    voicedMs: rounded(features.voicedMs), audioPath: audioPath,
+                    voicedMs: rounded(spokenMs), audioPath: audioPath,
                     audioExpiresAt: audioPath == nil ? nil : audioRetention().expiration(from: clock.now()),
                     inputDeviceUID: audio.deviceUID, inputDeviceName: audio.deviceName, inputTransport: audio.deviceTransport,
                     sampleRateHz: Int(audio.sampleRate), rmsDb: features.rmsDb, peakDb: features.peakDb,

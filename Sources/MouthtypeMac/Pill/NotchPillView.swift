@@ -80,6 +80,7 @@ final class NotchPillView: NSView, PillSkinView {
     var pausedText: String? { pausedLabel.opacity > 0.5 ? (pausedLabel.string as? NSAttributedString)?.string : nil }
 
     var messageScrollDistance: Int { Int(block.overflow.rounded(.up)) }
+    var messageScrollPage: Int { Int(block.height - 2 * NotchPillLayout.messageMetrics.messageVerticalPadding) }
     var bodyFrame: CGRect { bodyRect }
     var messageSize: CGSize { bodyRect.size }
     var controlFrames: [PillControl: CGRect] {

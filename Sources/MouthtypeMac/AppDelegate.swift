@@ -881,7 +881,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             if UISmoke.handle(url, dictate: { [weak self] in self?.smokeDictate() }) != .notSmoke { continue }
             switch router.handle(url, sender: sender) {
             case .disabled:
-                showNotice(PillMessage("Automation is off", detail: "See the automation docs"), duration: 3)
+                showNotice(Self.automationOffNotice, duration: 5) { NSWorkspace.shared.open(Self.automationGuideURL) }
             case .refusedFromBrowser:
                 showNotice(PillMessage("Ignored from a browser", detail: "Open this link from another app"), duration: 3)
             case .performed, .rejected:
@@ -890,9 +890,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A line on the pill that never takes a live recording's place.
-    private func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5) {
-        if let dictation { dictation.showNotice(message, duration: duration) } else { pill?.showMessage(message, duration: duration) }
+    static let automationOffNotice = PillMessage("Automation is off", detail: "Click to see how to turn it on")
+    static let automationGuideURL = URL(string: "https://docs.mouthtype.app/automation/")!
+
+    /// A line on the pill that never takes a live recording's place. With `onClick`, a click on the line runs it.
+    private func showNotice(_ message: PillMessage, duration: TimeInterval = 2.5, onClick: (@MainActor () -> Void)? = nil) {
+        if let dictation {
+            dictation.showNotice(message, duration: duration, onClick: onClick)
+        } else if let onClick {
+            pill?.showClickableMessage(message, duration: duration, onClick: onClick)
+        } else {
+            pill?.showMessage(message, duration: duration)
+        }
     }
 
     /// One dictation through the normal controller: a start, then a stop queued behind it.
@@ -1222,7 +1231,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func editPhrasesFile() {
         guard FileManager.default.fileExists(atPath: phrases.url.path) else {
-            diagnostics.phrasesError = "The phrase file no longer exists. Open Phrases to save a new file."
+            diagnostics.phrasesError = "The phrases file is gone. Add a phrase on the Transforms page to make a new one."
             return
         }
         if !NSWorkspace.shared.open(phrases.url) { diagnostics.phrasesError = "The phrase file could not be opened." }

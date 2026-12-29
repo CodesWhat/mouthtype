@@ -174,6 +174,9 @@ import MouthtypeCore
             #expect(AutomationURL.parse(url("mouthtype://open?page=\(page.rawValue)")) == .success(.open(page)))
         }
         #expect(AutomationURL.parse(url("mouthtype://open?page=Appearance")) == .success(.open(.appearance)))
+        for (name, page) in [("dictionary", AutomationPage.spellings), ("transforms", .phrases), ("Style", .writing), ("health", .diagnostics)] {
+            #expect(AutomationURL.parse(url("mouthtype://open?page=\(name)")) == .success(.open(page)))
+        }
         #expect(AutomationURL.parse(url("mouthtype://open?page=nope")) == .failure(.unknownPage("nope")))
     }
 

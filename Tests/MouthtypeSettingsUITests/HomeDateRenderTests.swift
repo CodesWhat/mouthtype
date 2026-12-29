@@ -82,11 +82,11 @@ import Testing
         let store = try store("home-date-voiceover")
         let plain = try await drawn(await home(store, range: .anyTime))
         // A menu button's name isn't in the offscreen tree (nor is Manage takes'), so only its value is read here.
-        #expect(plain["home-date-range"]?.contains("Any Time") == true, "\(plain)")
+        #expect(plain["home-date-range"]?.contains("Any time") == true, "\(plain)")
         #expect(plain["home-date-clear"] == nil && plain["home-plain-words"] == nil && plain["home-empty-any-time"] == nil)
 
         let ranged = try await drawn(await home(store, range: .lastWeek, query: "what did I say about the budget"))
-        #expect(ranged["home-date-range"]?.contains("Last Week") == true, "\(ranged)")
+        #expect(ranged["home-date-range"]?.contains("Last week") == true, "\(ranged)")
         #expect(ranged["home-date-clear"]?.contains("Show takes from any time") == true, "\(ranged)")
         #expect(ranged["home-plain-words"] != nil && ranged["home-empty-any-time"] == nil)
 
@@ -126,9 +126,9 @@ import Testing
         let items = menu.items.filter { !$0.isSeparatorItem }
         #expect(
             items.map(\.title) == [
-                "Any Time", "Today", "Yesterday", "This Week", "Last Week", "This Month", "Last Month", "Choose Dates\u{2026}",
+                "Any time", "Today", "Yesterday", "This week", "Last week", "This month", "Last month", "Choose dates\u{2026}",
             ])
-        #expect(items.filter { $0.state == .on }.map(\.title) == ["Last Week"])
+        #expect(items.filter { $0.state == .on }.map(\.title) == ["Last week"])
     }
 
     private func datePickers(_ view: NSView) -> [NSDatePicker] {
@@ -142,7 +142,7 @@ import Testing
                 characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
     }
 
-    /// The menu's own Choose Dates item, then the form it puts up: From after To, and Show. The popover itself needs a window on
+    /// The menu's own Choose dates item, then the form it puts up: From after To, and Show. The popover itself needs a window on
     /// screen, so `SettingsKeyboardAccessTests` covers it.
     @Test(arguments: [true, false]) func chooseDatesShowsThePickedDaysAndEscapeChangesNothing(shows: Bool) async throws {
         let model = await home(try store("home-date-choose-\(shows)"), range: .lastWeek)
@@ -154,7 +154,7 @@ import Testing
         }
         let (menu, menuWindow) = try menu(model)
         defer { withExtendedLifetime(menuWindow) {} }
-        let item = try #require(menu.items.firstIndex { $0.title == "Choose Dates\u{2026}" })
+        let item = try #require(menu.items.firstIndex { $0.title == "Choose dates\u{2026}" })
         #expect(!model.choosingDates)
         menu.performActionForItem(at: item)
         #expect(await awaitCondition { model.choosingDates })

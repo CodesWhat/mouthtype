@@ -320,6 +320,11 @@
 
 /* The typed sentence. Every character is a span so right, wrong and
    untouched characters can be coloured separately. */
+.wpm-sentence {
+  /* Typed spaces keep their width and still wrap; a run of wrong letters can't leave the card. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .wpm-sentence i {
   font-style: normal;
 }
@@ -332,14 +337,18 @@
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
+.wpm-sentence i[data-next] {
+  position: relative;
+}
+/* Out of the flow, so the caret never adds a place to break a word. */
 .wpm-sentence i[data-next]::before {
   content: "";
-  display: inline-block;
+  position: absolute;
+  left: -1px;
+  bottom: 0.1em;
   width: 2px;
   height: 0.9em;
-  vertical-align: -0.12em;
   background: var(--ink);
-  margin-right: 1px;
   animation: wpm-blink 1s steps(2) infinite;
 }
 @keyframes wpm-blink {

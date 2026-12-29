@@ -215,7 +215,7 @@ struct HomeTake: Identifiable, Equatable {
         store.observeHistory(limit: limit, query: query, days: days, includingAudioOnly: true, onError: onError, onChange: onChange)
     }
     private(set) var takes: [HomeTake] = []
-    /// Whether the date menu's Choose Dates form is up.
+    /// Whether the date menu's Choose dates form is up.
     var choosingDates = false
     private(set) var error: String?
     private(set) var lastCopiedID: String?
@@ -701,7 +701,7 @@ struct HomeTake: Identifiable, Equatable {
         return first == last ? first : "\(first) – \(last)"
     }
 
-    /// The range as the end of a sentence, with its leading space. Empty for Any Time.
+    /// The range as the end of a sentence, with its leading space. Empty for Any time.
     private var rangePhrase: String {
         switch range {
         case .anyTime: return ""
@@ -723,6 +723,15 @@ struct HomeTake: Identifiable, Equatable {
             .month(.abbreviated).day()
         let words = dates.map { $0.formatted(sameYear ? style : style.year()) }
         return (words[0], words[1])
+    }
+
+    /// A finished search found nothing.
+    var showsClearSearch: Bool { error == nil && takes.isEmpty && !trimmedQuery.isEmpty && answered == asked }
+
+    func clearSearch() {
+        searchText = ""
+        // The field can already be empty while a query still holds, and then setting it changes nothing.
+        query = ""
     }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.
@@ -966,19 +975,19 @@ struct HomeTake: Identifiable, Equatable {
 }
 
 extension HistoryRange {
-    /// The ranges the date menu lists, before Choose Dates.
+    /// The ranges the date menu lists, before Choose dates.
     static let presets: [HistoryRange] = [.anyTime, .today, .yesterday, .thisWeek, .lastWeek, .thisMonth, .lastMonth]
 
     var menuTitle: String {
         switch self {
-        case .anyTime: "Any Time"
+        case .anyTime: "Any time"
         case .today: "Today"
         case .yesterday: "Yesterday"
-        case .thisWeek: "This Week"
-        case .lastWeek: "Last Week"
-        case .thisMonth: "This Month"
-        case .lastMonth: "Last Month"
-        case .dates: "Choose Dates"
+        case .thisWeek: "This week"
+        case .lastWeek: "Last week"
+        case .thisMonth: "This month"
+        case .lastMonth: "Last month"
+        case .dates: "Choose dates"
         }
     }
 }

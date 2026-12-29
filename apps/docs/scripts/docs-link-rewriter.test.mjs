@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { buildUrlMap, frontmatter, rewriteLinks, stripLeadingH1 } from "./docs-link-rewriter.mjs";
-import { pages } from "./docs-manifest.mjs";
+import { folders, pages, rootPages } from "./docs-manifest.mjs";
 
 const urlMap = buildUrlMap(pages);
 
@@ -79,4 +79,17 @@ test("every manifest page's links resolve against the real repo", async () => {
   for (const page of pages) {
     rewriteLinks(readFileSync(join(repoRoot, page.src), "utf8"), page.src, urlMap, statPath);
   }
+});
+
+test("every page is in the sidebar", () => {
+  const listed = new Set(
+    Object.entries(folders).flatMap(([folder, { pages }]) =>
+      pages.map((page) => `${folder}/${page}`),
+    ),
+  );
+  for (const page of rootPages) listed.add(page);
+  assert.deepEqual(
+    pages.map((page) => page.dest).filter((dest) => !listed.has(dest)),
+    [],
+  );
 });
