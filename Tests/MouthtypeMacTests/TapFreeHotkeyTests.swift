@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import MouthtypeCore
 import MouthtypeTestSupport
+import Synchronization
 import Testing
 @testable import MouthtypeMac
 
@@ -354,9 +355,10 @@ final class UntrustedSystem: HotkeySystem {
         let rig = Rig(.shortcut(Self.commandD), mode: from)
         defer { rig.service.stop() }
         // Start Dictation from the menu or automation.
-        rig.service.adoptLockedRecording()
+        rig.service.adoptLockedRecording(startedAt: 7)
         try rig.service.switchRecordingMode(to)
         try rig.service.start()
+        #expect(rig.service.lockedTakeStart == 7)
         // The key still ends the take, so nothing was cancelled ahead of it.
         rig.press()
         #expect(await rig.next() == "released")
@@ -366,9 +368,10 @@ final class UntrustedSystem: HotkeySystem {
         let mouse = try #require(MouseTrigger.allCases.first { $0 != .none })
         let rig = Rig(.shortcut(Self.commandD))
         defer { rig.service.stop() }
-        rig.service.adoptLockedRecording()
+        rig.service.adoptLockedRecording(startedAt: 7)
         try rig.service.switchMouseTrigger(mouse)
         try rig.service.start()
+        #expect(rig.service.lockedTakeStart == 7)
         rig.press()
         #expect(await rig.next() == "released")
     }
@@ -490,6 +493,7 @@ final class UntrustedSystem: HotkeySystem {
     @MainActor private final class Rig {
         let system = UntrustedSystem()
         let keys = FakeHotKeys()
+        let trigger = FakeHotKeys()
         var services: [HotkeyService] = []
         var global: [GlobalShortcuts.Shortcut] = []
         let delegate = AppDelegate.forTesting()
@@ -498,7 +502,8 @@ final class UntrustedSystem: HotkeySystem {
             delegate.inputTrusted = { [unowned self] in system.isProcessTrusted }
             delegate.makeHotkeyService = { [unowned self] options in
                 let service = HotkeyService(
-                    options: options, otherKeysHeld: { _ in false }, system: system, keys: keys, escapeKeys: FakeHotKeys())
+                    options: options, otherKeysHeld: { _ in false }, system: system, keys: keys, escapeKeys: FakeHotKeys(),
+                    triggerKeys: trigger)
                 services.append(service)
                 return service
             }
@@ -546,6 +551,25 @@ final class UntrustedSystem: HotkeySystem {
             #expect(rig.keys.shortcuts == held)
             #expect(rig.system.tapRoles == [.flags, .keys])
             #expect(rig.services.count == 1)
+        }
+    }
+
+    @Test func theTriggerKeysStateReachesAModelBuiltWithoutAWindow() {
+        saving(DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            #expect(!rig.delegate.settingsModelBuilt)
+            let model = rig.delegate.settingsModel
+            #expect(model.triggerKeyState == rig.services.first?.triggerKeyState)
+
+            rig.trigger.refuses = true
+            rig.services.first?.switchTriggerKey(.f13)
+            #expect(model.triggerKeyState == .refused)
+            rig.trigger.refuses = false
+            rig.services.first?.switchTriggerKey(.f14)
+            #expect(model.triggerKeyState == .listening)
+            #expect(!rig.delegate.settingsWindowBuilt)
         }
     }
 
@@ -597,14 +621,72 @@ final class UntrustedSystem: HotkeySystem {
             let service = try #require(rig.services.first)
             var events = service.events.makeAsyncIterator()
             // Start Dictation, or a tone shortcut.
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 7)
             rig.grant(true)
+            #expect(service.lockedTakeStart == 7)
             #expect(service.isRunning)
             #expect(service.keyTapInstalled)
             // The remapped key ends the take, so nothing was cancelled ahead of it.
             service.process(TapSample(kind: .keyDown, keyCode: 80, flags: 0, timestamp: 1_000_000_000))
             let first = await events.next(isolation: #isolation)
             #expect(first == .released(at: 1_000_000_000))
+        }
+    }
+
+    /// Fn can't be held without the taps, so the listener stops with the take still locked. The lock has to be there when
+    /// the grant returns, unless the menu ended the take in between.
+    @Test(arguments: [(true, false), (true, true), (false, false), (false, true)])
+    func aLockedFnTakeOutlivesTheGrantGoing(remapped: Bool, menuStop: Bool) async throws {
+        try await onDefaultFn {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            if !remapped {
+                let preferences = TestDefaults.make("input-wiring-locked-remap-off")
+                preferences.set(false, forKey: FnRemapCoordinator.preferenceKey)
+                rig.delegate.remapCoordinator = FnRemapCoordinator(
+                    remap: FnRemap(store: FakeKeyMapping(), defaults: TestDefaults.make("input-wiring-locked-remap-off-state")),
+                    preferences: preferences)
+            }
+            rig.grant(true)
+            let service = try #require(rig.services.first)
+            #expect(service.source == (remapped ? .remapped(keyCode: 80) : .fnFlag))
+            var events = service.events.makeAsyncIterator()
+            @MainActor func fn(down: Bool, milliseconds: UInt64) {
+                let time = milliseconds * 1_000_000
+                service.process(
+                    remapped
+                        ? TapSample(kind: down ? .keyDown : .keyUp, keyCode: 80, flags: 0, timestamp: time)
+                        : TapSample(
+                            kind: .flagsChanged, keyCode: 63, flags: down ? CGEventFlags.maskSecondaryFn.rawValue : 0, timestamp: time))
+            }
+            // Two quick taps lock.
+            fn(down: true, milliseconds: 1_000)
+            fn(down: false, milliseconds: 1_050)
+            fn(down: true, milliseconds: 1_150)
+            fn(down: false, milliseconds: 1_200)
+            let take: UInt64 = 1_150_000_000
+            #expect(service.lockedTakeStart == take)
+
+            rig.grant(false)
+            #expect(!service.isRunning)
+            #expect(service.health == .off)
+            #expect(service.lockedTakeStart == take)
+            if menuStop { service.releaseLock(startedAt: take) }
+
+            rig.grant(true)
+            #expect(service.isRunning)
+            #expect(service.lockedTakeStart == (menuStop ? nil : take))
+            let flagged = service.tapContext(for: .flags).shared.recording.load(ordering: .relaxed)
+            #expect(flagged == !menuStop)
+            // One tap: it stops the locked take, or after a menu stop starts a new one.
+            fn(down: true, milliseconds: 5_000)
+            fn(down: false, milliseconds: 5_050)
+            #expect(!service.holdsLockedTake)
+            var seen: [HotkeyEvent] = []
+            for _ in 0..<5 {
+                if let event = await events.next(isolation: #isolation) { seen.append(event) }
+            }
+            #expect(seen.last == (menuStop ? HotkeyEvent.pressed(at: 5_000_000_000) : .released(at: 5_000_000_000)))
         }
     }
 
@@ -620,7 +702,7 @@ final class UntrustedSystem: HotkeySystem {
                 preferences: preferences)
             rig.grant(false)
             let service = try #require(rig.services.first)
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 0)
             rig.grant(true)
             #expect(service.source == .fnFlag)
             #expect(service.isRunning)
@@ -732,7 +814,7 @@ final class UntrustedSystem: HotkeySystem {
                 let rig = Rig()
                 defer { rig.services.forEach { $0.stop() } }
                 rig.grant(trusted)
-                rig.services.first?.adoptLockedRecording()
+                rig.services.first?.adoptLockedRecording(startedAt: 0)
                 let model = model(over: rig.delegate)
                 if changesMode { model.setRecordingMode(mode) } else { model.setMouseTrigger(mouse) }
                 #expect(model.recordingModeError == nil && model.mouseTriggerError == nil)
@@ -752,11 +834,11 @@ final class UntrustedSystem: HotkeySystem {
             defer { rig.services.forEach { $0.stop() } }
             rig.grant(false)
             let service = try #require(rig.services.first)
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 7)
             rig.system.isProcessTrusted = true
             rig.system.refusesTaps = true
             #expect(rig.delegate.activateRecordingMode(mode).error != nil)
-            #expect(service.holdsLockedTake)
+            #expect(service.lockedTakeStart == 7)
         }
     }
 

@@ -997,7 +997,7 @@ private struct Rig {
         let changes = handsFreeChanges
         controller.onHandsFreeChanged = { active in changes.count += active ? 1 : 100 }
         let ended = lockEnded
-        controller.onLockEnded = { ended.count += 1 }
+        controller.onLockEnded = { _ in ended.count += 1 }
     }
 
     let lockEnded = Counter()
@@ -1009,7 +1009,7 @@ private struct Rig {
 
     func lockIn(_ trigger: LockTrigger = .doubleTap) async {
         await controller.handle(.pressed(at: keyDown))
-        await controller.handle(.locked(at: keyDown + 300_000_000, trigger: trigger))
+        await controller.handle(.locked(at: keyDown, trigger: trigger))
         await settle()
     }
 
@@ -3837,7 +3837,7 @@ private final class FakeCorrections: CorrectionObserving {
         let gate = StartGate()
         let service = HotkeyService(options: .init(source: .fnFlag, configuration: .init(recordingMode: .hold)), otherKeysHeld: { _ in false })
         defer { service.stop() }
-        rig.controller.onAutomationLock = { service.adoptLockedRecording() }
+        rig.controller.onAutomationLock = { service.adoptLockedRecording(startedAt: $0) }
         let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
         defer { consumer.cancel() }
         let fn = CGEventFlags.maskSecondaryFn.rawValue
@@ -3865,6 +3865,264 @@ private final class FakeCorrections: CorrectionObserving {
         #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
     }
 
+    /// The Fn key, the mouse button and the trigger key on one controller: a second press during a hold adds nothing.
+    @Test(arguments: TriggerKeyTests.Presser.allCases, TriggerKeyTests.Presser.allCases)
+    func overlappingPressesMakeOneTake(first: TriggerKeyTests.Presser, second: TriggerKeyTests.Presser) async throws {
+        guard first != second else { return }
+        for ownerLetsGoFirst in [true, false] {
+            let rig = Rig()
+            let time = TestCell(keyDown)
+            let (service, trigger, consumer) = try holdingTheTriggerKey(rig, time: time)
+            defer { service.stop(); consumer.cancel() }
+            func set(_ presser: TriggerKeyTests.Presser, down: Bool, at nanos: UInt64) async {
+                time.value = nanos
+                switch presser {
+                case .shortcut: queueFn(service, down: down, at: nanos)
+                case .mouse: service.process(mouse: .init(isDown: down, flags: 0, timestamp: nanos))
+                case .key: down ? trigger.press() : trigger.release()
+                }
+                await handled(service, rig)
+            }
+            await set(first, down: true, at: keyDown)
+            await rig.until { rig.log.contains("capture.start") }
+            await rig.settle()
+            await set(second, down: true, at: keyDown + 200_000_000)
+            // The second source's press is ignored, so the take carries on.
+            #expect(rig.controller.phase == .recording && !rig.controller.isHandsFree)
+            #expect(!rig.log.contains("capture.stop"))
+            if ownerLetsGoFirst {
+                await set(first, down: false, at: keyDown + 1_000_000_000)
+                await rig.until { rig.log.contains("capture.stop") }
+                #expect(rig.controller.phase != .recording)
+                await set(second, down: false, at: keyUp)
+                // The ignored press's release has nothing left to end or to start.
+                #expect(rig.controller.phase != .recording)
+                #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
+                #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
+            } else {
+                await set(second, down: false, at: keyDown + 1_000_000_000)
+                // The other source letting go changes nothing while the owner is still down.
+                #expect(rig.controller.phase == .recording && !rig.controller.isHandsFree)
+                #expect(!rig.log.contains("capture.stop") && rig.inserter.delivered.isEmpty && rig.store.finishes.isEmpty)
+                await set(first, down: false, at: keyUp)
+            }
+            await rig.until { rig.controller.phase != .recording }
+            await rig.controller.waitForProcessing()
+            await rig.settle()
+            #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
+            #expect(rig.log.all.filter { $0 == "capture.stop" }.count == 1)
+            #expect(rig.inserter.delivered == ["Hello world."])
+            #expect(rig.log.all.filter { $0 == "store.recordInsertion" }.count == 1)
+            #expect(rig.store.finishes.isEmpty)
+            #expect(rig.controller.phase == .idle && !rig.controller.isHandsFree)
+            #expect(!service.keyTapInstalled)
+        }
+    }
+
+    /// The key's release comes from Carbon and Fn from a tap. An Fn press that came first still lands in the key's hold.
+    @Test func anFnPressQueuedBeforeTheKeysReleaseAddsNoTake() async throws {
+        let rig = Rig()
+        let time = TestCell(keyDown)
+        let (service, trigger, consumer) = try holdingTheTriggerKey(rig, time: time)
+        defer { service.stop(); consumer.cancel() }
+        trigger.press()
+        await handled(service, rig)
+        await rig.until { rig.log.contains("capture.start") }
+        await rig.settle()
+        time.value = keyUp
+        queueFn(service, down: true, at: keyUp)
+        trigger.release()
+        queueFn(service, down: false, at: keyUp)
+        await handled(service, rig)
+        await rig.until { rig.controller.phase != .recording }
+        await rig.controller.waitForProcessing()
+        await rig.settle()
+        #expect(rig.log.all.filter { $0 == "capture.start" }.count == 1)
+        #expect(rig.inserter.delivered == ["Hello world."])
+        #expect(rig.controller.phase == .idle)
+    }
+
+    /// A take can end on the controller after the next one has already locked on the hotkey side.
+    @Test func endingOneLockedTakeLeavesTheNextOnesLockOn() async throws {
+        let rig = Rig()
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+        try service.start()
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        // Start a take, stop it and start the next, all before the controller reads the first event.
+        for nanos in [keyDown, keyDown + 1_000_000_000, keyDown + 2_000_000_000] {
+            for (flags, at) in [(CGEventFlags.maskSecondaryFn.rawValue, nanos), (0, nanos + 50_000_000)] {
+                service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: at))
+            }
+        }
+        let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+        defer { service.stop(); consumer.cancel() }
+        await rig.until { rig.log.all.filter { $0 == "capture.start" }.count == 2 && rig.controller.isHandsFree }
+        await rig.settle()
+        #expect(service.holdsLockedTake)
+        // Ending the second take names the second take, so its lock does go.
+        rig.controller.stopHandsFree()
+        #expect(!service.holdsLockedTake)
+    }
+
+    /// A press the controller refuses still has to give its lock back, or the next press would only end it.
+    @Test func aRefusedPressGivesItsLockBack() async throws {
+        let rig = Rig()
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+        try service.start()
+        rig.controller.canStartRecording = { false }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        for (flags, at) in [(CGEventFlags.maskSecondaryFn.rawValue, keyDown), (0, keyDown + 50_000_000)] {
+            service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: at))
+        }
+        #expect(service.holdsLockedTake)
+        let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+        defer { service.stop(); consumer.cancel() }
+        await rig.until { !service.holdsLockedTake }
+    }
+
+    /// A toggle press during a URL take's start is refused, whichever of the refusal and the adoption comes first.
+    @Test(arguments: [true, false])
+    func aRefusedToggleLeavesNoLockAfterAURLTakeStops(refusalFirst: Bool) async throws {
+        let rig = Rig()
+        let gate = StartGate()
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+        try service.start()
+        let ended = TestCell<[UInt64]>([])
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = {
+            ended.value.append($0)
+            service.releaseLock(startedAt: $0)
+        }
+        rig.controller.onAutomationLock = { service.adoptLockedRecording(startedAt: $0) }
+        var consumer: Task<Void, Never>?
+        defer { service.stop(); consumer?.cancel() }
+        func tapFn(at nanos: UInt64) {
+            for (flags, at) in [(CGEventFlags.maskSecondaryFn.rawValue, nanos), (0, nanos + 50_000_000)] {
+                service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: at))
+            }
+        }
+        rig.capture.duringStart = { await gate.wait() }
+        if refusalFirst { consumer = Task { @MainActor in await rig.controller.consume(service.events) } }
+        let url = Task { @MainActor in await rig.controller.startHandsFree() }
+        await rig.until { rig.log.contains("capture.start") }
+        tapFn(at: keyDown)
+        if refusalFirst {
+            await rig.until { ended.value.contains(keyDown) }
+            #expect(!service.holdsLockedTake)
+        }
+        gate.open()
+        await url.value
+        if !refusalFirst {
+            consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+            await rig.until { ended.value.contains(keyDown) }
+        }
+        #expect(rig.controller.isHandsFree && service.holdsLockedTake)
+        rig.controller.stopHandsFree()
+        #expect(!service.holdsLockedTake)
+        tapFn(at: keyDown + 10_000_000_000)
+        await rig.until { rig.log.all.filter { $0 == "capture.start" }.count == 2 }
+    }
+
+    /// Fn is refused, then a URL start is, and then Space locks Fn's press. The lock is that press's to give back.
+    @Test func spaceAfterARefusedURLStartGivesFnsLockBack() async throws {
+        let rig = Rig()
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(), escapeKeys: FakeHotKeys(),
+            triggerKeys: FakeHotKeys())
+        try service.start()
+        rig.controller.canStartRecording = { false }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+        defer { service.stop(); consumer.cancel() }
+        let fn = CGEventFlags.maskSecondaryFn.rawValue
+        service.process(.init(kind: .flagsChanged, keyCode: 63, flags: fn, timestamp: keyDown))
+        await rig.until { !rig.pill.messages.isEmpty }
+        await rig.controller.startHandsFree()
+        service.process(.init(kind: .keyDown, keyCode: 49, flags: fn, timestamp: keyDown + 500_000_000))
+        #expect(service.holdsLockedTake)
+        await rig.until { !service.holdsLockedTake }
+    }
+
+    /// The URL take stops while its lock is still being written to history, and Fn locks the next one.
+    @Test(.timeLimit(.minutes(1)))
+    func aURLTakesSlowLockWriteLeavesTheNextTakesLockItsOwn() async throws {
+        let rig = Rig()
+        let gate = StartGate()
+        var locks = 0
+        rig.store.duringLock = {
+            locks += 1
+            if locks == 1 { await gate.wait() }
+        }
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(configuration: .init(recordingMode: .toggle)), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: FakeHotKeys())
+        try service.start()
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        rig.controller.onAutomationLock = { service.adoptLockedRecording(startedAt: $0) }
+        let consumer = Task { @MainActor in await rig.controller.consume(service.events) }
+        defer { service.stop(); consumer.cancel() }
+        let url = Task { @MainActor in await rig.controller.startHandsFree() }
+        await rig.until { locks == 1 }
+        rig.controller.stopHandsFree()
+        for (flags, at) in [(CGEventFlags.maskSecondaryFn.rawValue, keyDown), (0, keyDown + 50_000_000)] {
+            service.process(.init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: at))
+        }
+        await rig.until { locks == 2 }
+        gate.open()
+        await url.value
+        #expect(service.lockedTakeStart == keyDown)
+        rig.controller.stopHandsFree()
+        #expect(!service.holdsLockedTake)
+    }
+
+    /// The taps up, with the middle mouse button and F13, wired to the controller as the app wires it.
+    private func holdingTheTriggerKey(_ rig: Rig, time: TestCell<UInt64>) throws -> (HotkeyService, FakeHotKeys, Task<Void, Never>) {
+        let trigger = FakeHotKeys()
+        let system = UntrustedSystem()
+        system.isProcessTrusted = true
+        let service = HotkeyService(
+            options: .init(mouseTrigger: .middle, triggerKey: .f13), otherKeysHeld: { _ in false }, system: system, keys: FakeHotKeys(),
+            escapeKeys: FakeHotKeys(), triggerKeys: trigger, now: { time.value })
+        try service.start()
+        rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
+        return (service, trigger, Task { @MainActor in await rig.controller.consume(service.events) })
+    }
+
+    /// Fn as a tap reports it: in the stream, handled when the service gets to it.
+    private func queueFn(_ service: HotkeyService, down: Bool, at nanos: UInt64) {
+        let flags = down ? CGEventFlags.maskSecondaryFn.rawValue : 0
+        service.tapContext(for: .flags).sink.yield(.sample(.flags, .init(kind: .flagsChanged, keyCode: 63, flags: flags, timestamp: nanos)))
+    }
+
+    /// Returns once the service has handled everything in its stream, told by a stamped sample put at its end.
+    private func handled(_ service: HotkeyService, _ rig: Rig) async {
+        let marked = TestCell(false)
+        service.sampleObserver = { if $0.userData == SyntheticEvents.stamp { marked.value = true } }
+        let marker = TapSample(kind: .keyUp, keyCode: 0, flags: 0, timestamp: 0, userData: SyntheticEvents.stamp)
+        service.tapContext(for: .flags).sink.yield(.sample(.flags, marker))
+        await rig.until { marked.value }
+        await rig.settle()
+    }
+
     @Test func aDiscardNeverEndsAHandsFreeRecording() async {
         let rig = Rig()
         await rig.lockIn()
@@ -3882,7 +4140,7 @@ private final class FakeCorrections: CorrectionObserving {
             escapeKeys: escape, now: { keyDown })
         try service.start()
         rig.controller.onTakeEnded = { service.takeEnded(startedAt: $0) }
-        rig.controller.onLockEnded = { service.releaseLock() }
+        rig.controller.onLockEnded = { service.releaseLock(startedAt: $0) }
         return (service, keys, escape, Task { @MainActor in await rig.controller.consume(service.events) })
     }
 
@@ -3930,7 +4188,7 @@ private final class FakeCorrections: CorrectionObserving {
     @Test func anAutomationStartTellsTheHotkeySideButAKeyLockDoesNot() async {
         let rig = Rig()
         let told = Rig.Counter()
-        rig.controller.onAutomationLock = { told.count += 1 }
+        rig.controller.onAutomationLock = { _ in told.count += 1 }
         await rig.lockIn()
         #expect(told.count == 0)
         await rig.controller.cancelHandsFree()
@@ -3997,7 +4255,7 @@ private final class FakeCorrections: CorrectionObserving {
         let rig = Rig()
         rig.engine.readiness = .failed
         await rig.controller.handle(.pressed(at: keyDown))
-        await rig.controller.handle(.locked(at: keyDown + 1, trigger: .doubleTap))
+        await rig.controller.handle(.locked(at: keyDown, trigger: .doubleTap))
         #expect(!rig.controller.isHandsFree)
         #expect(rig.lockEnded.count == 1)
         #expect(!rig.log.contains("sound.lock"))
@@ -4254,7 +4512,7 @@ private final class FakeCorrections: CorrectionObserving {
         sink.yield(.pressed(at: keyDown))
         sink.yield(.discarded(reason: .tooShort))
         sink.yield(.pressed(at: keyDown + 200_000_000))
-        sink.yield(.locked(at: keyDown + 300_000_000, trigger: .doubleTap))
+        sink.yield(.locked(at: keyDown + 200_000_000, trigger: .doubleTap))
         sink.finish()
         await controller.consume(events)
 

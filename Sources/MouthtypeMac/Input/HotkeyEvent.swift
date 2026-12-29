@@ -7,6 +7,7 @@ enum HotkeyEvent: Equatable, Sendable {
     /// Held long enough: stop capturing and transcribe.
     case released(at: UInt64)
     /// The recording in progress is now hands-free: no key is held and the next tap of the key ends it with `released`.
+    /// `at` is when the take that locked was pressed, not when it locked, so it names that take.
     case locked(at: UInt64, trigger: LockTrigger)
     /// Stop capturing and throw the audio away, with feedback.
     case cancelled(reason: CancelReason)
