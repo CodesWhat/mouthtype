@@ -52,6 +52,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © CodesWhat. Licensed under GPL-3.0.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Mouthtype records what this Mac plays so a meeting's transcript has everyone in it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Mouthtype records your voice when you use the dictation shortcut and transcribes it on this Mac.</string>
 	<key>SUFeedURL</key>

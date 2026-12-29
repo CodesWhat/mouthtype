@@ -30,6 +30,10 @@ final class FileTranscriptionQueue {
         fileprivate let key: String
         fileprivate(set) var isSupported: Bool
         let model: FileTranscriptionModel
+        /// Speakers are identified for this file whatever the checkbox says.
+        fileprivate(set) var alwaysIdentifiesSpeakers = false
+        /// Why a meeting's recording stopped, or what is missing from it.
+        fileprivate(set) var note: String?
 
         @MainActor var canRetry: Bool { isSupported && (model.state == .failed || model.state == .cancelled) }
     }
@@ -68,6 +72,8 @@ final class FileTranscriptionQueue {
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
 
     private(set) var items: [Item] = []
+    /// What happened to a recording that left no file to list. It goes when a file is added.
+    private(set) var unlistedNote: String?
     /// Set while the queue holds back its waiting files.
     private(set) var isPaused = false
     /// Why the queue paused itself. Nil for a pause the user asked for.
@@ -134,7 +140,8 @@ final class FileTranscriptionQueue {
     /// A done file is only worth running again when "Identify speakers" has changed since, or it is still wanted and the
     /// speaker step failed.
     func canRunAgain(_ item: Item) -> Bool {
-        Self.isDone(item) && (item.model.completedWithSpeakers != identifySpeakers || (identifySpeakers && item.model.speakerStepFailed))
+        let speakers = identifiesSpeakers(item)
+        return Self.isDone(item) && (item.model.completedWithSpeakers != speakers || (speakers && item.model.speakerStepFailed))
     }
 
     func setIdentifySpeakers(_ value: Bool) {
@@ -146,13 +153,16 @@ final class FileTranscriptionQueue {
     /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, or
     /// has changed on disk since it was done. A file the decoder doesn't read is listed as failed.
     @discardableResult
-    func add(_ urls: [URL]) -> Bool {
+    func add(_ urls: [URL], identifyingSpeakers: Bool = false, note: String? = nil) -> Bool {
         guard !urls.isEmpty else { return false }
+        unlistedNote = nil
         for url in urls {
             let key = url.isFileURL ? url.standardizedFileURL.resolvingSymlinksInPath().path : url.absoluteString
             let isFolder = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == false
             let isSupported = url.isFileURL && !isFolder && AudioFileTypes.extensions.contains(url.pathExtension.lowercased())
             if let index = items.firstIndex(where: { $0.key == key }) {
+                if identifyingSpeakers { items[index].alwaysIdentifiesSpeakers = true }
+                if let note { items[index].note = note }
                 if isSupported {
                     items[index].isSupported = true
                     if Self.isDone(items[index]), items[index].model.changedOnDisk {
@@ -165,11 +175,14 @@ final class FileTranscriptionQueue {
             }
             let model = FileTranscriptionModel(source: url, makeJob: makeJob, makeSpeakerDiarizer: makeSpeakerDiarizer, copy: copyText)
             if !isSupported { model.reject() }
-            items.append(Item(key: key, isSupported: isSupported, model: model))
+            items.append(
+                Item(key: key, isSupported: isSupported, model: model, alwaysIdentifiesSpeakers: identifyingSpeakers, note: note))
         }
         startNext()
         return true
     }
+
+    func report(_ note: String) { unlistedNote = note }
 
     /// Lets the running file finish, then stops.
     func pause() {
@@ -261,6 +274,8 @@ final class FileTranscriptionQueue {
         if item.canRetry || canRunAgain(item) { item.model.requeue() }
     }
 
+    private func identifiesSpeakers(_ item: Item) -> Bool { item.alwaysIdentifiesSpeakers || identifySpeakers }
+
     private static func isDone(_ item: Item) -> Bool { item.model.state == .finished || item.model.state == .empty }
 
     private func item(_ id: Item.ID?) -> Item? { items.first { $0.id == id } }
@@ -291,7 +306,7 @@ final class FileTranscriptionQueue {
         guard running == nil else { return false }
         guard !isPaused, let next = items.first(where: { $0.model.state == .idle }) else { return false }
         guard canBegin() else { return hold(Self.busyReason) }
-        guard next.model.start(identifySpeakers: identifySpeakers, finished: { [weak self] in self?.finished() }) else {
+        guard next.model.start(identifySpeakers: identifiesSpeakers(next), finished: { [weak self] in self?.finished() }) else {
             return hold(Self.notReadyReason)
         }
         running = next

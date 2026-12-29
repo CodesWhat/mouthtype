@@ -121,6 +121,10 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var afterDelete: @MainActor (String) -> Void = { _ in }
     /// Whether Clear History may run right now. False while a dictation or recovery is in flight, whose row would vanish under it.
     @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
+    /// Where meeting recordings are, which Clear History removes too.
+    @ObservationIgnored var meetingArchive: AudioArchive?
+    /// Clear History is refused while this is true.
+    @ObservationIgnored var meetingInProgress: @MainActor () -> Bool = { false }
     /// Runs after history is cleared, so Paste Last and a waiting recovery offer can't bring its text back.
     @ObservationIgnored var afterClear: @MainActor () -> Void = {}
     /// Called with true for the whole of a clear and false when it ends, so dictation and recovery can't start in the gap.
@@ -707,6 +711,10 @@ struct HomeTake: Identifiable, Equatable {
     func clearHistory() async -> Bool {
         guard let store, !isClearing else { return false }
         clearError = nil
+        guard !meetingInProgress() else {
+            clearError = "Stop the meeting recording before clearing history."
+            return false
+        }
         guard !isDeletingSelection, deletingIDs.isEmpty, canClear() else {
             clearError = "Mouthtype is busy. Try again when the current dictation finishes."
             return false
@@ -720,8 +728,13 @@ struct HomeTake: Identifiable, Equatable {
         stopPlayback()
         cancelConfirm()
         let archive = archive
+        let meetings = meetingArchive
         do {
-            try await OffPool.run { try store.clearHistory(archive: archive) }
+            // Meetings first, so one that can't be removed leaves the history for a retry.
+            try await OffPool.run {
+                try meetings?.removeAll()
+                try store.clearHistory(archive: archive)
+            }
         } catch {
             clearError = "Couldn’t clear history: \(error.localizedDescription)"
             return false

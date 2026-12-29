@@ -383,6 +383,9 @@ struct FileTranscriptionView: View {
             DesignHairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    ForEach([queue.unlistedNote, queue.shown?.note].compactMap { $0 }, id: \.self) { note in
+                        noticeText(note, failed: false).accessibilityIdentifier("file-note")
+                    }
                     if let reason = queue.pauseReason {
                         noticeText(reason, failed: false).accessibilityIdentifier("file-paused-reason")
                     }
