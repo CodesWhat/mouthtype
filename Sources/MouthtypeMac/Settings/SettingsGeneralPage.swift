@@ -72,7 +72,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-trigger-key")
             }
-            if let error = model.triggerKeyError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.triggerKeyError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 
