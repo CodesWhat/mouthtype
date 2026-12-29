@@ -525,6 +525,18 @@ struct HomeTake: Identifiable, Equatable {
         }
     }
 
+    /// A finished search found nothing.
+    var showsClearSearch: Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return error == nil && takes.isEmpty && !trimmed.isEmpty && answeredQuery == trimmed
+    }
+
+    func clearSearch() {
+        searchText = ""
+        // The field can already be empty while a query still holds, and then setting it changes nothing.
+        query = ""
+    }
+
     private static func noMatch(_ query: String) -> String { "No takes match \u{201C}\(query)\u{201D}." }
 
     /// Copies what the engine heard before cleanup, through the same path and Copied state as `copy`.

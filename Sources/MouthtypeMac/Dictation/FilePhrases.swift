@@ -92,12 +92,28 @@ final class FilePhrases: Sendable {
         }
     }
 
-    func remove(_ phrase: Snippet) throws {
+    /// Returns where the phrase was, so `insert` can put it back.
+    @discardableResult
+    func remove(_ phrase: Snippet) throws -> Int {
         try locked {
-            try lastGood.withLock { current in
+            try lastGood.withLock { current -> Int in
                 var entries = try read()
                 guard let index = entries.firstIndex(of: phrase) else { throw Failure.changed }
                 entries.remove(at: index)
+                try write(entries)
+                current = entries
+                return index
+            }
+        }
+    }
+
+    /// Puts a removed phrase back at `index`, or at the end when the list is now shorter. Its trigger must still be free.
+    func insert(_ phrase: Snippet, at index: Int) throws {
+        try locked {
+            try lastGood.withLock { current in
+                var entries = try read()
+                entries.insert(phrase, at: min(max(index, 0), entries.count))
+                entries = try Self.validate(entries)
                 try write(entries)
                 current = entries
             }

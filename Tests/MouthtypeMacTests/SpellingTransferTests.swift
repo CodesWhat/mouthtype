@@ -111,4 +111,18 @@ import MouthtypeCore
         #expect(try String(contentsOf: out, encoding: .utf8) == "heard,written\nshawn,Sean\n")
         #expect(editor.importMessage == "Exported 1 spelling.")
     }
+
+    @Test @MainActor func aFailedExportShowsAnErrorUntilOneSucceeds() throws {
+        let (dir, store) = try library()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try store.save(heard: "shawn", written: "Sean")
+        let editor = SpellingEditor(store: store)
+        editor.exportCSV(to: dir.appendingPathComponent("out.csv"))
+        editor.exportCSV(to: dir.appendingPathComponent("missing/out.csv"))
+        #expect(editor.importMessage == nil)
+        #expect(editor.error?.hasPrefix("Couldn't export the dictionary: ") == true)
+        #expect(editor.error?.hasSuffix(" Your spellings are unchanged.") == true)
+        editor.exportCSV(to: dir.appendingPathComponent("again.csv"))
+        #expect(editor.error == nil && editor.importMessage == "Exported 1 spelling.")
+    }
 }

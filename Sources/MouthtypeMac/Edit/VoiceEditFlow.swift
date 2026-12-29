@@ -43,7 +43,7 @@ enum VoiceEditFlowRefusal: Equatable {
         case .noLastTake: "There’s no recent take to edit. Dictate something first."
         case .takeNotFound: "Place the cursor just after your last take or select its exact text."
         case .needsEmptyField: "Click in an empty, editable text field first."
-        case .noSelection: "Select some text in an accessible text field first."
+        case .noSelection: "Select some text in a field you can edit first."
         case .captureTimedOut: "Couldn’t read the selection in time. Try again."
         case .selectionTooLong:
             "Select \(VoiceEditCoordinator.selectionLimit.formatted()) characters or fewer to edit by voice."
@@ -70,7 +70,7 @@ enum VoiceEditEnd: Equatable {
         switch self {
         case let .refused(refusal): refusal.message
         case .recordingFailed: "Couldn’t record the instruction. Check the microphone and try again."
-        case .speechNotReady: "The speech engine isn’t ready yet. Try again in a moment."
+        case .speechNotReady: "The speech model isn’t ready yet. Try again in a moment."
         case .noInstruction: "Didn’t hear an instruction. Try again."
         case let .engineRefused(refusal): Self.message(for: refusal)
         case .timedOut: "The local model took too long. The text is unchanged."
@@ -85,7 +85,7 @@ enum VoiceEditEnd: Equatable {
 
     static func message(for refusal: VoiceEditRefusal) -> String {
         switch refusal {
-        case .emptySelection: "Select some text in an accessible text field first."
+        case .emptySelection: "Select some text in a field you can edit first."
         case .emptyInstruction: "Didn’t hear an instruction. Try again."
         case .modelDeclined: "The model couldn’t make that edit. The text is unchanged."
         case .unchanged: "That instruction wouldn’t change the text."

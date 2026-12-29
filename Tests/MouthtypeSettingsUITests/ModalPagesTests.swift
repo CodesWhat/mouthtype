@@ -49,7 +49,7 @@ import MouthtypeCore
 
     @Test func macHoldsLaunchAtLoginAndUpdates() throws {
         let text = try source(["SettingsGeneralPage", "SettingsMacPage"])
-        for needle in ["settings-launch-at-login", "settings-auto-updates", "settings-check-updates", "\"Launch at login\"", "Check for Updates…"] {
+        for needle in ["settings-launch-at-login", "settings-auto-updates", "settings-check-updates", "\"Launch at login\"", "Check for updates…"] {
             #expect(text.contains(needle), "Mac is missing \(needle)")
         }
     }
@@ -57,8 +57,8 @@ import MouthtypeCore
     @Test func healthKeepsEveryDiagnosticAndAction() throws {
         let text = try source(["SettingsDiagnosticsView"])
         for needle in [
-            "settings-setup", "Speech recognition", "Retry model", "Download…", "Cancel download", "Microphone Settings…",
-            "Accessibility Settings…", "Shortcut listener", "Change shortcut…", "How dictation works", "Keyboard Settings…",
+            "settings-setup", "Speech recognition", "Retry model", "Download…", "Cancel download", "Microphone settings…",
+            "Accessibility settings…", "Shortcut listener", "Change shortcut…", "How dictation works", "Keyboard settings…",
             "Edit dictionary…", "Edit phrases file…", "Refresh status",
         ] {
             #expect(text.contains(needle), "Health is missing \(needle)")
@@ -74,7 +74,7 @@ import MouthtypeCore
         for needle in [
             "Send after inserting", "settings-send-chord", "settings-send-after-insert-add", "settings-send-after-insert-remove",
             "Boost saved words", "Learn from my corrections", "Remove fillers", "Spoken commands and lists",
-            "Format numbers", "Lowercase sentence starts", "Drop the final period", "Split long pastes", "Keep finished audio for",
+            "Format numbers", "Lowercase sentence starts", "Drop the final period", "Split long pastes", "Keep recordings for",
             "Dictionary file", "Remap Fn to hide the emoji picker", "settings-audio-age", "settings-audio-size", "settings-remap-fn",
             "setBoostSavedWords", "setLearnCorrections", "setChunks", "toggleRemap", "editDictionary",
         ] {

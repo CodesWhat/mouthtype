@@ -6,6 +6,11 @@ import Testing
 
 /// Offscreen Settings rendering. Glass cannot draw offscreen, so every render uses the solid sidebar.
 @MainActor enum SettingsRender {
+    /// The same picture in sRGB. `colorAt` ignores the screen profile a bitmap was drawn in, so read the components of this one.
+    static func srgb(_ bitmap: NSBitmapImageRep) -> NSBitmapImageRep {
+        bitmap.converting(to: .sRGB, renderingIntent: .default) ?? bitmap
+    }
+
     /// The store every render uses unless a test passes its own: a temp directory and a fetch that always fails, so nothing touches
     /// the network or the real favicon cache.
     static let favicons = fakeFavicons()

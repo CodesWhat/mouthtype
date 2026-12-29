@@ -158,9 +158,19 @@
 .build-note h2 {
   font-size: 31px;
 }
-.build-note p {
+.build-note p,
+.build-note li {
   font-size: 14px;
   max-width: 900px;
+}
+.build-note li {
+  color: var(--muted);
+  line-height: 1.7;
+}
+.build-note li a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .build-note p:last-child {
   margin-bottom: 0;

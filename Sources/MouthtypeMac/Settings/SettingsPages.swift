@@ -40,16 +40,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: "Appearance"
         }
     }
-    var summary: String {
-        switch self {
-        case .home: "Find a saved take. Copy the text, play the audio or recover it."
-        case .stats: "Words, speed, streaks and time saved, worked out on this Mac from your log."
-        case .dictionary: "Keep names and terms spelled the way you want."
-        case .transforms: "A short phrase you say, and the exact text Mouthtype types instead. Plus what it can do to text you\u{2019}ve selected."
-        case .style: "A finish that feels right, without changing what you mean."
-        case .appearance: "The same Mouthtype underneath. A different little machine when you want one."
-        }
-    }
 }
 
 /// The pages inside the Settings modal. Advanced only shows while the footer switch is on.
@@ -68,15 +58,6 @@ enum SettingsModalPage: String, CaseIterable, Identifiable {
         }
     }
     var headline: String { title }
-    var summary: String {
-        switch self {
-        case .general: "Choose how you start and stop dictation."
-        case .microphone: "Which input Mouthtype listens to, and what happens when it changes."
-        case .mac: "How Mouthtype starts and stays up to date."
-        case .health: "Model progress, permissions and input. Repairs in one place."
-        case .advanced: "Fine-tune recognition, delivery and history."
-        }
-    }
     /// The nav in order, with Advanced only when its switch is on.
     static func visible(advanced: Bool) -> [SettingsModalPage] { allCases.filter { $0 != .advanced || advanced } }
 }

@@ -34,22 +34,29 @@ public enum FileTranscriptionCommand {
                     speakers = true
                 default:
                     if !flagsEnded && argument.hasPrefix("-") { throw UsageError("Unknown option \(argument).") }
-                    guard path == nil, !argument.isEmpty else { throw UsageError("Specify one audio file.") }
+                    guard path == nil, !argument.isEmpty else { throw UsageError("Choose one audio or video file.") }
                     path = argument
                 }
             }
-            guard let path else { throw UsageError("Specify an audio file.") }
+            guard let path else { throw UsageError("Choose an audio or video file.") }
             self.path = path
             self.format = format ?? .txt
         }
 
         func inputURL() throws -> URL {
             let url = URL(filePath: path, directoryHint: .notDirectory)
-            guard FileManager.default.isReadableFile(atPath: url.path) else {
-                throw CocoaError(.fileReadNoSuchFile)
+            guard access(url.path, R_OK) == 0 else {
+                let reason = errno == EACCES || errno == EPERM ? "permission denied" : "no such file"
+                throw InputError("Can't open \(path): \(reason)")
             }
             return url
         }
+    }
+
+    struct InputError: Error, LocalizedError, Equatable {
+        let message: String
+        init(_ message: String) { self.message = message }
+        var errorDescription: String? { message }
     }
 
     struct UsageError: Error, LocalizedError {

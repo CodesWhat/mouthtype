@@ -302,7 +302,7 @@ struct SettingsImportResult: Equatable {
 
         func conflict(_ preset: Preset, _ choice: String, dictation: DictationShortcut?, others: [(String, GlobalShortcuts.Shortcut)]) -> String? {
             guard let combo = preset.combo(choice) else { return nil }
-            var holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [("Paste Last", .pasteLast), ("Copy Last", .copyLast)]
+            var holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [("Paste Last Take", .pasteLast), ("Copy Last Take", .copyLast)]
             if let dictation, !dictation.isModifier, let held = ToneShortcut.carbon(dictation) { holders.append(("the dictation shortcut", held)) }
             holders += others.map { (name: $0.0, shortcut: $0.1) }
             return ToneShortcut.conflict(

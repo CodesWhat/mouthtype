@@ -15,22 +15,7 @@ Turn it back off with `defaults delete com.codeswhat.mouthtype automationEnabled
 
 ## Local MCP server
 
-Only connect a client you trust with your transcripts and local audio. The client receives tool results and may pass them to a remote model. It can also add saved spellings. The server has no HTTP endpoint.
-
-Enable automation as shown above. Set your MCP client’s command to the absolute path of `scripts/mouthtype` and its arguments to `["mcp"]`. Alternatively, use `/Applications/Mouthtype.app/Contents/MacOS/Mouthtype` with the same argument. The client starts the process and closes its input to stop it. When automation is off, the server refuses initialization, listing and calls. Reconnect after re-enabling it.
-
-| Tool | Arguments | Result |
-| --- | --- | --- |
-| `search_history` | `query` | Up to 20 matching transcripts, newest first |
-| `last_take` | None | Latest dictated transcript still saved in History, even if it didn't paste |
-| `add_spelling` | `heard`, `written` | Adds a spelling without replacing an existing one |
-| `transcribe_file` | `path` | Transcribes a local audio or video file by absolute path without saving it in history |
-
-Takes discarded for detected password fields are excluded. File transcription uses the same limits and language setting as `mouthtype transcribe`. It can download a missing speech model.
-
-The server keeps answering while a file is transcribed. Files are transcribed one at a time, in the order requested. A `notifications/cancelled` message cancels a running or waiting transcription, and no response is sent for it.
-
-A long file takes a while, so the server sends MCP progress notifications every 10 seconds to a client that asks for them, from the request until its reply, including while the file waits its turn. A client with a fixed request timeout may need a longer one.
+An MCP client you trust can search your transcripts, add spellings and transcribe files. It needs automation on. See [local MCP server](../AUTOMATION.md#local-mcp-server) for setup and the tools.
 
 ## Local API
 
@@ -65,20 +50,13 @@ mouthtype paste-last
 mouthtype open appearance
 ```
 
+`mouthtype open` takes the page names the app uses, such as `dictionary`, `transforms`, `style` and `health`.
+
 `mouthtype --help` prints usage. A bad verb, a bad page or an extra argument prints usage to stderr and exits 64 without opening anything.
 
 ### Transcribe a file
 
-Use the script and app from the same build. The script looks for `/Applications/Mouthtype.app`. Set `MOUTHTYPE_APP` to the full path of the app bundle if you keep it elsewhere. File transcription works without the automation switch and has no URL equivalent.
-
-```sh
-mouthtype transcribe "Interview clip.m4a" --format vtt --speakers > captions.vtt
-mouthtype transcribe recording.wav --format json > transcript.json
-```
-
-Text is the default. Choose `txt`, `srt`, `vtt` or `json` with `--format`. JSON includes the transcription with word timings when available, duration in seconds, speaker turns and any speaker notice. Diagnostics go to standard error. Use a different output path from the input because the shell truncates a redirected file before starting Mouthtype.
-
-The command uses your dictation language. A first run can download speech models. Audio stays on your Mac. The same [file limits and speaker rules](../FILE-TRANSCRIPTION.md) apply as in the app.
+`mouthtype transcribe recording.wav` writes the transcript to standard output, and works without automation. The formats, `--speakers` and the other options are in the [command reference](../AUTOMATION.md#transcribe-a-file).
 
 ## Shortcuts and Raycast
 

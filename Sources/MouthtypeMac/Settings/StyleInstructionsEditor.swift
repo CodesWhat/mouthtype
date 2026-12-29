@@ -83,8 +83,8 @@ struct StyleInstructionsEditor: View {
             if limited != value { draft = limited }
         }
         .onDisappear { model.dropUnchangedDrafts(identifier) }
-        // Saved or cleared, here or elsewhere: the box follows what is saved.
-        .onChange(of: saved) { _, value in model.keepInstructions(identifier, nil, saved: value) }
+        // Saved or cleared, here or elsewhere: the box follows what is saved, unless it holds a change of its own.
+        .onChange(of: saved) { _, value in model.followSaved(identifier, value) }
     }
 }
 

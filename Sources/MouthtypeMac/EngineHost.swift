@@ -15,7 +15,7 @@ public enum EngineState: Equatable, Sendable {
             let name = EngineCatalog.entries.first { $0.id == engineID }?.displayName ?? engineID
             return "\(name.components(separatedBy: " (")[0]) ready"
         case let .failed(message):
-            return "Engine failed: \(message)"
+            return "The speech model didn't load: \(message)"
         }
     }
 }

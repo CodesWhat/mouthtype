@@ -126,6 +126,24 @@ test("the Download link reports the download CTA", async ({ page }) => {
   expect(ctas[0].properties).toMatchObject({ site: "mouthtype", surface: "docs", path: "/" });
 });
 
+test("our test visit marks the page view and the click with the fixed label", async ({ page }) => {
+  await page.goto("/?utm_source=codeswhat-test&utm_medium=email");
+  await waitFor(page, "$pageview");
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault());
+  });
+  await page
+    .locator('a[href="https://mouthtype.app/download"]')
+    .locator("visible=true")
+    .first()
+    .click();
+  await waitFor(page, "cta activated");
+  for (const event of events(page)) {
+    expect(event.properties.utm_source).toBe("codeswhat-test");
+    expect(event.properties).not.toHaveProperty("utm_medium");
+  }
+});
+
 test("the local origin sends nothing, even after a CTA click and a pagehide", async ({
   page,
   context,

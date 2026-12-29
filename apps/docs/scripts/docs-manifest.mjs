@@ -223,6 +223,7 @@ export const folders = {
     title: "Reference",
     pages: [
       "settings",
+      "languages",
       "spoken-commands",
       "known-limits",
       "security",

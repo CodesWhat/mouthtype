@@ -238,7 +238,7 @@ import MouthtypeCore
         #expect(
             layout == [
                 "Open Mouthtype", "Settings…", "|", "Paste Last Take", "Copy Last Take", "|",
-                "Transform Selection", "Transcribe Audio File…", "|", "How to Use Mouthtype…", "About Mouthtype", "Support Mouthtype", "Quit",
+                "Transform Selection", "Transcribe File…", "|", "How to Use Mouthtype…", "About Mouthtype", "Support Mouthtype", "Quit",
             ])
         #expect(daily.menu.items.filter { $0.image != nil }.map(\.title) == [])
         state.microphoneStatus = .denied

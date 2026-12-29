@@ -13,9 +13,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Save a picture of your stats on Mac. **Save picture…** at the foot of Stats makes a PNG with your numbers and none of your words.
 
+### Changed
+
+- On Mac, you can undo deleting a spelling, phrase or custom transform for eight seconds. Mouthtype still asks before discarding unsaved edits.
+- Home keeps Copy visible and puts other take actions in a three-dot menu. Style and custom transforms also have row menus.
+- The Home shortcut looks like a key. Setup’s progress line ends at the current step. Stats groups have consistent spacing, Stats sections sit on light backgrounds of matching height, and import windows put the filename below the title.
+- Buttons use sentence case inside windows. The Glass countdown is easier to see on light backgrounds. Hi-Fi marks errors in red above the display, and failed edits are easier to distinguish from prompts to select text.
+
+- Soft speech on Mac is typed more often, including after a click or a knock. A TV or another person about as loud as soft speech can be typed too. Very soft speech is still left out. A take too soft to pass the old check never sends by itself, unless a few loud clicks come before it.
+- The website and docs footers now say what their PostHog analytics records and how daily visitors are counted.
+- `mouthtype open` takes the names the app uses: `dictionary`, `transforms`, `style` and `health`. The old names still work.
+- `mouthtype --help` says which commands need automation on and how to turn it on.
+- The website has its own page-not-found page, and the docs one links to the docs home and search.
+- On Mac, saved spoken phrases are now called phrases (New phrase, Edit phrase, Delete phrase, Reload phrases) and New transform makes an AI one. Transcribe Audio File is now Transcribe File, and clicking the "Automation is off" notice opens the automation guide.
+
 ### Fixed
 
+- On Mac, an app that comes under two IDs, such as Microsoft Teams, can't end up in two Style contexts when you add it to one.
+- On Mac, Style instructions you're still typing stay when the saved ones change somewhere else.
 - On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.
+- On Mac, the recording clock no longer crowds the buttons or the level meter at ten minutes, and the Hi-Fi padlock stays up while a locked take keeps recording.
+- On Mac, long messages on the recording bar stay readable to the end with Reduce Motion on, and a long error no longer bends the light Matrix screen.
+- The website's speed test no longer runs your typed words off the card, and an old error clears when you start again.
+- `mouthtype transcribe` now names the file it can't open and says whether it's missing or you lack permission.
+- The history and storage note on Mac said new limits applied at the next launch. They also apply about every six hours, and the note now says so.
+- A failed dictionary export on Mac showed a success checkmark. It now shows an error.
+- Setup and the microphone test on Mac now say what's wrong with the microphone and what to do, instead of a raw system error.
+- The microphone settings on Mac said a device change during a take cancels it. Recording stops there, what was recorded is kept, and you're asked whether to insert it.
+- AI transforms on Mac now tell you to choose and download the Thorough model. The old message could send you to the wrong download.
+- On Mac, the confirm button for deleting a take on Home now has the same spoken name as its label, so Voice Control can press it.
+- Serious problems and errors on Mac are now one readable red, and faint labels, bars and buttons are easier to see and read.
+- On Mac, failed stats can be tried again, a search on Home that finds nothing can be cleared, and a mistyped website address no longer locks the Style page.
+- On Mac, several windows no longer clip, crowd or repeat themselves, including Setup, Transform Selection and Transcribe Audio File.
 
 ## [0.14.0] - 2026-12-28
 

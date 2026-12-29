@@ -134,7 +134,8 @@ cask "mouthtype" do
 
   caveats <<~EOS
     Mouthtype is Apple silicon only and needs macOS 26 or later.
-    Grant Microphone and Accessibility access when it asks. The speech model downloads on first launch.
+    Grant Microphone access when it asks. The speech model downloads on first launch.
+    Accessibility is optional: without it, Mouthtype normally copies your dictation for you to paste with ⌘V.
     The app updates itself with Sparkle, so \`brew upgrade\` is optional.
   EOS
 end

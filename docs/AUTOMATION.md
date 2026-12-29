@@ -4,8 +4,6 @@ Use `mouthtype://` links to control the Mac app. The `mouthtype` command also su
 
 Mouthtype can also [run your own script](#run-a-script) when you dictate.
 
-The scheme comes from `CFBundleURLTypes` in the built app.
-
 ## Turn it on
 
 > [!WARNING]
@@ -129,21 +127,21 @@ Errors use OpenAI's shape, `{"error":{"message","type","param","code"}}`.
 
 ### Pages
 
-The old page names keep working and go to their new homes.
+The old page names keep working.
 
-| Page | Opens | Legacy alias for |
+| Page | Opens | Also accepted |
 | --- | --- | --- |
 | `home` | Home | n/a |
-| `stats` | Stats | n/a |
-| `records` | Stats | Old name for Stats |
-| `spellings` | Dictionary | Old name for Dictionary |
-| `phrases` | Transforms | Old name for Transforms |
-| `transcribe` | Opens or focuses the Transcribe Audio File window, which is its own window and leaves the Mouthtype window where it is | n/a |
-| `writing` | Style | Old name for Style |
+| `dictionary` | Dictionary | `spellings` |
+| `transforms` | Transforms | `phrases` |
+| `style` | Style | `writing` |
+| `stats` | Stats | `records` |
+| `appearance` | Appearance | n/a |
+| `transcribe` | Opens or focuses the Transcribe File window, which is its own window and leaves the Mouthtype window where it is | n/a |
+| `settings` | The window on whatever page it's on | n/a |
 | `general` | The Settings modal on General | n/a |
 | `microphone` | The Settings modal on Microphone | n/a |
-| `appearance` | Appearance | n/a |
-| `diagnostics` | The Settings modal on Health | n/a |
+| `health` | The Settings modal on Health | `diagnostics` |
 
 Every verb goes through the same code as the menu and hotkeys, so the busy, permission, engine-readiness and secure-field checks still apply. Pasting still refuses secure fields and changed destinations. `stop` and `cancel` only act on a hands-free recording, same as the menu. While you're holding the dictation key, `start` and `toggle` do nothing, and two starts fired together begin one recording, and the second shows "Already starting" in the pill and is logged.
 
@@ -155,7 +153,7 @@ While you hold the dictation key, command notices are suppressed so the recordin
 
 The app doesn't install a `mouthtype` command, and neither does Homebrew. It's the script `scripts/mouthtype` in a checkout or the [source archive](https://mouthtype.app/source). The app can also run `transcribe`, `mcp` and `serve` itself, for example `/Applications/Mouthtype.app/Contents/MacOS/Mouthtype transcribe recording.wav`.
 
-For app controls, the script is a shell wrapper around `open -g mouthtype://...`. A SwiftPM executable would add a build target and a signing step to forward a string to LaunchServices, and `open` already launches the app if it isn't running.
+For app controls, the script is a shell wrapper around `open -g mouthtype://...`. `open` launches the app if it isn't running.
 
 ```sh
 ln -s "$PWD/scripts/mouthtype" /usr/local/bin/mouthtype
@@ -175,6 +173,19 @@ URL commands run in order:
 - A command waits at most 10 seconds for the one before it, so a start that never returns can't hold up a later `stop` or `cancel` forever.
 - A `stop` or `cancel` that stops waiting this way is remembered by the start and applied the moment the recording comes up: `stop` ends and transcribes it, `cancel` discards it, and it is never left locked on.
 - A recording started this way stops with the dictation key and cancels with Esc, like one started from the keyboard.
+
+## Transcribe a file
+
+Use the script and app from the same build. The script looks for `/Applications/Mouthtype.app`. Set `MOUTHTYPE_APP` to the full path of the app bundle if you keep it elsewhere. File transcription works without the automation switch and has no URL equivalent.
+
+```sh
+mouthtype transcribe "Interview clip.m4a" --format vtt --speakers > captions.vtt
+mouthtype transcribe recording.wav --format json > transcript.json
+```
+
+Text is the default. Choose `txt`, `srt`, `vtt` or `json` with `--format`. JSON includes the transcription with word timings when available, duration in seconds, speaker turns and any speaker notice. Diagnostics go to standard error. Use a different output path from the input because the shell truncates a redirected file before starting Mouthtype.
+
+The command uses your dictation language. A first run can download speech models. Audio stays on your Mac. The same [file limits and speaker rules](FILE-TRANSCRIPTION.md) apply as in the app.
 
 ## Shortcuts
 

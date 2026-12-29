@@ -71,28 +71,25 @@ import Testing
         #expect(minor.text == "Recent takes unavailable" && minor.spoken == minor.text)
     }
 
-    /// The palette's Increase Contrast values are read from the system setting, and neither red has one, so these are the colours
-    /// with it on or off.
+    /// The palette's Increase Contrast values are read from the system setting, and the red has none, so these are the colours
+    /// with it on or off. The banner sits on the page panel.
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua]) func theRedTextHoldsContrastOnItsFill(name: NSAppearance.Name) throws {
         let appearance = try #require(NSAppearance(named: name))
         var colours: [NSColor] = []
         appearance.performAsCurrentDrawingAppearance {
-            colours = [DesignPalette.NS.sideDanger, DesignPalette.NS.danger, DesignPalette.NS.panel, DesignPalette.NS.surface]
-                .compactMap { $0.usingColorSpace(.sRGB) }
+            colours = [DesignPalette.NS.danger, DesignPalette.NS.panel].compactMap { $0.usingColorSpace(.sRGB) }
         }
-        try #require(colours.count == 4)
+        try #require(colours.count == 2)
         func luminance(_ parts: [CGFloat]) -> CGFloat {
             let linear = parts.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
             return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
         }
         func rgb(_ c: NSColor) -> [CGFloat] { [c.redComponent, c.greenComponent, c.blueComponent] }
         let alpha = CGFloat(HomeAttentionBanner.fillOpacity)
-        for ground in [colours[2], colours[3]] {
-            let fill = zip(rgb(colours[1]), rgb(ground)).map { $0 * alpha + $1 * (1 - alpha) }
-            let (a, b) = (luminance(rgb(colours[0])), luminance(fill))
-            let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
-            #expect(ratio >= 4.5, "\(name.rawValue): \(ratio)")
-        }
+        let fill = zip(rgb(colours[0]), rgb(colours[1])).map { $0 * alpha + $1 * (1 - alpha) }
+        let (a, b) = (luminance(rgb(colours[0])), luminance(fill))
+        let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        #expect(ratio >= 4.5, "\(name.rawValue): \(ratio)")
     }
 
     @Test(arguments: [CGFloat(400), 560, 700]) func theRedNoticeIsAsTallAsTheGreyOne(width: CGFloat) {
