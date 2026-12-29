@@ -1,6 +1,6 @@
 # Linux
 
-Linux support is experimental. Install from source to try it. Desktop packages are still in testing.
+Linux support is experimental. Install a package or install from source to try it.
 
 > [!WARNING]
 > This guide covers Arch and Omarchy on x86_64 with Hyprland and PipeWire. For Ubuntu GNOME and Fedora KDE, follow the [GNOME and KDE setup guide](linux-gnome-kde.md).
@@ -23,9 +23,41 @@ The source includes a daemon and CLI aimed at Linux x86_64 on Arch or Omarchy, w
 
 Microphone takes, the pill, paste delivery, file import and local cleanup ran on one Arch/Omarchy machine with Hyprland 0.56 and PipeWire. HiDPI and multi-monitor setups are still unverified. Ubuntu GNOME and Fedora KDE have automated checks with synthetic audio and headless Wayland. Physical microphones on those desktops remain untested.
 
-## Install
+## Install a package
 
-Use the source installer below. The AUR, apt and Fedora packages are currently local test builds.
+Starting with the next release after 0.14.0, the [releases page](https://github.com/CodesWhat/mouthtype/releases) has `.deb` and `.rpm` files for x86_64, each with a `.sha256` checksum. These don't update themselves: to update, download the next one and install it the same way.
+
+Download the files for your distro and their `.sha256` files into an empty folder, then run the commands there.
+
+**Debian 13 and Ubuntu 26.04** take the pair:
+
+```bash
+sha256sum -c mouthtype-linux*.deb.sha256
+sudo apt install ./mouthtype-linux_*_amd64.deb ./mouthtype-linux-desktop_*_all.deb
+mouthtype-linux-setup
+```
+
+**Ubuntu 24.04** takes the core package only. The desktop package needs a newer `xdg-desktop-portal`, so there's no GNOME or KDE window.
+
+```bash
+sha256sum -c mouthtype-linux_*.deb.sha256
+sudo apt install ./mouthtype-linux_*_amd64.deb
+mouthtype-linux-setup
+```
+
+**Fedora 44** takes the pair:
+
+```bash
+sha256sum -c mouthtype-linux*.rpm.sha256
+sudo dnf install ./mouthtype-linux-*.x86_64.rpm ./mouthtype-linux-desktop-*.noarch.rpm
+mouthtype-linux-setup
+```
+
+`mouthtype-linux-setup` runs as your normal user and downloads the speech model (about 465 MiB). On Omarchy and Arch, use the source installer below.
+
+## Install from source
+
+The AUR package is currently a local test build, and the apt repository isn't published yet.
 
 The source archive is at [mouthtype.app/source](https://mouthtype.app/source). From a checkout or the archive:
 

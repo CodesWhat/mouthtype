@@ -3,7 +3,8 @@ name: Release Sign
 # Signs the assets already attached to a GitHub release with keyless cosign
 # and attaches Sigstore bundles (*.sigstore.json), plus a build provenance
 # attestation. The original assets are only downloaded, never modified or
-# re-uploaded, so Sparkle signatures and notarization stay intact.
+# re-uploaded, so Sparkle signatures and notarization stay intact. The Linux
+# packages are built and attached first, so they're signed with everything else.
 
 on:
   release:
@@ -22,8 +23,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux-packages:
+    name: Linux packages
+    permissions:
+      contents: write      # passed to the called upload job; its other jobs only read
+    # zizmor wants $/ here, which actionlint 1.7.12 rejects.
+    uses: ./.github/workflows/linux-packages.yml  # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+
   sign:
     name: Sign release assets
+    # A Linux failure must never stop the Mac files being signed.
+    needs: linux-packages
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:

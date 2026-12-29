@@ -51,6 +51,22 @@ Attach the final DMG, ZIP, their SHA-256 files and release manifest to the GitHu
 
 Generate and validate the [release source inventory](RELEASE-INVENTORY.md) against the same tag and checked artifacts. Attach it as an additional release asset and include it in the signing and download verification step. Its scope is the resolved Swift sources and verified artifact identities, not complete binary composition.
 
+### 3b. Linux packages
+
+Publishing the GitHub release runs `release-sign.yml`, which first calls `linux-packages.yml`. That checks out the tag, builds the `.deb` and `.rpm` pairs, installs them in the same images as `linux-desktop.yml` and attaches the four tested files with a `.sha256` each. The sign job then signs and attests them with everything else. The package version is `X.Y.Z-1`, or `X.Y.Z~label-1` for a prerelease, and it stops if `packaging/Version.plist` doesn't match the tag. GitHub renames assets with a `~` in them, so prerelease file names have a dot there.
+
+Check that the run is green, then list the Linux assets:
+
+```sh
+gh release view vX.Y.Z --json assets --jq '.assets[].name' | grep '^mouthtype-linux'
+```
+
+That's 16 names: four packages, four checksums and a `.sigstore.json` bundle for each of those eight. Download the packages and checksums into an empty folder and run `sha256sum -c *.sha256`.
+
+A Linux failure doesn't stop the Mac files being signed, and the run still shows red. Use **Re-run failed jobs** first: it reuses the files already built, so anything already attached still matches. A new dispatch skips the Linux build when all eight files are there. If only some are, it rebuilds, and the upload fails on any file that differs instead of overwriting it. A half-finished upload has to be deleted by hand before the re-run.
+
+A tag without Linux packaging scripts is skipped with a notice. Tags up to v0.14.0 that have the scripts would get packages if you dispatched for them.
+
 ### 4. Stage the public release
 
 After the tagged release is packaged and checked, run `scripts/stage-public-release.py` with the release directory and `--public-dir` pointing at a retained artifact directory outside disposable worktrees, such as the root checkout’s `build/public-release-assets`. It requires the DMG and checks the exact tag/source, archive and DMG digests, DMG notarization evidence, extracted signature/staple/Gatekeeper result and matching public key. It generates a corresponding source tarball and uses the pinned Sparkle tools to generate and verify the signed appcast.

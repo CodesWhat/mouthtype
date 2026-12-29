@@ -4,7 +4,8 @@ Builds `mouthtype-linux-<version>.x86_64.rpm` and `mouthtype-linux-desktop-<vers
 Same payload layout and split as `packaging/debian` (`install.py --prefix /usr --destdir`, the Omarchy plugin sources
 under `/usr/share/mouthtype-linux`, the same user units, setup helper, man pages and desktop entries).
 
-Status: built and tested in a `fedora:44` container, **not published** (no COPR repo yet).
+Status: built and tested in a `fedora:44` container. From the next release after 0.14.0, each GitHub release carries the
+rpm pair (see [RELEASING.md](../../docs/RELEASING.md#3b-linux-packages)). There's no COPR repo yet.
 
 ## Build
 

@@ -4,7 +4,8 @@ Builds two packages, `mouthtype-linux_<version>_amd64.deb` and `mouthtype-linux-
 `packaging/arch/aur`: same `/usr` layout, same systemd user unit, same `mouthtype-linux-setup` helper (this copy calls
 `python3`, since Debian has no `python` command).
 
-Status: built and tested, **not published**. The docs mark `apt install` as coming soon until step 5 below is done.
+Status: from the next release after 0.14.0, each GitHub release carries the `.deb` pair (see [RELEASING.md](../../docs/RELEASING.md#3b-linux-packages)).
+The apt repository is **not published**. The docs mark `apt install` as coming soon until step 5 below is done.
 
 ## Why dpkg-deb and not nfpm
 

@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-[`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt) is the cumulative text shown inside the app. This file is the per-release history. Mouthtype supports Apple Silicon Macs on macOS 26 or later. The Linux client is experimental source only and isn't a supported release.
+[`packaging/ReleaseNotes.txt`](packaging/ReleaseNotes.txt) is the cumulative text shown inside the app. This file is the per-release history. Mouthtype supports Apple Silicon Macs on macOS 26 or later. The Linux client is experimental and isn't a supported release.
 
 ## [Unreleased]
 
@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On Mac, a Scratchpad window to dictate or type into, opened from the menu. Its text isn't saved; takes you dictate go to History as usual.
 - On Mac, dictate with a foot pedal or macro key that sends F13 to F18 or F20, while Fn or your shortcut keeps working. Choose it under Settings > General > Pedal or key.
+- GitHub releases now include `.deb` and `.rpm` packages of the experimental Linux client, each with a SHA-256 checksum. They don't update themselves.
 
 ### Changed
 

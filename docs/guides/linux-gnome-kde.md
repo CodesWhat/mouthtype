@@ -1,33 +1,45 @@
 # Ubuntu GNOME and Fedora KDE Plasma
 
 > [!WARNING]
-> Experimental, and not yet verified on real hardware. The GNOME and KDE support is built and tested in containers and headless sessions only. Nobody has run it on a physical Ubuntu 26.04 or Fedora 44 desktop with a real microphone, so expect rough edges. The packages are built but not published, so the apt and rpm commands below won't work until they are.
+> Experimental, and not yet verified on real hardware. The GNOME and KDE support is built and tested in containers and headless sessions only. Nobody has run it on a physical Ubuntu 26.04 or Fedora 44 desktop with a real microphone, so expect rough edges.
 
 This page covers the Wayland sessions on Ubuntu 26.04 (GNOME) and Fedora 44 (KDE Plasma). X11 sessions aren't supported. On Omarchy and Hyprland, follow the [Linux guide](linux.md) instead.
 
 On these desktops Mouthtype doesn't use a compositor config. It asks the desktop portal for two things, typing access and global shortcuts, and you approve each once.
 
-## Install
+## Install a package
 
 Two packages. `mouthtype-linux` is the daemon and command line. `mouthtype-linux-desktop` adds the settings window, tray icon and, on KDE, the floating recording pill. Install both on GNOME and KDE.
 
-**Ubuntu 26.04 (deb):**
+Starting with the next release after 0.14.0, the [releases page](https://github.com/CodesWhat/mouthtype/releases) has `.deb` and `.rpm` files for x86_64, each with a `.sha256` checksum. These don't update themselves: to update, download the next one and install it the same way.
+
+Download the files for your distro and their `.sha256` files into an empty folder, then run the commands there.
+
+**Debian 13 and Ubuntu 26.04** take the pair:
 
 ```bash
-sudo apt install mouthtype-linux mouthtype-linux-desktop
+sha256sum -c mouthtype-linux*.deb.sha256
+sudo apt install ./mouthtype-linux_*_amd64.deb ./mouthtype-linux-desktop_*_all.deb
 mouthtype-linux-setup
 ```
 
-This needs the Mouthtype apt source from the [Linux guide](linux.md#install-with-apt), which isn't live yet. Until then, build the packages from `packaging/debian`.
-
-**Fedora 44 (rpm):**
+**Ubuntu 24.04** takes the core package only. The desktop package needs a newer `xdg-desktop-portal`, so there's no GNOME or KDE window.
 
 ```bash
+sha256sum -c mouthtype-linux_*.deb.sha256
+sudo apt install ./mouthtype-linux_*_amd64.deb
+mouthtype-linux-setup
+```
+
+**Fedora 44** takes the pair:
+
+```bash
+sha256sum -c mouthtype-linux*.rpm.sha256
 sudo dnf install ./mouthtype-linux-*.x86_64.rpm ./mouthtype-linux-desktop-*.noarch.rpm
 mouthtype-linux-setup
 ```
 
-There's no COPR repo yet, so build the rpms with `packaging/rpm/build-rpm.sh`. The core package needs `ffmpeg` (Fedora's own or RPM Fusion's), `pw-record` and `notify-send`.
+The core package needs `ffmpeg` (on Fedora, Fedora's own or RPM Fusion's), `pw-record` and `notify-send`, and your package manager pulls them in.
 
 Run `mouthtype-linux-setup` as your normal user, never with sudo. It downloads the speech model (about 465 MiB), runs the doctor check, enables the `mouthtype-linux` user service and adds the settings window to your login autostart so the tray icon is there after you sign in.
 

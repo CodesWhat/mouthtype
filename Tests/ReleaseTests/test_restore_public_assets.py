@@ -34,6 +34,10 @@ class RestoreTests(unittest.TestCase):
             'release-manifest.json': b'{}',
             'Mouthtype-1.0.0-sbom.cdx.json': b'sbom',
             'Mouthtype-1.0.0-macos-arm64.zip.sigstore.json': b'sig',
+            'mouthtype-linux_1.0.0-1_amd64.deb': b'deb',
+            'mouthtype-linux_1.0.0-1_amd64.deb.sha256': b'deb sum',
+            'mouthtype-linux-1.0.0-1.fc44.x86_64.rpm': b'rpm',
+            'mouthtype-linux-1.0.0-1.fc44.x86_64.rpm.sha256': b'rpm sum',
         }
         self.releases = [{'tag_name': 'v1.0.0', 'draft': False,
                           'assets': [asset(n, d) for n, d in self.files.items()]}]
@@ -45,7 +49,7 @@ class RestoreTests(unittest.TestCase):
         done = restore.restore(self.releases, self.public, self.download)
         self.assertEqual(done, ['1.0.0'])
         names = sorted(p.name for p in (self.public / 'releases/1.0.0').iterdir())
-        retained = [n for n in self.files if 'sbom' not in n and 'sigstore' not in n]
+        retained = [n for n in self.files if 'sbom' not in n and 'sigstore' not in n and 'linux' not in n]
         # The source checksum is derived when the release doesn't carry it.
         self.assertEqual(names, sorted(retained + ['Mouthtype-1.0.0-source.tar.gz.sha256']))
 

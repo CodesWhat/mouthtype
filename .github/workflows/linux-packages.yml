@@ -1,0 +1,273 @@
+name: Linux packages
+
+# Builds the .deb and .rpm pairs from a release tag, installs them in the same pinned images as
+# linux-desktop.yml, and attaches the tested files and their checksums to that release. Called by
+# release-sign.yml before it signs, so the packages get the same bundles and attestation. An asset
+# that is already on the release is never overwritten.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Existing release tag to package, e.g. v0.15.0"
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Check the tag
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
+      commit: ${{ steps.plan.outputs.commit }}
+      epoch: ${{ steps.plan.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Decide what to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Unexpected release tag '${RELEASE_TAG}'"
+            exit 1
+          fi
+          for script in packaging/debian/build-deb.sh packaging/debian/test-install.sh packaging/rpm/build-rpm.sh packaging/rpm/test-install.sh; do
+            if [ ! -f "${script}" ]; then
+              echo "::notice::${RELEASE_TAG} has no Linux packaging (${script} is missing), so no packages are built"
+              echo "build=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          done
+          # X.Y.Z-1, with a prerelease written as X.Y.Z~label-1 so it sorts below the final release.
+          version=$(python3 -I - "${RELEASE_TAG}" <<'PY'
+          import plistlib, sys
+          tag = sys.argv[1]
+          with open('packaging/Version.plist', 'rb') as file:
+              display = plistlib.load(file)['MouthtypeDisplayVersion']
+          if tag != 'v' + display:
+              sys.exit(f'::error::packaging/Version.plist at {tag} says {display}')
+          base, dash, label = display.partition('-')
+          print(base + ('~' + label.replace('-', '.') if dash else '') + '-1')
+          PY
+          )
+          # GitHub renames assets with a ~ in them, so the published file names use a dot instead.
+          name="${version//\~/.}"
+          published=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+            --jq '.assets[] | select(.state == "uploaded") | .name')
+          build=false
+          for package in "mouthtype-linux_${name}_amd64.deb" "mouthtype-linux-desktop_${name}_all.deb" \
+              "mouthtype-linux-${name}.fc44.x86_64.rpm" "mouthtype-linux-desktop-${name}.fc44.noarch.rpm"; do
+            for asset in "${package}" "${package}.sha256"; do
+              grep -qxF "${asset}" <<< "${published}" || build=true
+            done
+          done
+          if [ "${build}" = false ]; then
+            echo "::notice::${RELEASE_TAG} already has all the Linux packages and checksums, so nothing is rebuilt"
+          fi
+          {
+            echo "build=${build}"
+            echo "version=${version}"
+            echo "commit=$(git rev-parse HEAD)"
+            echo "epoch=$(git show -s --format=%ct HEAD)"
+          } >> "${GITHUB_OUTPUT}"
+
+  debian:
+    name: Build and test the .deb pair
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    container:
+      # Official Ubuntu 24.04 index, resolved 2026-10-21.
+      image: ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
+      options: --init
+    steps:
+      - name: Install build and lint prerequisites
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends ca-certificates python3 dpkg-dev lintian
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - name: Build the .deb pair
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}
+        run: |
+          set -euo pipefail
+          bash packaging/debian/build-deb.sh --output "${RUNNER_TEMP}/debs" --version "${VERSION}"
+          # Rename before testing, so the tested files are the published ones.
+          shopt -s nullglob
+          for file in "${RUNNER_TEMP}"/debs/*~*.deb; do
+            base=$(basename "${file}")
+            mv "${file}" "${RUNNER_TEMP}/debs/${base//\~/.}"
+          done
+      - name: Lint the .deb pair
+        run: lintian --pedantic --fail-on error,warning "${RUNNER_TEMP}"/debs/mouthtype-linux_*.deb "${RUNNER_TEMP}"/debs/mouthtype-linux-desktop_*.deb
+      - name: Install, check, remove and purge the core package on Ubuntu 24.04
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: bash packaging/debian/test-install.sh "${RUNNER_TEMP}"/debs/mouthtype-linux_*.deb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release-deb
+          path: ${{ runner.temp }}/debs/*.deb
+          retention-days: 14
+          if-no-files-found: error
+
+  debian-desktop:
+    # The desktop package needs xdg-desktop-portal 1.19 or newer, which Ubuntu 24.04 does not have.
+    name: Install the .deb pair
+    needs: [plan, debian]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          # Official index digests, resolved 2026-10-22.
+          - debian:13@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308
+          - ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944
+    container:
+      image: ${{ matrix.image }}
+      options: --init
+    steps:
+      - name: Install prerequisites
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends ca-certificates util-linux
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-release-deb
+          path: ${{ runner.temp }}/debs
+      - name: Install both packages, render the settings window offscreen, remove and purge
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: bash packaging/debian/test-install.sh "${RUNNER_TEMP}"/debs/mouthtype-linux_*.deb "${RUNNER_TEMP}"/debs/mouthtype-linux-desktop_*.deb
+
+  fedora:
+    name: Build and test the .rpm pair
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    container:
+      image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+      options: --init
+    steps:
+      - name: Install Fedora build tools
+        run: dnf -y install git tar gzip rpm-build python3 python3-rpm-macros
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - name: Build, install, launch, remove and reinstall both RPMs
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}
+        run: |
+          set -euo pipefail
+          bash packaging/rpm/build-rpm.sh --output "${RUNNER_TEMP}/rpms" --version "${VERSION}"
+          # Rename before testing, so the tested files are the published ones.
+          shopt -s nullglob
+          for file in "${RUNNER_TEMP}"/rpms/*~*.rpm; do
+            base=$(basename "${file}")
+            mv "${file}" "${RUNNER_TEMP}/rpms/${base//\~/.}"
+          done
+          bash packaging/rpm/test-install.sh "${RUNNER_TEMP}"/rpms/mouthtype-linux-[0-9]*.x86_64.rpm "${RUNNER_TEMP}"/rpms/mouthtype-linux-desktop-*.noarch.rpm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release-rpm
+          path: ${{ runner.temp }}/rpms/*.rpm
+          retention-days: 14
+          if-no-files-found: error
+
+  upload:
+    # The only job that can write. It checks nothing out and runs no repo code.
+    name: Attach packages to the release
+    needs: [debian, debian-desktop, fedora]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-release-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packages
+      - name: Attach the packages and checksums, never overwriting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PACKAGE_DIR: ${{ runner.temp }}/packages
+        run: |
+          set -euo pipefail
+          cd "${PACKAGE_DIR}"
+          shopt -s nullglob
+          packages=(*.deb *.rpm)
+          if [ "${#packages[@]}" -ne 4 ]; then
+            echo "::error::Expected four packages, found ${#packages[@]}"
+            exit 1
+          fi
+          for package in "${packages[@]}"; do
+            sha256sum "${package}" > "${package}.sha256"
+          done
+          existing=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+            --jq '.assets[] | [.name, .state, .digest // ""] | @tsv')
+          # Compare everything before uploading anything.
+          missing=()
+          different=0
+          for package in "${packages[@]}"; do
+            for name in "${package}" "${package}.sha256"; do
+              entry=$(awk -F '\t' -v name="${name}" '$1 == name' <<< "${existing}")
+              if [ -z "${entry}" ]; then
+                missing+=("${name}")
+                continue
+              fi
+              local_digest="sha256:$(sha256sum "${name}" | cut -d ' ' -f 1)"
+              if [ "${entry}" = "$(printf '%s\tuploaded\t%s' "${name}" "${local_digest}")" ]; then
+                echo "${name} is already on the release with the same digest"
+              else
+                echo "::error::${name} is already on the release and differs from this build. It is not overwritten."
+                different=1
+              fi
+            done
+          done
+          if [ "${different}" -ne 0 ]; then
+            exit 1
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            gh release upload "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" "${missing[@]}"
+          fi
