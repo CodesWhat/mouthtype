@@ -28,7 +28,7 @@ release = load('package_release_icloud', 'package-release.py')
 NOW = datetime(2030, 1, 1)
 # Stand-ins for DER certificates; only their SHA-1 matters.
 CERTIFICATE = b'made-up certificate'
-SHA1 = hashlib.sha1(CERTIFICATE).hexdigest().upper()
+SHA1 = hashlib.sha1(CERTIFICATE, usedforsecurity=False).hexdigest().upper()
 NAME = 'Developer ID Application: Example (3524374A2S)'
 LISTING = f'  1) {SHA1} "{NAME}"\n     1 valid identities found\n'
 CONTAINERS = 'com.apple.developer.icloud-container-identifiers'
@@ -132,7 +132,7 @@ class IdentityAndOutputTests(unittest.TestCase):
             icloud.resolve_identity(NAME, twice)
 
     def test_the_latest_expiring_listed_identity_is_chosen(self):
-        other = hashlib.sha1(b'another certificate').hexdigest().upper()
+        other = hashlib.sha1(b'another certificate', usedforsecurity=False).hexdigest().upper()
         listing = f'  1) {other} "{NAME}"\n  2) {SHA1} "{NAME}"\n'
         sign_identity = icloud.load_sign_identity()
         for latest in (other, SHA1):
@@ -340,7 +340,7 @@ class BuildScriptTests(unittest.TestCase):
         self.assert_nothing_left()
 
     def test_without_a_named_identity_the_one_the_profile_lists_signs(self):
-        newer = hashlib.sha1(b'newer certificate').hexdigest().upper()
+        newer = hashlib.sha1(b'newer certificate', usedforsecurity=False).hexdigest().upper()
         (self.root / 'identities').write_text(f'  1) {SHA1} "{NAME}"\n  2) {newer} "{NAME}"\n')
         self.write_profile(DeveloperCertificates=[CERTIFICATE])
         result = self.build(MOUTHTYPE_PROVISION_PROFILE=str(self.profile), MOUTHTYPE_SIGN_IDENTITY='')

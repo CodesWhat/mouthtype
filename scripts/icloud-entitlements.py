@@ -95,7 +95,7 @@ def check_profile(profile, environment='Production', certificate=None, now=None)
 
 
 def certificate_sha1s(profile):
-    return {hashlib.sha1(data).hexdigest().upper()
+    return {hashlib.sha1(data, usedforsecurity=False).hexdigest().upper()
             for data in profile.get('DeveloperCertificates', []) if isinstance(data, bytes)}
 
 
