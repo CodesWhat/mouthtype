@@ -133,10 +133,10 @@ final class MeetingRecorder {
         self.sleep = sleep
         self.tickInterval = tickInterval
         self.makeID = makeID
-        screen.onInterruption = { [weak self] in self?.finish(.screenAway) }
+        screen.onInterruption = { [weak self] in self?.finish(.screenAway, keepingUnwritten: true) }
         // Kept for the app's life, like the screen observer's own.
         _ = workspaceCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish(.userSwitched) }
+            MainActor.assumeIsolated { self?.finish(.userSwitched, keepingUnwritten: true) }
         }
     }
 
@@ -246,7 +246,9 @@ final class MeetingRecorder {
         return id
     }
 
-    private func finish(_ reason: StopReason, keepingUnwritten: Bool = true) {
+    /// A notice of the screen or session being left comes as it happens, so what hasn't been written is kept. Every other
+    /// stop looks for itself, and keeps it only with somebody still there.
+    private func finish(_ reason: StopReason, keepingUnwritten: Bool? = nil) {
         // The source can't be stopped here without waiting on its setup. `start` does it when that returns.
         if state == .starting { cancellation = cancellation ?? Refusal.interrupted }
         guard state == .recording, let take else { return }
@@ -261,7 +263,7 @@ final class MeetingRecorder {
         // A failure in that last delivery hasn't had its turn on the main actor yet.
         if reason == .user, let failure = take.inbox.failure { reason = .source(failure) }
         stopReason = reason
-        outcome = save(take, after: reason, keepingUnwritten: keepingUnwritten)
+        outcome = save(take, after: reason, keepingUnwritten: keepingUnwritten ?? !screen.liveIsAway())
         self.take = nil
         isNearingLimit = false
         isComputerSilent = false

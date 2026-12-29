@@ -197,7 +197,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        meeting.list = { [weak self] url, note in self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note) }
+        meeting.list = { [weak self] url, note in
+            self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note)
+            self?.fileTranscriptionQueue.select(url)
+        }
         meeting.note = { [weak self] note in self?.fileTranscriptionQueue.report(note) }
         meeting.showTranscripts = { [weak self] in self?.fileTranscriptionWindow.present() }
         meeting.openFolder = { NSWorkspace.shared.open($0) }
@@ -292,6 +295,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 && !self.isTerminating && !self.historyImporting
         }
         model.home.meetingArchive = meeting?.recordings
+        model.home.meetingRecovery = { [weak self] in await self?.meeting?.leftovers?.value }
         model.home.meetingInProgress = { [weak self] in self?.meeting.map { $0.phase != .idle } == true }
         model.home.clearingChanged = { [weak self] clearing in self?.historyClearing = clearing }
         model.historyImport.writingChanged = { [weak self] writing in self?.historyImporting = writing }

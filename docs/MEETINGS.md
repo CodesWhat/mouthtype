@@ -13,7 +13,7 @@ Only you can start a recording, from the menu. Links, scripts, the local API, MC
 
 ## The transcript
 
-The recording opens in [Transcribe Audio File](FILE-TRANSCRIPTION.md) with speakers identified, whatever the **Identify speakers** box says, and your saved choice stays as it was. The first time, Mouthtype downloads the 22 MB speaker model. Speakers are labelled "Speaker 1", "Speaker 2" and so on.
+The recording opens in [Transcribe Audio File](FILE-TRANSCRIPTION.md), where speakers are identified automatically. Your saved **Identify speakers** choice stays as it was. The first time, Mouthtype downloads the 22 MB speaker model. Speakers are labelled "Speaker 1", "Speaker 2" and so on. If the model can't be downloaded or identifying speakers fails, you still get a plain transcript.
 
 Copy or save the transcript before you quit, because that list is cleared when Mouthtype quits. The recording stays.
 

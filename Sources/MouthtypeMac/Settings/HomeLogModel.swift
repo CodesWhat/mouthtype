@@ -123,6 +123,8 @@ struct HomeTake: Identifiable, Equatable {
     @ObservationIgnored var canClear: @MainActor () -> Bool = { true }
     /// Where meeting recordings are, which Clear History removes too.
     @ObservationIgnored var meetingArchive: AudioArchive?
+    /// Returns once the meetings left over at launch are finished, so none is renamed into place after a clear.
+    @ObservationIgnored var meetingRecovery: @MainActor () async -> Void = {}
     /// Clear History is refused while this is true.
     @ObservationIgnored var meetingInProgress: @MainActor () -> Bool = { false }
     /// Runs after history is cleared, so Paste Last and a waiting recovery offer can't bring its text back.
@@ -729,6 +731,7 @@ struct HomeTake: Identifiable, Equatable {
         cancelConfirm()
         let archive = archive
         let meetings = meetingArchive
+        await meetingRecovery()
         do {
             // Meetings first, so one that can't be removed leaves the history for a retry.
             try await OffPool.run {

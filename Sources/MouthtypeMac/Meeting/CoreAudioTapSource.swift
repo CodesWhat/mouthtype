@@ -295,6 +295,8 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
             // The IOProc is gone before the last read of the ring.
             destroy()
             guard let feed else { return }
+            // A change the watcher hasn't reported yet.
+            if !isStillSelected(feed.microphone) { feed.microphoneChanged = true }
             feed.finish()
             lost = feed.lostSeconds
         }
@@ -482,7 +484,8 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
 
         func drain() {
             guard let channel = input.floatChannelData?[0] else { return }
-            if microphoneChanged { ring.dropUnread() }
+            // The IOProc may still be writing, so nothing is read after the drop.
+            if microphoneChanged { return ring.dropUnread() }
             // Only what is here now, so a stop can't wait behind a drain that never catches up.
             var left = ring.unreadFrames
             while left > 0, !conversionFailed {

@@ -55,7 +55,7 @@
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Mouthtype records what this Mac plays so a meeting's transcript has everyone in it.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Mouthtype records your voice when you use the dictation shortcut and transcribes it on this Mac.</string>
+	<string>Mouthtype records your microphone when you dictate or record a meeting, and transcribes it on this Mac.</string>
 	<key>SUFeedURL</key>
 	<string>https://mouthtype.app/updates/appcast.xml</string>
 	<key>SUPublicEDKey</key>

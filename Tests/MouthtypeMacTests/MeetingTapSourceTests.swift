@@ -48,6 +48,7 @@ private final class FakeTapHardware: Sendable {
         var now: UInt64 = 1_000_000_000
         var watchedBeforeStart = false
         var conversionFails = false
+        var conversions = 0
         /// One more IO cycle arrives while the device is being stopped.
         var cycleDuringStop = false
         /// Makes `createTap` wait, as a permission prompt does.
@@ -137,7 +138,12 @@ private final class FakeTapHardware: Sendable {
                 return self.failing == .missingChannel ? [microphone] : [microphone, tap]
             },
             convert: { converters, input, body in
-                if self.state.withLock({ $0.conversionFails }) { return false }
+                if self.state.withLock({
+                    $0.conversions += 1
+                    return $0.conversionFails
+                }) {
+                    return false
+                }
                 let more = self.state.withLock { state -> MeetingAudioRing? in
                     guard state.cyclesDuringConversion > 0 else { return nil }
                     state.cyclesDuringConversion -= 1
@@ -457,6 +463,46 @@ struct MeetingTapSourceTests {
         // What was converted before is kept, with the resampler's tail, and nothing after it.
         #expect(abs(delivered.samples.withLock { $0.count } - 16_000) <= 64)
         #expect(source.lostSeconds == 2)
+    }
+
+    @Test func aChangeNotYetReportedIsSeenByStop() async throws {
+        let hardware = FakeTapHardware()
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        let delivered = Delivered()
+        try await delivered.start(source)
+        let ring = try #require(hardware.ring)
+        deliver(to: ring, frames: 48_000, buffers: [[0.2, 0.4], [0.5]])
+        source.poll()
+        deliver(to: ring, frames: 48_000, buffers: [[0.2, 0.4], [0.5]])
+        // The watcher hasn't called.
+        hardware.state.withLock { $0.defaultInput = 8 }
+
+        source.stop()
+
+        #expect(abs(delivered.samples.withLock { $0.count } - 16_000) <= 64)
+        #expect(source.lostSeconds == 1)
+    }
+
+    @Test func nothingIsConvertedOnceTheMicrophoneHasChanged() async throws {
+        let hardware = FakeTapHardware()
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        try await Delivered().start(source)
+        let ring = try #require(hardware.ring)
+        hardware.state.withLock { $0.defaultInput = 8 }
+        hardware.state.withLock { $0.changed }?()
+
+        // The IO thread keeps writing, so frames land between a drain's drop and whatever it does next.
+        let done = Mutex(false)
+        let writer = DispatchGroup()
+        DispatchQueue.global().async(group: writer) {
+            while !done.withLock({ $0 }) { deliver(to: ring, frames: 16, buffers: [[0.2, 0.4], [0.5]]) }
+        }
+        for _ in 0..<20_000 { source.poll() }
+        done.withLock { $0 = true }
+        await withCheckedContinuation { stopped in writer.notify(queue: .global()) { stopped.resume() } }
+        source.stop()
+
+        #expect(hardware.state.withLock { $0.conversions } == 0)
     }
 
     @Test @MainActor func aConversionFailingInTheLastDrainIsTheStopReason() async throws {

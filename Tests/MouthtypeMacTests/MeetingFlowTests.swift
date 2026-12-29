@@ -84,6 +84,28 @@ private final class Flow {
     func unlock() { distributed.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil) }
 }
 
+@MainActor private final class Picked {
+    var value: [String] = []
+}
+
+private enum Departure: CaseIterable {
+    case lock, sleep, userSwitch
+
+    @MainActor func leaveAndComeBack(_ flow: Flow) {
+        switch self {
+        case .lock:
+            flow.lock()
+            flow.unlock()
+        case .sleep:
+            flow.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+            flow.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        case .userSwitch:
+            flow.workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+            flow.workspace.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        }
+    }
+}
+
 /// Lets what a notification or an observation queued on the main actor run.
 @MainActor private func settle() async {
     for _ in 0..<50 { await Task.yield() }
@@ -173,6 +195,140 @@ private final class QuietInput: CaptureInputDriving {
         #expect(flow.source.starts == 0 && flow.meeting.phase == .idle && flow.orderedIn == 0)
     }
 
+    @Test(arguments: Departure.allCases)
+    private func leavingAfterConfirmingDropsTheStartEvenIfBackByThen(departure: Departure) async {
+        let flow = Flow()
+        flow.meeting.requestMicrophone = {
+            departure.leaveAndComeBack(flow)
+            return .authorized
+        }
+        await flow.start()
+        #expect(flow.source.starts == 0 && flow.meeting.phase == .idle && flow.orderedIn == 0 && flow.files.isEmpty)
+        #expect(flow.failures == [MeetingController.startFailureText(MeetingRecorder.Refusal.interrupted)])
+
+        // Asked again, it records.
+        flow.meeting.requestMicrophone = { .authorized }
+        await flow.start()
+        #expect(flow.source.starts == 1)
+        flow.meeting.stop()
+    }
+
+    @Test func leavingWhileLeftoversAreFinishedDropsTheStart() async throws {
+        let flow = Flow()
+        try flow.archive.appendPartial(samples: [0.1], id: "a")
+        // Called from the recovery, which the start waits for.
+        flow.meeting.list = { _, _ in Departure.lock.leaveAndComeBack(flow) }
+        flow.meeting.finishLeftovers()
+        await flow.start()
+        #expect(flow.source.starts == 0)
+        #expect(flow.failures == [MeetingController.startFailureText(MeetingRecorder.Refusal.interrupted)])
+    }
+
+    @Test func aPermissionPromptIsNotLeaving() async {
+        let flow = Flow()
+        flow.meeting.requestMicrophone = {
+            // The prompt takes focus from whatever had it.
+            flow.workspace.post(name: NSWorkspace.didDeactivateApplicationNotification, object: nil)
+            flow.workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            await Task.yield()
+            return .authorized
+        }
+        await flow.start()
+        #expect(flow.source.starts == 1 && flow.failures.isEmpty)
+        flow.meeting.stop()
+    }
+
+    @Test func theMeetingThatEndedIsPickedBeforeTheWindowOpens() async throws {
+        let flow = Flow()
+        let (queue, picked) = wiredQueue(flow)
+
+        await flow.start()
+        flow.pass(1)
+        flow.meeting.stop()
+
+        #expect(queue.items.count == 2)
+        #expect(picked.value == [queue.items[1].model.filename])
+    }
+
+    @Test func theLastLeftoverIsPicked() async throws {
+        let flow = Flow()
+        let (_, picked) = wiredQueue(flow)
+        try flow.archive.appendPartial(samples: [0.1], id: "a")
+        try flow.archive.appendPartial(samples: [0.1], id: "c")
+
+        flow.meeting.finishLeftovers()
+        await flow.meeting.leftovers?.value
+
+        #expect(picked.value == ["c.wav"])
+    }
+
+    @Test func aRecordingWithNoFileLeavesThePickAlone() async {
+        let flow = Flow()
+        let (queue, picked) = wiredQueue(flow)
+
+        await flow.start()
+        flow.meeting.stop()
+
+        #expect(queue.unlistedNote == "Nothing was recorded.")
+        #expect(picked.value == ["earlier.wav"])
+    }
+
+    /// The app's own listing into a queue holding one picked file, and the row picked each time the window is opened.
+    private func wiredQueue(_ flow: Flow) -> (FileTranscriptionQueue, Picked) {
+        let delegate = AppDelegate.forTesting()
+        let queue = FileTranscriptionQueue(
+            makeJob: { throw CocoaError(.featureUnsupported) }, defaults: TestDefaults.make("meeting-pick"), copy: { _ in })
+        delegate.fileTranscriptionQueue = queue
+        delegate.attach(flow.meeting)
+        let (list, note) = (flow.meeting.list, flow.meeting.note)
+        flow.fake(flow.meeting)
+        // The delegate is weakly held by what it wired, so it rides along.
+        flow.meeting.list = { url, text in withExtendedLifetime(delegate) { list(url, text) } }
+        flow.meeting.note = { text in withExtendedLifetime(delegate) { note(text) } }
+        let picked = Picked()
+        flow.meeting.showTranscripts = { picked.value.append(queue.shown?.model.filename ?? "") }
+        let earlier = URL(fileURLWithPath: "/not-opened/earlier.wav")
+        queue.add([earlier])
+        queue.select(earlier)
+        return (queue, picked)
+    }
+
+    @Test func clearingHistoryWaitsForTheRecoveryWithClearingAlreadyOn() async throws {
+        let flow = Flow()
+        let store = try TranscriptStore(url: TestScratch.folder("meeting-history").appendingPathComponent("mouthtype.sqlite"))
+        let home = HomeLogModel(store: store)
+        home.meetingArchive = flow.archive
+        var clearing = false
+        home.clearingChanged = { clearing = $0 }
+        home.meetingRecovery = {
+            #expect(clearing)
+            await Task.yield()
+            // What the recovery renames into place while the clear waits.
+            #expect(throws: Never.self) { try flow.archive.write(samples: [0.1], id: "recovered") }
+        }
+        #expect(await home.clearHistory())
+        #expect(flow.files.isEmpty && !clearing)
+    }
+
+    @Test func clearingHistoryAtLaunchWaitsForTheLeftovers() async throws {
+        let flow = Flow()
+        let store = try TranscriptStore(url: TestScratch.folder("meeting-history").appendingPathComponent("mouthtype.sqlite"))
+        try flow.archive.appendPartial(samples: [0.1], id: "a")
+        let delegate = AppDelegate.forTesting()
+        delegate.attach(flow.meeting)
+        flow.fake(flow.meeting)
+        delegate.settingsStore = store
+        let home = delegate.settingsWindow.model.home
+        home.canClear = { true }
+
+        flow.meeting.finishLeftovers()
+        #expect(await home.clearHistory())
+
+        #expect(flow.listed.map(\.url.lastPathComponent) == ["a.wav"])
+        #expect(flow.files.isEmpty)
+        withExtendedLifetime(delegate) {}
+    }
+
     @Test func nothingIsAskedWhenTheAppSaysNo() async {
         let flow = Flow()
         flow.meeting.mayStart = { false }
@@ -201,7 +357,7 @@ private final class QuietInput: CaptureInputDriving {
         await flow.start()
         #expect(flow.indicator.isShown && flow.orderedIn == 1 && flow.orderedOut == 0)
         #expect(!panel.canBecomeKey && !panel.canBecomeMain && panel.styleMask.contains(.nonactivatingPanel))
-        #expect(!panel.styleMask.contains(.closable) && !panel.hidesOnDeactivate)
+        #expect(!panel.styleMask.contains(.closable) && !panel.hidesOnDeactivate && !panel.canHide)
         #expect(panel.collectionBehavior.isSuperset(of: [.canJoinAllSpaces, .fullScreenAuxiliary]))
         #expect(!panel.isVisible)
         flow.indicator.onStop()

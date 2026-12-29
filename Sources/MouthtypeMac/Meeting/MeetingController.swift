@@ -45,6 +45,9 @@ final class MeetingController {
     private var announced = Phase.idle
     private var isShowDue = false
     private var isSessionAway = false
+    private var sessionSwitches = 0
+    /// Grows each time the screen is interrupted or the session is switched away from.
+    private var departures: Int { screen.awayEpoch + sessionSwitches }
 
     /// `screen` is the one the recorder was made with. It is only read here.
     init(
@@ -81,7 +84,9 @@ final class MeetingController {
         isStarting = true
         sync()
         guard confirm() else { return finishStarting() }
-        startTask = Task { await record() }
+        // Leaving from here on drops this start, even if they're back before it would record.
+        let confirmed = departures
+        startTask = Task { await record(confirmedAt: confirmed) }
     }
 
     func stop() {
@@ -124,7 +129,7 @@ final class MeetingController {
         }
     }
 
-    private func record() async {
+    private func record(confirmedAt: Int) async {
         defer { finishStarting() }
         if let error = MicrophoneAccess.captureError(for: await requestMicrophone()) { return startFailed(error.localizedDescription) }
         // A new recording must not be taken for one left over.
@@ -132,6 +137,7 @@ final class MeetingController {
         // A quit, an update or a history clear may have begun meanwhile.
         guard !isQuitting, mayStart() else { return }
         do {
+            guard departures == confirmedAt else { throw MeetingRecorder.Refusal.interrupted }
             try await recorder.start(consented: true)
         } catch {
             if !isQuitting, let detail = Self.startFailureText(error) { startFailed(detail) }
@@ -199,7 +205,10 @@ final class MeetingController {
     private func observeReturns(workspaceCenter: NotificationCenter, distributedCenter: NotificationCenter) {
         // Kept for the app's life, like the screen observer's own.
         _ = workspaceCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isSessionAway = true }
+            MainActor.assumeIsolated {
+                self?.isSessionAway = true
+                self?.sessionSwitches += 1
+            }
         }
         _ = workspaceCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {

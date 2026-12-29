@@ -157,7 +157,7 @@ final class FileTranscriptionQueue {
         guard !urls.isEmpty else { return false }
         unlistedNote = nil
         for url in urls {
-            let key = url.isFileURL ? url.standardizedFileURL.resolvingSymlinksInPath().path : url.absoluteString
+            let key = Self.key(for: url)
             let isFolder = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == false
             let isSupported = url.isFileURL && !isFolder && AudioFileTypes.extensions.contains(url.pathExtension.lowercased())
             if let index = items.firstIndex(where: { $0.key == key }) {
@@ -231,6 +231,12 @@ final class FileTranscriptionQueue {
         picked = id
     }
 
+    /// Picks the row listing `url`, if one does.
+    func select(_ url: URL) {
+        let key = Self.key(for: url)
+        if let item = items.first(where: { $0.key == key }) { picked = item.id }
+    }
+
     /// The arrow keys.
     func moveSelection(by offset: Int) {
         guard let index = items.firstIndex(where: { $0.id == shown?.id }) else { return }
@@ -272,6 +278,10 @@ final class FileTranscriptionQueue {
 
     private func requeue(_ item: Item) {
         if item.canRetry || canRunAgain(item) { item.model.requeue() }
+    }
+
+    private static func key(for url: URL) -> String {
+        url.isFileURL ? url.standardizedFileURL.resolvingSymlinksInPath().path : url.absoluteString
     }
 
     private func identifiesSpeakers(_ item: Item) -> Bool { item.alwaysIdentifiesSpeakers || identifySpeakers }

@@ -277,6 +277,26 @@ struct MeetingRecorderTests {
         #expect(try meeting.savedSamples().count == 1)
     }
 
+    @Test(arguments: [false, true])
+    func aStopFindingALockNobodyAnnouncedSavesOnlyWhatWasWritten(sourceFailed: Bool) async throws {
+        let meeting = Meeting()
+        try await meeting.recorder.start(consented: true)
+        meeting.pass(1)
+        meeting.screenState.locked = true
+        meeting.source.send([0.2])
+        meeting.source.held = [0.3]
+
+        if sourceFailed {
+            meeting.source.fail(.noAudio)
+            await pollUntil { meeting.recorder.state == .idle }
+        } else {
+            meeting.recorder.stop()
+        }
+
+        meeting.expectStopped(sourceFailed ? .source(.noAudio) : .user)
+        #expect(try meeting.savedSamples().count == 1)
+    }
+
     @Test func aTaskAlreadyCancelledStartsNothing() async {
         let meeting = Meeting()
         // It inherits this test's actor, so it hasn't run yet.
@@ -370,6 +390,8 @@ struct MeetingRecorderTests {
         try await meeting.recorder.start(consented: true)
         meeting.pass(1)
         meeting.source.send([0.2])
+        // The session reads locked by now, and the notice still keeps what had arrived.
+        meeting.screenState.locked = true
 
         interruption.post(to: meeting)
 

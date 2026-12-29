@@ -40,6 +40,8 @@ import SwiftUI
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
+        // Hiding the app leaves it up.
+        panel.canHide = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
         panel.contentView = host
