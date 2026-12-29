@@ -103,7 +103,7 @@ final class FileTranscriptionModel {
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     /// Counts the tries at notes, so one that was cancelled can't report over the next.
     @ObservationIgnored private var notesAttempt = 0
-    /// Told when a run or new notes have changed what there is to keep. True for a new transcript.
+    /// Told when a run, new notes or new speaker names have changed what there is to keep. True for a new transcript.
     @ObservationIgnored var resultChanged: @MainActor (Bool) -> Void = { _ in }
 
     init(
@@ -191,9 +191,14 @@ final class FileTranscriptionModel {
         }
         dropNotes()
         plainText = saved.transcript
-        text = saved.speakerTurns.isEmpty ? saved.transcript : SpeakerLabeling.text(saved.speakerTurns)
+        var turns = saved.speakerTurns
+        // A name from disk is cleaned as a typed one is.
+        for index in turns.indices {
+            if let name = turns[index].name { turns[index].rename(name) }
+        }
+        text = turns.isEmpty ? saved.transcript : SpeakerLabeling.text(turns)
         words = saved.words
-        speakerTurns = saved.speakerTurns
+        speakerTurns = turns
         speakerNotice = saved.speakerNotice
         speakerStepFailed = saved.speakerStepFailed
         duration = saved.duration
@@ -292,6 +297,7 @@ final class FileTranscriptionModel {
         text = SpeakerLabeling.text(turns)
         self.revision += 1
         isUnsaved = true
+        resultChanged(false)
         return true
     }
 

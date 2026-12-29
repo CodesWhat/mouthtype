@@ -17,13 +17,15 @@ The recording opens in [Transcribe Audio File](FILE-TRANSCRIPTION.md), where spe
 
 The transcript and its speakers are saved on your Mac, so they're still there after you quit.
 
+Click **Name speakers** to put names on the speakers. A meeting's names are saved with its transcript as soon as you save them in that window.
+
 ## Open an earlier meeting
 
 Choose **Meetings** in Mouthtype's menu. It lists your 10 newest recordings by the date and time they started. Picking one opens it in Transcribe Audio File with its saved transcript and notes, without transcribing it again. One with no saved transcript is transcribed like a new recording. The menu item is there once you have a recording.
 
 A recording from the meetings folder that you choose or drop into Transcribe Audio File opens the same way. If a recording stopped by itself or is missing some audio, the note saying so is saved with its transcript.
 
-While [Pause history](SETTINGS.md#advanced) is on, Mouthtype saves no transcript or notes, and the question before a recording says so. The recording stays. Opening it later transcribes it again only if no transcript was saved for it. **Keep text for** doesn't apply to meetings.
+While [Pause history](SETTINGS.md#advanced) is on, Mouthtype saves no transcript, names or notes, and the question before a recording says so. The recording stays. Opening it later transcribes it again only if no transcript was saved for it. **Keep text for** doesn't apply to meetings.
 
 ## Summary and action items
 
@@ -35,6 +37,8 @@ On a meeting's transcript, click **Make notes**. Mouthtype reads the transcript 
 - Notes need the Thorough model, about 5.2 GB. If you don't have it, the button offers the download.
 - Notes work in the languages Thorough does: English, Dutch, French, German, Italian, Polish, Portuguese, Russian and Spanish.
 - A dictation or an edit you start while notes are being made goes first, and the notes carry on after it.
+
+Notes use the names the speakers had when you made them. After a rename, **Make notes again** picks up the new names.
 
 Read them before you rely on them, since the model can get things wrong or miss an action item. Notes are saved with the transcript.
 

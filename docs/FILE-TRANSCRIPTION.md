@@ -28,7 +28,7 @@ The list is kept while Mouthtype is running, and quitting clears it. A [meeting]
 
 ## Unsaved transcripts
 
-A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save all…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save all skips. Naming speakers makes a transcript unsaved again. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing. A meeting's transcript and notes count as saved once they're written to disk.
+A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save all…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save all skips. Naming speakers makes a transcript unsaved again. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing. A meeting's transcript, speaker names and notes count as saved once they're written to disk.
 
 - **Running again** asks first when it would replace an unsaved transcript, whether you press **Run again** or **Try again** or add the file again. Cancel keeps the transcript you have, and so does closing the window. Mouthtype asks once for each file, after any other sheet has closed.
 - **Quitting** asks first while there are unsaved transcripts, speaker names you've typed and not saved, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.

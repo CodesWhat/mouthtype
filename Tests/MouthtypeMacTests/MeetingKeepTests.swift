@@ -115,6 +115,17 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
     try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
 }
 
+/// What Save in the "Name speakers" sheet does, then waits out the write.
+@MainActor private func name(
+    _ names: [Int: String], _ queue: FileTranscriptionQueue, _ store: MeetingTextStore, in meetings: Meetings
+) async throws {
+    let item = try #require(queue.shown)
+    let naming = try #require(queue.speakerNaming(item.id))
+    naming.names.merge(names) { $1 }
+    #expect(queue.apply(naming))
+    await meetings.settle(store)
+}
+
 @MainActor private func exports(_ model: FileTranscriptionModel) throws -> [String] {
     try TranscriptFormat.allCases.map { try model.export(as: $0) }
 }
@@ -685,6 +696,104 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         let (queue, store) = meetings.app()
         let model = try await meetings.open(queue, store)
         #expect(model.isUnsaved && queue.quitLosses.unsaved == 1)
+    }
+
+    @Test func namesAreSavedAsTheyAreSetChangedAndCleared() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        func saved() async -> [String?]? { await meetings.store.load(id: Meetings.name)?.speakerTurns.map(\.name) }
+
+        try await name([1: "Ana", 2: "Bo"], queue, store, in: meetings)
+        #expect(await saved() == ["Ana", "Bo"])
+        #expect(!model.isUnsaved && queue.quitLosses == FileTranscriptionQueue.QuitLosses())
+        try await name([1: "Cy", 2: ""], queue, store, in: meetings)
+        #expect(await saved() == ["Cy", nil])
+        #expect(!model.isUnsaved)
+    }
+
+    @Test func aReopenedMeetingCarriesItsNamesIntoTheSheetTheExportsAndTheNotes() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        _ = try await meetings.open(queue, store)
+        try await name([1: "Ana", 2: "Bo"], queue, store, in: meetings)
+
+        let (again, second) = meetings.app()
+        let model = try await meetings.open(again, second)
+        #expect(meetings.runs == 1 && !model.isUnsaved && model.text == "Ana: Low.\n\nBo: High.")
+        #expect(model.speakers.map(\.name) == ["Ana", "Bo"])
+        for export in try exports(model) { #expect(export.contains("Ana") && export.contains("Bo") && !export.contains("Speaker ")) }
+
+        meetings.notes.reply = { _ in FakeNotesModel.notes("Call.", items: ["Bo sends it."]) }
+        try await meetings.makeNotes(again, second)
+        #expect(meetings.notes.prompts.last?.user.contains("Ana: Low.\n\nBo: High.") == true)
+        let notes = try #require(model.notes)
+        #expect(notes.actionItems == ["Bo sends it."])
+
+        // A rename leaves the notes as they are, until they are made again.
+        try await name([1: "Cy"], again, second, in: meetings)
+        #expect(model.notes == notes && !model.isUnsaved)
+        #expect(await meetings.store.load(id: Meetings.name)?.notes == notes)
+        try await meetings.makeNotes(again, second)
+        #expect(meetings.notes.prompts.last?.user.contains("Cy: Low.") == true)
+
+        let (third, thirdStore) = meetings.app()
+        let reopened = try await meetings.open(third, thirdStore)
+        #expect(try exports(reopened) == exports(model))
+        #expect(try reopened.export(as: .text).contains("Bo sends it."))
+    }
+
+    @Test func aNameReadFromDiskIsCleanedAsATypedOneIs() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let json =
+            #"{"version":1,"transcript":"Low.","words":[],"speakerStepFailed":false,"speakerTurns":["#
+            + #"{"speaker":1,"name":"<i>Ana\n-->","words":[{"word":"Low.","start":0.2,"end":0.8,"confidence":1}]}]}"#
+        try FileManager.default.createDirectory(at: meetings.textFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: meetings.textFile)
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let clean = try #require(SpeakerName.clean("<i>Ana\n-->"))
+        #expect(!clean.contains("<") && model.speakerTurns.map(\.name) == [clean] && model.text == "\(clean): Low.")
+    }
+
+    @Test func aNameThatCantBeWrittenStaysUnsaved() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let bytes = try Data(contentsOf: meetings.textFile)
+        let folder = meetings.textFile.deletingLastPathComponent()
+        try setPermissions(0o500, folder)
+        defer { try? setPermissions(0o700, folder) }
+        try await name([1: "Ana"], queue, store, in: meetings)
+        #expect(model.isUnsaved && queue.quitLosses.unsaved == 1)
+        #expect(try Data(contentsOf: meetings.textFile) == bytes)
+    }
+
+    @Test func pausedHistoryWritesNoNames() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let bytes = try Data(contentsOf: meetings.textFile)
+        HistoryPauseSetting.set(true, in: meetings.defaults)
+        try await name([1: "Ana"], queue, store, in: meetings)
+        #expect(model.isUnsaved && queue.quitLosses.unsaved == 1)
+        #expect(try Data(contentsOf: meetings.textFile) == bytes)
+    }
+
+    @Test func aNameSavedAfterADeleteBringsNothingBack() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        // Deleted on disk, with the row not gone yet.
+        try store.delete(id: Meetings.name)
+        try await name([1: "Ana"], queue, store, in: meetings)
+        #expect(!meetings.hasText && !meetings.hasRecording && model.isUnsaved)
     }
 
     @Test func theAppWiresTheMeetingTextToTheWindow() async throws {
