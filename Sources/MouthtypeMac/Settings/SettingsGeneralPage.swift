@@ -64,15 +64,6 @@ extension SettingsView {
             }
             if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.mouseTriggerNotice { ModalCardNote(text: notice) }
-            SettingsRow(.triggerKey) {
-                SettingsPopup(
-                    title: "Pedal or key",
-                    selection: Binding(get: { model.triggerKey.rawValue }, set: { if let key = TriggerKey(rawValue: $0) { model.setTriggerKey(key) } }),
-                    choices: TriggerKey.allCases.map { DesignChoice($0.displayName, $0.rawValue) }
-                )
-                .accessibilityIdentifier("settings-trigger-key")
-            }
-            if let error = model.triggerKeyError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }
     }
 

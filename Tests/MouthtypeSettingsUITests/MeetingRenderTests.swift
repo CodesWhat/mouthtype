@@ -293,10 +293,9 @@ private struct MenuPicture: View {
         daily.add(section: FileTranscriptionMenuSection {})
         daily.add(
             section: MeetingMenuSection(phase: { .recording }, hasRecordings: { true }, start: {}, stop: {}, show: {}), startsGroup: false)
-        daily.add(section: ScratchpadMenuSection {}, startsGroup: false)
         daily.refresh()
         let rows = daily.menu.items.map { (title: $0.title, enabled: $0.isEnabled, separator: $0.isSeparatorItem) }
-        #expect(rows.map(\.title).starts(with: ["Transcribe File\u{2026}", "Stop Meeting Recording", "Meetings", "Scratchpad"]))
+        #expect(rows.map(\.title).starts(with: ["Transcribe File\u{2026}", "Stop Meeting Recording", "Meetings"]))
         let height = rows.reduce(12) { $0 + ($1.separator ? 11 : 22) }
         try save(MenuPicture(rows: rows), name: "meeting-menu-recording", size: NSSize(width: 260, height: CGFloat(height)))
     }
