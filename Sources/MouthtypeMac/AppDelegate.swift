@@ -692,6 +692,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, archive: archive, pipeline: pipeline, cards: presenter, pill: pill, clock: SystemDictationClock(),
                 launchedAt: launchedAt
             )
+            // Not behind the speech model like the offer: with one that won't load, this would never run.
+            Task { [recovery] in await recovery?.scrubSecureTakes() }
         }
         draftOffer = DraftOffer(recovery: .standard, cards: presenter)
         let ledger = CorrectionLedger()

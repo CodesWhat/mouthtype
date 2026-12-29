@@ -48,6 +48,16 @@ import os
         #expect(launch.contains("screenInterruptions: screenObserver,"))
     }
 
+    /// Read from the source like the lines above. The scrub itself is covered by CrashRecoveryTests.
+    @Test func launchScrubsPasswordTakesAsHistoryOpens() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/MouthtypeMac/AppDelegate.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "private func continueLaunch("))
+        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
+        let launch = source[start.upperBound..<end.lowerBound].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(launch.contains("Task { [recovery] in await recovery?.scrubSecureTakes() }"))
+    }
+
     @Test func registrationIsSafeFromOtherThreads() async {
         let results = await withTaskGroup(of: [String].self) { group in
             for _ in 0..<4 { group.addTask { FontRegistry.registerBundledFonts() } }
