@@ -6816,6 +6816,37 @@ private final class SlowCapture: DictationCapturing {
         #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !inPassword)
     }
 
+    /// Where the take stopped is all that says where it was meant to go once it is run again from an ordinary field.
+    @Test(arguments: ["undo", "insert"])
+    func aTakeEndedInAPasswordFieldKeepsNothingWhenRunFromAnOrdinaryOne(path: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-rerun")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        rig.inserter.identitySecure = true
+        if path == "undo" {
+            await rig.controller.handle(.cancelled(reason: .escape))
+        } else {
+            rig.capture.interrupt()
+            await rig.until { rig.controller.phase == .idle }
+        }
+        rig.inserter.identitySecure = false
+        if path == "undo" { await rig.controller.undoCancel() } else { await rig.controller.insertInterrupted() }
+        await rig.controller.waitForProcessing()
+
+        // Nothing handed to delivery or remembered, so nothing was pasted or put on the clipboard.
+        #expect(rig.inserter.delivered.isEmpty && rig.inserter.remembered.isEmpty)
+        #expect(rig.cards.presented.last == .secureDiscarded)
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.isSecure == true && row.rawText == nil && row.detText == nil && row.finalText == nil)
+        #expect(try store.recentTakes(limit: 10).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
+        #expect(!FileManager.default.fileExists(atPath: archive.partialURL(for: id).path))
+    }
+
     @Test(
         arguments: [
             "transcription fails", "cancelled while processing", "microphone lost", "microphone lost, card discarded",
@@ -8175,6 +8206,22 @@ private struct RewritingSmart: SmartCleaning {
         await again.value
         #expect(events.all.last?.outcome == (password ? .empty : .kept))
         #expect(events.all.last?.app == nil && events.all.last?.text == nil)
+    }
+
+    /// The screen is back before the run finishes, but it went away since the card was answered.
+    @Test(arguments: ["undo", "insert"])
+    func aLockAndUnlockWhileATakeRunsAgainHoldsItOnACard(path: String) async {
+        let rig = Rig()
+        await endForLater(rig, path)
+        rig.engine.holds = 1
+        let again = Task { await runAgain(rig, path) }
+        await rig.engine.waitForHeld()
+        lock(rig)
+        rig.distributedCenter.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        rig.engine.releaseHeld()
+        await again.value
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
     }
 
     /// The lock arrives during the delivery, whose last read was of the lock screen.
