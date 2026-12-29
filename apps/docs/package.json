@@ -46,7 +46,6 @@
     "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "fast-check": "4.11.0",
     "knip": "6.56.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2"

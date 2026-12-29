@@ -226,41 +226,43 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let missingTranslationSources = MissingTranslationSources()
     private lazy var spellingEditor = SpellingEditor(store: dictionary)
     private lazy var spellingSuggestions = SpellingSuggestionsModel(vocabulary: dictionary)
-    /// Built on first use, which is the first time the window is presented. Launch never touches it, so the models behind it
-    /// (`SettingsModel.init` alone is ~100 ms) stay out of the path to the menu bar item.
-    lazy var settingsWindow: SettingsWindow = wiredSettingsWindow(
+    /// Built on first use: the first time the window is presented, or at the end of launch when iCloud sync is on. Launch with
+    /// sync off never touches it, so it (`SettingsModel.init` alone is ~100 ms) stays out of the path to the menu bar item.
+    lazy var settingsModel: SettingsModel = wiredSettingsModel(
+        SettingsModel(
+            onCleanupChanged: { [weak self] in
+                self?.cleanerHost.levelChanged(); self?.refreshDiagnosticModels()
+            },
+            onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
+            onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
+            onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
+            onTriggerKeyChanged: { [weak self] key in self?.hotkeyService?.switchTriggerKey(key) },
+            triggerKeyState: { [weak self] in self?.hotkeyService?.triggerKeyState ?? .off },
+            onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
+            isRecording: { [weak self] in self?.dictation?.phase == .recording },
+            isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
+            isEditingSelection: { [weak self] in
+                self?.builtVoiceEditModel?.phase.isActive == true || self?.builtVoiceEditWindow?.window?.isVisible == true
+                    || self?.selectionCleanupModel.hasPreview == true
+            },
+            playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
+            dictationHook: dictationHook,
+            onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
+            onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
+            onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
+            onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
+            onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
+            onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
+            onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+            translationAvailability: .apple,
+            missingTranslationSources: missingTranslationSources,
+            onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
+            spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
+            customTransforms: CustomTransformEditor(store: customTransformStore),
+            openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }))
+    lazy var settingsWindow: SettingsWindow = builtWindow(
         SettingsWindow(
-            model: SettingsModel(
-                onCleanupChanged: { [weak self] in
-                    self?.cleanerHost.levelChanged(); self?.refreshDiagnosticModels()
-                },
-                onSkinChanged: { [weak self] kind in self?.pill?.setSkin(kind) },
-                onRecordingModeChanged: { [weak self] mode in self?.activateRecordingMode(mode) ?? InputChange() },
-                onMouseTriggerChanged: { [weak self] trigger in self?.activateMouseTrigger(trigger) ?? InputChange() },
-                onTriggerKeyChanged: { [weak self] key in self?.hotkeyService?.switchTriggerKey(key) },
-                triggerKeyState: { [weak self] in self?.hotkeyService?.triggerKeyState ?? .off },
-                onDictationLanguageChanged: { [weak self] choice in self?.engineHost.select(language: choice.request()) },
-                isRecording: { [weak self] in self?.dictation?.phase == .recording },
-                isDictationBusy: { [weak self] in (self?.dictation?.phase ?? .idle) != .idle },
-                isEditingSelection: { [weak self] in
-                    self?.builtVoiceEditModel?.phase.isActive == true || self?.builtVoiceEditWindow?.window?.isVisible == true
-                        || self?.selectionCleanupModel.hasPreview == true
-                },
-                playAchievementCue: { [weak self] in self?.cueSounds?.playQuietStop() },
-                dictationHook: dictationHook,
-                onMicrophoneChanged: { [weak self] in self?.microphoneSelectionChanged() },
-                onMicrophoneReadyChanged: { [weak self] in self?.micCapture.capture.readySettingChanged() },
-                onQuietOtherAudioChanged: { [weak self] mode in if mode == .off { self?.audioQuiet.end() } },
-                onBoostSavedWordsChanged: { [weak self] _ in self?.refreshVocabularyBias() },
-                onDockIconModeChanged: { [weak self] _ in self?.dockPresence.refresh() },
-                onVoiceEditShortcutChanged: { [weak self] _ in self?.registerGlobalShortcuts() },
-                onToneShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
-                translationAvailability: .apple,
-                missingTranslationSources: missingTranslationSources,
-                onTranslateShortcutChanged: { [weak self] in self?.registerGlobalShortcuts() },
-                spellings: spellingEditor, spellingSuggestions: spellingSuggestions, phrases: PhraseEditor(store: phrases),
-                customTransforms: CustomTransformEditor(store: customTransformStore),
-                openTranscribeWindow: { [weak self] in self?.fileTranscriptionWindow.present() }),
+            model: settingsModel,
             actions: SettingsActions(
                 openSetup: { [weak self] in self?.showSetup(welcome: true) }, changeShortcut: { [weak self] in self?.showShortcutEditor() },
                 cleaner: cleanerHost,
@@ -274,16 +276,55 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 editPhrasesFile: { [weak self] in self?.editPhrasesFile() },
                 chooseFont: { [weak self] in self?.fontChooser.presentFontChooser() }, updater: appUpdater)))
     var settingsWindowBuilt = false
+    private(set) var settingsModelBuilt = false
     var settingsStore: TranscriptStore?
     var settingsArchive: AudioArchive?
     /// The window if something has already presented it. Callbacks that only refresh it use this so they don't build it.
     private var builtSettingsWindow: SettingsWindow? { settingsWindowBuilt ? settingsWindow : nil }
 
-    /// Hands the store and the recovery hooks to the models the first time the window exists.
-    private func wiredSettingsWindow(_ window: SettingsWindow) -> SettingsWindow {
-        wireSettingsModels(window.model)
+    /// Hands the store and the recovery hooks to the models the first time they exist.
+    private func wiredSettingsModel(_ model: SettingsModel) -> SettingsModel {
+        wireSettingsModels(model)
+        settingsModelBuilt = true
+        return model
+    }
+
+    private func builtWindow(_ window: SettingsWindow) -> SettingsWindow {
         settingsWindowBuilt = true
         return window
+    }
+
+    private lazy var syncOwner: SyncOwner = remember(
+        \.builtSyncOwner,
+        SyncOwner(
+            folder: dictionary.url.deletingLastPathComponent(), stores: [dictionary, phrases, customTransformStore],
+            makeStore: { CloudKitStore.make() }, hardwareID: SyncOwner.hardwareID,
+            settings: { [unowned self] in settingsModel },
+            isFileQueueBusy: { [weak self] in self?.fileTranscriptionQueue.isBusy == true },
+            librariesChanged: { [weak self] in self?.reloadSyncedLibraries($0) }))
+    private var builtSyncOwner: SyncOwner?
+
+    /// Not in a smoke, self-test or probe run.
+    private func startSync() {
+        let arguments = CommandLine.arguments
+        guard !UISmoke.isEnabled(), CaptureSelfTest.seconds(in: arguments) == nil, InputProbe.mode(in: arguments) == nil else { return }
+        SyncOwner.moveReadMark(in: .standard)
+        if SyncPreference.isOn(.standard) { syncOwner.start() }
+    }
+
+    /// What an import reloads. Each reload keeps a draft that's been typed in.
+    func reloadSyncedLibraries(_ kinds: Set<SyncKind>) {
+        let model = settingsModel
+        if kinds.contains(.spelling) {
+            model.spellings?.reload()
+            model.spellings?.onLibraryChanged()
+            refreshVocabularyBias()
+        }
+        if kinds.contains(.phrase) { model.phrases?.reload() }
+        if kinds.contains(.transform) {
+            model.customTransforms?.reload()
+            model.customTransforms?.onChanged()
+        }
     }
 
     /// Safe to repeat: completeLaunch runs it again for a window something built before the store and recovery existed.
@@ -369,13 +410,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Re-wires a settings window built early, then replays what arrived during launch. A quit that arrived meanwhile runs after the replay.
     func finishLaunch() {
-        if settingsWindowBuilt { wireSettingsModels(settingsWindow.model) }
+        if settingsWindowBuilt { wireSettingsModels(settingsWindow.model) } else if settingsModelBuilt { wireSettingsModels(settingsModel) }
         launchComplete = true
         // The smoke test waits on this marker: the history store is open and the menu, pill and URL handling exist.
         if UISmoke.isEnabled() { menuBar?.markReadyForUISmoke() }
         let pending = pendingOpenURLs
         pendingOpenURLs = []
         for event in pending { handleOpen(event.urls, sender: event.sender) }
+        startSync()
         resumeDeferredQuit()
     }
 
@@ -754,6 +796,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, archive: archive, pipeline: pipeline, cards: presenter, pill: pill, clock: SystemDictationClock(),
                 launchedAt: launchedAt
             )
+            // Not behind the speech model like the offer: with one that won't load, this would never run.
+            Task { [recovery] in await recovery?.scrubSecureTakes() }
         }
         draftOffer = DraftOffer(recovery: .standard, cards: presenter)
         let ledger = CorrectionLedger()
@@ -1025,6 +1069,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openFromDockMenu() { settingsWindow.present(page: .home) }
 
     public func applicationDidBecomeActive(_ notification: Notification) {
+        builtSyncOwner?.trigger()
         guard menuBar != nil else { return }
         refreshDiagnostics()
         guard !micCapture.preparation.isPreparing else { return }
@@ -1120,6 +1165,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         meeting?.stopForQuit()
         // A meeting's text still on its way to disk, after a signal or Quit over the warning.
         meeting?.textStore.flush()
+        builtSyncOwner?.quit()
         dictationHook.quit()
         // Waited for only with the setting on, and for a second at most. Quitting never waits on the audio queue otherwise.
         micCapture.capture.releaseReadyInput(wait: BluetoothMicReady.current() != .off)
@@ -1437,7 +1483,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.systemSection.update(hotkeyHealth: health)
             self?.diagnostics.hotkeyHealth = health
         }
-        service.onTriggerKeyStateChange = { [weak self] in self?.builtSettingsWindow?.model.refreshTriggerKeyState() }
+        // iCloud sync builds the model with no window, and the window shows that same model later.
+        service.onTriggerKeyStateChange = { [weak self] in
+            guard let self, settingsModelBuilt else { return }
+            settingsModel.refreshTriggerKeyState()
+        }
         service.onWatchdog = { [weak self] in self?.verifyRemap() }
         service.onAccessibilityLost = { [weak self] in _ = self?.accessibility.tick() }
         service.onStopped = { [weak self] in
