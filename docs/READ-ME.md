@@ -408,7 +408,7 @@ The source archive at https://mouthtype.app/source includes `tools/linux-desktop
 - Delivery is recovery-only until you choose to paste. A config written by `setup_speech.py` turns Basic cleanup on; the client's own default with no `cleanup` key is off.
 - The plugin installer enables a login service unless you pass `--no-autostart`.
 - Linux has no live word previews, and its Thorough model is Qwen3 4B, not the Mac model.
-- The install checklist is at https://mouthtype.app/linux/agent-install.md.
+- The install checklist is at https://raw.githubusercontent.com/CodesWhat/mouthtype/main/website/public/linux/agent-install.md.
 
 Follow that README to install the launcher into a chosen prefix and run `tools/linux-desktop/setup_speech.py` with a new destination outside the checkout. Preparation downloads the pinned speech archive, verifies its hashes and installs pinned binary packages into a dedicated environment. It does not record, load models, register shortcuts, modify compositor configuration or start a service. Start the foreground service explicitly afterward. Recovery-only delivery is the default and makes no clipboard or key changes; automatic typing is an explicit opt-in with documented compositor/field limitations.
 
