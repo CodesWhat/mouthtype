@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import IOKit
@@ -48,6 +49,10 @@ enum SyncPreference {
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let librariesChanged: @MainActor (Set<SyncKind>) -> Void
+    /// Where wake is posted.
+    @ObservationIgnored private let workspaceNotifications: NotificationCenter
+    /// For tests, which hold the settings area's reads.
+    @ObservationIgnored private let settingsArea: @MainActor (SettingsSync) -> any SyncArea
     @ObservationIgnored private var session: Session?
     /// The last of the calls that turn sync on or off, which never overlap.
     @ObservationIgnored private var lastTurn: Task<Void, Never>?
@@ -59,6 +64,8 @@ enum SyncPreference {
         settings: @escaping @MainActor () -> SettingsModel, isFileQueueBusy: @escaping @MainActor () -> Bool,
         appVersion: String = AppInfo.version, now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        settingsArea: @escaping @MainActor (SettingsSync) -> any SyncArea = { $0 },
         librariesChanged: @escaping @MainActor (Set<SyncKind>) -> Void
     ) {
         self.defaults = defaults
@@ -72,7 +79,12 @@ enum SyncPreference {
         self.now = now
         self.sleep = sleep
         self.librariesChanged = librariesChanged
+        self.workspaceNotifications = workspaceNotifications
+        self.settingsArea = settingsArea
     }
+
+    /// An owner let go without `quit` still closes the folder and ends its timers.
+    isolated deinit { session?.stopListening() }
 
     /// The hash of this is all that sync memory keeps.
     static func hardwareID() -> String? {
@@ -88,13 +100,22 @@ enum SyncPreference {
 
     // MARK: On and off
 
-    /// At launch. With sync off, all it does is move the settings mark forward.
-    func start() {
-        // Never created or moved back. An app too old for what's saved must still see that.
+    /// Run at every launch, sync on or off. The mark is never created or moved back, so an app too old for what's saved still
+    /// sees that.
+    static func moveReadMark(in defaults: UserDefaults, to appVersion: String = AppInfo.version) {
         if let mark = defaults.string(forKey: SettingsSync.readKey), SettingsSync.isNewer(appVersion, than: mark) {
             defaults.set(appVersion, forKey: SettingsSync.readKey)
         }
+    }
+
+    /// At launch. With sync off it does nothing.
+    func start() {
         if SyncPreference.isOn(defaults) { begin() }
+    }
+
+    /// One lock and one memory cover the libraries, so they have to be together.
+    private var areLibrariesInFolder: Bool {
+        stores.allSatisfy { $0.url.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path }
     }
 
     func turnOn() async {
@@ -139,7 +160,7 @@ enum SyncPreference {
 
     private func begin() {
         guard session == nil, !hasQuit else { return }
-        guard let store = makeStore(), let hardwareID = hardwareID() else {
+        guard areLibrariesInFolder, let store = makeStore(), let hardwareID = hardwareID() else {
             status = .unavailable
             return
         }
@@ -148,17 +169,20 @@ enum SyncPreference {
         let sync = SettingsSync(model: model, isFileQueueBusy: isFileQueueBusy, appVersion: appVersion)
         let mayApply: @MainActor @Sendable () -> Bool = { sync.canApply && !model.isEditingLibrary }
         let libraries = SyncRunner(
-            folder: folder, stores: stores, transport: transport, hardwareID: hardwareID, now: now, canApply: { await mayApply() })
+            folder: folder, stores: stores, transport: transport, hardwareID: hardwareID, now: now, canApply: { await mayApply() },
+            wrote: { [librariesChanged] in await librariesChanged($0) })
         let settingsRunner = SyncRunner(
-            area: sync, memoryFolder: folder, transport: transport, hardwareID: hardwareID, now: now, canApply: { await mayApply() })
+            area: settingsArea(sync), memoryFolder: folder, transport: transport, hardwareID: hardwareID, now: now,
+            canApply: { await mayApply() })
         let session = Session(libraries: libraries, settings: settingsRunner, mayApply: mayApply)
         self.session = session
         status = .waiting
         listen(session)
         session.startTimer = timer(Self.startDelay, session) { [weak self] in self?.trigger(session) }
-        session.periodic = Task { [weak self, sleep] in
+        session.periodic = Task { [weak self, weak session, sleep] in
             while !Task.isCancelled {
                 do { try await sleep(Self.interval) } catch { return }
+                guard let session else { return }
                 self?.trigger(session)
             }
         }
@@ -183,6 +207,7 @@ enum SyncPreference {
     /// Each memory goes, and only then may `sync-cloud.json`: without it, memory would be sent into whatever takes the data's
     /// place. Runners of their own, since one that has run is never used again.
     private func resetMemory(_ transport: CloudTransport) async throws {
+        guard areLibrariesInFolder else { throw CloudError.unavailable }
         // Resetting only deletes, so it needs neither this Mac's ID nor the settings model.
         try await SyncRunner(folder: folder, stores: stores, transport: transport, hardwareID: "").reset()
         try await SyncRunner(area: SettingsMemory(), memoryFolder: folder, transport: transport, hardwareID: "").reset()
@@ -190,15 +215,20 @@ enum SyncPreference {
 
     /// iCloud's data was deleted somewhere else, and two looks agree.
     private func stop(_ session: Session, _ message: String) {
-        session.holdUntil = .distantFuture
+        session.isStopping = true
         Task {
             try? await inTurn { [self] in
-                guard session === self.session, let store = makeStore() else { return }
+                guard session === self.session else { return }
                 await end()
-                defer { status = .stopped(message) }
-                let transport = CloudTransport(store: store, folder: folder)
-                try await resetMemory(transport)
-                try await transport.forget()
+                do {
+                    guard let store = makeStore() else { throw CloudError.unavailable }
+                    let transport = CloudTransport(store: store, folder: folder)
+                    try await resetMemory(transport)
+                    try await transport.forget()
+                    status = .stopped(message)
+                } catch {
+                    status = .failed(error.localizedDescription)
+                }
             }
         }
     }
@@ -225,12 +255,12 @@ enum SyncPreference {
         }
     }
 
-    private func isHeld(_ session: Session) -> Bool { session.holdUntil.map { now() < $0 } == true }
+    private func isHeld(_ session: Session) -> Bool { session.isHeld || session.isStopping }
 
     private func timer(_ delay: Duration, _ session: Session, _ body: @escaping @MainActor () -> Void) -> Task<Void, Never> {
-        Task { [weak self, sleep] in
+        Task { [weak self, weak session, sleep] in
             do { try await sleep(delay) } catch { return }
-            guard !Task.isCancelled, session === self?.session else { return }
+            guard !Task.isCancelled, let session, session === self?.session else { return }
             body()
         }
     }
@@ -242,7 +272,11 @@ enum SyncPreference {
         watch(session)
         session.observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
-        ) { [weak self] _ in Task { @MainActor in self?.edited(session) } }
+        ) { [weak self, weak session] _ in Task { @MainActor in if let session { self?.edited(session) } } }
+        session.wakeCenter = workspaceNotifications
+        session.wakeObserver = workspaceNotifications.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) {
+            [weak self, weak session] _ in Task { @MainActor in if let session { self?.trigger(session) } }
+        }
     }
 
     /// The folder rather than the files, since every save replaces one.
@@ -254,7 +288,7 @@ enum SyncPreference {
         guard descriptor >= 0 else { return }
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor, eventMask: [.write, .delete, .rename, .revoke], queue: .main)
-        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.edited(session) } }
+        source.setEventHandler { [weak self, weak session] in MainActor.assumeIsolated { if let session { self?.edited(session) } } }
         source.setCancelHandler { close(descriptor) }
         source.resume()
         session.watch = source
@@ -331,9 +365,6 @@ enum SyncPreference {
         let runner = isLibrary ? session.libraries : session.settings
         var outcome = Outcome(isLibrary: isLibrary)
         do { outcome.report = try await body(runner) } catch { outcome.error = error }
-        // Even when sync has been turned off meanwhile, as the files have changed.
-        let applied = await runner.takeApplied()
-        if isLibrary, !applied.isEmpty { librariesChanged(Set(applied.map(\.kind))) }
         guard session === self.session, outcome.report != nil || outcome.error != nil, !(outcome.error is CancellationError) else {
             return nil
         }
@@ -400,7 +431,7 @@ enum SyncPreference {
             }
         } else if errors.isEmpty, isPass, reports.count == 2 {
             session.retries = 0
-            session.holdUntil = nil
+            session.isHeld = false
             session.retry?.cancel()
             session.retry = nil
         }
@@ -422,10 +453,10 @@ enum SyncPreference {
 
     private func wait(_ seconds: Double, _ session: Session, holding: Bool) {
         session.retry?.cancel()
-        session.holdUntil = holding ? now().addingTimeInterval(seconds) : nil
+        session.isHeld = holding
         session.retry = timer(.seconds(seconds), session) { [weak self] in
             session.retry = nil
-            session.holdUntil = nil
+            session.isHeld = false
             self?.trigger(session)
         }
     }
@@ -466,12 +497,15 @@ enum SyncPreference {
         var retries = 0
         /// How many looks in a row found the data deleted.
         var deletions = 0
-        /// No pass before this.
-        var holdUntil: Date?
+        /// No pass until the retry timer ends it. A date would move with the Mac's clock.
+        var isHeld = false
+        var isStopping = false
         var fingerprint: Fingerprint?
         var watch: (any DispatchSourceFileSystemObject)?
         var watched: ino_t = 0
         var observer: (any NSObjectProtocol)?
+        var wakeCenter: NotificationCenter?
+        var wakeObserver: (any NSObjectProtocol)?
 
         init(libraries: SyncRunner, settings: SyncRunner, mayApply: @escaping @MainActor () -> Bool) {
             self.libraries = libraries
@@ -485,6 +519,8 @@ enum SyncPreference {
             watch = nil
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
+            if let wakeObserver { wakeCenter?.removeObserver(wakeObserver) }
+            wakeObserver = nil
         }
     }
 }

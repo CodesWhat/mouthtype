@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MouthtypeTestSupport
 import ServiceManagement
@@ -104,6 +105,36 @@ private final class Gate: Sendable {
     throw CancellationError()
 }
 
+private final class CountingCenter: NotificationCenter, @unchecked Sendable {
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+    var added: Int { count.withLock { $0 } }
+
+    override func addObserver(
+        forName name: NSNotification.Name?, object: Any?, queue: OperationQueue?, using block: @escaping @Sendable (Notification) -> Void
+    ) -> any NSObjectProtocol {
+        count.withLock { $0 += 1 }
+        return super.addObserver(forName: name, object: object, queue: queue, using: block)
+    }
+}
+
+private struct HeldReads: SyncArea {
+    let base: SettingsSync
+    let gate: @MainActor () -> Gate?
+
+    var memoryFileName: String { base.memoryFileName }
+
+    nonisolated(nonsending) func read(_ memory: SyncMemory, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncLocalState? {
+        await gate()?.wait()
+        return try await base.read(memory, step: step)
+    }
+
+    nonisolated(nonsending) func write(_ plan: SyncPlan, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncWriteResult {
+        try await base.write(plan, step: step)
+    }
+
+    func discardMarkers(after deleteMemory: () throws -> Void) throws { try base.discardMarkers(after: deleteMemory) }
+}
+
 /// A Mac with real library files, a settings model over throwaway preferences and an owner on the shared server.
 @MainActor private final class Mac {
     let folder = TestScratch.folder("sync-owner")
@@ -119,10 +150,13 @@ private final class Gate: Sendable {
     var storesMade = 0
     var changed: [Set<SyncKind>] = []
     var hasStore = true
+    let workspace = CountingCenter()
+    /// Holds the settings area's next reads.
+    var settingsReadGate: Gate?
     var hardware: String? = UUID().uuidString
     private(set) lazy var model: SettingsModel = makeModel()
 
-    init(_ server: FakeCloudServer, _ clock: Clock, version: String = "1.0.0", isOn: Bool = false) {
+    init(_ server: FakeCloudServer, _ clock: Clock, version: String = "1.0.0", isOn: Bool = false, elsewhere: Bool = false) {
         self.clock = clock
         words = FileVocabulary(url: folder.appendingPathComponent("dictionary.json"))
         phrases = FilePhrases(url: folder.appendingPathComponent("phrases.json"))
@@ -130,7 +164,8 @@ private final class Gate: Sendable {
         store = server.store()
         if isOn { SyncPreference.set(true, in: defaults) }
         owner = SyncOwner(
-            defaults: defaults, folder: folder, stores: [words, phrases, transforms],
+            defaults: defaults, folder: elsewhere ? TestScratch.folder("sync-owner-elsewhere") : folder,
+            stores: [words, phrases, transforms],
             makeStore: { [unowned self] in
                 guard hasStore else { return nil }
                 storesMade += 1
@@ -142,13 +177,27 @@ private final class Gate: Sendable {
                 return model
             },
             isFileQueueBusy: { false }, appVersion: version, now: { clock.now() },
-            sleep: { [sleeper] in try await sleeper.sleep($0) },
+            sleep: { [sleeper] in try await sleeper.sleep($0) }, workspaceNotifications: workspace,
+            settingsArea: { [unowned self] in HeldReads(base: $0, gate: { self.settingsReadGate }) },
             librariesChanged: { [unowned self] kinds in
                 changed.append(kinds)
                 model.spellings?.reload()
                 model.phrases?.reload()
                 model.customTransforms?.reload()
             })
+    }
+
+    func release() { owner = nil }
+
+    /// How many open descriptors are on this Mac's library folder.
+    var folderDescriptors: Int {
+        guard let real = realpath(folder.path, nil) else { return 0 }
+        defer { free(real) }
+        let path = String(decoding: Data(bytes: real, count: strlen(real)), as: UTF8.self)
+        return (0..<1024).count { descriptor in
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            return fcntl(Int32(descriptor), F_GETPATH, &buffer) == 0 && strcmp(buffer, path) == 0
+        }
     }
 
     private func makeModel() -> SettingsModel {
@@ -231,7 +280,9 @@ private final class Gate: Sendable {
         for (saved, expected) in [("1.0.0", "2.0.0"), ("3.0.0", "3.0.0"), (nil, nil)] as [(String?, String?)] {
             let mac = mac(version: "2.0.0")
             if let saved { mac.defaults.set(saved, forKey: SettingsSync.readKey) }
+            SyncOwner.moveReadMark(in: mac.defaults, to: "2.0.0")
             mac.owner.start()
+            #expect(mac.owner.status == .off && mac.storesMade == 0)
             #expect(mac.defaults.string(forKey: SettingsSync.readKey) == expected)
         }
     }
@@ -364,7 +415,8 @@ private final class Gate: Sendable {
         #expect(mac.isFailed)
         let calls = await server.log.count
         try await mac.pass()
-        mac.clock.advance(89)
+        // The wait ends with its timer, whatever the Mac's clock says.
+        mac.clock.advance(100_000)
         try await mac.pass()
         #expect(await server.log.count == calls)
         // An edit is still taken in.
@@ -507,20 +559,25 @@ private final class Gate: Sendable {
         #expect(mac.sleeper.delays.isEmpty)
     }
 
-    /// Wherever the pass has got to, a settings read queued on the main actor included.
-    @Test func turningOffAtAnyPointLeavesNothingStillWriting() async throws {
-        for steps in 0..<40 {
-            let mac = mac()
-            try mac.word("mouth type", "Mouthtype")
-            await mac.owner.turnOn()
-            mac.owner.trigger()
-            for _ in 0..<steps { await Task.yield() }
+    @Test func turningOffWaitsForASettingsReadInProgress() async throws {
+        let mac = mac()
+        await mac.owner.turnOn()
+        let gate = Gate()
+        mac.settingsReadGate = gate
+        mac.owner.trigger()
+        try await until { gate.hasArrived }
+        var isOff = false
+        let off = Task {
             await mac.owner.turnOff()
-            let files = mac.contents()
-            try await Task.sleep(for: .milliseconds(10))
-            #expect(mac.contents() == files, "after \(steps) steps")
-            #expect(mac.owner.status == .off)
+            isOff = true
         }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!isOff && mac.owner.status != .off, "off was reported with a settings read held")
+        gate.open()
+        await off.value
+        let files = mac.contents()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(mac.contents() == files)
     }
 
     @Test func offThenOnKeepsADeleteMadeWhileOff() async throws {
@@ -556,6 +613,8 @@ private final class Gate: Sendable {
         try await until { gate.hasArrived }
         let delete = Task { try await mac.owner.deleteFromCloud() }
         try await Task.sleep(for: .milliseconds(30))
+        #expect(await server.count(.deleteZone) == 0, "the delete didn't wait for the send")
+        #expect(mac.hasMemory)
         gate.open()
         try await delete.value
         await server.onCall(nil)
@@ -608,37 +667,194 @@ private final class Gate: Sendable {
         #expect(!b.sleeper.delays.contains(.seconds(30)))
     }
 
-    /// The runner goes round again for a notice, and the report that's returned is only the last one's.
-    @Test func changesAreReportedWhenALaterRunFails() async throws {
-        let a = mac(), b = mac()
+    /// Another Mac's word and phrase waiting in iCloud, and a runner on `b` to take them.
+    private func incoming(
+        _ b: Mac, wrote: @escaping @Sendable (Set<SyncKind>) async -> Void
+    ) async throws -> SyncRunner {
+        let a = mac()
         try await a.turnOnAndSync()
         try await b.turnOnAndSync()
         await b.owner.turnOff()
         try a.word("mouth type", "Mouthtype")
+        try a.phrases.save(original: nil, phrase: Snippet(trigger: "sig", expansion: "Best"))
         try await a.pass()
-        let held = OSAllocatedUnfairLock<SyncRunner?>(initialState: nil)
-        let runner = SyncRunner(
-            folder: b.folder, stores: [b.words], transport: CloudTransport(store: b.store, folder: b.folder),
-            hardwareID: try #require(b.hardware),
-            canApply: {
-                try? await held.withLock { $0 }?.notice()
-                return true
-            })
-        held.withLock { $0 = runner }
-        await server.fail(.changes, .error(.offline), after: 1)
-        await #expect(throws: CloudError.offline) { try await runner.sync() }
-        #expect(await runner.takeApplied().map(\.kind) == [.spelling])
-        #expect(await runner.takeApplied().isEmpty)
+        return SyncRunner(
+            folder: b.folder, stores: [b.words, b.phrases], transport: CloudTransport(store: b.store, folder: b.folder),
+            hardwareID: try #require(b.hardware), wrote: wrote)
     }
 
-    @Test func aRunAskedForDuringABusyFetchIsLeftToTheCaller() async throws {
+    @Test func whatWasWrittenIsToldBeforeTheSend() async throws {
+        let b = mac()
+        let told = OSAllocatedUnfairLock<[(Set<SyncKind>, Int)]>(initialState: [])
+        let server = server
+        let runner = try await incoming(b) { kinds in
+            let saves = await server.count(.save)
+            told.withLock { $0.append((kinds, saves)) }
+        }
+        // Something of its own to send.
+        try b.word("own", "Own")
+        let saves = await server.count(.save)
+        _ = try await runner.sync()
+        #expect(told.withLock { $0 }.map(\.0) == [[.spelling, .phrase]])
+        #expect(told.withLock { $0 }.map(\.1) == [saves])
+        #expect(await server.count(.save) > saves)
+    }
+
+    @Test func whatWasWrittenIsToldWhenTheNextLibraryThrows() async throws {
+        let b = mac()
+        let told = OSAllocatedUnfairLock<[Set<SyncKind>]>(initialState: [])
+        let runner = try await incoming(b) { kinds in told.withLock { $0.append(kinds) } }
+        await #expect(throws: SyncStop.unconfirmed) {
+            try await SyncFile.$onLibraryFlush.withValue({ $0.lastPathComponent != "phrases.json" }) { try await runner.sync() }
+        }
+        #expect(b.wordList == ["mouth type": "Mouthtype"])
+        #expect(told.withLock { $0 } == [[.spelling, .phrase]])
+    }
+
+    @Test func aResetWhileTellingSavesNoMemory() async throws {
+        let b = mac()
+        let held = OSAllocatedUnfairLock<SyncRunner?>(initialState: nil)
+        let runner = try await incoming(b) { _ in try? await held.withLock { $0 }?.reset() }
+        held.withLock { $0 = runner }
+        _ = try await runner.sync()
+        #expect(!b.exists(SyncMemoryFile.fileName))
+    }
+
+    @Test func theOwnerReloadsBeforeItSends() async throws {
+        let a = mac(), b = mac()
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        try a.word("mouth type", "Mouthtype")
+        try await a.pass()
+        try b.word("own", "Own")
+        let gate = Gate()
+        await server.onCall { if $0 == .save { await gate.wait() } }
+        b.changed = []
+        b.owner.trigger()
+        try await until { gate.hasArrived }
+        #expect(b.changed == [[.spelling]])
+        #expect(b.model.spellings?.items.map(\.written).contains("Mouthtype") == true)
+        gate.open()
+        try await b.idle()
+    }
+
+    @Test func aStateFileThatGoesMissingMakesNothing() async throws {
         let mac = mac()
+        let transport = CloudTransport(store: mac.store, folder: mac.folder)
+        _ = try await transport.fetch()
+        let state = mac.folder.appendingPathComponent("sync-cloud.json")
+        try FileManager.default.removeItem(at: state)
+        // Another Mac deleted the data: a Mac that looks new would make it again.
+        try await mac.store.deleteZone()
+        await server.clearLog()
+        await #expect(throws: CloudError.unreadable) { try await transport.fetch() }
+        await #expect(throws: CloudError.unreadable) { try await transport.send([]) }
+        await #expect(throws: CloudError.unreadable) { try await transport.deleteAll() }
+        #expect(await server.log.allSatisfy { $0 == .account })
+        #expect(await !server.hasZone())
+        try await transport.forget()
+        _ = try await transport.fetch()
+        #expect(await server.hasZone())
+    }
+
+    @Test(arguments: [CloudError.deletedElsewhere, .busy(retryAfter: 5), .full])
+    func aRunAskedForDuringAFailureIsLeftToTheCaller(failure: CloudError) async throws {
+        // A full account is found when sending, and that's in the report rather than thrown.
+        let isSend = failure == .full
+        let mac = mac()
+        try mac.word("mouth type", "Mouthtype")
         let runner = SyncRunner(
             folder: mac.folder, stores: [mac.words], transport: CloudTransport(store: mac.store, folder: mac.folder), hardwareID: "a")
-        await server.onCall { if $0 == .changes { try? await runner.notice() } }
-        await server.fail(.changes, .error(.busy(retryAfter: 5)))
-        await #expect(throws: CloudError.busy(retryAfter: 5)) { try await runner.sync() }
-        #expect(await server.count(.changes) == 1)
+        let failing: FakeCloudServer.Call = isSend ? .save : .changes
+        // Once, or a runner that did go round again would never stop.
+        let asked = OSAllocatedUnfairLock(initialState: false)
+        await server.onCall { call in
+            let isFirst =
+                call == failing
+                && asked.withLock {
+                    defer { $0 = true }
+                    return !$0
+                }
+            if isFirst { try? await runner.notice() }
+        }
+        // The first save makes the names item.
+        await server.fail(failing, .error(failure), after: isSend ? 1 : 0)
+        if isSend {
+            #expect(try await runner.sync()?.sendFailure == .full)
+        } else {
+            await #expect(throws: failure) { try await runner.sync() }
+        }
+        #expect(await server.count(failing) == (isSend ? 2 : 1))
+    }
+
+    @Test func theOwnerStillPassesForWhatWasAskedDuringAFailure() async throws {
+        let mac = mac()
+        try await mac.turnOnAndSync()
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        await server.fail(.changes, .error(.full))
+        let reads = await server.count(.changes)
+        mac.owner.trigger()
+        try await until { gate.hasArrived }
+        mac.owner.trigger()
+        gate.open()
+        try await mac.idle()
+        #expect(await server.count(.changes) > reads + 1)
+        #expect(mac.isSynced)
+    }
+
+    @Test func stoppedIsReportedOnlyOnceEverythingIsGone() async throws {
+        let mac = mac()
+        try mac.word("mouth type", "Mouthtype")
+        try await mac.turnOnAndSync()
+        await server.fail(.changes, .error(.deletedElsewhere))
+        try await mac.pass()
+        let folder = mac.folder.path
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        // The second look finds the folder refusing deletes.
+        await server.onCall {
+            if $0 == .changes { try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder) }
+        }
+        await server.fail(.changes, .error(.deletedElsewhere))
+        mac.sleeper.fire(.seconds(60))
+        let deleted = try #require(CloudError.deletedElsewhere.errorDescription)
+        try await until { !SyncPreference.isOn(mac.defaults) && mac.owner.status != .off && mac.owner.status != .failed(deleted) }
+        #expect(mac.isFailed, "\(mac.owner.status)")
+        #expect(mac.hasMemory && mac.exists("sync-cloud.json"))
+    }
+
+    @Test func librariesOutsideTheFolderAreNeitherSyncedNorReset() async throws {
+        let mac = Mac(server, clock, elsewhere: true)
+        await mac.owner.turnOn()
+        #expect(mac.owner.status == .unavailable)
+        #expect(mac.sleeper.delays.isEmpty)
+        await #expect(throws: CloudError.unavailable) { try await mac.owner.deleteFromCloud() }
+        #expect(await server.log.isEmpty)
+    }
+
+    @Test func wakeIsHeardOnlyWhileSyncIsOn() async throws {
+        let mac = mac()
+        mac.owner.start()
+        #expect(mac.workspace.added == 0)
+        await mac.owner.turnOn()
+        #expect(mac.workspace.added == 1)
+        mac.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await until { mac.isSynced }
+        try await mac.idle()
+        await mac.owner.turnOff()
+        let calls = await server.log.count
+        mac.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await server.log.count == calls)
+    }
+
+    @Test func anOwnerLetGoClosesItsFolderAndEndsItsTimers() async throws {
+        let mac = mac()
+        await mac.owner.turnOn()
+        try await until { mac.folderDescriptors == 1 && !mac.sleeper.delays.isEmpty }
+        weak let owner = mac.owner
+        mac.release()
+        try await until { owner == nil && mac.folderDescriptors == 0 && mac.sleeper.delays.isEmpty }
     }
 
     @Test func aHeldDeleteIsShownUntilSyncIsOff() async throws {

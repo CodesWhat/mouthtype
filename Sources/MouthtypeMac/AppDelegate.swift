@@ -246,17 +246,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             isFileQueueBusy: { [weak self] in self?.fileTranscriptionQueue.isBusy == true },
             librariesChanged: { [weak self] in self?.reloadSyncedLibraries($0) }))
     private var builtSyncOwner: SyncOwner?
-    private var syncWakeObserver: NSObjectProtocol?
 
     /// Not in a smoke, self-test or probe run.
     private func startSync() {
         let arguments = CommandLine.arguments
         guard !UISmoke.isEnabled(), CaptureSelfTest.seconds(in: arguments) == nil, InputProbe.mode(in: arguments) == nil else { return }
-        syncOwner.start()
-        guard syncWakeObserver == nil else { return }
-        syncWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.builtSyncOwner?.trigger() } }
+        SyncOwner.moveReadMark(in: .standard)
+        if SyncPreference.isOn(.standard) { syncOwner.start() }
     }
 
     /// What an import reloads. Each reload keeps a draft that's been typed in.
