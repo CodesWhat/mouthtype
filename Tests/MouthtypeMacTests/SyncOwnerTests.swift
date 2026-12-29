@@ -767,7 +767,7 @@ private struct HeldReads: SyncArea {
         let state = mac.folder.appendingPathComponent("sync-cloud.json")
         try FileManager.default.removeItem(at: state)
         // Another Mac deleted the data: a Mac that looks new would make it again.
-        try await mac.store.deleteZone()
+        try await mac.store.deleteZone(of: "me")
         await server.clearLog()
         await #expect(throws: CloudError.unreadable) { try await transport.fetch() }
         await #expect(throws: CloudError.unreadable) { try await transport.send([]) }
