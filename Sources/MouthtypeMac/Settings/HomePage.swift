@@ -122,7 +122,7 @@ struct HomeStats: Equatable {
 /// What the stats card beside the Home list holds. The card is always there, so the list keeps one width.
 enum HomeStatsCard: Equatable {
     case numbers(HomeStats)
-    case firstTime, loading, unavailable, nothingRecent
+    case firstTime, loading, unavailable, failed, nothingRecent
 
     @MainActor init(_ stats: StatsModel?) {
         guard let stats, stats.store != nil else {
@@ -134,17 +134,38 @@ enum HomeStatsCard: Equatable {
         } else if stats.snapshot != nil {
             self = .nothingRecent
         } else {
-            self = stats.error == nil ? .loading : .unavailable
+            self = stats.error == nil ? .loading : .failed
         }
     }
 
-    /// The words under the outline. Loading has none.
+    /// What the card says. Loading says nothing.
     var message: String? {
         switch self {
         case .numbers, .loading: nil
         case .firstTime: HomeStats.emptyText
-        case .unavailable: "Stats aren’t available right now."
+        case .unavailable, .failed: "Stats aren’t available right now."
         case .nothingRecent: "Nothing this week yet."
+        }
+    }
+}
+
+/// "Try again" on stats that didn't load. One read at a time, however often it's pressed.
+@MainActor @Observable final class HomeStatsRetry {
+    private(set) var isRunning = false
+
+    /// Nil while a read is already out.
+    @discardableResult
+    func start(_ stats: StatsModel) -> Task<Void, Never>? {
+        guard !isRunning else { return nil }
+        isRunning = true
+        return Task { @MainActor in
+            defer { isRunning = false }
+            await stats.load()
+            // The failure ended the model's watch on the store. A good read starts it again.
+            if stats.error == nil, stats.isActive {
+                stats.deactivate()
+                stats.activate()
+            }
         }
     }
 }
@@ -200,6 +221,7 @@ struct HomePage: View {
     @State private var isSelectingTakes = false
     @State private var selectedTakeIDs: Set<String> = []
     @State private var confirmingSelectionDelete = false
+    @State private var statsRetry = HomeStatsRetry()
 
     func wide(_ value: Bool) -> HomePage {
         var page = self
@@ -220,7 +242,7 @@ struct HomePage: View {
             }
             .padding(.trailing, sideSpace)
             if isWide {
-                HomeStatsPanel(card: HomeStatsCard(stats))
+                HomeStatsPanel(card: HomeStatsCard(stats), retrying: statsRetry.isRunning, retry: { retryStats() })
                     .modifier(HomeFrameReport(part: .card, report: onFrame))
             }
         }
@@ -245,6 +267,10 @@ struct HomePage: View {
             selectedTakeIDs.formIntersection(ids)
             if selectedTakeIDs.isEmpty { confirmingSelectionDelete = false }
         }
+    }
+
+    private func retryStats() {
+        if let stats { statsRetry.start(stats) }
     }
 
     // MARK: Above the list
@@ -291,7 +317,7 @@ struct HomePage: View {
             }
             .padding(.top, DesignFrame.headerGap).padding(.bottom, 14)
             ForEach([model.exportError, model.playbackError, model.deleteError].compactMap { $0 }, id: \.self) { error in
-                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.sideGlyph)
+                Text(error).font(DesignFont.sans(14.5)).foregroundStyle(DesignPalette.danger)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 14)
             }
         }
@@ -382,7 +408,9 @@ struct HomePage: View {
 
     @ViewBuilder private var content: some View {
         if model.takes.isEmpty {
-            HomeEmptyList(message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline)
+            HomeEmptyList(
+                message: model.emptyMessage, showsOutline: model.showsFirstTimeOutline,
+                clearSearch: model.showsClearSearch ? { model.clearSearch() } : nil)
         } else {
             let items = HomeListItem.items(HomeDayGroup.group(model.takes))
             VStack(alignment: .leading, spacing: 20) {
@@ -466,15 +494,24 @@ private struct HomeOutlineBar: View {
 private struct HomeEmptyList: View {
     let message: String
     let showsOutline: Bool
+    /// Set when a search found nothing, as the way back.
+    var clearSearch: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(message)
-                .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.vertical, 14)
-                .frame(minHeight: 53, alignment: .top)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(message)
+                    .font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let clearSearch {
+                    Button("Clear search", action: clearSearch)
+                        .buttonStyle(.designSecondary)
+                        .accessibilityIdentifier("home-clear-search")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(minHeight: 53, alignment: .top)
             if showsOutline {
                 ForEach(Array([0.9, 0.65, 0.8].enumerated()), id: \.offset) { _, share in
                     row(share)
@@ -505,7 +542,7 @@ private struct HomeEmptyList: View {
     }
 }
 
-private struct HomeHeading: View {
+struct HomeHeading: View {
     let title: HomeTitle
 
     var body: some View {
@@ -522,14 +559,15 @@ private struct HomeHeading: View {
         text(title.verb)
         if !title.key.isEmpty {
             Text(title.key).font(DesignFont.mono(19)).foregroundStyle(DesignPalette.ink).fixedSize()
-                .padding(.horizontal, 11).padding(.vertical, 2)
+                .padding(.horizontal, 10).padding(.vertical, 4)
                 .background {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.hair).offset(y: 1)
-                        RoundedRectangle(cornerRadius: 6).fill(DesignPalette.key)
+                        RoundedRectangle(cornerRadius: 5).fill(DesignPalette.ink3).offset(y: 3)
+                        RoundedRectangle(cornerRadius: 5).fill(DesignPalette.key)
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DesignPalette.hair, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(DesignPalette.ink3, lineWidth: 1))
+                .padding(.bottom, 3)
         }
         if !title.rest.isEmpty { text(title.rest) }
     }
@@ -549,6 +587,16 @@ private struct HomeSearchField: View {
                 .textFieldStyle(.plain).font(DesignFont.sans(14)).foregroundStyle(DesignPalette.ink)
                 .accessibilityLabel("Search saved takes")
                 .accessibilityIdentifier("home-search")
+                .onExitCommand(perform: text.isEmpty ? nil : { text = "" })
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(DesignPalette.sideGlyph)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Clear search")
+                .accessibilityIdentifier("home-search-clear")
+            }
         }
         .padding(.horizontal, 11).frame(minHeight: 34)
         .frame(maxWidth: 320)
@@ -585,6 +633,9 @@ struct HomeQuietButtonStyle: ButtonStyle {
 /// The stats column beside the list.
 struct HomeStatsPanel: View {
     let card: HomeStatsCard
+    /// A second read is out, so "Try again" waits for it.
+    var retrying = false
+    var retry: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -601,6 +652,12 @@ struct HomeStatsPanel: View {
                     if !numbers.figures.isEmpty { DesignHairline().padding(.vertical, 6) }
                     note(saved)
                 }
+            } else if card == .failed {
+                // No outline here, which would look like it was still loading.
+                if let message = card.message { note(message, color: DesignPalette.danger) }
+                Button("Try again", action: retry)
+                    .buttonStyle(.designSecondary).disabled(retrying)
+                    .accessibilityIdentifier("home-stats-retry")
             } else {
                 outline
                     .accessibilityElement(children: .ignore)
@@ -631,8 +688,8 @@ struct HomeStatsPanel: View {
         }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph).fixedSize(horizontal: false, vertical: true)
+    private func note(_ text: String, color: Color = DesignPalette.sideGlyph) -> some View {
+        Text(text).font(DesignFont.sans(13)).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -658,7 +715,8 @@ struct HomeNotice<Content: View>: View {
 /// One line saying what is wrong with dictation, with a Fix button that opens Settings on Health. A serious problem is red, with
 /// a warning triangle and "Problem" for VoiceOver, so the colour isn't the only sign.
 struct HomeAttentionBanner: View {
-    static let fillOpacity = 0.1
+    /// Light enough that the danger red on it holds 4.5:1.
+    static let fillOpacity = 0.08
 
     let attention: SettingsDiagnostics.Attention
     let fix: () -> Void
@@ -680,7 +738,7 @@ struct HomeAttentionBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(spoken)
             }
-            .foregroundStyle(serious ? DesignPalette.sideDanger : DesignPalette.ink)
+            .foregroundStyle(serious ? DesignPalette.danger : DesignPalette.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Fix", action: fix)
                 .buttonStyle(.designSecondary).fixedSize()
@@ -729,21 +787,19 @@ private struct HomeListSegment: ViewModifier {
     }
 }
 
-/// One take: time and app, the transcript, then Play or Stop, Recover and Copy. Copy always shows. Play and Recover show on
-/// hover and while anything in the row has keyboard focus, and keep their place when they don't, so the text never moves.
+/// One take: time and app, the transcript, Copy and an action menu. An active recording also has a Stop button.
 struct HomeTakeRow: View {
     static let whenWidth: CGFloat = 72
-    static let actionsWidth: CGFloat = 170
+    static let actionsWidth: CGFloat = 94
 
-    enum Action: Hashable { case play, recover, copy }
+    enum Action: Hashable { case stop, recover, copy, menu }
 
     let take: HomeTake
     var model: HomeLogModel
     var separated = false
     var showRerun: () -> Void = {}
-    /// Tests set these to stand in for the pointer and keyboard focus.
+    /// Tests set this to stand in for the pointer.
     var forcedHover: Bool?
-    var forcedFocus: Action?
     /// Reports where the transcript sits in the row.
     var textFrame: ((CGRect) -> Void)?
     @State private var hovering = false
@@ -752,10 +808,6 @@ struct HomeTakeRow: View {
     private var playing: Bool { model.playingID == take.id }
     private var copied: Bool { model.lastCopiedID == take.id }
     private var confirmingDelete: Bool { model.confirmingDeleteID == take.id }
-
-    static func revealsActions(hovering: Bool, focused: Action?, playing: Bool) -> Bool { hovering || focused != nil || playing }
-
-    var revealed: Bool { Self.revealsActions(hovering: forcedHover ?? hovering, focused: forcedFocus ?? focused, playing: playing) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -790,9 +842,9 @@ struct HomeTakeRow: View {
                         .accessibilityIdentifier("home-imported-" + take.id)
                 }
                 if confirmingDelete {
-                    Button("Click again to delete") { model.requestDelete(take) }
+                    Button("Click again to delete", role: .destructive) { model.requestDelete(take) }
                         .buttonStyle(.designSecondary)
-                        .accessibilityLabel("Confirm deleting this take")
+                        .accessibilityLabel("Click again to delete this take")
                         .accessibilityIdentifier("home-delete-" + take.id)
                 }
             }
@@ -814,21 +866,31 @@ struct HomeTakeRow: View {
     private var takeActions: some View {
         HStack(spacing: 2) {
             if take.recoverable != nil {
-                Button(playing ? "Stop" : "Play") { model.togglePlayback(take) }
-                    .buttonStyle(HomeQuietButtonStyle(shown: revealed))
-                    .focused($focused, equals: .play)
-                    .disabled(!model.playbackEnabled)
-                    .help(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityLabel(playing ? "Stop this recording" : "Play this recording")
-                    .accessibilityIdentifier("home-play-" + take.id)
-                Button("Recover") { model.recover(take) }
-                    .buttonStyle(HomeQuietButtonStyle(shown: revealed || take.text == nil))
-                    .focused($focused, equals: .recover)
-                    .disabled(!model.recoverEnabled)
-                    .help("Recover this take from its saved audio")
-                    .accessibilityLabel("Recover this take from its saved audio")
-                    .accessibilityIdentifier("home-recover-" + take.id)
+                Button {
+                    model.togglePlayback(take)
+                } label: {
+                    Image(systemName: "stop.fill")
+                }
+                .buttonStyle(WordsIconButtonStyle(shown: playing))
+                .focusable(playing)
+                .focused($focused, equals: .stop)
+                .disabled(!playing)
+                .allowsHitTesting(playing)
+                .accessibilityHidden(!playing)
+                .accessibilityLabel("Stop this recording")
+                .accessibilityIdentifier("home-stop-" + take.id)
+                if take.text == nil {
+                    Button("Recover") { model.recover(take) }
+                        .buttonStyle(HomeQuietButtonStyle())
+                        .focused($focused, equals: .recover)
+                        .disabled(!model.recoverEnabled)
+                        .help("Recover this take from its saved audio")
+                        .accessibilityIdentifier("home-recover-" + take.id)
+                }
             }
+            WordsRowMenu(label: "Actions for this take") { menuActions }
+                .focused($focused, equals: .menu)
+                .accessibilityIdentifier("home-actions-" + take.id)
             if take.text != nil {
                 Button {
                     model.copy(take)
@@ -841,8 +903,6 @@ struct HomeTakeRow: View {
                 .help(copied ? "Copied" : "Copy this take")
                 .accessibilityLabel(copied ? "Copied" : "Copy this take")
                 .accessibilityIdentifier("home-copy-" + take.id)
-            } else {
-                Color.clear.frame(width: 30, height: 1).accessibilityHidden(true)
             }
         }
         .fixedSize()

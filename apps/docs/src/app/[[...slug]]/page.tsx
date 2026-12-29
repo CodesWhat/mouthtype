@@ -1,6 +1,7 @@
 import defaultMdxComponents from "fumadocs-ui/mdx";
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/page";
 import { notFound } from "next/navigation";
+import { AnalyticsNotice } from "@/components/analytics-notice";
 import { absoluteUrl, SITE_CONFIG } from "@/lib/site-config";
 import { getDocsPage, source } from "@/lib/source";
 
@@ -13,7 +14,19 @@ export default async function Page(props: { params: Promise<{ slug?: string[] }>
   const { body: MDX, toc } = await data.load();
 
   return (
-    <DocsPage toc={toc} full={data.full}>
+    <DocsPage
+      toc={toc}
+      full={data.full}
+      // Phones have no visible sidebar, so the notice also sits under the page. Wider screens
+      // show it in the sidebar footer.
+      footer={{
+        children: (
+          <div className="md:hidden">
+            <AnalyticsNotice />
+          </div>
+        ),
+      }}
+    >
       <DocsTitle>{data.title}</DocsTitle>
       <DocsDescription>{data.description}</DocsDescription>
       <DocsBody>

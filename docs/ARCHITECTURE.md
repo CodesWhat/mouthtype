@@ -29,7 +29,7 @@ Tests live in `Tests/` as `MouthtypeCoreTests`, `FnRemapKitTests`, `MouthtypeMac
 8. **Insertion.** `TextInserter` writes the text to the pasteboard, posts Cmd+V to the target process, then restores the user's clipboard. It snapshots the focused element over Accessibility at start and again before delivery, refuses secure fields, pastes at the focus present at delivery (and skips automatic Return if focus moved since the take started or the starting field was unknown), and verifies the paste by re-reading the field. Text it can't place stays recoverable.
 9. **Record.** `TranscriptStore` logs the take, timings, edits and status. A take discarded for a detected secure field keeps no transcript, timings, edits, search entry or audio (`scrubSecureTake`). Other audio is kept per the [retention policy](AUDIO-RETENTION.md). After a crash, recovery lists audio with no history row too and recovers it in the take's own language (`DictationRecovery`).
 
-File transcription (`MouthtypeMac/FileTranscription/`) reuses the same engine and cleanup on a decoded audio file and returns text for Copy or Save. See [FILE-TRANSCRIPTION.md](FILE-TRANSCRIPTION.md).
+File transcription (`MouthtypeMac/FileTranscription/`) reuses the same speech engine on a decoded file and returns the raw transcript for Copy or Save. See [FILE-TRANSCRIPTION.md](FILE-TRANSCRIPTION.md).
 
 ## Models: download and cache
 

@@ -62,6 +62,7 @@ struct SetupView: View {
                     }
                     Text(group).font(DesignFont.sans(14, group == step.group ? .semibold : .regular))
                         .foregroundStyle(group == step.group ? DesignPalette.ink : DesignPalette.ink2)
+                        .anchorPreference(key: SetupProgressAnchor.self, value: .bounds) { group == step.group ? $0 : nil }
                 }
             }
             .allowsHitTesting(false)
@@ -70,16 +71,20 @@ struct SetupView: View {
             .accessibilityLabel("\(step.group), step \(step.rawValue + 1) of \(SetupStep.allCases.count)")
             .accessibilityIdentifier("setup-progress")
             DesignHairline()
+        }
+        .frame(height: Self.headerHeight)
+        .overlayPreferenceValue(SetupProgressAnchor.self) { anchor in
             GeometryReader { proxy in
-                Rectangle().fill(DesignPalette.accent)
-                    .overlay(alignment: .bottom) { Rectangle().fill(DesignPalette.accentMark).frame(height: 1) }
-                    .frame(width: proxy.size.width * step.progress, height: 3)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+                if let anchor {
+                    Rectangle().fill(DesignPalette.accent)
+                        .overlay(alignment: .bottom) { Rectangle().fill(DesignPalette.accentMark).frame(height: 1) }
+                        .frame(width: proxy[anchor].midX, height: 3)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .frame(height: Self.headerHeight)
         .background(DesignPalette.surface)
     }
 
@@ -92,7 +97,7 @@ struct SetupView: View {
                     SetupLips()
                     Text(model.title).font(DesignFont.serif(34)).accessibilityAddTraits(.isHeader)
                     Text(model.detail).font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink2)
-                    Button(action: model.advance) { Text("Set Up Mouthtype").frame(maxWidth: 329) }
+                    Button(action: model.advance) { Text("Set up Mouthtype").frame(maxWidth: 329) }
                         .buttonStyle(SetupButtonStyle(kind: .primary, height: 40))
                         .keyboardShortcut(.defaultAction)
                         .padding(.top, 14)
@@ -158,7 +163,7 @@ struct SetupView: View {
             // The longer ending and a long shortcut don't fit one line, so it wraps as plain text.
             ViewThatFits(in: .horizontal) {
                 sentence
-                Text("\(before) \(model.shortcutName)\(model.welcomeEnding)").font(DesignFont.sans(14))
+                Text("\(before) \(model.shortcutName) \(model.welcomeEnding)").font(DesignFont.sans(14))
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
         } else {
@@ -243,7 +248,9 @@ struct SetupView: View {
         case .microphone: microphoneContent
         case .accessibility:
             if model.diagnostics.accessibilityGranted {
-                done("Accessibility is on.")
+                // The card's heading says it; this is only the mark.
+                Image(systemName: "checkmark").font(.system(size: 34, weight: .light)).foregroundStyle(DesignPalette.success)
+                    .accessibilityHidden(true)
             } else {
                 Text("In Privacy & Security, open Accessibility and switch Mouthtype on.").font(DesignFont.sans(15))
                     .fixedSize(horizontal: false, vertical: true)
@@ -290,9 +297,9 @@ struct SetupView: View {
             Image(systemName: "mic").font(.system(size: 34, weight: .light)).accessibilityHidden(true)
             Text(MicrophoneAccess.statusText(for: model.diagnostics.microphoneStatus))
             switch model.diagnostics.microphoneStatus {
-            case .denied, .restricted: note("Turn Mouthtype on in System Settings, then return here.")
+            case .denied, .restricted: note("Turn Mouthtype on in System Settings, then return here.", color: DesignPalette.danger)
             case .authorized:
-                if let error = model.captureError { note(error) }
+                if let error = model.captureError { note(error, color: DesignPalette.danger) }
             default: EmptyView()
             }
         }
@@ -311,7 +318,7 @@ struct SetupView: View {
         .accessibilityValue("\(Int((level * 100).rounded())) percent")
         .accessibilityIdentifier("setup-meter")
         if let error = model.micCheck?.error {
-            Text(error).foregroundStyle(DesignPalette.sideDanger).fixedSize(horizontal: false, vertical: true)
+            Text(error).foregroundStyle(DesignPalette.danger).fixedSize(horizontal: false, vertical: true)
         } else if let line = model.micCheck?.inputLine, !line.isEmpty {
             note(line).padding(.top, 6)
         }
@@ -319,8 +326,9 @@ struct SetupView: View {
 
     @ViewBuilder private var speechContent: some View {
         switch model.engine.downloadStatus {
-        case .failed:
-            Text(model.engine.statusText).foregroundStyle(DesignPalette.sideDanger).fixedSize(horizontal: false, vertical: true)
+        case let .failed(message):
+            // The heading already says the model didn't load, so only the reason goes under it.
+            Text(message).foregroundStyle(DesignPalette.danger).fixedSize(horizontal: false, vertical: true)
         case let .downloading(progress):
             SetupDownloadMeter(fraction: progress.fraction, caption: ModelDownloadFormat.caption(progress), label: "Speech model download")
                 .accessibilityIdentifier("setup-speech-progress")
@@ -351,9 +359,10 @@ struct SetupView: View {
             .accessibilityLabel("\(model.shortcutName) key")
             .accessibilityIdentifier("setup-shortcut-key")
         if !model.readiness.isMet(.shortcut) {
-            Text(model.inputDetail).foregroundStyle(DesignPalette.sideDanger).fixedSize(horizontal: false, vertical: true)
+            Text(model.inputDetail).foregroundStyle(DesignPalette.danger).fixedSize(horizontal: false, vertical: true)
         } else if lit {
-            Text("\(model.shortcutName) works.").font(DesignFont.sans(Self.bodySize, .medium)).padding(.top, 6)
+            // The heading says it works. This holds the line's room, so the card keeps its height.
+            Text(" ").font(DesignFont.sans(Self.bodySize, .medium)).padding(.top, 6).accessibilityHidden(true)
         } else {
             note("Nothing starts while you check it.")
         }
@@ -364,7 +373,7 @@ struct SetupView: View {
             VStack(spacing: 14) {
                 speedBar(
                     speed.typingLabel, rate: speed.typingRate, fraction: speed.typingWPM / Double(speed.spokenWPM),
-                    fill: DesignPalette.sel)
+                    fill: DesignPalette.barMuted)
                 speedBar("Your voice", rate: speed.spokenRate, fraction: 1, fill: DesignPalette.accent, edge: DesignPalette.accentMark)
             }
             .accessibilityElement(children: .ignore)
@@ -394,8 +403,8 @@ struct SetupView: View {
         }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(DesignFont.sans(Self.noteSize)).foregroundStyle(DesignPalette.ink2)
+    private func note(_ text: String, color: Color = DesignPalette.ink2) -> some View {
+        Text(text).font(DesignFont.sans(Self.noteSize)).foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -446,7 +455,7 @@ struct SetupView: View {
                 primary("Open System Settings…", identifier: "setup-accessibility", perform: actions.accessibility)
             }
         case .microphoneCheck:
-            Button("Microphone Settings…", action: actions.microphoneSettings).buttonStyle(SetupButtonStyle(kind: .bordered))
+            Button("Microphone settings…", action: actions.microphoneSettings).buttonStyle(SetupButtonStyle(kind: .bordered))
                 .accessibilityIdentifier("setup-microphone-settings")
             if model.micCheck?.error == nil {
                 continueButton("Yes, continue")
@@ -510,11 +519,11 @@ struct SetupView: View {
             .accessibilityIdentifier("setup-test-take-skip")
     }
 
-    private var microphoneAction: String {
+    var microphoneAction: String {
         switch model.diagnostics.microphoneStatus {
         case .notDetermined: "Allow microphone…"
-        case .authorized: "Prepare microphone"
-        default: "Microphone Settings…"
+        case .authorized: model.captureError == nil ? "Prepare microphone" : "Try again"
+        default: "Microphone settings…"
         }
     }
 
@@ -739,5 +748,13 @@ private struct SetupButtonStyle: ButtonStyle {
             .overlay { if configuration.isPressed { shape.fill(Color.black.opacity(0.1)) } }
             .contentShape(shape)
             .opacity(isEnabled || kind == .primary ? 1 : 0.45)
+    }
+}
+
+private struct SetupProgressAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
     }
 }

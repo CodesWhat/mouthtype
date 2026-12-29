@@ -117,7 +117,7 @@ import MouthtypeCore
         f.editor.starred = true
         #expect(f.editor.canSave && f.editor.isEditing)
         for dark in [false, true] {
-            let bitmap = try SettingsRender.render(SpellingWordSheet(editor: f.editor), dark: dark, size: NSSize(width: 500, height: 470))
+            let bitmap = try SettingsRender.render(SpellingWordSheet(editor: f.editor, undo: DeleteUndo()), dark: dark, size: NSSize(width: 500, height: 470))
             #expect(bitmap.pixelsWide >= 500)
             try SettingsRender.save(bitmap, name: "dictionary-new-word-\(dark ? "dark" : "light")")
         }
@@ -130,7 +130,7 @@ import MouthtypeCore
         #expect(word.warning != nil)
         f.editor.select(word)
         #expect(f.editor.everydayWarning?.contains("everyday English word") == true)
-        let bitmap = try SettingsRender.render(SpellingWordSheet(editor: f.editor), dark: false, size: NSSize(width: 500, height: 520))
+        let bitmap = try SettingsRender.render(SpellingWordSheet(editor: f.editor, undo: DeleteUndo()), dark: false, size: NSSize(width: 500, height: 520))
         try SettingsRender.save(bitmap, name: "dictionary-edit-word-warning")
     }
 }

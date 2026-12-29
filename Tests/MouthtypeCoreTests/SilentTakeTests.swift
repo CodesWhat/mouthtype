@@ -16,6 +16,14 @@ import Testing
         #expect(SilentTakeKind.classify(features(peak: -50, voiced: 0)) == .noSpeech)
     }
 
+    @Test func anEmptySoftTakeStillWarrantsTheCard() {
+        var soft = features(peak: -40, voiced: 600)
+        soft.quiet = true
+        let kind = SilentTakeKind.classify(soft)
+        #expect(kind == .noSpeech)
+        #expect(kind.warrants)
+    }
+
     @Test func aBlipOfSpeechIsTooShortNotAMicProblem() {
         let kind = SilentTakeKind.classify(features(peak: -20, voiced: 120))
         #expect(kind == .tooShort)

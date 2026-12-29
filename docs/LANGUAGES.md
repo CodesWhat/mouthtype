@@ -113,7 +113,7 @@ These rules are off because they match English words. "Ten" is a number in Engli
 | Fast | English only. In another language Mouthtype uses Basic and says so under the level choice. |
 | Thorough | German, Spanish, French, Italian, Portuguese, Dutch, Polish and Russian. Other languages get Basic. |
 
-Thorough's language support comes from a measured run (see the [Thorough cleanup by language evaluation](evals/language-cleanup-2026-10.md)). On its fixture set the model's output passed the safety guard and stayed in the spoken language for all eight, with no translation. The fixtures are small, 9 to 12 takes per language, and mostly already-clean text, so treat it as a first pass and not a guarantee. Thorough is given more time per word for Polish, Russian and Greek, because their words take the model more work than English ones.
+Thorough's language support comes from a measured run (see the [Thorough cleanup by language evaluation](evals/language-cleanup-2026-10.md)). On its fixture set the model's output passed the safety guard and stayed in the spoken language for all eight, with no translation. The fixtures are small, 9 to 12 takes per language, and mostly already-clean text, so treat it as a first pass and not a guarantee. Thorough is given more time per word for Polish and Russian, because their words take the model more work than English ones.
 
 ### Translation
 

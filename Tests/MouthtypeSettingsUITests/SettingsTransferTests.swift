@@ -89,6 +89,19 @@ import Testing
         #expect(fixture.model.transfer.result?.spellings == 1 && fixture.model.pillSize == .large)
     }
 
+    /// A part's family is trimmed as it's saved, and the text font's is kept as the file has it.
+    @Test func aFontFamilyWithSpacesAroundItStillImports() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let font = ["choice": "custom", "family": "Menlo "]
+        fixture.preview(try Fixture.file(settings: ["text.font": font, "text.roleFonts": ["heading": "Menlo "]]))
+        #expect(fixture.model.transfer.plan?.skipped == [])
+        fixture.model.transfer.confirmImport()
+        #expect(fixture.model.transfer.result?.notApplied == [])
+        #expect(TextFontPreference.current(fixture.defaults) == .custom("Menlo "))
+        #expect(TextFontOverrides.load(fixture.defaults).families == [.heading: "Menlo"])
+    }
+
     @Test func pillSizeImportsSmallAndStillReadsOlderFiles() throws {
         for (value, size) in [("small", PillSize.small), ("standard", .standard), ("large", .large)] {
             let fixture = try Fixture()
@@ -1088,5 +1101,20 @@ import Testing
         fixture.changeEverything()
         let listed = Set(PortableSettings.all.flatMap(\.keys)).union(PortableSettings.excluded.keys)
         #expect(Set(fixture.saved.keys).subtracting(listed).isEmpty, "\(Set(fixture.saved.keys).subtracting(listed).sorted())")
+    }
+
+    /// Only the user looking at the shelf marks its trophies seen.
+    @Test func anImportThatShowsTheShelfMarksNothingSeen() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let store = AchievementStore(defaults: fixture.defaults)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
+        fixture.preview(try Fixture.file(settings: ["trophies.hideShelf": false]))
+        fixture.model.transfer.confirmImport()
+        #expect(!store.isShelfHidden && store.seen.isEmpty)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.model.stats.achievements.setShelfHidden(false)
+        #expect(store.seen == ["four_figures"])
     }
 }

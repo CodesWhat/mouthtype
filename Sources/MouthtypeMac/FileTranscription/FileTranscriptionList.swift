@@ -39,7 +39,7 @@ struct FileTranscriptionList: View {
             Spacer(minLength: 8)
             // The file card cancels the file it shows, so this is for when another row is picked.
             if let running = queue.runningID, running != queue.shown?.id {
-                Button("Cancel Current", action: queue.cancel).buttonStyle(.designSecondary)
+                Button("Cancel current", action: queue.cancel).buttonStyle(.designSecondary)
                     .accessibilityLabel("Cancel the file being transcribed").accessibilityIdentifier("file-cancel-current")
             }
             if queue.canResume {
@@ -50,7 +50,7 @@ struct FileTranscriptionList: View {
                     .accessibilityLabel("Pause after this file").help("Pause after this file").accessibilityIdentifier("file-pause")
             }
             if queue.canClearFinished {
-                Button("Clear Finished", action: clearFinished).buttonStyle(.designSecondary).accessibilityIdentifier("file-clear")
+                Button("Clear finished", action: clearFinished).buttonStyle(.designSecondary).accessibilityIdentifier("file-clear")
             }
         }
         .frame(minHeight: 28).padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)

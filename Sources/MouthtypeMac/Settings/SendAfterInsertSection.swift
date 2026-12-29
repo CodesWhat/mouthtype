@@ -5,7 +5,6 @@ import SwiftUI
 struct SendAfterInsertSection: View {
     @Environment(\.designReading) private var reading
     @Bindable var model: SettingsModel
-    @State private var phraseDraft: String?
     @FocusState private var phrasesFocused: Bool
 
     var body: some View {
@@ -25,11 +24,11 @@ struct SendAfterInsertSection: View {
                 appRow(bundleID)
             }
             SettingsRow(.sendApps) { addButton }
-            if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.sendAfterInsertError { ModalCardNote(text: error, tone: DesignPalette.danger) }
         }.id(AdvancedSection.send)
         SettingsSection(title: "Send by voice") {
             SettingsToggleRow(
-                .spokenSend, isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
+                .spokenSend, isOn: Binding(get: { model.spokenSendEnabled }, set: { model.switchSpokenSend($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {
                 SettingsRow(.spokenPhrases) {
@@ -40,24 +39,22 @@ struct SendAfterInsertSection: View {
                 }
             }
         }.id(AdvancedSection.voice)
+            // Leaving the page saves what was typed, as leaving the field does. A draft left behind would hold back imports and sync.
+            .onDisappear { model.commitSpokenSendDraft() }
     }
 
     private var phraseBinding: Binding<String> {
-        Binding(get: { phraseDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { phraseDraft = $0 })
+        Binding(get: { model.spokenSendDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { model.spokenSendDraft = $0 })
     }
 
-    private func commitPhrases() {
-        guard let draft = phraseDraft else { return }
-        model.setSpokenSendPhrases(draft)
-        phraseDraft = nil
-    }
+    private func commitPhrases() { model.commitSpokenSendDraft() }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
+        Button("Add app…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that sends after inserting").accessibilityIdentifier("settings-send-after-insert-add")
     }
 
-    static let unconfirmedNote = "Waits for the terminal to read the clipboard before sending."
+    static let unconfirmedNote = "Sends once the terminal takes the paste."
 
     /// The secondary line under an app that can't confirm a paste, nil for the rest.
     static func note(for bundleID: String) -> String? {

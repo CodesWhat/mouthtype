@@ -70,6 +70,15 @@ struct InputChange {
     }
     private(set) var instructionDrafts: [String: InstructionDraft] = [:]
     @ObservationIgnored private var draftsStarted = 0
+    /// Counts the style edits that couldn't be saved. `appStylesError` can still show an earlier one's.
+    @ObservationIgnored private var refusedStyleEdits = 0
+    /// What's typed in the spoken send phrases field and not saved yet. Here and not in the view, so an import or sync waits for it.
+    var spokenSendDraft: String?
+    /// False while spoken send is off, which hides the field.
+    var hasSpokenSendDraft: Bool {
+        guard spokenSendEnabled, let spokenSendDraft else { return false }
+        return SendAfterInsertSettings.phrases(typed: spokenSendDraft) != spokenSendPhrases
+    }
     var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
     /// The editor whose row Style should open, after Keep Editing.
     var revealedInstructions: String?
@@ -87,16 +96,26 @@ struct InputChange {
             order: instructionDrafts[editor]?.order ?? draftsStarted)
     }
 
+    /// What's saved under `editor` changed. A changed draft stays, to be compared with the new text; an unchanged one goes.
+    func followSaved(_ editor: String, _ saved: String?) {
+        let draft = instructionDrafts[editor]
+        keepInstructions(editor, draft?.isChange == true ? draft?.text : nil, saved: saved, name: draft?.name)
+    }
+
     /// Forgets the drafts saving wouldn't change anything with, for `editor` or for all of them.
     func dropUnchangedDrafts(_ editor: String? = nil) {
+        if editor == nil, let draft = spokenSendDraft, SendAfterInsertSettings.phrases(typed: draft) == spokenSendPhrases {
+            spokenSendDraft = nil
+        }
         instructionDrafts = instructionDrafts.filter { $0.value.isChange || (editor != nil && $0.key != editor) }
     }
 
     /// Saves or clears what `editor` holds (nil clears) and drops its draft unless the save was refused. The box can't do this
     /// itself by watching what is saved: clearing can take the row, and the box with it.
     func commitInstructions(_ editor: String, _ text: String?, save: (String?) -> Void) {
+        let refused = refusedStyleEdits
         save(text)
-        if appStylesError == nil { instructionDrafts[editor] = nil }
+        if refusedStyleEdits == refused { instructionDrafts[editor] = nil }
     }
 
     /// The Style context whose tab holds `editor`'s row; nil when no row does, as for the box on the Cleanup tab.
@@ -311,6 +330,13 @@ struct InputChange {
         case spelling, phrase, customTransform
         /// Cleanup instructions, with where they are.
         case instructions(String)
+    }
+
+    /// A word, phrase or transform is open in its editor or has unsaved changes. For sync, which should leave the libraries alone
+    /// and hold its notices while this is true.
+    var isEditingLibrary: Bool {
+        spellings.map { $0.isEditing || $0.isDirty } == true || phrases.map { $0.isEditing || $0.isDirty } == true
+            || customTransforms.map { $0.isEditing || $0.isDirty } == true
     }
 
     /// The draft closing or quitting would lose, if any.
@@ -697,10 +723,13 @@ struct InputChange {
         mouseTrigger = MouseTriggerPreference.current(defaults)
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
-        if savedLanguage != dictationLanguage {
-            dictationLanguage = savedLanguage
-            onDictationLanguageChanged(savedLanguage)
-        }
+        let savedList = DictationLanguageSetting.candidates(defaults: defaults)
+        // The list matters to the engine only where it decides whether Whisper is needed, so other list changes tell nobody.
+        let engineChanged = savedLanguage.usesWhisper(candidates: savedList) != dictationLanguage.usesWhisper(candidates: autoDetectLanguages)
+        let languageChanged = savedLanguage != dictationLanguage
+        dictationLanguage = savedLanguage
+        autoDetectLanguages = savedList
+        if languageChanged || engineChanged { onDictationLanguageChanged(savedLanguage) }
         fontOverrides = TextFontOverrides.load(defaults)
         FontRegistry.ensureRegistered()
         fontFamilies = FontFamilyCache.families()
@@ -784,7 +813,10 @@ struct InputChange {
             try current.save(to: defaults)
             appStyles = current
             appStylesError = nil
-        } catch { appStylesError = error.localizedDescription }
+        } catch {
+            appStylesError = error.localizedDescription
+            refusedStyleEdits += 1
+        }
     }
 
     /// Setting the tone keeps the rule's cleanup level; nil is "Use default" and drops the rule once neither is set.
@@ -868,7 +900,7 @@ struct InputChange {
 
     func addApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url), let bundleID = bundle.bundleIdentifier else {
-            appStylesError = "That application has no readable bundle identifier."
+            appStylesError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         let appName =
@@ -1019,7 +1051,7 @@ struct InputChange {
 
     func addTypedDeliveryApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            typedDeliveryError = "That application has no readable bundle identifier."
+            typedDeliveryError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         typedDeliveryError = nil
@@ -1055,7 +1087,7 @@ struct InputChange {
 
     func addFormattedPasteApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            formattedPasteError = "That application has no readable bundle identifier."
+            formattedPasteError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         formattedPasteError = nil
@@ -1080,7 +1112,22 @@ struct InputChange {
         spokenToneEnabled = enabled
     }
 
+    /// The switch in Settings. Turning it off saves what was typed, as leaving the field does.
+    func switchSpokenSend(_ enabled: Bool) {
+        if !enabled { commitSpokenSendDraft() }
+        setSpokenSendEnabled(enabled)
+    }
+
+    /// Saves what's typed in the spoken send phrases field, if anything is.
+    func commitSpokenSendDraft() {
+        guard let draft = spokenSendDraft else { return }
+        setSpokenSendPhrases(draft)
+        spokenSendDraft = nil
+    }
+
+    /// What an import or sync calls. Turning it off drops what was typed, or that would show over a value that arrives meanwhile.
     func setSpokenSendEnabled(_ enabled: Bool) {
+        if !enabled { spokenSendDraft = nil }
         SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
         spokenSendEnabled = enabled
     }
@@ -1109,7 +1156,7 @@ struct InputChange {
 
     func addSendAfterInsertApplication(at url: URL) {
         guard url.pathExtension.lowercased() == "app", let bundleID = Bundle(url: url)?.bundleIdentifier else {
-            sendAfterInsertError = "That application has no readable bundle identifier."
+            sendAfterInsertError = "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             return
         }
         sendAfterInsertError = nil

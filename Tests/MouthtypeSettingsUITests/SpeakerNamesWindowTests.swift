@@ -164,7 +164,7 @@ private final class ComposingProbeWindow: NSWindow {
         defer { close(controller) }
         await press("accessibilityIdentifier", "file-run-again", in: window)
         let alert = try #require(await sheet(over: window))
-        let cancel = try #require(button("Cancel", in: alert)), again = try #require(button("Run Again", in: alert))
+        let cancel = try #require(button("Cancel", in: alert)), again = try #require(button("Run again", in: alert))
         #expect(queue.items[0].model.text == Self.unnamed)
         (replace ? again : cancel).performClick(nil)
         await awaitCondition { window.attachedSheet == nil }
@@ -202,7 +202,7 @@ private final class ComposingProbeWindow: NSWindow {
         #expect(window.attachedSheet === names)
         queue.openNaming = nil
         let alert = try #require(await sheet(over: window, other: names))
-        try #require(button("Run Again", in: alert)).performClick(nil)
+        try #require(button("Run again", in: alert)).performClick(nil)
         await awaitCondition { queue.items[0].model.text == "Hello. Hi." }
         #expect(queue.items[0].model.text == "Hello. Hi.")
     }

@@ -34,6 +34,7 @@ export default defineConfig({
       input: Object.fromEntries(
         [
           "index",
+          "404",
           "start/index",
           "download/index",
           "linux/index",

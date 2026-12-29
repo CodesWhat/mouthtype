@@ -433,7 +433,7 @@ private struct NamingSpeakers: SpeakerDiarizing {
         #expect(one.messageText == "Replace 1 unsaved transcript?")
         #expect(one.informativeText.contains("talk.wav") && one.informativeText.contains("names"))
         #expect(two.messageText == "Replace 2 unsaved transcripts?")
-        #expect(one.buttons.map(\.title) == ["Cancel", "Run Again"])
+        #expect(one.buttons.map(\.title) == ["Cancel", "Run again"])
         #expect(one.buttons.map(\.keyEquivalent) == ["\r", ""])
         #expect(one.buttons.map(\.hasDestructiveAction) == [false, true])
     }

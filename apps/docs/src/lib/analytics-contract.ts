@@ -33,6 +33,8 @@ const EVENTS: ReadonlySet<string> = new Set([
   "$web_vitals",
   "cta activated",
 ]);
+// Our own checks of the live site add this so they can be filtered out in PostHog.
+const TEST_UTM_SOURCE = "codeswhat-test";
 
 type Properties = Record<string, unknown>;
 
@@ -63,6 +65,12 @@ export function canonicalizePath(
   }
   const normalized = path === "/" ? path : path.replace(/\/+$/u, "");
   return routes.has(normalized) ? normalized : OTHER_PATH;
+}
+
+/** Every utm_source in the query string has to be the test value. */
+function isTestVisit(search: string | undefined): boolean {
+  const sources = new URLSearchParams(search).getAll("utm_source");
+  return sources.length > 0 && sources.every((source) => source === TEST_UTM_SOURCE);
 }
 
 export function isAllowedCta(ctaId: unknown): ctaId is string {
@@ -107,9 +115,10 @@ function isAcceptableReferringDomain(value: unknown): value is string {
 /**
  * Builds the posthog-js `before_send`. The result is a new envelope assembled from named fields,
  * or null to drop the event. `$referrer` (the full URL), `$set`/`$set_once` and everything
- * unlisted never survive.
+ * unlisted never survive. `utm_source` is only ever the test constant, never a value copied from
+ * the URL or envelope.
  */
-export function createSanitizer(routes: ReadonlySet<string>, basePath = "") {
+export function createSanitizer(routes: ReadonlySet<string>, basePath = "", testVisit = false) {
   return (envelope: CaptureEnvelope | null): CaptureEnvelope | null => {
     if (!envelope || typeof envelope.event !== "string" || !EVENTS.has(envelope.event)) return null;
     const input = envelope.properties;
@@ -148,6 +157,7 @@ export function createSanitizer(routes: ReadonlySet<string>, basePath = "") {
     if (input.distinct_id === COOKIELESS_DISTINCT_ID) {
       properties.distinct_id = COOKIELESS_DISTINCT_ID;
     }
+    if (testVisit) properties.utm_source = TEST_UTM_SOURCE;
 
     if (envelope.event === "$pageview" || envelope.event === "$pageleave") {
       properties.$pathname = path;
@@ -196,8 +206,10 @@ export function createPostHogOptions(
   routes: ReadonlySet<string>,
   basePath = "",
   nav: Parameters<typeof isOptedOut>[0] = globalThis.navigator,
+  search: string | undefined = globalThis.location?.search,
 ) {
-  const sanitize = createSanitizer(routes, basePath);
+  // Read once, so the mark covers this page load and its client-side route changes.
+  const sanitize = createSanitizer(routes, basePath, isTestVisit(search));
   return {
     api_host: POSTHOG_API_HOST,
     ui_host: POSTHOG_UI_HOST,

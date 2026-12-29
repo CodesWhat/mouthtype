@@ -114,6 +114,7 @@ final class ClassicPillView: NSView, PillSkinView {
 
     /// How far a message too tall for the panel has to scroll, 0 when it all fits.
     var messageScrollDistance: Int { Int(block.overflow.rounded(.up)) }
+    var messageScrollPage: Int { Int(block.height - 2 * metrics.messageVerticalPadding) }
 
     var bodyFrame: CGRect { capsule(width: width) }
 

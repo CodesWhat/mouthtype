@@ -98,7 +98,7 @@ if (card) {
       const span = document.createElement("i");
       if (i < value.length) {
         const ch = value[i];
-        span.textContent = ch === " " ? " " : ch;
+        span.textContent = ch;
         if (i < target.length && ch === target[i]) span.dataset.ok = "";
         else span.dataset.bad = "";
       } else {
@@ -191,6 +191,7 @@ if (card) {
   typeStart.addEventListener("click", () => {
     if (typingReady || typingDone || countdownTimer !== undefined) return;
     typeStart.disabled = true;
+    hint.innerHTML = typeHintText;
     typeCountdown.hidden = false;
     const readyAt = now() + 3000;
     function tick() {
@@ -382,7 +383,7 @@ if (card) {
     $("wpm-zoom").style.left = pct(FOUNDER_BEST_WPM, PROS_SCALE_WPM);
     const mark = document.createElement("mark");
     mark.textContent = `${speedup(FOUNDER_BEST_WPM, ELITE_TYPIST_WPM).toFixed(1)}x`;
-    $("wpm-pros-verdict").replaceChildren("Scott talks ", mark, " faster than an elite typist types.");
+    $("wpm-pros-verdict").replaceChildren("Scott talks ", mark, " faster than a fast typist types.");
     $("wpm-pros-note").textContent = `That's his best single take in Mouthtype, ${FOUNDER_BEST_WPM} WPM. He wasn't typing. Nobody types ${FOUNDER_BEST_WPM}.`;
     main.hidden = true;
     pros.hidden = false;

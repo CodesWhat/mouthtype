@@ -183,7 +183,8 @@ private final class Desk {
             pill.showMessage(message, duration: 2.5)
             let distance = pill.skin.messageScrollDistance
             #expect(distance > 0)
-            let shown = PillController.shownFor(2.5, distance: distance, speed: pill.skin.messageScrollSpeed, reduceMotion: false)
+            let shown = PillController.shownFor(
+                2.5, distance: distance, window: pill.skin.messageScrollPage, speed: pill.skin.messageScrollSpeed, reduceMotion: false)
             #expect(shown <= old * 1.1, "\(message.headline): \(shown)s against \(old)s")
         }
     }

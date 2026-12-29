@@ -128,6 +128,7 @@ import Testing
         #expect(model.question == "Press \(model.shortcutName) to check it")
         #expect(model.interceptShortcut(.pressed(at: 0), recording: false))
         #expect(model.shortcutPressed && model.canContinue)
+        #expect(model.question == "Your shortcut works")
     }
 
     @Test func aRefusedShortcutSaysItIsTaken() async throws {
@@ -146,7 +147,7 @@ import Testing
         let defaults = TestDefaults.make("CopyOnly")
         RecordingModePreference.set(mode, in: defaults)
         let model = try await model(defaults)
-        let pasting = mode == .hold ? ", speak, release to paste." : " to start, speak, press it again to paste."
+        let pasting = mode == .hold ? "and speak. Release to paste." : "to start and speak. Press it again to paste."
         #expect(model.welcomeEnding == pasting)
         model.continueWithoutAccessibility()
         model.back()
@@ -156,7 +157,7 @@ import Testing
         #expect(
             model.welcomeEnding
                 == (mode == .hold
-                    ? ", speak, release, then press ⌘V to paste." : " to start, speak, press again, then ⌘V to paste."))
+                    ? "and speak. Release, then press ⌘V to paste." : "to start and speak. Press again, then ⌘V to paste."))
         model.diagnostics.accessibilityGranted = true
         #expect(model.welcomeEnding == pasting)
     }

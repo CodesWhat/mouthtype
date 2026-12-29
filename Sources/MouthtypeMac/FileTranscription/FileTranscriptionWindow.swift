@@ -18,7 +18,7 @@ import SwiftUI
         let window = TranscribeNSWindow(
             contentRect: NSRect(origin: .zero, size: FileTranscriptionView.size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "Transcribe Audio File"
+        window.title = "Transcribe File"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.contentMinSize = FileTranscriptionView.minimumSize

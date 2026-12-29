@@ -10,12 +10,15 @@ public enum SyncStop: Error, Equatable, LocalizedError {
     case noLock
     /// A library was replaced but couldn't be flushed or read back.
     case unconfirmed
+    /// A library no longer held what the run planned over by the time it came to be written.
+    case changed
 
     public var errorDescription: String? {
         switch self {
         case .newerMemory: "Sync was last used by a newer version of Mouthtype. Update Mouthtype to sync again."
         case .unreadableMemory: "Mouthtype couldn't read what it last synced, so it left your libraries as they are."
         case .noLock: "Mouthtype couldn't lock your library files, so it left them as they are."
+        case .changed: "A library changed while Mouthtype was syncing, so it will look again next time."
         case .unconfirmed: "Mouthtype couldn't check what it wrote to your libraries, so it will look again next time."
         }
     }
@@ -48,8 +51,8 @@ struct SyncMemoryFile {
         }
     }
 
-    init(folder: URL, hardwareID: String) {
-        url = folder.appendingPathComponent(Self.fileName)
+    init(folder: URL, hardwareID: String, fileName: String = SyncMemoryFile.fileName) {
+        url = folder.appendingPathComponent(fileName)
         hardware = SHA256.hash(data: Data("mouthtype-sync:\(hardwareID)".utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

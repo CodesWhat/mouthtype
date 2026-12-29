@@ -68,7 +68,7 @@ enum ToneShortcut {
         dictationShortcut: DictationShortcut?, in defaults: UserDefaults
     ) -> [(name: String, shortcut: GlobalShortcuts.Shortcut)] {
         var held: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [
-            ("Paste Last", .pasteLast), ("Copy Last", .copyLast),
+            ("Paste Last Take", .pasteLast), ("Copy Last Take", .copyLast),
         ]
         if let voiceEdit = VoiceEditShortcut.current(defaults).shortcut { held.append(("Edit by voice", voiceEdit)) }
         if let dictationShortcut, !dictationShortcut.isModifier, let combo = carbon(dictationShortcut) {

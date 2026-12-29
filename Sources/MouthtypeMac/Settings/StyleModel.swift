@@ -75,5 +75,5 @@ extension SettingsModel {
 
 private enum StyleEditError: LocalizedError {
     case noBundleID
-    var errorDescription: String? { "That application has no readable bundle identifier." }
+    var errorDescription: String? { "Mouthtype can't identify that app, so it wasn't added. Choose another app." }
 }

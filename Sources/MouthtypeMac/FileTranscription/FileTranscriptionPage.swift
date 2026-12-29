@@ -77,7 +77,7 @@ import UniformTypeIdentifiers
             "\(filenames.joined(separator: ", ")) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
             + "Running again replaces \(one ? "it" : "them"), including any speaker names."
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Run Again").hasDestructiveAction = true
+        alert.addButton(withTitle: "Run again").hasDestructiveAction = true
         makeCancelDefault(alert)
         return alert
     }
@@ -250,7 +250,7 @@ struct FileTranscriptionView: View {
         VStack(alignment: .leading, spacing: listed ? 10 : 16) {
             // The list needs the height the summary takes.
             DesignPageHeader(
-                title: "Transcribe an audio file.",
+                title: "Transcribe a file",
                 summary: listed ? nil : Self.summary,
                 titleSize: 26)
             fileCard
@@ -264,18 +264,18 @@ struct FileTranscriptionView: View {
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
                 if queue.readyItems.count > 1 {
-                    Button("Save All\u{2026}", action: saveAll).buttonStyle(.designSecondary)
+                    Button("Save all\u{2026}", action: saveAll).buttonStyle(.designSecondary)
                         .accessibilityLabel("Save all transcripts").accessibilityIdentifier("file-save-all")
                 }
                 if listed || queue.isBusy {
-                    Button("Add Files\u{2026}", action: choose).buttonStyle(.designSecondary)
+                    Button("Add files\u{2026}", action: choose).buttonStyle(.designSecondary)
                         .accessibilityLabel("Add audio or video files").accessibilityIdentifier("file-add")
                 }
                 Spacer(minLength: 8)
                 // Short where the buttons leave no room for the whole line, so it never adds height.
                 ViewThatFits(in: .horizontal) {
-                    Text("On your Mac \u{00B7} Nothing is pasted automatically").designEyebrow().fixedSize()
-                    Text("On your Mac").designEyebrow().fixedSize()
+                    Text("On your Mac \u{00B7} Nothing is pasted automatically").font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize()
+                    Text("On your Mac").font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2).fixedSize()
                 }
             }
         }
@@ -330,7 +330,8 @@ struct FileTranscriptionView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            chip
+            // With two or more files each row of the list carries its status.
+            if !listed, let model { chip(model) }
             // Only a window with one file ever has more than one.
             if stacked, !listed { VStack(alignment: .trailing, spacing: 6) { cardButtons } } else { cardButtons }
         }.padding(.horizontal, 16).padding(.vertical, listed ? 8 : 12)
@@ -343,17 +344,17 @@ struct FileTranscriptionView: View {
                     .disabled(item.model.state == .cancelling).accessibilityLabel("Cancel transcription").accessibilityIdentifier("file-cancel")
             } else {
                 if item.canRetry {
-                    Button("Try Again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-retry")
+                    Button("Try again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-retry")
                 }
                 if queue.canRunAgain(item) {
-                    Button("Run Again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-run-again")
+                    Button("Run again") { queue.retry(item.id) }.buttonStyle(.designSecondary).accessibilityIdentifier("file-run-again")
                 }
                 if !listed, queue.canResume {
                     Button("Resume", action: queue.resume).buttonStyle(.designPrimary)
                         .accessibilityLabel("Resume transcribing").accessibilityIdentifier("file-resume")
                 }
                 if !listed, !queue.isBusy {
-                    Button("Choose Another\u{2026}", action: choose).buttonStyle(.designSecondary)
+                    Button("Choose another\u{2026}", action: choose).buttonStyle(.designSecondary)
                         .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
                 }
                 // The list has a remove button on each row. A single waiting file has no row.
@@ -363,7 +364,7 @@ struct FileTranscriptionView: View {
                 }
             }
         } else {
-            Button("Choose Files\u{2026}", action: choose).buttonStyle(.designPrimary)
+            Button("Choose files\u{2026}", action: choose).buttonStyle(.designPrimary)
                 .accessibilityLabel("Choose audio or video files").accessibilityIdentifier("file-choose")
         }
     }
@@ -392,11 +393,11 @@ struct FileTranscriptionView: View {
         return whole >= 60 ? "\(whole / 60) min \(whole % 60) s" : "\(whole) s"
     }
 
-    private var chip: some View {
-        let tone = Self.tone(model?.state ?? .idle)
+    private func chip(_ model: FileTranscriptionModel) -> some View {
+        let tone = Self.tone(model.state)
         return HStack(spacing: 6) {
             Circle().fill(tone.dot).frame(width: 6, height: 6)
-            Text(model?.statusText ?? "No file")
+            Text(model.statusText)
         }
         .font(DesignFont.mono(DesignFont.eyebrow)).tracking(0.8).textCase(.uppercase).foregroundStyle(tone.text)
         .fixedSize().accessibilityElement(children: .combine).accessibilityIdentifier("file-status")
@@ -418,7 +419,7 @@ struct FileTranscriptionView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(wordsTitle).designEyebrow().accessibilityIdentifier("file-count")
                 Spacer(minLength: 8)
-                Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8)
+                if hasResult { Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8) }
                 if named, let item = queue.shown {
                     Button("Name speakers") { queue.openNaming = queue.speakerNaming(item.id) }.buttonStyle(.designSecondary).fixedSize()
                         .disabled(!item.model.canNameSpeakers).accessibilityIdentifier("file-name-speakers")
@@ -470,7 +471,7 @@ struct FileTranscriptionView: View {
     }
 
     private var placeholder: String {
-        guard let model else { return "Your transcript appears here. Nothing is pasted automatically." }
+        guard let model else { return "Your transcript appears here." }
         if model.isBusy { return "Your transcript appears here when it\u{2019}s done. Dictation waits until then." }
         return queue.isPaused ? "This file is waiting. Resume to transcribe it." : "This file is waiting for its turn."
     }

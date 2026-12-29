@@ -1186,4 +1186,157 @@ extension Mac {
         #expect(!FileManager.default.fileExists(atPath: b.phrases.url.path))
         #expect(b.memory == nil)
     }
+
+    /// A's edit is noticed while A waits on iCloud, and B's comes after it.
+    @Test(arguments: [false, true])
+    func aNoticeWhileWaitingOnICloudKeepsTheEditsTime(duringSend: Bool) async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try await syncAll(a, b)
+        try a.word("other", "to send")
+        let calls = Calls(initialState: 0), isSaved = OSAllocatedUnfairLock(initialState: false)
+        let typed: @Sendable () async throws -> Void = {
+            guard calls.next() == 1 else { return }
+            let before = a.memory?.entries[SyncID(.spelling, "w")]
+            try a.word("w", "from a")
+            try await a.runner.notice()
+            let after = a.memory?.entries[SyncID(.spelling, "w")]
+            isSaved.withLock { $0 = after != before }
+            try b.word("w", "from b, later")
+            try await b.sync()
+        }
+        await cloud.during(fetch: duringSend ? nil : typed, send: duringSend ? typed : nil)
+        try await a.sync()
+        #expect(isSaved.withLock { $0 }, "saved before the wait was over")
+        await cloud.during()
+        try await syncAll(a, b)
+        expectSame(a, b, words: ["w": "from b, later", "other": "to send"])
+    }
+
+    /// What a dropped plan rereads goes into memory, so it's flushed first.
+    @Test func aRereadThatCantBeFlushedIsntNoted() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.phrase("p", "from a")
+        try await a.sync()
+        try b.phrase("p", "before")
+        await b.runner.onStep { step in
+            if step == .savedBeforeWriting { try b.phrase("p", "typed during the run") }
+        }
+        await #expect(throws: SyncStop.unconfirmed) {
+            try await SyncFile.$onLibraryFlush.withValue({ _ in false }) { try await b.sync() }
+        }
+        #expect(b.memory?.entries[SyncID(.phrase, "p")] == nil)
+    }
+}
+
+extension SyncRunnerTests {
+    /// The batch check has passed, so only the store's own read can tell that its file has gone.
+    @Test(arguments: [Library.phrases, .transforms])
+    private func aFileThatGoesJustBeforeItsWriteIsntStartedAgain(_ library: Library) async throws {
+        let a = try mac("a"), b = try mac("b")
+        for each in Library.allCases { try a.add("one", to: each) }
+        try await syncAll(a, b)
+        for each in Library.allCases { try a.add("two", to: each) }
+        try await a.sync()
+        let earlier: SyncKind = library == .phrases ? .spelling : .phrase
+        await b.runner.onStep { step in
+            if step == .wrote(earlier) { try FileManager.default.removeItem(at: b.url(of: library)) }
+        }
+        await #expect(throws: SyncStop.self) { try await b.sync() }
+        #expect(!FileManager.default.fileExists(atPath: b.url(of: library).path))
+        await b.runner.onStep { _ in }
+        try await syncAll(b, a)
+        for mac in [a, b] {
+            for each in Library.allCases { #expect(mac.names(in: each) == ["one", "two"]) }
+        }
+    }
+
+    /// The notice can't save while the run waits, and both fetches fail. The edit still keeps the time it was noticed.
+    @Test func aNoticeDuringAFailingRunKeepsTheEditsTime() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try await syncAll(a, b)
+        try a.word("w", "from a")
+        let calls = Calls(initialState: 0)
+        await cloud.during(fetch: {
+            guard calls.next() == 1 else { throw FakeCloud.Offline() }
+            try await a.runner.notice()
+            throw FakeCloud.Offline()
+        })
+        await #expect(throws: FakeCloud.Offline.self) { try await a.sync() }
+        #expect(calls.withLock { $0 } == 2)
+        await cloud.during()
+        try b.word("w", "from b, later")
+        try await b.sync()
+        try await syncAll(a, b)
+        expectSame(a, b, words: ["w": "from b, later"])
+    }
+
+    /// The edit is noticed before the retry goes to iCloud, so what another Mac does while it's there is later.
+    @Test func aChangeNoticedDuringAWriteIsOlderThanOneMadeDuringTheRetry() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.word("w", "0")
+        try await syncAll(a, b)
+        try a.word("other", "to send")
+        let calls = Calls(initialState: 0), writes = Calls(initialState: 0)
+        await cloud.during(fetch: {
+            switch calls.next() {
+            case 1: try await a.runner.notice()
+            case 2:
+                try b.word("w", "from b, later")
+                try await b.sync()
+            default: break
+            }
+        })
+        await a.runner.onStep { step in
+            guard step == .savedBeforeWriting, writes.next() == 1 else { return }
+            try a.word("w", "from a")
+        }
+        try await a.sync()
+        await cloud.during()
+        try await syncAll(a, b)
+        expectSame(a, b, words: ["w": "from b, later", "other": "to send"])
+    }
+
+    /// A store told the plan's records leaves a different file alone, bytes and all.
+    @Test(arguments: Library.allCases)
+    private func aFileReplacedJustBeforeItsWriteKeepsItsBytes(_ library: Library) throws {
+        let a = try mac("a"), b = try mac("b")
+        try a.add("one", to: library)
+        try b.add("other", to: library)
+        let store: any SyncStore =
+            switch library {
+            case .spellings: a.words
+            case .phrases: a.phrases
+            case .transforms: a.transforms
+            }
+        guard case .records(let expected) = store.syncState() else {
+            Issue.record("The library couldn't be read.")
+            return
+        }
+        let replacement = try Data(contentsOf: b.url(of: library))
+        try replacement.write(to: a.url(of: library))
+        let write = SyncWrite(id: SyncID(store.syncKind, try #require(expected.keys.first)), value: nil)
+        #expect(throws: SyncStop.changed) { try store.syncApply([write], over: expected, restoring: false) }
+        #expect(try Data(contentsOf: a.url(of: library)) == replacement)
+    }
+
+    @Test(arguments: Library.allCases)
+    private func aMarkerThatCantBeWrittenOverIsUsedAsItIs(_ library: Library) async throws {
+        let a = try mac("a")
+        try a.add("one", to: library)
+        try await a.sync()
+        try FileManager.default.removeItem(at: a.url(of: library))
+        let kind: SyncKind =
+            switch library {
+            case .spellings: .spelling
+            case .phrases: .phrase
+            case .transforms: .transform
+            }
+        let marker = SyncMarker.url(kind, in: a.folder)
+        #expect(FileManager.default.createFile(atPath: marker.path, contents: nil, attributes: [.posixPermissions: 0o400]))
+        try a.add("two", to: library)
+        try await a.sync()
+        #expect(a.names(in: library) == ["one", "two"] && a.markers.isEmpty)
+    }
 }

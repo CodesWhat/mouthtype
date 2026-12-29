@@ -30,6 +30,11 @@ class HomebrewCaskTests(unittest.TestCase):
         self.assertIn("depends_on macos: :tahoe", result.stdout)
         self.assertIn("v#{version}/Mouthtype-#{version}-macos-arm64.dmg", result.stdout)
 
+    def test_caveats_say_accessibility_is_optional(self):
+        result = run("--version", "1.2.3", "--dmg", str(self.dmg))
+        self.assertIn("Accessibility is optional", result.stdout)
+        self.assertNotIn("Grant Microphone and Accessibility", result.stdout)
+
     def test_write_creates_file_without_leftover_temp(self):
         out = self.dir / "mouthtype.rb"
         result = run("--version", "1.2.3", "--dmg", str(self.dmg), "--write", str(out))

@@ -36,7 +36,7 @@ Turn on **Easy Reader** at the bottom of the Settings sidebar for larger text, m
 | Switch tone by voice | Off | Style > Cleanup |
 | Tone shortcuts (Formal, Casual, Very casual) | Off | Style > Cleanup |
 | Translate to, Translate shortcut | Not set, Off | Style > Cleanup |
-| Identify speakers | Off | Transcribe Audio File window |
+| Identify speakers | Off | Transcribe File window |
 | Override individual fonts | Off | Appearance |
 
 ## The menu
@@ -55,7 +55,7 @@ The daily menu is plain text, top to bottom. Pill style, text font, cleanup leve
 | Edit Selection by Voice | Records one spoken instruction for the selected text and shows the replacement to accept or cancel. Needs the Thorough model and Accessibility. See [transforms](guides/transforms.md#edit-selection-by-voice) |
 | Edit Last Take by Voice | Put the cursor immediately after your most recent take or select its exact text. Review the edit before choosing **Accept**. |
 | Draft by Voice | Click an empty text field, describe the draft and review it before choosing **Accept**. Both commands need Accessibility and the Thorough model. |
-| Transcribe Audio File… | Opens the Transcribe Audio File window |
+| Transcribe File… | Opens the Transcribe File window |
 | Saved Recordings | Interrupted or failed recordings |
 | Check for Updates… | Checks for a new version |
 | How to Use Mouthtype… | Opens the how-to window with the quick start for your current shortcut |
@@ -73,12 +73,12 @@ While the Mouthtype window is in front, the menu bar at the top of the screen al
 
 VoiceOver reads the menu bar icon's state ("Mouthtype", "recording", "processing" or "needs attention"), announces pill error messages and reads the header of a delivery card when it appears. None of this has been checked with VoiceOver on a Mac (see [known limits](KNOWN-LIMITS.md)).
 
-### Transcribe Audio File
+### Transcribe File
 
-**Transcribe Audio File…** in the menu opens the Transcribe Audio File window. Home also has a Transcribe a file button. Choose or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, which are transcribed one at a time, then explicitly Copy, Save or Save All (Text, SRT or WebVTT). Save All skips transcripts with no word timings when saving SRT or WebVTT.
+**Transcribe File…** in the menu opens the Transcribe File window. Home also has a Transcribe a file button. Choose or drop WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files, which are transcribed one at a time, then explicitly Copy, Save or Save all (Text, SRT or WebVTT). Save all skips transcripts with no word timings when saving SRT or WebVTT.
 
 > [!NOTE]
-> Closing the Transcribe Audio File window cancels the running file and pauses the rest. The Mouthtype window can close without affecting it.
+> Closing the Transcribe File window cancels the running file and pauses the rest. The Mouthtype window can close without affecting it.
 
 See [file transcription](FILE-TRANSCRIPTION.md) for limits and cancellation behavior.
 
@@ -93,16 +93,16 @@ When something needs repair, a line at the top says what, with a **Fix** button 
 - Click the copy icon at the right of a take to put the text on the clipboard. A checkmark confirms the copy.
 - To copy what the speech model heard, right-click the take and choose **Copy before cleanup**. This option appears only when the original text is available.
 - Right-click a take with saved audio and choose **Run again…** to try another tone, cleanup level, language or model. New models download on first use. Your defaults stay the same and nothing gets pasted. You can copy the original and the latest rerun separately, even after the audio expires. Running again replaces only the latest rerun.
-- If the audio is still saved, point at the take, or Tab to it, and click **Play** to listen. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
+- If the audio is still saved, open the three-dot menu on the take and choose **Play**. **Stop** ends playback. You can play or recover a recording even if it has no transcript.
 - To [delete a take](guides/privacy-and-data.md#deleting-a-take), right-click it, choose **Delete this take** and confirm within three seconds. To delete several, choose **Manage takes > Select takes**, check the takes, then click **Delete selected** and confirm.
-- **Recover** shows the same way on takes whose audio is still saved (and stays in view on one with no transcript) and re-runs them. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
+- **Recover** in the same menu transcribes saved audio again. On a take without a transcript, the button also stays visible on the row. It is disabled while a dictation, recovery, file transcription or update is busy or the speech model isn't ready, and updates as that changes.
 - **Manage takes > Export all history…** saves your whole history, not just the takes on screen, as one Markdown file. Takes are grouped under a heading per day, newest first, each with its time and app. An imported take names the app it came from. A take's text from before cleanup follows it under "Before cleanup:" when it differs, or on its own for a take interrupted before cleanup finished. Text sits in a fenced block so it can't change the file's headings. Takes discarded for a detected password field, takes with no text and takes whose text was cleared or has aged out aren't included.
 
 New takes show up as they finish without reopening the window. Takes discarded for a detected password field never show. With no takes yet the page says so.
 
 ## Stats
 
-Stats is built from the dictation log on this Mac (nothing extra is stored). It updates as takes finish while the page is open, never shows transcript text and leaves out takes discarded for a detected password field. With no takes yet the page says so. Records no longer has its own page.
+Stats is built from the dictation log on this Mac (nothing extra is stored). It updates as takes finish while the page is open, never shows transcript text and leaves out takes discarded for a detected password field. With no takes yet the page says so.
 
 | Panel | What it shows |
 | --- | --- |
@@ -117,7 +117,7 @@ Stats is built from the dictation log on this Mac (nothing extra is stored). It 
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them, then Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them. It also has Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 
@@ -160,7 +160,7 @@ While it runs, macOS keeps showing the microphone indicator and headphone sound 
 
 An unavailable saved microphone stays selected and visible. Reconnect it or explicitly select another input; Mouthtype does not silently record from a different microphone. An unreadable saved choice is retained until you explicitly choose a replacement.
 
-Changing the setting applies to the next dictation and does not replace an active capture. Preparation coalesces one newer selection, rejects stale completion and remains unready if choices keep changing.
+Changing the setting applies to the next dictation and does not replace an active capture.
 
 > [!NOTE]
 > Physical device switching and Bluetooth acceptance remain unverified.
@@ -180,7 +180,7 @@ Changing the setting applies to the next dictation and does not replace an activ
 - Preview text is never added to history or inserted into another app.
 - The current Parakeet engine reuses loaded model weights; no additional model download is required.
 
-Preview and final recognition share one inference permit. New previews are skipped while the model is busy. A final request waits for an already-active preview to finish or acknowledge cancellation, then takes priority over new previews. Final requests retain their order and normal full-take cleanup and insertion.
+Live words pause while the finished take is being transcribed.
 
 Preview input is bounded to eight seconds of audio; that is not an eight-second processing deadline. The wait depends on model execution and hardware.
 
@@ -203,7 +203,7 @@ A device that was already muted is left alone. If you or something else changes 
 > A crash or force-quit cannot run normal restoration. Mouthtype records what it changed before changing it, and the next launch restores that output if it is still muted, or still at the lowered volume. A muted output that is gone at launch isn't retried, so check its mute yourself.
 
 > [!NOTE]
-> Core Audio exposes property notifications, not the identity of the person or app making a change, or an atomic compare-and-set. Mouthtype registers its change listener after its own write and restores only if no later change was observed. Same-value writes and changes inside the registration and restore windows cannot be attributed exactly. This option does not pause media players or prevent call apps from hearing the microphone. Lower has not been checked on Bluetooth or USB outputs.
+> If you change the volume while recording, Mouthtype leaves your change alone when it can tell. This option does not pause media players or prevent call apps from hearing the microphone. Lower has not been checked on Bluetooth or USB outputs.
 
 ### Show in Dock
 
@@ -212,7 +212,7 @@ A device that was already muted is left alone. If you or something else changes 
 | Mode | `dockIconMode` value | Behavior |
 | --- | --- | --- |
 | Never | `never` | Keeps Mouthtype out of the Dock, as before. |
-| While a window is open (the default, including for existing users) | `whileWindowOpen` | Shows the Dock icon while the Mouthtype window, Transcribe Audio File or Set Up Mouthtype is open, and drops it when the last one closes. A minimized window still counts. The Transform Selection panel never brings the icon up. Opening a window activates the app and keeps that window key; closing the last one doesn't take focus from the app in front. |
+| While a window is open (the default, including for existing users) | `whileWindowOpen` | Shows the Dock icon while the Mouthtype window, Transcribe File or Set Up Mouthtype is open, and drops it when the last one closes. A minimized window still counts. The Transform Selection panel never brings the icon up. Opening a window activates the app and keeps that window key; closing the last one doesn't take focus from the app in front. |
 | Always | `always` | Keeps the icon in the Dock from launch. Clicking it with no window open opens the Mouthtype window, and the Dock menu has Open Mouthtype above the standard Quit. |
 
 The choice applies as soon as you change it. A missing value means While a window is open. Mouthtype still launches as a menu bar app (`LSUIElement`) and switches at runtime.
@@ -225,7 +225,7 @@ Updates are in **Mac**, and **Check for Updates…** is also in the menu.
 - You choose when to download and install; automatic installation is disabled.
 - Checks wait while dictation, recovery or file transcription is busy.
 - While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes, without reopening it. Otherwise it goes ahead by itself once the list is clear, and checks and downloads aren't held up. See [unsaved transcripts](FILE-TRANSCRIPTION.md#unsaved-transcripts).
-- Scheduled offers update the menu and Settings without raising a window. Choose Review Update… in Settings (Update Available… at the top of the menu) when you are ready.
+- Scheduled offers update the menu and Settings without raising a window. Choose Review update… in Settings (Update Available… at the top of the menu) when you are ready.
 - If you agree to install while a take is running, installation waits for it and queued processing to finish, then pauses new recording and replay work until the update completes or is cancelled.
 - Unconfigured source builds and diagnostic runs never start the updater.
 
@@ -256,7 +256,7 @@ A context is a tone plus an optional cleanup level, applied to a list of apps an
 | Email | Mail, Outlook, mail.google.com and outlook.office.com (Formal) |
 | Other | No list. It is everything not listed elsewhere, its tone is the default tone, and it can hold a cleanup level |
 
-Built-in entries say Built in and yours Added by you. A row's instructions and remove buttons show when you point at or Tab to it, and the instructions button stays while the row has instructions. Apps show their real icons, and built-in apps that aren't installed are hidden from the lists. Choose **Add an app or website** to add one, which moves it out of any other context.
+Built-in entries say Built in and yours Added by you. Open the three-dot menu on a row to show its instructions or remove it. A dot marks a row with saved instructions. Apps show their real icons, and built-in apps that aren't installed are hidden from the lists. Choose **Add an app or website** to add one, which moves it out of any other context.
 
 In an app row, **Default** follows the group. For a website, **Default** first checks the browser’s own rule. A Chrome tone rule can override the Email tone for Gmail, for example. Cleanup follows the same order independently.
 
@@ -267,7 +267,7 @@ In an app row, **Default** follows the group. For a website, **Default** first c
 
 ### Instructions
 
-Free-text **Instructions** (500 characters at most) tell Thorough how text should read, for example "Keep it warm and short". The Cleanup tab holds the ones for every app and website. Each app or website row has a list icon that opens its own box, and Your own rules on the Other tab have one too. An app or website with its own instructions uses those instead. **Save** keeps them and **Clear** removes them. Text you haven't saved stays when you switch tabs, rows or pages, and closing the window, quitting or removing the row asks before dropping it.
+Free-text **Instructions** (500 characters at most) tell Thorough how text should read, for example "Keep it warm and short". The Cleanup tab holds the ones for every app and website. Choose **Show instructions** from the three-dot menu on an app or website row, including under Your own rules on the Other tab. An app or website with its own instructions uses those instead. **Save** keeps them and **Clear** removes them. Text you haven't saved stays when you switch tabs, rows or pages, and closing the window, quitting or removing the row asks before dropping it.
 
 Each box has a **Start from...** menu with three ready-made instructions: Slack, Keep my wording and Code comments. Choosing one puts its text in the box for you to edit. Nothing is saved until you choose **Save**, same as typing. Each was checked against the same guard that checks your own instructions.
 
@@ -304,16 +304,16 @@ Rules you made before the redesign keep working unchanged as explicit overrides.
 - Remove fillers, Spoken commands and lists, Slash commands in coding apps (on by default; "slash research" types /research in terminals, editors and agent apps), Say an emoji by name (off by default; English only, "thumbs up emoji" types the character, see [spoken commands](SPOKEN-COMMANDS.md#emoji)), Format numbers, Lowercase sentence starts and Drop the final period.
 - Split long pastes per supported terminal. It starts off, applies to the chosen terminal's windows and does not identify the command-line program inside them.
 - **Send shortcut** applies to both automatic and voice sends. Choose Return (the default), Command–Return or Control–Return. Changing the shortcut alone never turns on sending.
-- Send after inserting, a list of apps that get the send shortcut after a dictation is pasted. The list starts empty, which is off everywhere. Add App… opens the app chooser, and the x on a row removes the app. Mouthtype uses the send shortcut only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It skips the send when it detects a password field or Secure Input is on. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste. When you add one, Mouthtype sends after something reads the clipboard, without knowing what did. See [send after inserting](USAGE.md#send-after-inserting) for what that means and when it's skipped. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
+- Send after inserting, a list of apps that get the send shortcut after a dictation is pasted. The list starts empty, which is off everywhere. Add app… opens the app chooser, and the x on a row removes the app. Mouthtype uses the send shortcut only when the paste read-back confirms (except in terminals, below) the text landed in a text field it can read, you haven't typed or clicked since, no new recording has started, the take wasn't salvaged or recovered, and it's within two seconds. It skips the send when it detects a password field or Secure Input is on. Terminals (Terminal, iTerm2, Ghostty, WezTerm, Warp, kitty, Alacritty, Hyper and Orca) can't confirm a paste. When you add one, Mouthtype sends after something reads the clipboard, without knowing what did. See [send after inserting](USAGE.md#send-after-inserting) for what that means and when it's skipped. Other apps send only when Mouthtype can confirm the text landed; this hasn't been tried in live apps yet. Mouthtype turns on Electron apps' accessibility for listed apps when a recording starts, so it can confirm the paste.
 - **Type instead of paste**, a list of apps where paste doesn't work, like some Chromium and Electron apps. Mouthtype types your dictation into them as key presses and never touches the clipboard. The list starts empty. See [usage](USAGE.md#type-instead-of-paste).
 - **Paste with formatting**, a list of apps where Markdown in your text, like bold, links and lists, pastes as formatting. That includes Markdown you typed into a phrase. The list starts empty. Terminals and split pastes stay plain, and Type instead of paste wins if an app is on both lists. Rich text takes the font and size of the text by the cursor when the field reports them. Otherwise, as in an empty field or an empty line after large text, some Mac apps use Helvetica 12 and keep it for what you type next. Some dark text fields may show the text in black. Taking the app off the list stops both. See [usage](USAGE.md#paste-with-formatting).
 - **Say a phrase at the end to send**, off by default. End a take with "send it" or "send message" (you can change the phrases) and Mouthtype cuts the phrase off, pastes the rest and uses the send shortcut, in any app. It follows the same checks as Send after inserting. In an app on the Type instead of paste list, Mouthtype still cuts the phrase but doesn't use the send shortcut, because it can't confirm typed text landed. See [usage](USAGE.md#say-a-phrase-at-the-end-to-send).
-- Keep finished audio for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats, and older imported takes are deleted), Dictionary file, and Remap Fn.
+- Keep recordings for, **Keep text for** (Forever, 1 year, 90 days, 30 days, 7 days or 1 day; older takes lose their text but still count in Stats, and older imported takes are deleted), Dictionary file, and Remap Fn.
 - **History and storage > Pause history** (also **Pause History** in the menu) stops new takes from keeping their text, audio and page details. Each take still leaves a row with its word count, time and app, so Stats, streaks and trophies keep counting. Takes made while paused don't appear on Home or in search, and Export leaves them out. It applies to the next take you start, stays on across launches until you turn it off, and doesn't touch history you already have. See [privacy and data](guides/privacy-and-data.md#pausing-history).
 - While history is paused, **Resume history** on Home turns saving back on.
 - **History and storage > Import history** brings in past takes from a VoiceInk history CSV, a FluidVoice backup or a TypeWhisper history JSON. You see what would be added before anything is saved. Audio isn't imported and imported takes don't count in Stats. See [import history](#import-history).
 - **History and storage > Remove imported history…** shows once you've imported something. It deletes the imported takes after a confirmation and leaves your own.
-- **History and storage > Clear History…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
+- **History and storage > Clear history…** removes the text and saved audio of every take after a confirmation. Stats, streaks and trophies keep their totals. Imported takes are deleted outright. See [privacy and data](guides/privacy-and-data.md#clearing-history).
 - **Files and automation > Run a script** runs a script you pick when a recording starts, stops and finishes. **Choose…** picks the file and **Remove** clears it. **Include the text** is off by default, needs a script, and turns off again when you remove the script or choose another. Mouthtype doesn't wait for the script. If it can't run it, the row says so. The script can send what it gets elsewhere. Some terminal password prompts look like ordinary text, so don't dictate passwords. See [run a script](AUTOMATION.md#run-a-script).
 
 ### Import history
@@ -464,7 +464,7 @@ Notch is a black tab that sits flush with the top of the screen and grows out of
 
 - The tab is the notch plus a wing on each side. The left wing holds the red recording lamp and the timer, and the right wing holds the level meter. A locked recording is wider and adds Cancel and Stop on the outer edges of the wings.
 - While Mouthtype transcribes, three dots light in turn on the right wing. A message drops below the notch row and grows downward, and a delivery card opens below the tab in its own panel using the Classic card at the Standard size.
-- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centerd on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
+- The notch is measured on the screen the pointer is on, so the tab follows the pointer between displays. A screen with no notch, or a scaled display mode that hides it, gets the same tab at a 40 pt width flush with the top of the screen and reaching just below the menu bar, centered on the display. The scaled-mode fallback hasn't been checked on hardware (see [known limits](KNOWN-LIMITS.md)). The tab and its card stay on the display the take began on, even if the pointer moves.
 - Pill size and Pill position don't apply. Both rows are grayed out while Notch is selected, and the pill is always at the top, sized to your notch.
 - The tab is always black, so it reads the same over Light and Dark. Under Reduce Motion it fades in and out without resizing.
 - The Appearance preview draws the tab inside the preview frame rather than flush with a screen edge.
@@ -479,7 +479,7 @@ Only the controls that apply to the selected style show:
 | Hi-Fi | Pill size, Pill position and Readout color |
 | Notch | Text font and Override individual fonts. Pill size and Pill position are grayed out |
 
-A sample in the selected font shows under the font rows once you pick a font other than Default or turn overrides on; Hi-Fi's bitmap readouts keep their own artwork. Choose Font opens the existing native font chooser for the same global text-font preference.
+A sample in the selected font shows under the font rows once you pick a font other than Default or turn overrides on; Hi-Fi's bitmap readouts keep their own artwork. Choose font opens the existing native font chooser for the same global text-font preference.
 
 ### Override individual fonts
 
@@ -497,12 +497,12 @@ Role sizes, weights and tabular figures are retained. These choices affect the C
 - Changing the base font preserves the overrides.
 - A saved family that is unavailable uses the base font without erasing its name.
 - Choose Reset fonts to defaults to clear all overrides, turn them off and restore Default. Reset stays available for saved custom choices even with overrides off; the untouched Default view keeps it hidden.
-- Existing global presets and custom families keep their previous behavior; Choose Font edits the base family.
+- Existing global presets and custom families keep their previous behavior; Choose font edits the base family.
 - The sample under the rows shows the active choices.
 
 ## Health
 
-**Health** (Settings modal) holds Set Up Mouthtype, the speech and cleanup model status, permissions, the shortcut listener and the Globe key conflict. It shows:
+**Health** (Settings modal) holds Set up Mouthtype, the speech and cleanup model status, permissions, the shortcut listener and the Globe key conflict. It shows:
 
 - Actual speech-model progress and retry.
 - Cleanup download/cancel and fallback state.
@@ -513,15 +513,9 @@ Role sizes, weights and tabular figures are retained. These choices affect the C
 
 Secure Input is explained without bypassing it. File errors retain access to their raw files. Status refreshes when the menu opens, Settings activates or Refresh status is clicked; model progress and listener health update through the existing observable services.
 
-### Paste boundary log
-
-Mouthtype also writes a `paste boundary` entry to the existing app unified log. It contains fixed categories for the boundary source, preceding-character kind, continuation-cache eligibility and separator added, plus frontmost and focused Accessibility owner process IDs. It contains no transcript, surrounding text, window title or audio.
-
-These entries support a future coordinated paste investigation. They do not prove delivery or change the destination, spacing policy or retry behavior.
-
 ## Dictionary
 
-**Dictionary** (saved spellings) is a page in this window, with the same save, cancel and draft protection as before. A word groups every rule with the same written spelling, and New word and Edit word open as a sheet. The magnifier above the list opens search. Point at a row, or Tab to it, for its star, pencil and trash; the trash asks first. Settings changes save immediately. <kbd>Command</kbd>+<kbd>W</kbd> closes the window.
+**Dictionary** (saved spellings) is a page in this window, with the same save, cancel and draft protection as before. A word groups every rule with the same written spelling, and New word and Edit word open as a sheet. The magnifier above the list opens search. Point at a spelling or phrase, or Tab to it, to reveal the trash button. For a custom transform, use the three-dot menu. After deleting one item, you have eight seconds to choose **Undo**. Leaving the page or deleting another item ends that offer. Mouthtype asks first if deleting would discard unsaved edits. Settings changes save immediately. <kbd>Command</kbd>+<kbd>W</kbd> closes the window.
 
 Switching to another page, or closing the window, with an unsaved spelling or phrase asks first: **Keep Editing** stays on the page with your draft, **Discard** drops it. Suggestions are only looked up while Dictionary is showing.
 
@@ -558,7 +552,7 @@ The preview, duplicate handling and limits are the same as Import CSV. Rows alre
 
 ### Export
 
-**More… > Export Dictionary as CSV…** saves every spelling as `heard,written`, one row per heard form, the same headers Import CSV reads. Importing that file into an empty Dictionary restores the same spellings. Starred state is not part of the CSV.
+**More… > Export dictionary as CSV…** saves every spelling as `heard,written`, one row per heard form, the same headers Import CSV reads. Importing that file into an empty Dictionary restores the same spellings. Starred state is not part of the CSV.
 
 Phrases has **Export CSV…**, which saves `trigger,expansion` with multiline expansions quoted. Phrases can be exported but not imported.
 
@@ -585,7 +579,7 @@ While you have no words yet and there's nothing to offer, it shows one line sayi
 
 **Edit by voice shortcut** on the **On selected text** tab sets an optional global shortcut for Edit Selection by Voice: Off (the default), ⌃⌥E or ⌃⌥⌘E. The same command is in the menu. It records an instruction up to 20 seconds, works on up to 8,000 selected characters and uses the Thorough model. See [transforms](guides/transforms.md#edit-selection-by-voice).
 
-**Your transforms** is the tab for custom transforms. **New custom transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the tab and never overwritten. The four built-in transforms can't be edited or removed.
+**Your transforms** is the tab for custom transforms. **New transform** opens a sheet with a name (up to 40 characters) and an instruction (up to 500), for example "Turn this into a bullet list." Up to 20 can be saved, names can't repeat or reuse a built-in name, and Save, Cancel and Delete work like the phrase sheet. They're stored in `custom-transforms.json` next to `phrases.json`. A file that doesn't parse is reported on the tab and never overwritten. The four built-in transforms can't be edited or removed.
 
 ## First-run setup
 
@@ -593,7 +587,7 @@ On the first ordinary launch with missing Microphone or Accessibility access, **
 
 - Closing it or choosing Set up later does not mark the app ready, and relaunching does not repeat the window or automatically ask for permissions.
 - Existing users with both grants do not get an upgrade window.
-- Reopen it from **Settings > Health > Set Up Mouthtype**. A permission attention item in the menu also opens setup.
+- Reopen it from **Settings > Health > Set up Mouthtype**. A permission attention item in the menu also opens setup.
 
 The Accessibility step has **Continue without it**. It saves that choice, so Setup no longer stops there, and Mouthtype normally copies your dictation for you to paste with ⌘V. Voice editing, Transform Selection, website style rules, learned corrections and nearby-text hints stay off. It can't identify password fields in this mode, so don't dictate passwords. Secure Input at the start or end of a take, or a screen lock, can leave the text on a Copy card. An undetected password take can reach the shared clipboard and be saved if History is on. The menu line and Health then read "Copies your words · Accessibility adds pasting", and nothing flags the missing access while your shortcut is listening. Allowing Accessibility ends the choice, so losing it later is reported as a problem again. The choice isn't part of exported settings.
 
@@ -601,7 +595,7 @@ With Fn, Caps Lock or a modifier key by itself, the shortcut check asks for anot
 
 Setup opens in a window the size of the Mouthtype window and goes one step at a time: Welcome, Microphone, Accessibility, a microphone check, the speech model, a shortcut check, a test take and its result, the optional models and Done. **Back** goes back one step and never undoes a permission, download or setting. The button that moves you on depends on the step. A step that needs something (Microphone access, Accessibility or your choice to go on without it, the speech model or a working shortcut) keeps later steps from showing until it has it, and losing it takes you back there. A permission granted while its step is showing moves on by itself. **Set up later** is on every step but the last. Welcome shows on a first run and when you open Setup from Settings. A permission item in the menu opens it at the step that's missing. No permission is requested merely by moving between steps.
 
-The **microphone check** shows the live input level and names the microphone. Nothing is recorded, saved or pasted, and it stops when you leave the step or the window, or the Mac sleeps or locks. **Microphone Settings…** opens Settings > Microphone.
+The **microphone check** shows the live input level and names the microphone. Nothing is recorded, saved or pasted, and it stops when you leave the step or the window, or the Mac sleeps or locks. **Microphone settings…** opens Settings > Microphone.
 
 The **shortcut check** lights the key when you press your shortcut and turns Continue on. While that step is showing, the press starts no dictation. Other steps and other windows behave normally.
 
@@ -632,13 +626,3 @@ Saved Recordings loads on demand in pages; older saved audio remains reachable.
 > Use Download to repair an incomplete cleanup-model cache.
 
 See [writing tools](WRITING-TOOLS.md) for website tone, selected-text cleanup and microphone priorities.
-
-## For maintainers
-
-### Checks
-
-The ordinary `swift test --jobs 4` command includes all package test targets, including `MouthtypeSettingsUITests`. Settings rendering runs in its own test process so synchronous AppKit drawing does not block the functional cleanup tests' MainActor deadlines. It opens no visible window and changes no real preferences.
-
-For native checks without running Core model replays, run `swift test --jobs 4 --filter 'MouthtypeMacTests|MouthtypeSettingsUITests|FnRemapKitTests'`. That includes the functional macOS tests, the offscreen render tests and the Fn tests. For only the rendering checks, run `swift test --jobs 4 --filter MouthtypeSettingsUITests`. All rendering tests run even when no PNG output directory is set.
-
-To save the actual-view PNGs, run `MOUTHTYPE_SETTINGS_PREVIEWS=/tmp/mouthtype-settings-previews swift test --jobs 4 --filter MouthtypeSettingsUITests`. Change the output directory as needed. The settings render cases cover all six pages and the General, Microphone, Mac, Health and Advanced pages of the Settings modal in light and dark, plus the Style tabs, Large pill size and a Health attention state at 860×590pt. The Import CSV sheet adds all-valid, invalid-with-warnings and many-row cases in light and dark. Setup uses the app palette, type and buttons, and adds individual permission, microphone preparation/failure, speech loading/failure, shortcut and ready cards, including the minimum window, without invoking permission or hardware actions. Font overrides add Default, Custom, unavailable-family/minimum-width and disabled-state renders without opening the font panel. Functional settings model/menu/setup/font tests remain in `MouthtypeMacTests`.

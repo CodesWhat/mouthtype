@@ -219,6 +219,58 @@ test("typing marks right characters, and the wrong character the user typed in o
   await expect(chars.nth(2)).toHaveText(target[2]);
 });
 
+for (const width of [390, 1440]) {
+  test(`typed text wraps at spaces and stays inside the card at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const target = await open(page);
+    await startTyping(page);
+    // A wrong letter for the first space, then on to just past a later one.
+    const typed = `${target.slice(0, 1)}x${target.slice(2, target.indexOf(" ", 70) + 1)}`;
+    await page.getByLabel("Type the sentence above").pressSequentially(typed);
+    const layout = await page.locator("#wpm-sentence").evaluate((sentence) => {
+      const edge = sentence.getBoundingClientRect();
+      const chars = [...sentence.querySelectorAll("i")];
+      const boxes = chars.map((char) => char.getBoundingClientRect());
+      const broken = [];
+      for (let i = 1; i < chars.length; i += 1) {
+        const wrapped = boxes[i].top > boxes[i - 1].top + 1;
+        if (wrapped && chars[i - 1].textContent !== " ") broken.push(i);
+      }
+      return {
+        outside: boxes.filter((box) => box.left < edge.left - 1 || box.right > edge.right + 1).length,
+        broken,
+        // Letters are left out: the "fi" ligature gives its "i" no width of its own.
+        flatSpaces: boxes.filter((box, i) => chars[i].textContent === " " && box.width < 2).length,
+      };
+    });
+    expect(layout).toEqual({ outside: 0, broken: [], flatSpaces: 0 });
+    // The trailing space keeps its width, so the caret sits after it.
+    const chars = page.locator("#wpm-sentence i");
+    const space = await chars.nth(typed.length - 1).boundingBox();
+    expect(space.width).toBeGreaterThan(2);
+    await expect(chars.nth(typed.length)).toHaveAttribute("data-next", "");
+  });
+}
+
+test("a wrongly typed space keeps a visible mark", async ({ page }) => {
+  await open(page);
+  await startTyping(page);
+  await page.getByLabel("Type the sentence above").pressSequentially(" ");
+  const bad = page.locator("#wpm-sentence i").nth(0);
+  await expect(bad).toHaveAttribute("data-bad", "");
+  await expect(bad).toHaveCSS("text-decoration-line", "underline");
+  expect((await bad.boundingBox()).width).toBeGreaterThan(2);
+});
+
+test("starting another typing run clears the last error", async ({ page }) => {
+  const target = await open(page);
+  await startTyping(page);
+  await page.getByLabel("Type the sentence above").pressSequentially(target);
+  await expect(page.locator("#wpm-hint")).toContainText("Try again");
+  await page.getByRole("button", { name: "Start typing", exact: true }).click();
+  await expect(page.locator("#wpm-hint")).toContainText("The clock starts on your first key.");
+});
+
 test("typing 60 WPM then speaking 150 WPM gives the exact result card", async ({ page }) => {
   const target = await open(page);
   await typeIn(page, target, target.length * 200); // 60 WPM, no misses
@@ -314,7 +366,7 @@ test("Try again resets everything", async ({ page }) => {
   await expect(page.locator("#wpm-sentence")).not.toHaveAttribute("data-target", target);
 });
 
-test("easter egg compares an elite typist with the founder", async ({ page }) => {
+test("easter egg compares a fast typist with the founder", async ({ page }) => {
   const target = await open(page);
   await typeIn(page, target, target.length * 200);
   await speakFor(page, countWords(target) * 400);
@@ -322,7 +374,7 @@ test("easter egg compares an elite typist with the founder", async ({ page }) =>
   const pros = page.locator("#wpm-pros");
   await expect(pros).toBeVisible();
   await expect(page.locator("#wpm-main")).toBeHidden();
-  await expect(pros).toContainText("Elite typist");
+  await expect(pros).toContainText("Fast typist");
   await expect(pros).toContainText("Founder, average");
   await expect(pros).toContainText("740 takes in Mouthtype");
   await expect(pros).toContainText("Best take in Mouthtype");
@@ -330,7 +382,7 @@ test("easter egg compares an elite typist with the founder", async ({ page }) =>
   await expect(pros.locator('[data-pro-value="average"]')).toHaveText("212");
   await expect(pros.locator('[data-pro-value="best"]')).toHaveText(String(FOUNDER_BEST_WPM));
   await expect(page.locator("#wpm-pros-verdict")).toHaveText(
-    "Scott talks 2.8x faster than an elite typist types.",
+    "Scott talks 2.8x faster than a fast typist types.",
   );
   await page.keyboard.press("Escape");
   await expect(page.locator("#wpm-result-panel")).toBeVisible();

@@ -4,7 +4,7 @@ import Foundation
 /// Why a recording could not start or produced nothing usable. Each case has
 /// a one-line `userMessage` for the overlay; `description` adds the details
 /// for the log. Neither ever contains audio or transcript text.
-enum CaptureError: Error, CustomStringConvertible {
+enum CaptureError: LocalizedError, CustomStringConvertible {
     /// Microphone access is denied or restricted for this app.
     case microphoneDenied
     /// The system has not asked yet, or the prompt is still open.
@@ -45,6 +45,30 @@ enum CaptureError: Error, CustomStringConvertible {
             return "no recording in progress"
         case .busy:
             return "microphone in use by another Mouthtype recording: try again in a moment"
+        }
+    }
+
+    /// What Setup and the microphone test show: the cause and the next step.
+    var errorDescription: String? {
+        switch self {
+        case .microphoneDenied:
+            return "Mouthtype can't use the microphone. Turn it on in System Settings, Privacy & Security, Microphone."
+        case .microphonePending:
+            return "Answer the macOS microphone prompt, then try again."
+        case .noInputDevice, .invalidInputFormat:
+            return "No microphone found. Connect one or choose an input in System Settings, Sound."
+        case .selectedMicrophoneUnavailable:
+            return "Your chosen microphone isn't connected. Reconnect it or choose another in Settings, Microphone."
+        case .microphonePreferenceUnreadable:
+            return "Your saved microphone choice couldn't be read. Choose one in Settings, Microphone."
+        case .engineStartFailed:
+            return "The microphone didn't start. Try again, or check System Settings, Sound."
+        case .routeChanged:
+            return "The microphone changed while recording. Try again."
+        case .notRecording:
+            return "Nothing was recorded. Try again."
+        case .busy:
+            return "Mouthtype is already using the microphone. Try again in a moment."
         }
     }
 

@@ -64,13 +64,13 @@ Text history is kept forever unless you choose a limit. Recordings are pruned by
 
 Details are in [saved audio](../AUDIO-RETENTION.md).
 
-Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe Audio File stays where it is and isn't part of the archive.
+Home and Stats leave out takes Mouthtype discards for a detected password field. Audio you import with Transcribe File stays where it is and isn't part of the archive.
 
 ## Importing history
 
 **Settings → Advanced → History and storage → Import history** reads only the file you pick, on your Mac. Nothing is uploaded or written until you confirm the preview. An import adds text rows to your history: the text, the text from before cleanup, the time, the app's name and bundle ID when the file has them, and which app it came from. It adds no audio, window titles, website addresses, prompts, model names or settings, and imported takes don't count in Stats, streaks or trophies. **Keep text for** applies to them too: an imported take older than the limit is deleted outright, since there's nothing else to keep it for.
 
-To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear History…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
+To take an import back out, choose **Remove imported history…** in the same place. It deletes only imported takes. **Clear history…** deletes them too, and you can delete a single one from Home. See [import history](../SETTINGS.md#import-history) for the files that can be read.
 
 ## Deleting a take
 
@@ -88,7 +88,7 @@ On Home, right-click the take, choose **Delete this take** and confirm on the ro
 
 ## Clearing history
 
-**Settings → Advanced → History and storage → Clear History…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
+**Settings → Advanced → History and storage → Clear history…** asks once, then removes the text and the saved audio of every take, including saved recordings that were never recovered. Your Stats, streaks and trophies keep their totals, because the word counts, days and apps behind them stay on a text-free row for each completed take. Failed and cancelled attempts are removed too, unless one used a saved phrase or you accepted a spelling suggestion from it. Those keep a row without text, because trophies count them. Clearing is permanent, and Paste Last has nothing to fall back to afterwards. It is refused while a dictation or recovery is running.
 
 ## What uses the network
 

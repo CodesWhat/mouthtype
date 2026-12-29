@@ -84,7 +84,7 @@
                 <p>Install the two local packages with <code>sudo apt install ./debs/mouthtype-linux_*_amd64.deb ./debs/mouthtype-linux-desktop_*_all.deb</code>. Ubuntu’s Universe repository needs to be enabled.</p>
                 <h3>Try a few words</h3>
                 <p>Run <code>mouthtype-linux-setup</code> without sudo. It downloads the speech model (about 465 MiB), starts the user service and sets up the tray app at login. GNOME may ask about typing access and global shortcuts.</p>
-                <p>Hold the shortcut GNOME assigned (suggested <kbd>Ctrl+Alt+M</kbd>), say a sentence and release. Check <code>mouthtype-linux list</code> for the saved take. By default, nothing is typed. For an insertion test, see “Where the text goes” in <code>docs/guides/linux-gnome-kde.md</code> for the delivery settings and typing permission. Try a blank document. Linux can’t detect password fields.</p>
+                <p>Hold the shortcut GNOME assigned (suggested <kbd>Ctrl+Alt+M</kbd>), say a sentence and release. Check <code>mouthtype-linux list</code> for the saved take. By default, nothing is typed. For an insertion test, see “Where the text goes” in <code>docs/guides/linux-gnome-kde.md</code> for the delivery settings and typing permission. Try a blank document. Mouthtype refuses password fields it can detect, but some apps don’t report them. Don’t dictate passwords.</p>
                 <p>If something fails, run <code>mouthtype-linux doctor</code>. The same guide covers shortcut fallback and troubleshooting.</p>
                 <p>To remove the preview, run <code>mouthtype-linux-setup --uninstall</code>. If you allowed typing, revoke the typing permission by removing Mouthtype in GNOME Settings. Deleting the local grant alone won’t revoke it. Then run <code>sudo apt remove mouthtype-linux-desktop mouthtype-linux</code>. Models and recordings stay on your machine.</p>
               </div>
@@ -157,6 +157,7 @@
           <a href="%SUPPORT_DONATE_URL%">Support</a>
         </nav>
         <p class="footer-note"><a href="https://codeswhat.com">CodesWhat</a>: small, sharp tools from one developer and a lot of agents.</p>
+        <p class="footer-note analytics-note">This site uses cookieless PostHog analytics to record page views and exits with the referring domain, selected link clicks, brew command copies and page performance. It's off if your browser sends Do Not Track or Global Privacy Control. To count daily visitors, PostHog hashes your IP address and browser's user agent with a salt that changes every day, and doesn't keep either one with the event.</p>
       </footer>
     </div>
     <script type="module" src="/src/analytics.js"></script>

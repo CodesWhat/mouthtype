@@ -358,9 +358,9 @@ final class CorrectionWatcher: CorrectionObserving {
                 return false
             }
             return true
-        } catch FileVocabulary.WriteError.malformed(let message) {
+        } catch FileVocabulary.WriteError.malformed {
             Log.corrections.error("dictionary not changed: file has an error")
-            onNotice?(PillMessage("dictionary.json has an error", detail: message, isError: true))
+            onNotice?(PillMessage("Dictionary not changed", detail: "dictionary.json has an error. Open Settings, Health to fix it", isError: true))
         } catch let error as LibraryLock.Busy {
             Log.corrections.error("dictionary not changed: the library is locked")
             isKeptOut = true
@@ -377,6 +377,7 @@ final class CorrectionWatcher: CorrectionObserving {
         active = nil
         // The card goes down as declined when the save fails. One the lock kept out wasn't a no, so the pair can be offered again.
         let resolution = isKeptOut ? .replaced : ended
+        if isKeptOut { ledger.clearCooldown(current.offer.kind, heard: current.offer.pair.heard, corrected: current.offer.pair.corrected) }
         isKeptOut = false
         let accepted: Bool? =
             switch resolution {

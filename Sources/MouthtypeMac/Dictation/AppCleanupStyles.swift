@@ -33,7 +33,7 @@ struct AppCleanupStyles: Equatable, Sendable {
         var errorDescription: String? {
             switch self {
             case .invalidDomain: "Enter a domain such as slack.com, without a scheme, path or wildcard."
-            case .invalidBundleID: "Choose an application with a valid bundle identifier."
+            case .invalidBundleID: "Mouthtype can't identify that app, so it wasn't added. Choose another app."
             case .missingAppName: "The application needs a name."
             case .invalidPreferences: "Saved app styles couldn't be read. Existing preferences have been kept."
             }
@@ -94,7 +94,11 @@ struct AppCleanupStyles: Equatable, Sendable {
     }
 
     static func load(_ defaults: UserDefaults = .standard) throws -> AppCleanupStyles {
-        guard let stored = defaults.object(forKey: preferenceKey) else { return AppCleanupStyles() }
+        guard let stored = defaults.object(forKey: preferenceKey) else {
+            var result = AppCleanupStyles()
+            result.contexts = StyleContexts.load(defaults)
+            return result
+        }
         guard let data = stored as? Data else { throw ValidationError.invalidPreferences }
         do {
             let document = try JSONDecoder().decode(Document.self, from: data)
@@ -126,7 +130,7 @@ struct AppCleanupStyles: Equatable, Sendable {
         }
     }
 
-    func save(to defaults: UserDefaults = .standard) throws {
+    func save(to defaults: UserDefaults = .standard, notingLoss: Bool = true) throws {
         let document = Document(
             entries: entries.map {
                 Record(
@@ -140,8 +144,12 @@ struct AppCleanupStyles: Equatable, Sendable {
                     endingPunctuation: $0.style?.endingPunctuation.rawValue, cleanupLevel: $0.level?.rawValue,
                     excited: $0.style?.excited == true ? true : nil, instructions: $0.instructions)
             })
-        defaults.set(try JSONEncoder().encode(document), forKey: Self.preferenceKey)
-        try contexts.save(to: defaults)
+        let data = try JSONEncoder().encode(document)
+        // Before the write, so a stop between the two keeps the note.
+        if notingLoss { StyleSync.noteLost([.appRule, .siteRule], in: defaults) }
+        defaults.set(data, forKey: Self.preferenceKey)
+        // Unchanged ones are left, so contexts this version can't read aren't replaced by the built-ins it showed instead.
+        if contexts != StyleContexts.load(defaults) { try contexts.save(to: defaults, notingLoss: notingLoss) }
     }
 
     /// A rule that sets none of tone, level and instructions is removed, the same as choosing "Use default" for all of them.
