@@ -113,6 +113,10 @@ Errors use OpenAI's shape, `{"error":{"message","type","param","code"}}`.
 - Requests with an `Origin` header, or with a `Host` other than `127.0.0.1` or `localhost` with this port, are refused. Web pages can't use this API.
 - If the port is taken, it says so and exits with 1. It does the same if it stops listening later.
 
+## Foot pedals and macro keys
+
+A pedal or macro key can dictate without the automation switch. Set it to send F13 to F18 or F20 in its own software, then choose that key under Settings > General > [Pedal or key](SETTINGS.md#pedal-or-key). You can hold it, double-tap it or use it as a toggle. A tool that can only open a URL can use `mouthtype://toggle`, which is hands-free only.
+
 ## URLs
 
 | URL | What it does | Same as |
