@@ -278,13 +278,16 @@ struct DictationPipeline: Sendable {
     }
 
     /// For a take only its end shows to be secure, which has had an ordinary row and an in-progress copy until now. Marks
-    /// the row, then drops the copy once the save under way has finished, so nothing writes it back. Returns what the copy
-    /// held, in memory, for a stop that comes back with nothing.
+    /// the row, then drops the copy once the save under way has finished, so nothing writes it back. With `reading`, returns
+    /// what the copy held, in memory, for a stop that comes back with nothing. Only a lost microphone can run those samples,
+    /// and reading a long take holds up whatever waits on this, so no other ending asks.
     @discardableResult
-    func secureEndedTake(_ session: DictationSession, after saving: Task<Void, Never>?) async -> CapturedAudio? {
+    func secureEndedTake(
+        _ session: DictationSession, after saving: Task<Void, Never>?, reading: Bool = false
+    ) async -> CapturedAudio? {
         await markSecure(session)
         await saving?.value
-        let held = await recoverPartial(session)
+        let held = reading ? await recoverPartial(session) : nil
         discardPartial(session)
         return held
     }

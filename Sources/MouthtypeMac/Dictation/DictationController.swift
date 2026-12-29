@@ -330,16 +330,17 @@ final class DictationController {
                 let stop = capture.beginStopSalvaging()
                 readEnd(of: &current)
                 reportStopped()
-                let held = current.meantSecure ? await pipeline.secureEndedTake(current, after: saving) : nil
+                if current.meantSecure { await pipeline.secureEndedTake(current, after: saving) }
                 var audio: CapturedAudio?
                 do { audio = try await stop.value } catch { await capture.cancel() }
                 audioQuiet?.end()
                 await saving?.value
                 releasePrewarm(current)
-                if audio?.samples.isEmpty != false {
-                    // A secure take's copy is already off the disk.
-                    let partial = if current.meantSecure { held } else { await pipeline.recoverPartial(current) }
-                    if let partial { audio = partial }
+                // A secure take's copy is gone unread: nothing of it is run after a quit.
+                if audio?.samples.isEmpty != false, !current.meantSecure,
+                    let partial = await pipeline.recoverPartial(current)
+                {
+                    audio = partial
                 }
                 if let audio {
                     terminationCapture = (current, audio, self.clock.milliseconds(from: current.keyDownAt, to: self.clock.nowNanos()))
@@ -1703,7 +1704,8 @@ final class DictationController {
         readEnd(of: &current)
         reportStopped()
         let keyUpAt = clock.nowNanos()
-        let held = current.meantSecure ? await pipeline.secureEndedTake(current, after: saving) : nil
+        let held =
+            current.meantSecure ? await pipeline.secureEndedTake(current, after: saving, reading: true) : nil
         var salvaged: CapturedAudio?
         do {
             salvaged = try await stop.value

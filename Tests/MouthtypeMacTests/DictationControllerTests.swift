@@ -330,8 +330,12 @@ private final class GatedPartialArchive: DictationArchiving, @unchecked Sendable
     private var holding = false
     private var held = false
     private var writes = 0
+    private var readCount = 0
 
     init(archive: AudioArchive) { self.archive = archive }
+
+    /// How often the in-progress copy has been read back.
+    var reads: Int { lock.withLock { readCount } }
 
     /// Writes that have finished.
     var written: Int { lock.withLock { writes } }
@@ -361,7 +365,10 @@ private final class GatedPartialArchive: DictationArchiving, @unchecked Sendable
             writes += 1
         }
     }
-    func readPartial(id: String) throws -> [Float] { try archive.readPartial(id: id) }
+    func readPartial(id: String) throws -> [Float] {
+        lock.withLock { readCount += 1 }
+        return try archive.readPartial(id: id)
+    }
     func discardPartial(id: String) { archive.discardPartial(id: id) }
     func remove(id: String) { archive.remove(id: id) }
 }
@@ -7291,6 +7298,31 @@ private final class SlowCapture: DictationCapturing {
         await rig.controller.waitForProcessing()
         #expect(!FileManager.default.fileExists(atPath: partial))
         #expect(try store.dictation(id: id)?.isSecure == true)
+        // Only the card a lost microphone raises can run the copy's samples, so no other ending reads it.
+        #expect(archive.reads == (ending == "microphone lost" ? 1 : 0))
+    }
+
+    /// Nothing of a secure take is run after a quit, so its copy is dropped unread, and a stop that brings nothing back still
+    /// ends the row without holding up the quit.
+    @Test(arguments: ["throws", "empty"])
+    func quittingAPasswordTakeWhoseStopBringsNothingNeverReadsTheCopy(stop: String) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = GatedPartialArchive(archive: AudioArchive(supportDirectory: dir))
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        try archive.archive.appendPartial(samples: capturedTone().samples, id: id)
+        rig.inserter.identitySecure = true
+        if stop == "throws" { rig.capture.stopError = Boom() } else { rig.capture.audio.samples = [] }
+
+        #expect(await rig.controller.prepareForTermination())
+
+        #expect(archive.reads == 0)
+        #expect(!FileManager.default.fileExists(atPath: archive.archive.partialURL(for: id).path))
+        let row = try #require(try store.dictation(id: id))
+        #expect(row.isSecure == true && row.status == .failed)
     }
 
     /// The copy is read into memory before it is dropped, so the card still has something to insert.
