@@ -8,7 +8,8 @@ public enum MeetingNotesError: Error, Equatable {
     case modelUnavailable
 }
 
-/// A meeting's summary and action items, made a block of the transcript at a time and then merged.
+/// A meeting's summary and action items, made a block of the transcript at a time. The model merges the summaries; the action
+/// items are carried over as the blocks gave them, so a merge can't lose one.
 public struct MeetingNotes: Sendable, Equatable {
     public var summary: String
     public var actionItems: [String]
@@ -30,7 +31,7 @@ public struct MeetingNotes: Sendable, Equatable {
     /// Why no notes are made for a transcript in a language Thorough doesn't run in. Nil when they can be.
     public static func languageRefusal(for transcript: String, detector: any LanguageDetector) -> String? {
         // A few words are no sign of a language.
-        guard TextMetrics.wordCount(transcript) >= LanguageResolver.shortTakeWords else { return nil }
+        guard TextMetrics.spokenWordCount(transcript) >= LanguageResolver.shortTakeWords else { return nil }
         guard let language = detector.bestGuess(for: transcript)?.language else {
             return "Mouthtype couldn\u{2019}t tell what language this transcript is in, so it didn\u{2019}t make notes."
         }
@@ -49,7 +50,31 @@ public struct MeetingNotes: Sendable, Equatable {
 
         public var pieces: [Piece]
         public var text: String {
-            pieces.map { ($0.speaker.map { "\($0): " } ?? "") + $0.words.joined(separator: " ") }.joined(separator: "\n\n")
+            pieces.map { piece in
+                let said = piece.words.joined(separator: " ")
+                    .replacingOccurrences(of: " " + MeetingNotes.glue, with: "").replacingOccurrences(of: MeetingNotes.glue, with: "")
+                return (piece.speaker.map { "\($0): " } ?? "") + said
+            }.joined(separator: "\n\n")
+        }
+    }
+
+    /// Starts a word that had no space before it, which only the parts of a run of Chinese, Japanese or Thai do.
+    static let glue = "\u{2060}"
+
+    /// A run without spaces cut into its words, so a block of one can't outgrow its limit. Any other word as it is. Punctuation
+    /// stays with the word before it.
+    private static func words(in run: Substring) -> [String] {
+        let run = String(run)
+        guard run.contains(where: TextScript.isSpaceless) else { return [run] }
+        var starts: [String.Index] = []
+        run.enumerateSubstrings(in: run.startIndex..., options: .byWords) { word, range, _, _ in
+            if word?.contains(where: { $0.isLetter || $0.isNumber }) == true { starts.append(range.lowerBound) }
+        }
+        guard starts.count > 1 else { return [run] }
+        starts[0] = run.startIndex
+        return starts.indices.map { index in
+            let end = index + 1 < starts.count ? starts[index + 1] : run.endIndex
+            return (index == 0 ? "" : glue) + run[starts[index]..<end]
         }
     }
 
@@ -73,7 +98,7 @@ public struct MeetingNotes: Sendable, Equatable {
                 speaker = String(paragraph[label].dropLast(2))
                 body = paragraph[label.upperBound...]
             }
-            let words = body.split(whereSeparator: \.isWhitespace).map(String.init)
+            let words = body.split(whereSeparator: \.isWhitespace).flatMap(Self.words(in:))
             guard !words.isEmpty else { continue }
             let label = speaker == nil ? 0 : labelWords
             if words.count + label <= limit {
@@ -129,8 +154,9 @@ public struct MeetingNotes: Sendable, Equatable {
     /// One call a block, and one merge when there is more than one. More rounds of merging raise it as they come.
     public static func expectedCalls(forBlocks count: Int) -> Int { count + (count > 1 ? 1 : 0) }
 
-    /// Notes for each block, then merged, in more than one round if the partial notes don't fit in one prompt. `generate`
-    /// is the model. A reply that isn't notes is asked for once more. `progress` gets the calls done and the calls expected.
+    /// Notes for each block. Their summaries are then merged, in more than one round if they don't fit in one prompt, and their
+    /// action items listed in order. `generate` is the model. A reply that can't be read is asked for once more; a merge that
+    /// can't be read then leaves the blocks' summaries one after another. `progress` gets the calls done and the calls expected.
     public static func make(
         transcript: String, limit: Int = blockWords, isolation: isolated (any Actor)? = #isolation,
         progress: (Int, Int) -> Void = { _, _ in }, generate: (MeetingNotesPrompt) async throws -> String
@@ -140,16 +166,16 @@ public struct MeetingNotes: Sendable, Equatable {
         var done = 0
         var total = expectedCalls(forBlocks: blocks.count)
 
-        func ask(_ prompt: (Bool) -> MeetingNotesPrompt) async throws -> MeetingNotes {
+        func ask<Reply>(_ read: (String) -> Reply?, _ prompt: (Bool) -> MeetingNotesPrompt) async throws -> Reply {
             progress(done, total)
             for again in [false, true] {
                 try Task.checkCancellation()
                 do {
                     let output = try await generate(prompt(again))
                     try Task.checkCancellation()
-                    if let notes = MeetingNotesPrompt.parse(output) {
+                    if let reply = read(output) {
                         done += 1
-                        return notes
+                        return reply
                     }
                 } catch CleanerError.outputTruncated {
                     // A reply cut off is a reply that can't be read.
@@ -160,32 +186,48 @@ public struct MeetingNotes: Sendable, Equatable {
 
         var notes: [MeetingNotes] = []
         for block in blocks {
-            notes.append(try await ask { .block(block.text, reminder: $0) })
+            notes.append(try await ask(MeetingNotesPrompt.parse) { .block(block.text, reminder: $0) })
         }
-        while notes.count > 1 {
-            let groups = mergeGroups(notes, limit: limit)
+        var summaries = notes.map(\.summary)
+        rounds: while summaries.count > 1 {
+            let groups = mergeGroups(summaries, limit: limit)
             total = done + groups.count { $0.count > 1 } + (groups.count > 1 ? 1 : 0)
-            var merged: [MeetingNotes] = []
+            var merged: [String] = []
             for group in groups {
                 if group.count == 1 {
                     merged += group
-                } else {
-                    merged.append(try await ask { .merge(group, reminder: $0) })
+                    continue
+                }
+                do {
+                    merged.append(try await ask(MeetingNotesPrompt.parseSummary) { .merge(group, reminder: $0) })
+                } catch MeetingNotesError.unreadable {
+                    summaries = [notes.map(\.summary).joined(separator: "\n\n")]
+                    break rounds
                 }
             }
-            notes = merged
+            summaries = merged
         }
-        return notes[0]
+        return MeetingNotes(summary: summaries[0], actionItems: unrepeated(notes.flatMap(\.actionItems)))
     }
 
-    /// Consecutive notes that fit one merge prompt together. A group takes two even over the limit, so every round ends
+    /// `items` without the ones that say again, to the letter, what an earlier one said. Case and end punctuation aside.
+    static func unrepeated(_ items: [String]) -> [String] {
+        var seen: Set<String> = []
+        return items.filter { item in
+            var key = item.lowercased()
+            while let last = key.last, last.isPunctuation || last.isWhitespace { key.removeLast() }
+            return seen.insert(key).inserted
+        }
+    }
+
+    /// Consecutive summaries that fit one merge prompt together. A group takes two even over the limit, so every round ends
     /// with fewer than it began with.
-    static func mergeGroups(_ notes: [MeetingNotes], limit: Int) -> [[MeetingNotes]] {
-        var groups: [[MeetingNotes]] = []
-        var group: [MeetingNotes] = []
+    static func mergeGroups(_ summaries: [String], limit: Int) -> [[String]] {
+        var groups: [[String]] = []
+        var group: [String] = []
         var used = 0
-        for part in notes {
-            let words = TextMetrics.wordCount(MeetingNotesPrompt.rendered(part))
+        for part in summaries {
+            let words = TextMetrics.spokenWordCount(part)
             if group.count >= 2, used + words > limit {
                 groups.append(group)
                 group = []

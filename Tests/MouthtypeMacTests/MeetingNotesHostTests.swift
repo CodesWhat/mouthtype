@@ -39,7 +39,8 @@ private final class NotesCalls: @unchecked Sendable {
     private final class Chosen { var level = CleanupLevel.medium }
 
     private func selection(
-        level: CleanupLevel = .medium, downloaded: Bool = true, calls: NotesCalls, idle: Duration = .seconds(600)
+        level: CleanupLevel = .medium, downloaded: Bool = true, calls: NotesCalls, idle: Duration = .seconds(600),
+        budget: @escaping @Sendable (Int) -> Duration = { _ in .seconds(60) }
     ) -> (CleanupSelection, FakeSmartModel) {
         let chosen = Chosen()
         chosen.level = level
@@ -47,7 +48,7 @@ private final class NotesCalls: @unchecked Sendable {
         thorough.notesReply = calls.reply
         thorough.voiceEditOutput = "Edited."
         let selection = CleanupSelection(
-            fast: FakeSmartModel(downloaded: true, id: "fast"), thorough: thorough, level: { chosen.level }, budget: { _ in .seconds(60) },
+            fast: FakeSmartModel(downloaded: true, id: "fast"), thorough: thorough, level: { chosen.level }, budget: budget,
             idleUnloadDelay: idle)
         return (selection, thorough)
     }
@@ -107,6 +108,56 @@ private final class NotesCalls: @unchecked Sendable {
         #expect(calls.started == 0)
         selection.releasePrewarm(for: "take")
         #expect(try await notes.value == "call 1")
+        selection.releaseNotesModel()
+    }
+
+    /// Takes on the Fast model share the GPU with Thorough, so notes don't load it until they are over.
+    @Test func notesAskedForDuringAFastDictationDontLoadTheModelUntilItEnds() async throws {
+        let calls = NotesCalls(hangFirst: false)
+        let (selection, model) = selection(level: .light, calls: calls)
+        selection.recordingStarted(level: .light, take: "take")
+        await pause()
+        selection.holdNotesModel()
+        let notes = notes(selection)
+        await pause()
+        // Everything a take does while it runs: its cleanup, and the level being looked at again after it.
+        let ready = await selection.runReady(SmartCleanupRequest(text: "keep this take", level: .light), waitingUpTo: .seconds(5))
+        #expect(ready?.result.outcome == .ok)
+        selection.levelChanged()
+        await pause()
+        #expect(model.loadsStarted == 0 && calls.started == 0)
+        selection.releasePrewarm(for: "take")
+        #expect(try await notes.value == "call 1")
+        #expect(model.loads == 1)
+        // Still held, so a level that doesn't want it leaves it loaded.
+        selection.levelChanged()
+        await pause()
+        #expect(model.unloads == 0)
+        selection.releaseNotesModel()
+        await pollUntil { model.unloads == 1 }
+    }
+
+    /// The take's cleanup gets its model back even when the call it interrupted is slow to stop.
+    @Test func aThoroughTakeDuringNotesStillGetsItsCleanup() async throws {
+        let calls = NotesCalls(hangFirst: false)
+        let (selection, model) = selection(calls: calls, budget: { _ in .milliseconds(500) })
+        let count = calls.reply
+        model.notesReply = { prompt in
+            let reply = try await count(prompt)
+            guard reply == "call 1" else { return reply }
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            // Three times the take's budget.
+            await Task.detached { try? await Task.sleep(for: .milliseconds(1_500)) }.value
+            throw CancellationError()
+        }
+        selection.holdNotesModel()
+        let notes = notes(selection)
+        await pollUntil { calls.started == 1 }
+        selection.recordingStarted(level: .medium, take: "take")
+        let cleaned = await selection.run(SmartCleanupRequest(text: "keep this take", level: .medium))
+        #expect(cleaned.outcome == .ok)
+        selection.releasePrewarm(for: "take")
+        #expect(try await notes.value == "call 2")
         selection.releaseNotesModel()
     }
 

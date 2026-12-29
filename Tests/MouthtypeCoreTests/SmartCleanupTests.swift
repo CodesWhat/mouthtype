@@ -778,6 +778,91 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
         await service.waitForPendingWork()
     }
 
+    /// A model whose takes are instant and whose notes call runs until cancelled, then ignores that for `settle`, or until
+    /// `stuck` is released when it is nil.
+    private func busyWithNotes(settling settle: Duration?, gate: Gate, stuck: Gate = Gate()) -> FakeCleaner {
+        let cleaner = FakeCleaner { text, context in
+            guard context.meetingNotes != nil else { return text }
+            await gate.wait()
+            // Only a cancelled call is let through, and it takes its time to stop.
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            if let settle {
+                await Task.detached { try? await Task.sleep(for: settle) }.value
+            } else {
+                await stuck.wait()
+            }
+            throw CancellationError()
+        }
+        cleaner.usesNativeControls = false
+        return cleaner
+    }
+
+    /// Holds the model for a meeting's notes, then times a take.
+    private func takeDuringNotes(
+        _ service: SmartCleanup, gate: Gate, text: String = "keep this take"
+    ) async -> (result: SmartCleanupResult, took: Duration, notes: Task<String, Error>) {
+        let notes = Task { try await service.meetingNotes(MeetingNotesPrompt.block("Speaker 1: Hello.")) }
+        await gate.release()
+        await gate.waitForArrival()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let result = await service.run(request(text, level: .medium))
+        return (result, clock.now - start, notes)
+    }
+
+    @Test func aTakeWaitsForACancelledNotesCallBeforeItsBudgetStarts() async {
+        #expect(SmartCleanup.notesSettleCap == .seconds(6))
+        // Longer than a short take's whole budget.
+        #expect(SmartCleanup.qualityBudget(words: 3) < .seconds(3))
+        let gate = Gate()
+        let service = SmartCleanup(cleaner: busyWithNotes(settling: .seconds(3), gate: gate))
+        let take = await takeDuringNotes(service, gate: gate)
+        #expect(take.result.outcome == .ok && take.result.modelText == "keep this take")
+        #expect(take.took >= .seconds(3) && take.result.milliseconds >= 3_000)
+        // Already cancelled by the take. Said again so a take that didn't fails the test instead of hanging it.
+        take.notes.cancel()
+        await #expect(throws: CancellationError.self) { try await take.notes.value }
+    }
+
+    @Test func aNotesCallThatNeverStopsCostsATakeTheCapAndNoMore() async {
+        let gate = Gate(), stuck = Gate()
+        let service = SmartCleanup(
+            cleaner: busyWithNotes(settling: nil, gate: gate, stuck: stuck), budget: { _ in .milliseconds(200) },
+            notesSettleCap: .milliseconds(500))
+        let take = await takeDuringNotes(service, gate: gate)
+        #expect(take.result.outcome == .timeout && take.result.text == "keep this take")
+        // The cap, then the budget it has today. The slack is for a loaded runner.
+        #expect(take.took >= .milliseconds(700) && take.took < .milliseconds(700) + .seconds(1))
+        take.notes.cancel()
+        await stuck.release()
+        await #expect(throws: CancellationError.self) { try await take.notes.value }
+    }
+
+    /// With no notes call in flight nothing waits outside the budget: a take behind any other call, or a hung one of its own,
+    /// is given up on when its budget ends.
+    @Test(arguments: [false, true])
+    func withoutNotesTheBudgetStartsWithTheTake(behindATransform: Bool) async {
+        let gate = Gate()
+        let cleaner = FakeCleaner { text, _ in
+            await gate.wait()
+            return text
+        }
+        cleaner.usesNativeControls = false
+        // A cap far past what the take may spend: waiting on it would show.
+        let service = SmartCleanup(cleaner: cleaner, budget: { _ in .milliseconds(200) }, notesSettleCap: .seconds(30))
+        let transform = behindATransform ? Task { try await service.transform(.fixGrammar, text: "one two") } : nil
+        if behindATransform { await gate.waitForArrival() }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let result = await service.run(request("keep this take", level: .medium))
+        let took = clock.now - start
+        #expect(result.outcome == .timeout)
+        #expect(took >= .milliseconds(200) && took < .milliseconds(1_200))
+        await gate.release()
+        _ = try? await transform?.value
+        await service.waitForPendingWork()
+    }
+
     @Test func aNewRequestWaitsForTheRunningOneAndNeverRunsTwo() async {
         let gate = Gate()
         let cleaner = FakeCleaner { text, _ in
