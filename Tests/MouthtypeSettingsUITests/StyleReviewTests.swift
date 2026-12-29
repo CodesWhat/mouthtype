@@ -59,8 +59,18 @@ import Testing
 
         type("Be long.", into: try #require(box(again)))
         #expect(await awaitCondition { !model.instructionDrafts.isEmpty })
+        // A changed draft stays when what's saved changes under it, and is compared with the new text.
         model.setInstructions("")
-        #expect(await awaitCondition { model.instructionDrafts.isEmpty && box(again)?.string == "" })
+        #expect(await !awaitCondition(timeout: .seconds(1)) { model.instructionDrafts.isEmpty })
+        #expect(box(again)?.string == "Be long." && model.unsavedInstructions == [Self.global])
+        model.setInstructions("Be long.")
+        #expect(await awaitCondition { model.instructionDrafts.isEmpty })
+
+        // An unchanged one follows the saved text.
+        type("Be long. ", into: try #require(box(again)))
+        #expect(await awaitCondition { !model.instructionDrafts.isEmpty && model.unsavedInstructions.isEmpty })
+        model.setInstructions("Be short.")
+        #expect(await awaitCondition { model.instructionDrafts.isEmpty && box(again)?.string == "Be short." })
         _ = window
     }
 
@@ -248,6 +258,29 @@ import Testing
         model.commitInstructions(editor, nil) { model.setWebsiteInstructions(domain: "rule.example.com", instructions: $0) }
         #expect(model.appStyles.websiteRule(domain: "rule.example.com") == nil)
         #expect(model.instructionDrafts.isEmpty && model.unsavedDraft == nil)
+    }
+
+    @Test(arguments: ["Be briefer.", nil]) func saveAndClearDropTheirDraftWhileAnEarlierEditsErrorShows(_ text: String?) throws {
+        let (model, _, _) = try makeModel()
+        model.setInstructions("Be brief.")
+        model.addContextSite(.work, domain: "not a domain")
+        let error = try #require(model.appStylesError)
+        model.keepInstructions(Self.global, "Be briefer.", saved: "Be brief.")
+        model.commitInstructions(Self.global, text) { model.setInstructions($0 ?? "") }
+        #expect(model.cleanup.instructions == text ?? "" && model.instructionDrafts.isEmpty)
+        // The other edit's error isn't the editor's to clear.
+        #expect(model.appStylesError == error)
+    }
+
+    @Test func aRefusedSaveKeepsItsDraft() throws {
+        let (model, _, _) = try makeModel()
+        let editor = "style-instructions-site:rule.example.com"
+        model.keepInstructions(editor, "Be brief.", saved: nil)
+        // Refused twice over, so the second refusal shows the same error as the first.
+        for _ in 0..<2 {
+            model.commitInstructions(editor, "Be brief.") { model.setWebsiteInstructions(domain: "not a domain", instructions: $0) }
+            #expect(model.appStylesError != nil && model.instructionDrafts[editor]?.text == "Be brief.")
+        }
     }
 
     // MARK: Add a website

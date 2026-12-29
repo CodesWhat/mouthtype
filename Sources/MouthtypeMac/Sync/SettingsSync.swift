@@ -1,8 +1,8 @@
 import Foundation
 import MouthtypeCore
 
-/// The settings in `PortableSettings` as sync records, keyed by name, but for the style rules and contexts. A setting is never
-/// deleted: at its default with nothing in memory it has no record, so a new Mac takes what the others have, and once memory
+/// The settings in `PortableSettings` as sync records, keyed by name, but for the style rules and contexts, which are `StyleSync`'s
+/// kinds and share this area and its memory. A setting is never deleted: at its default with nothing in memory it has no record, so a new Mac takes what the others have, and once memory
 /// holds it, it's always reported. It's all on the main actor, so nothing comes between the check and the writes.
 @MainActor final class SettingsSync: SyncArea {
     /// The newest app version that has synced these preferences. Memory without it is about preferences that have since been erased.
@@ -58,28 +58,43 @@ import MouthtypeCore
         // Nothing is lost elsewhere by starting over, since a first sync only adds.
         if mark == nil, memory != SyncMemory(macID: memory.macID) { return nil }
         if mark != appVersion { model.defaults.set(appVersion, forKey: Self.readKey) }
+        putBackStyles(memory)
         // A value that was set reads the same whether or not it reached the disk.
         if !flush() { throw SyncStop.unconfirmed }
-        return [.setting: .records(records(memory))]
+        StyleSync.clearLost(memory, in: model.defaults)
+        return state(memory)
     }
 
     @MainActor func write(_ plan: SyncPlan, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncWriteResult {
+        // Preferences erased since they were read: nothing is written or sent, and the next read starts over as a first sync.
+        guard model.defaults.object(forKey: Self.readKey) != nil else {
+            return .stale(Dictionary(uniqueKeysWithValues: ([.setting] + StyleSync.kinds).map { ($0, .unreadable) }))
+        }
         // What this run has read stays reported, so going back to a default is an edit and never a delete.
-        var read: Set<String> = []
-        if case .records(let records) = plan.read[.setting] { read = Set(records.keys) }
-        let local: SyncLocalState = [.setting: .records(records(plan.beforeWriting, alsoReporting: read))]
+        let local = state(plan.beforeWriting, alsoReporting: plan.read)
         guard plan.stillApplies(to: local), plan.writes.isEmpty || canApply else {
             // What was reread goes into memory, so it has to be on the disk first.
             guard flush() else { throw SyncStop.unconfirmed }
             return .stale(local)
         }
         if plan.writes.isEmpty { return .wrote([]) }
-        apply(plan.writes)
+        apply(plan.writes.filter { $0.id.kind == .setting })
+        applyStyles(plan.writes.filter { $0.id.kind != .setting })
         // Read back, so what a setter refused is left out and tried again next run.
-        // A delete marker is never applied, whatever the name.
+        let styles = StyleSync.read(model.defaults)
         let verified = plan.writes.filter { write in
-            guard let value = write.value, let setting = Self.settings.first(where: { $0.name == write.id.key }) else { return false }
-            return Self.value(setting, in: model.defaults) == value
+            switch write.id.kind {
+            case .setting:
+                // A delete marker is never applied, whatever the name.
+                guard let value = write.value, let setting = Self.settings.first(where: { $0.name == write.id.key }) else { return false }
+                return Self.value(setting, in: model.defaults) == value
+            case .contextStyle where write.value == nil: return false
+            default: return styles.map { StyleSync.value(write.id, in: $0) == write.value } == true
+            }
+        }
+        if let styles {
+            let kept = StyleSync.keepingOutListedElsewhere(after: plan.writes.filter(verified.contains), in: styles)
+            if kept != styles { save(kept) }
         }
         guard flush() else { throw SyncStop.unconfirmed }
         try step(.wrote(.setting))
@@ -88,22 +103,66 @@ import MouthtypeCore
 
     nonisolated func discardMarkers(after deleteMemory: () throws -> Void) throws { try deleteMemory() }
 
-    private func records(_ memory: SyncMemory, alsoReporting read: Set<String> = []) -> [String: SyncValue] {
+    private func state(_ memory: SyncMemory, alsoReporting read: SyncLocalState = [:]) -> SyncLocalState {
+        var settings: [String: SyncValue] = [:]
+        // Saved values that can't be read leave what memory holds.
+        for setting in Self.settings { settings[setting.name] = Self.value(setting, in: model.defaults) }
+        var local: SyncLocalState = [.setting: .records(neverDeleted(.setting, settings, unset: unset, memory, read))]
+        // What couldn't be put back, or went after this run read it, is left alone, since what's missing wasn't deleted.
+        guard let styles = StyleSync.read(model.defaults), StyleSync.lost(memory, from: styles, in: model.defaults).isEmpty,
+            !StyleSync.isGone(read, in: model.defaults)
+        else {
+            for kind in StyleSync.kinds { local[kind] = .unreadable }
+            return local
+        }
+        for (kind, records) in StyleSync.records(styles) {
+            let unset = StyleSync.records(AppCleanupStyles())[kind] ?? [:]
+            local[kind] = .records(kind == .contextStyle ? neverDeleted(kind, records, unset: unset, memory, read) : records)
+        }
+        return local
+    }
+
+    /// A name at its default with nothing in memory has no record. Once memory or this run has held one it's always reported, so
+    /// going back to a default is an edit and never a delete.
+    private func neverDeleted(
+        _ kind: SyncKind, _ current: [String: SyncValue], unset: [String: SyncValue], _ memory: SyncMemory, _ read: SyncLocalState
+    ) -> [String: SyncValue] {
         var records: [String: SyncValue] = [:]
         // A name this version doesn't know is reported as memory holds it, so an older app never deletes a newer app's setting.
-        for (id, entry) in memory.entries where id.kind == .setting { records[id.key] = entry.record.value }
+        for (id, entry) in memory.entries where id.kind == kind { records[id.key] = entry.record.value }
         // A value chosen here that a refused or unconfirmed write would have replaced is only in memory's note of that write.
-        let chosen = read.union(memory.replacing.filter { $0.kind == .setting }.map(\.key))
-        for setting in Self.settings {
-            let name = setting.name
-            let held = records[name]
-            // Saved values that can't be read leave what memory holds.
-            guard let current = Self.value(setting, in: model.defaults) else { continue }
-            if held != nil || current != unset[name] || chosen.contains(name) || Self.alwaysRecorded.contains(name) {
-                records[name] = current
-            }
+        var chosen = Set(memory.replacing.filter { $0.kind == kind }.map(\.key))
+        if case .records(let before) = read[kind] { chosen.formUnion(before.keys) }
+        for (name, value) in current
+        where records[name] != nil || value != unset[name] || chosen.contains(name) || Self.alwaysRecorded.contains(name) {
+            records[name] = value
         }
         return records
+    }
+
+    /// Saves the rules and contexts once, with every change that can be kept exactly.
+    private func applyStyles(_ writes: [SyncWrite]) {
+        guard !writes.isEmpty, let saved = StyleSync.read(model.defaults) else { return }
+        let styles = StyleSync.applying(writes, to: saved)
+        if styles != saved { save(styles) }
+    }
+
+    /// Gives a lost document what memory holds, as a lost library gets its file back: without asking `canApply`, and all or
+    /// nothing.
+    private func putBackStyles(_ memory: SyncMemory) {
+        guard let saved = StyleSync.read(model.defaults) else { return }
+        let writes = StyleSync.lost(memory, from: saved, in: model.defaults)
+        let styles = StyleSync.applying(writes, to: saved)
+        guard !writes.isEmpty, writes.allSatisfy({ StyleSync.value($0.id, in: styles) == $0.value }) else { return }
+        save(styles)
+    }
+
+    private func save(_ styles: AppCleanupStyles) {
+        model.dropUnchangedDrafts()
+        // What fails to save reads back as before, and is left out. Sync only saves what's complete or had nothing to lose, so
+        // it notes no loss.
+        try? styles.save(to: model.defaults, notingLoss: false)
+        model.reloadAppStyles()
     }
 
     /// Goes through settings import, for its order, its naming of the dictation shortcut's key and its refusals of clashes. An

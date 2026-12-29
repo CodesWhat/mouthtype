@@ -7,7 +7,7 @@ import os
 @testable import MouthtypeMac
 
 /// iCloud: it saves a record only over the one the sender expected.
-private actor Cloud: SyncTransport {
+actor Cloud: SyncTransport {
     struct Offline: Error {}
 
     var records: [SyncID: SyncRecord] = [:]
@@ -40,7 +40,7 @@ private actor Cloud: SyncTransport {
 }
 
 /// Every read is a second later than the last, so what's done later is later.
-private final class Clock: Sendable {
+final class Clock: Sendable {
     private let seconds = OSAllocatedUnfairLock(initialState: 1_000.0)
     func now() -> Date {
         Date(
@@ -50,14 +50,14 @@ private final class Clock: Sendable {
     }
 }
 
-private struct Stopped: Error {}
+struct Stopped: Error {}
 
-private enum Point: CaseIterable, Sendable {
+enum Point: CaseIterable, Sendable {
     case beforeRead, afterRead, beforeWrite, afterWrite
 }
 
 /// Runs something on either side of each wait on the area, once.
-@MainActor private final class Hooks {
+@MainActor final class Hooks {
     private var actions: [Point: @MainActor () async throws -> Void] = [:]
 
     func on(_ point: Point, _ action: @escaping @MainActor () async throws -> Void) { actions[point] = action }
@@ -65,7 +65,7 @@ private enum Point: CaseIterable, Sendable {
     func run(_ point: Point) async throws { try await actions.removeValue(forKey: point)?() }
 }
 
-private struct Hooked: SyncArea {
+struct Hooked: SyncArea {
     let base: SettingsSync
     let hooks: Hooks
 
@@ -89,7 +89,7 @@ private struct Hooked: SyncArea {
 }
 
 /// A settings model over throwaway defaults, with its sync memory in a folder of its own.
-@MainActor private final class Mac {
+@MainActor final class Mac {
     let fixture: SettingsTransferFixture
     let folder = TestScratch.folder("settings-sync")
     let hooks = Hooks()
@@ -178,7 +178,7 @@ extension OSAllocatedUnfairLock where State == Int {
     }
 }
 
-private func syncAll(_ macs: Mac...) async throws {
+func syncAll(_ macs: Mac...) async throws {
     for _ in 0..<2 {
         for mac in macs { try await mac.sync() }
     }
@@ -187,7 +187,7 @@ private func syncAll(_ macs: Mac...) async throws {
 private func id(_ name: String) -> SyncID { SyncID(.setting, name) }
 
 /// A record another Mac made after everything in `older`.
-private func newer(_ json: String?, than older: SyncRecord? = nil) -> SyncRecord {
+func newer(_ json: String?, than older: SyncRecord? = nil) -> SyncRecord {
     var counters = older?.version.counters ?? [:]
     counters["elsewhere"] = (counters["elsewhere"] ?? 5_000_000_000_000) + 1
     return SyncRecord(
@@ -221,7 +221,7 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         let values = changed.values()
         changed.tearDown()
         let unset = TestDefaults.make("unset")
-        // The style rules and contexts are kinds of their own, still to come.
+        // The style rules and contexts are kinds of their own.
         #expect(SettingsSync.settings.map(\.name) == PortableSettings.all.map(\.name).filter { $0 != "style.appRules" && $0 != "style.contexts" })
         for setting in PortableSettings.all {
             let cloud = Cloud()
@@ -232,7 +232,7 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
             #expect(setting.apply(new, a.model) == nil, "\(setting.name)")
             try await syncAll(a, b)
             guard SettingsSync.settings.contains(where: { $0.name == setting.name }) else {
-                #expect(await cloud.records[id(setting.name)] == nil && b.value(setting.name) == old, "\(setting.name)")
+                #expect(await cloud.records[id(setting.name)] == nil && b.value(setting.name) == a.value(setting.name), "\(setting.name)")
                 continue
             }
             #expect(b.value(setting.name) == a.value(setting.name), "\(setting.name)")
@@ -288,7 +288,7 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         a.fixture.changeEverything()
         try await a.sync()
         let names = Set(SettingsSync.settings.map(\.name))
-        #expect(await cloud.records.keys.allSatisfy { $0.kind == .setting && names.contains($0.key) })
+        #expect(await cloud.records.keys.allSatisfy { StyleSync.kinds.contains($0.kind) || $0.kind == .setting && names.contains($0.key) })
         #expect(PortableSettings.excluded[SettingsSync.readKey] != nil)
     }
 
@@ -839,6 +839,19 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         for mac in [a, b] {
             #expect(!CleanupSettings.load(mac.defaults).fillers && !CleanupSettings.load(mac.defaults).numbers)
         }
+    }
+
+    /// The setting is at its default here, so it reads the same after the preferences are erased.
+    @Test func aSettingEditedAfterPreferencesAreErasedBeforeAWriteIsKept() async throws {
+        let a = try mac("a"), b = try mac("b")
+        try await syncAll(a, b)
+        a.model.setLevel(.medium)
+        try await a.sync()
+        b.hooks.on(.beforeWrite) { b.erasePreferences() }
+        try await b.sync()
+        b.model.setLevel(.light)
+        try await syncAll(b, a)
+        for mac in [a, b] { #expect(CleanupSettings.load(mac.defaults).level == .light) }
     }
 
     @Test(arguments: [SyncRunner.Step.savedBeforeWriting, .wrote(.setting), .savedAfterWriting, .sent, .savedAfterSending])
