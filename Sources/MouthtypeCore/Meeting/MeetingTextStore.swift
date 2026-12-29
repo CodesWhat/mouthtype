@@ -99,12 +99,15 @@ public final class MeetingTextStore: Sendable {
         }
     }
 
-    /// A regular file named for a meeting: as the recorder names one, or for a recording that is there.
+    /// A regular JSON file that is a meeting's: named as the recorder names one or for a recording that is there, or holding
+    /// what a saved text holds, so a renamed recording's words don't outlast it.
     private func isSavedText(_ url: URL) -> Bool {
         guard url.pathExtension == "json", (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return false }
         let name = url.deletingPathExtension().lastPathComponent
-        return name.range(of: #"^Meeting \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}( \d+)?$"#, options: .regularExpression) != nil
-            || FileManager.default.fileExists(atPath: recordings.url(for: name).path)
+        if name.range(of: #"^Meeting \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}( \d+)?$"#, options: .regularExpression) != nil { return true }
+        if FileManager.default.fileExists(atPath: recordings.url(for: name).path) { return true }
+        guard let data = try? Data(contentsOf: url) else { return false }
+        return (try? JSONDecoder().decode(MeetingText.self, from: data)) != nil
     }
 
     /// Returns once everything queued is done.

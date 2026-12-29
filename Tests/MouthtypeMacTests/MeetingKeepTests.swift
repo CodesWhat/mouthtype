@@ -575,10 +575,18 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(await save(text("Kept."), id: Meetings.name, in: store))
         #expect(await save(text("Renamed."), id: "Standup", in: store))
         let folder = meetings.textFile.deletingLastPathComponent()
+        // A renamed recording deleted in Finder: nothing but what the file holds says whose it is.
+        try meetings.record("Retro")
+        #expect(await save(text("Orphaned."), id: "Retro", in: store))
+        try FileManager.default.removeItem(at: meetings.archive.url(for: "Retro"))
+        let words = try Data(contentsOf: folder.appendingPathComponent("Retro.json"))
         // Its recording was deleted in Finder.
         try Data("{}".utf8).write(to: folder.appendingPathComponent("Meeting 2026-10-01 at 09.00.00 2.json"))
         let others = ["budget.json", "Meeting 2026-10-01 at 09.00.00.txt", "Meeting notes.json", ".DS_Store"]
         for name in others { try Data("mine".utf8).write(to: folder.appendingPathComponent(name)) }
+        // JSON that isn't a saved text, and a saved text that isn't a JSON file.
+        try Data(#"{"version":1,"transcript":"Mine."}"#.utf8).write(to: folder.appendingPathComponent("settings.json"))
+        try words.write(to: folder.appendingPathComponent("Retro copy.txt"))
         let subfolder = folder.appendingPathComponent("Meeting 2026-10-02 at 09.00.00.json", isDirectory: true)
         try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
         try Data("mine".utf8).write(to: subfolder.appendingPathComponent("inside.json"))
@@ -586,7 +594,8 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         try store.removeAll()
 
         #expect(
-            Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == Set(others + [subfolder.lastPathComponent]))
+            Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+                == Set(others + ["settings.json", "Retro copy.txt", subfolder.lastPathComponent]))
         #expect(FileManager.default.fileExists(atPath: subfolder.appendingPathComponent("inside.json").path))
         #expect(meetings.archive.listedFileNames() == [])
     }

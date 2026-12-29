@@ -269,8 +269,9 @@ struct FileTranscriptionView: View {
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
                 if offersNotes, let notesModel = queue.notesModel {
-                    Button(isMissing(notesModel.notesModelStatus) ? "Make notes\u{2026}" : "Make notes", action: makeNotes)
-                        .buttonStyle(.designSecondary).disabled(!canAskForNotes).accessibilityIdentifier("file-make-notes")
+                    // The longest label here. Without its own width it wraps while the line after the buttons still has room to give up.
+                    Button(notesButtonTitle, action: makeNotes)
+                        .buttonStyle(.designSecondary).fixedSize().disabled(!canAskForNotes).accessibilityIdentifier("file-make-notes")
                 }
                 if queue.readyItems.count > 1 {
                     Button("Save all\u{2026}", action: saveAll).buttonStyle(.designSecondary)
@@ -336,11 +337,16 @@ struct FileTranscriptionView: View {
             // With two or more files each row of the list carries its status.
             if !listed, let model { chip(model) }
             // Only a window with one file ever has more than one.
-            if stacked, !listed { VStack(alignment: .trailing, spacing: 6) { cardButtons } } else { cardButtons }
+            if stacked, !listed {
+                VStack(alignment: .trailing, spacing: 6) { cardButtons(sameWidth: true) }.fixedSize(horizontal: true, vertical: false)
+            } else {
+                cardButtons(sameWidth: false)
+            }
         }.padding(.horizontal, 16).padding(.vertical, listed ? 8 : 12)
     }
 
-    @ViewBuilder private var cardButtons: some View {
+    /// With `sameWidth`, Choose another and Delete meeting fill their column, so one stacked on the other lines up.
+    @ViewBuilder private func cardButtons(sameWidth: Bool) -> some View {
         if let item = queue.shown {
             if item.model.isBusy {
                 Button("Cancel", action: queue.cancel).buttonStyle(.designSecondary)
@@ -357,11 +363,11 @@ struct FileTranscriptionView: View {
                         .accessibilityLabel("Resume transcribing").accessibilityIdentifier("file-resume")
                 }
                 if !listed, !queue.isBusy {
-                    Button("Choose another\u{2026}", action: choose).buttonStyle(.designSecondary)
+                    Button(action: choose) { Text("Choose another\u{2026}").frame(maxWidth: sameWidth ? .infinity : nil) }.buttonStyle(.designSecondary)
                         .accessibilityLabel("Choose another file").accessibilityIdentifier("file-choose")
                 }
                 if queue.canDeleteMeeting(item) {
-                    Button("Delete meeting\u{2026}", action: deleteMeeting).buttonStyle(.designSecondary)
+                    Button(action: deleteMeeting) { Text("Delete meeting\u{2026}").frame(maxWidth: sameWidth ? .infinity : nil) }.buttonStyle(.designSecondary)
                         .accessibilityIdentifier("file-delete-meeting")
                 }
                 // The list has a remove button on each row. A single waiting file has no row.
@@ -473,6 +479,13 @@ struct FileTranscriptionView: View {
 
     private var offersNotes: Bool { queue.notesModel != nil && queue.shown?.isMeeting == true && hasResult }
 
+    /// Says when the button would replace notes, and ends with an ellipsis when it asks about the download first.
+    var notesButtonTitle: String {
+        let title = model?.notes == nil ? "Make notes" : "Make notes again"
+        guard let notesModel = queue.notesModel, isMissing(notesModel.notesModelStatus) else { return title }
+        return title + "\u{2026}"
+    }
+
     private var canAskForNotes: Bool {
         guard let item = queue.shown, queue.canMakeNotes(item) else { return false }
         if case .downloading = queue.notesModel?.notesModelStatus { return false }
@@ -550,9 +563,11 @@ struct FileTranscriptionView: View {
     /// Where the transcript starts under the notes. Without notes it starts the card and needs no heading.
     var transcriptHeading: String? { model?.notes == nil ? nil : "Transcript" }
 
-    private var wordsTitle: String {
+    /// The card's header. The count is the transcript's, also when notes come first in the card.
+    var wordsTitle: String {
         guard let model, model.hasResult else { return "Transcript" }
-        return "Transcript \u{00B7} \(model.wordCount) \(model.wordCount == 1 ? "word" : "words")"
+        let count = "\(model.wordCount.formatted()) \(model.wordCount == 1 ? "word" : "words")"
+        return model.notes == nil ? "Transcript \u{00B7} \(count)" : "Notes \u{00B7} Transcript, \(count)"
     }
 
     private func noticeText(_ text: String, failed: Bool) -> some View {

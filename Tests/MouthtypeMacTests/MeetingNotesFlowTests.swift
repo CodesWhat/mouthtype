@@ -187,6 +187,22 @@ private struct LongEngine: Transcriber {
         #expect(view.rawLabel == "Raw \u{00B7} No cleanup" && view.transcriptHeading == nil)
     }
 
+    @Test func theHeaderAndButtonSayWhatNotesChange() async throws {
+        let (queue, transcription) = try await meeting(words: 1_200)
+        let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+        let count = "\(1_200.formatted()) words"
+        #expect(view.wordsTitle == "Transcript \u{00B7} \(count)" && view.notesButtonTitle == "Make notes")
+        model.notesModelStatus = .missing(failure: nil)
+        #expect(view.notesButtonTitle == "Make notes\u{2026}")
+
+        model.notesModelStatus = .downloaded
+        try await make(queue)
+        #expect(transcription.notes != nil)
+        #expect(view.wordsTitle == "Notes \u{00B7} Transcript, \(count)" && view.notesButtonTitle == "Make notes again")
+        model.notesModelStatus = .missing(failure: nil)
+        #expect(view.notesButtonTitle == "Make notes again\u{2026}")
+    }
+
     @Test func aFailureOnTheThirdBlockKeepsTheTranscriptAndTheEarlierNotes() async throws {
         let (queue, transcription) = try await meeting(words: 3_500)
         let text = transcription.text

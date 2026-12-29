@@ -31,7 +31,7 @@ On a meeting's transcript, click **Make notes**. Mouthtype reads the transcript 
 
 - A long meeting is read in parts, and the window shows which step it's on. **Cancel** stops it.
 - **Copy** and a text save include the notes above the transcript. SRT and WebVTT files stay as they are.
-- Making notes again replaces the old ones. If it fails or you cancel, the transcript and any earlier notes stay.
+- Once there are notes, the button reads **Make notes again**, which replaces the old ones. If it fails or you cancel, the transcript and any earlier notes stay.
 - Notes need the Thorough model, about 5.2 GB. If you don't have it, the button offers the download.
 - Notes work in the languages Thorough does: English, Dutch, French, German, Italian, Polish, Portuguese, Russian and Spanish.
 - A dictation or an edit you start while notes are being made goes first, and the notes carry on after it.
@@ -46,7 +46,7 @@ Each meeting's transcript and notes are in `~/Library/Application Support/Moutht
 
 A meeting stays on your Mac until you delete it. The audio age and size limits don't apply to meetings.
 
-To delete one, open it from **Meetings**, or choose its recording in Transcribe Audio File, and click **Delete meeting…**. That removes the recording, transcript and notes, and you can't undo it. **Remove** and **Clear finished** only take it off the list. **Clear history…** removes every meeting along with your history and takes them off that list. It removes every recording in the meetings folder and their text files, and leaves other files in the text folder alone. If you delete a recording in Finder, its text file stays until you clear history. If you had renamed that recording, delete its text file in Finder too.
+To delete one, open it from **Meetings**, or choose its recording in Transcribe Audio File, and click **Delete meeting…**. That removes the recording, transcript and notes, and you can't undo it. **Remove** and **Clear finished** only take it off the list. **Clear history…** removes every meeting along with your history and takes them off that list. It removes every recording in the meetings folder and their text files, and leaves other files in the text folder alone. If you delete a recording in Finder, its text file stays until you clear history.
 
 ## Permissions
 

@@ -6,8 +6,95 @@ import Testing
 @testable import MouthtypeMac
 
 private struct MeetingDecoder: AudioFileDecoding {
+    var seconds: Double = 7_140
     func decode(_ url: URL, limits: AudioFileLimits) async throws -> DecodedAudioFile {
-        DecodedAudioFile(samples: [0.1], durationSeconds: 7_140)
+        DecodedAudioFile(samples: [0.1], durationSeconds: seconds)
+    }
+}
+
+/// A few minutes of a made-up meeting, a turn each ten seconds.
+private enum RealisticMeeting {
+    static let seconds = 160
+    static let turns: [(speaker: Int, said: String)] = [
+        (1, "All right, let\u{2019}s start with the release. Where did we get to on the sync bug that was holding it up last week?"),
+        (
+            2,
+            """
+            It\u{2019}s fixed. The problem was that two devices could write the same record within a second of each other and the older one \
+            won. I changed it to compare the revision first, and I\u{2019}ve run it against the three reports we had. All of them come out \
+            right now.
+            """
+        ),
+        (1, "Good. Is there anything about it that still worries you?"),
+        (
+            2,
+            """
+            Only the upgrade path. Somebody who skips a version will have records with no revision at all. I want to add a test for that \
+            before we tag anything, and I can have it done by Wednesday.
+            """
+        ),
+        (
+            3,
+            """
+            While you\u{2019}re in there, the support inbox has had four messages about the export button doing nothing. It turns out it \
+            works, it just saves to the last folder used and says nothing about it.
+            """
+        ),
+        (1, "So the fix is telling people where the file went."),
+        (3, "Exactly. A line under the button with the folder name, and a way to open it. It\u{2019}s half a day. I\u{2019}ll write it up and pick it up after the release notes."),
+        (2, "Please don\u{2019}t put it in this release. We said we\u{2019}d freeze on Monday, and the last time we slipped one small thing in, it cost us a week."),
+        (3, "Fine by me. It goes in the next one."),
+        (
+            1,
+            """
+            Then the plan is that we freeze Monday, Speaker 2 finishes the upgrade test by Wednesday, and we ship on Thursday if it\u{2019}s \
+            green. I\u{2019}ll tell the beta group today so they know what\u{2019}s coming. Anything else?
+            """
+        ),
+        (3, "Just the pricing page. It still shows the old plan names."),
+        (1, "I\u{2019}ll fix that this afternoon."),
+    ]
+    static let notes = """
+        SUMMARY
+        The sync bug is fixed by comparing revisions first, with a test for upgrades still to write. The export button works but never \
+        says where the file went, so that waits for the next release. The team freezes on Monday and ships on Thursday if the tests pass.
+        ACTION ITEMS
+        - Speaker 2 adds a test for upgrading from a version with no revisions by Wednesday.
+        - Speaker 3 writes up the export folder line and builds it for the next release.
+        - Speaker 1 tells the beta group today what is coming.
+        - Speaker 1 fixes the old plan names on the pricing page this afternoon.
+        """
+
+    static var speakerTurns: [SpeakerTurn] {
+        turns.enumerated().map { index, turn in
+            let said = turn.said.split(separator: " ").map(String.init)
+            let each = 9 / Double(said.count)
+            return SpeakerTurn(
+                speaker: turn.speaker,
+                words: said.enumerated().map {
+                    let start = Double(index * 10) + Double($0.offset) * each
+                    return WordTiming(word: $0.element, start: start, end: start + each, confidence: 1)
+                })
+        }
+    }
+}
+
+private struct RealisticEngine: Transcriber {
+    let id = "meeting-realistic", displayName = "Render only"
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        Transcription(
+            text: RealisticMeeting.turns.map(\.said).joined(separator: " "), words: RealisticMeeting.speakerTurns.flatMap(\.words),
+            processingSeconds: 0, engineID: id)
+    }
+}
+
+private struct RealisticSpeakers: SpeakerDiarizing {
+    func prepare(report: @escaping @Sendable (EnginePreparation) async -> Void) async throws { await report(.cached) }
+    func spans(in samples: [Float]) async throws -> [SpeakerSpan] {
+        RealisticMeeting.turns.enumerated().map {
+            SpeakerSpan(speaker: "\($0.element.speaker)", start: Double($0.offset * 10), end: Double($0.offset * 10) + 9.5)
+        }
     }
 }
 
@@ -167,17 +254,14 @@ private struct MenuPicture: View {
         let support = TestScratch.folder("meeting-render-reopened")
         let archive = MeetingRecorder.archive(supportDirectory: support)
         let name = "Meeting 2026-12-29 at 11.05.23"
-        let url = try meetingRecording(seconds: 1_874, in: archive)
+        let url = try meetingRecording(seconds: RealisticMeeting.seconds, in: archive)
         let store = MeetingTextStore(recordings: archive)
-        let turns = [
-            SpeakerTurn(speaker: 1, words: [WordTiming(word: "Shall we start with the release?", start: 0, end: 1, confidence: 1)]),
-            SpeakerTurn(speaker: 2, words: [WordTiming(word: "Yes, the build is green.", start: 2, end: 3, confidence: 1)]),
-        ]
+        let turns = RealisticMeeting.speakerTurns
+        let notes = try #require(MeetingNotesPrompt.parse(RealisticMeeting.notes))
         store.save(
             MeetingText(
-                transcript: "Shall we start with the release? Yes, the build is green.", words: turns.flatMap(\.words),
-                speakerTurns: turns, speakerNotice: nil, speakerStepFailed: false, duration: 1_874,
-                notes: MeetingNotes(summary: "The team went through the release.", actionItems: ["Speaker 2 tags the release."])),
+                transcript: RealisticMeeting.turns.map(\.said).joined(separator: " "), words: turns.flatMap(\.words),
+                speakerTurns: turns, speakerNotice: nil, speakerStepFailed: false, duration: Double(RealisticMeeting.seconds), notes: notes),
             id: name)
         let queue = FileTranscriptionQueue(
             makeJob: { throw CocoaError(.featureUnsupported) }, defaults: TestDefaults.make("meeting-render"),
@@ -233,14 +317,17 @@ private struct MenuPicture: View {
         try save(view, name: "meeting-stopped-by-itself", size: FileTranscriptionView.size)
     }
 
-    private func notesQueue(_ model: RenderNotesModel, engine: any Transcriber = MeetingEngine()) async throws -> FileTranscriptionQueue {
+    private func notesQueue(
+        _ model: RenderNotesModel, engine: any Transcriber = MeetingEngine(), speakers: any SpeakerDiarizing = MeetingSpeakers(),
+        seconds: Int = 7_140
+    ) async throws -> FileTranscriptionQueue {
         let archive = MeetingRecorder.archive(supportDirectory: TestScratch.folder("meeting-render-notes"))
         let store = MeetingTextStore(recordings: archive)
         let queue = FileTranscriptionQueue(
-            makeJob: { AudioFileTranscription(decoder: MeetingDecoder(), engine: engine) },
-            makeSpeakerDiarizer: { MeetingSpeakers() }, defaults: TestDefaults.make("meeting-render"), notesModel: model,
+            makeJob: { AudioFileTranscription(decoder: MeetingDecoder(seconds: Double(seconds)), engine: engine) },
+            makeSpeakerDiarizer: { speakers }, defaults: TestDefaults.make("meeting-render"), notesModel: model,
             languageDetector: RenderEnglish(), meetingStore: { store }, copy: { _ in })
-        queue.add([try meetingRecording(seconds: 7_140, in: archive)], identifyingSpeakers: true)
+        queue.add([try meetingRecording(seconds: seconds, in: archive)], identifyingSpeakers: true)
         for _ in 0..<3_000 where queue.isBusy { try await Task.sleep(for: .milliseconds(1)) }
         #expect(queue.shown?.model.hasResult == true)
         return queue
@@ -261,15 +348,16 @@ private struct MenuPicture: View {
 
     @Test func notesRender() async throws {
         let model = RenderNotesModel()
-        let summary = "The team went through the release. The build is green, so they agreed to ship it after one more pass over the open bugs."
-        model.reply = { _ in
-            "SUMMARY\n\(summary)\nACTION ITEMS\n- Speaker 2 tags the release once the last bug is closed.\n- Speaker 1 writes the notes for the site."
-        }
-        let queue = try await notesQueue(model)
+        model.reply = { _ in RealisticMeeting.notes }
+        let queue = try await notesQueue(model, engine: RealisticEngine(), speakers: RealisticSpeakers(), seconds: RealisticMeeting.seconds)
+        #expect(queue.shown?.model.speakerTurns.count == RealisticMeeting.turns.count)
         try saveNotes(queue, name: "before")
+        let transcriptOnly = try documentHeight(queue)
         try await finishNotes(queue)
-        #expect(queue.shown?.model.notes?.actionItems.count == 2)
+        #expect(queue.shown?.model.notes?.actionItems.count == 4)
         try saveNotes(queue, name: "done")
+        // Far enough down to show the end of the notes over the start of the transcript.
+        try saveScrolled(queue, name: "done-scrolled", by: try documentHeight(queue) - transcriptOnly - 150)
 
         model.reply = { _ in "SUMMARY\nThey checked that the build is green. Nothing else came up.\nACTION ITEMS\nNONE" }
         try await finishNotes(queue)
@@ -280,7 +368,41 @@ private struct MenuPicture: View {
         try await finishNotes(queue)
         #expect(queue.shown?.model.notesMessage != nil && queue.shown?.model.notes != nil)
         try saveNotes(queue, name: "failed")
+
+        // The most buttons the row under the card ever holds, with the longest label.
+        queue.add([URL(fileURLWithPath: "/not-opened/interview.wav")])
+        for _ in 0..<3_000 where queue.isBusy { try await Task.sleep(for: .milliseconds(1)) }
+        queue.select(queue.items[0].id)
+        #expect(queue.readyItems.count == 2 && queue.shown?.isMeeting == true)
+        model.notesModelStatus = .missing(failure: nil)
+        try saveNotes(queue, name: "done-crowded")
         #expect(model.downloads == 0)
+    }
+
+    private func scrollView(_ queue: FileTranscriptionQueue, dark: Bool) throws -> (NSView, NSScrollView, NSWindow) {
+        let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+        let (host, window) = SettingsRender.host(view, dark: dark, size: FileTranscriptionView.size)
+        func find(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(find).first }
+        return (host, try #require(find(host)), window)
+    }
+
+    private func documentHeight(_ queue: FileTranscriptionQueue) throws -> CGFloat {
+        let (_, scroll, window) = try scrollView(queue, dark: false)
+        return try withExtendedLifetime(window) { try #require(scroll.documentView).frame.height }
+    }
+
+    private func saveScrolled(_ queue: FileTranscriptionQueue, name: String, by offset: CGFloat) throws {
+        for dark in [false, true] {
+            let (host, scroll, window) = try scrollView(queue, dark: dark)
+            let end = max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(offset, 0), end)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            host.layoutSubtreeIfNeeded()
+            #expect(scroll.contentView.bounds.origin.y > 0 && !window.isVisible)
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try SettingsRender.save(bitmap, name: "notes-\(name)-\(dark ? "dark" : "light")")
+        }
     }
 
     @Test func notesInProgressRender() async throws {
