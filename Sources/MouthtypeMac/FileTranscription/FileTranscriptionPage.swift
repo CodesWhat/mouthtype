@@ -268,7 +268,7 @@ struct FileTranscriptionView: View {
                     .disabled(!hasResult || busy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
-                if offersNotes, let notesModel = queue.notesModel {
+                if offersNotes {
                     // The longest label here. Without its own width it wraps while the line after the buttons still has room to give up.
                     Button(notesButtonTitle, action: makeNotes)
                         .buttonStyle(.designSecondary).fixedSize().disabled(!canAskForNotes).accessibilityIdentifier("file-make-notes")
