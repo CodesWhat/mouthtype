@@ -137,9 +137,9 @@ extension SyncOwner: SyncControlling {}
             default: error.localizedDescription
             }
         switch error as? CloudError {
-        // The request, or a file after it, can fail once iCloud has already deleted.
-        case .offline, .conflict, .encryptionReset, .other, nil: return "\(why) Your data may still be in iCloud. Try again to be sure."
-        default: return "\(why) Your data is still in iCloud."
+        // Its words already say what happened to the data.
+        case .accountChanged, .unavailable: return why
+        default: return "\(why) Your data may still be in iCloud. Try again to be sure."
         }
     }
 

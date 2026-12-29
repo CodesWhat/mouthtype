@@ -100,8 +100,10 @@ public actor CloudTransport: SyncTransport {
     /// Whether this Mac syncs with an account other than the one signed in. False when it has none yet.
     public func isForAnotherAccount() async throws -> Bool {
         try await alone { () async throws -> Bool in
+            // Asked first, so this fails while iCloud can't be reached even with nothing saved.
+            let account = try await accountHash()
             guard let state = try loadState() else { return false }
-            return try await accountHash() != state.account
+            return account != state.account
         }
     }
 

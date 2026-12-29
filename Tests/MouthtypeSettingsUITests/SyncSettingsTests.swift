@@ -214,15 +214,16 @@ import Testing
     }
 
     @Test func aFailedDeleteSaysOnlyWhatsKnown() {
-        let still = " Your data is still in iCloud.", may = " Your data may still be in iCloud. Try again to be sure."
+        let may = " Your data may still be in iCloud. Try again to be sure."
         let cases: [(CloudError, String)] = [
             (.offline, "Mouthtype couldn't reach iCloud." + may),
             (.other("Odd."), "iCloud couldn't sync. Odd." + may),
-            (.busy(retryAfter: 5), "iCloud is busy. Try again in a few minutes." + still),
+            (.busy(retryAfter: 5), "iCloud is busy. Try again in a few minutes." + may),
             (.conflict, "Something changed in iCloud during the delete." + may),
             (.encryptionReset, "Your encrypted iCloud data was reset." + may),
-            (.accountChanged, "This Mac is signed in to a different iCloud account, so nothing was deleted." + still),
-            (.noAccount, "Sign in to iCloud on this Mac to sync." + still),
+            (.accountChanged, "This Mac is signed in to a different iCloud account, so nothing was deleted."),
+            (.noAccount, "Sign in to iCloud on this Mac to sync." + may),
+            (.unavailable, "This build of Mouthtype doesn't have iCloud sync."),
         ]
         for (error, message) in cases { #expect(SyncSettings.deletionMessage(error) == message) }
     }

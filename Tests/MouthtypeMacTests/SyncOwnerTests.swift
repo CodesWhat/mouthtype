@@ -1059,6 +1059,70 @@ extension SyncOwnerTests {
         #expect(a.wordList == ["mouth type": "Edited while off"] && b.wordList == a.wordList)
     }
 
+    /// Two Macs with the same 12 app rules, deleted on `a` and approved there, with the library read failed first so the
+    /// approval never reaches the settings runner.
+    private func approvalLeftQueued() async throws -> (Mac, Mac) {
+        let a = mac(), b = mac()
+        var styles = AppCleanupStyles()
+        for index in 0..<12 {
+            try styles.set(bundleID: "test.app.\(index)", appName: "App \(index)", style: StylePreset.casual.options)
+        }
+        try styles.save(to: a.defaults)
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        try AppCleanupStyles().save(to: a.defaults)
+        try await a.pass()
+        await server.fail(.changes, .error(.offline))
+        a.owner.approve(heldIDs(.appRule, on: a))
+        try await a.idle()
+        #expect(a.isFailed)
+        return (a, b)
+    }
+
+    private func appRules(_ mac: Mac) throws -> Int { try AppCleanupStyles.load(mac.defaults).entries.count }
+
+    @Test func puttingBackDropsAnApprovalStillQueued() async throws {
+        let (a, b) = try await approvalLeftQueued()
+        let gate = Gate()
+        await server.onCall { if $0 == .changes { await gate.wait() } }
+        a.owner.trigger()
+        try await until { gate.hasArrived }
+        // Too late for this pass to reset anything, so only dropping the approval stops its deletes.
+        a.owner.putBack(.appRule)
+        await server.onCall(nil)
+        gate.open()
+        try await a.idle()
+        try await b.pass()
+        #expect(try appRules(a) == 12 && appRules(b) == 12)
+    }
+
+    @Test func aFailedResetSkipsItsAreaAndTriesAgain() async throws {
+        let (a, b) = try await approvalLeftQueued()
+        // The memory's replacement can't be made while a folder has its name.
+        let blocker = a.folder.appendingPathComponent(SettingsSync.fileName + ".new")
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: false)
+        // Gone by the time the settings area would sync.
+        await server.onCall { if $0 == .changes { try? FileManager.default.removeItem(at: blocker) } }
+        a.owner.putBack(.appRule)
+        try await a.idle()
+        await server.onCall(nil)
+        #expect(a.isFailed && a.owner.held[.appRule] == nil)
+        #expect(try appRules(a) == 0)
+        try await a.pass()
+        try await b.pass()
+        #expect(try appRules(a) == 12 && appRules(b) == 12)
+    }
+
+    @Test func deletingWhileOfflineLeavesTheMemoryWithNothingSavedAboutTheData() async throws {
+        let mac = mac()
+        try await mac.turnOnAndSync()
+        await mac.owner.turnOff()
+        try FileManager.default.removeItem(at: mac.folder.appendingPathComponent("sync-cloud.json"))
+        await server.fail(.account, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await mac.owner.deleteFromCloud() }
+        #expect(mac.hasMemory)
+    }
+
     @Test func aSecondChoiceIsIgnoredUntilAPassStartedSinceHasFinished() async throws {
         let (a, b) = try await pair()
         try removePhrases(14, on: a)

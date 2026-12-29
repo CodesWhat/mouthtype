@@ -156,7 +156,7 @@ enum SyncPreference {
     func deleteFromCloud() async throws {
         try await inTurn { [self] in
             await end()
-            guard let store = makeStore() else { throw CloudError.unavailable }
+            guard areLibrariesInFolder, let store = makeStore() else { throw CloudError.unavailable }
             let transport = CloudTransport(store: store, folder: folder)
             // `deleteAll` refuses another account too, but by then the memory would be gone.
             if try await transport.isForAnotherAccount() { throw CloudError.accountChanged }
@@ -295,6 +295,8 @@ enum SyncPreference {
     func putBack(_ kind: SyncKind) {
         guard let session, chosen.insert(kind).inserted else { return }
         session.putBack.insert(kind)
+        // One that never reached its runner would delete the kind after all if the reset failed.
+        session.approved = session.approved.filter { $0.kind != kind }
         held[kind] = nil
         trigger(session)
     }
@@ -437,11 +439,11 @@ enum SyncPreference {
         // What was chosen before this pass started is done with when it ends.
         let choices = chosen
         rewatchIfReplaced(session)
-        await forgetPutBack(session)
+        let notReset = await forgetPutBack(session)
         guard session === self.session else { return }
         await notice(session).value
         if !session.found.contains(where: { $0.error is CloudError || $0.report?.sendFailure != nil }) {
-            for isLibrary in [true, false] {
+            for isLibrary in [true, false] where !notReset.contains(isLibrary) {
                 guard session === self.session else { return }
                 let approved = session.approved.filter { isLibraryKind($0.kind) == isLibrary }
                 let error = await call(session, isLibrary: isLibrary) { try await $0.sync(approved: approved) }
@@ -461,16 +463,24 @@ enum SyncPreference {
 
     private func isLibraryKind(_ kind: SyncKind) -> Bool { stores.contains { $0.syncKind == kind } }
 
-    /// Before anything reads memory for this pass.
-    private func forgetPutBack(_ session: Session) async {
-        guard !session.putBack.isEmpty else { return }
+    /// Before anything reads memory for this pass. Returns the areas, by `isLibrary`, where a reset failed: they aren't synced,
+    /// and the kind stays queued.
+    private func forgetPutBack(_ session: Session) async -> Set<Bool> {
+        var failed: Set<Bool> = []
+        guard !session.putBack.isEmpty else { return failed }
         await session.noticing?.value
-        while session === self.session, let kind = session.putBack.popFirst() {
+        for kind in session.putBack.sorted() {
+            guard session === self.session else { break }
             let isLibrary = isLibraryKind(kind)
-            do { try await (isLibrary ? session.libraries : session.settings).forget(kind) } catch {
+            do {
+                try await (isLibrary ? session.libraries : session.settings).forget(kind)
+                session.putBack.remove(kind)
+            } catch {
+                failed.insert(isLibrary)
                 session.found.append(Outcome(isLibrary: isLibrary, error: error))
             }
         }
+        return failed
     }
 
     private func settle(_ outcomes: [Outcome], _ session: Session, isPass: Bool) {
