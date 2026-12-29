@@ -18,6 +18,8 @@ Update these together:
 - Website build labels and redirects (`/download/file` to the new `.dmg`), and their existing browser checks
 - `docs/RELEASE-READINESS.md` (title and a `Stable X.Y.Z (build N)` entry), `docs/KNOWN-LIMITS.md` and `CHANGELOG.md`
 
+Don't list what wasn't tested in the README, the Read Me or the release notes. The exception is a request for help on something we can't check, like a Linux setup. `docs/KNOWN-LIMITS.md` and `docs/RELEASE-READINESS.md` hold the rest.
+
 `python3 scripts/check-version-strings.py` compares all of these with `packaging/Version.plist`; CI runs it through the release helper tests.
 
 `SECURITY.md` must name the supported prerelease and retire the previous line. Keep publication on hold until the app, source, feed and website all select that exact version/build.
