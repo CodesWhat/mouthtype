@@ -281,6 +281,7 @@ final class MeetingController {
             case .alreadyStarted: "Quit Mouthtype, open it again, then try again."
             }
         case let capture as CaptureError: capture.localizedDescription
+        case is CancellationError: nil
         default: "Try again. If it keeps happening, quit Mouthtype and open it again."
         }
     }

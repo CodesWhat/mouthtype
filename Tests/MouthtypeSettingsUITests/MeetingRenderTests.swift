@@ -65,8 +65,13 @@ private struct MenuPicture: View {
     }
 
     @Test func consentRenders() throws {
+        // The test process has no bundle, so it is given the icon the app's alerts show.
+        let packaged = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("packaging/AppIcon.icns")
+        let icon = try #require(NSImage(contentsOf: packaged))
         for dark in [false, true] {
             let alert = MeetingConsent.alert()
+            alert.icon = icon
             alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             alert.layout()
             let view = try #require(alert.window.contentView)
@@ -118,8 +123,10 @@ private struct MenuPicture: View {
             makeSpeakerDiarizer: { MeetingSpeakers() }, defaults: TestDefaults.make("meeting-render"), copy: { _ in })
         let note = MeetingController.message(
             reason: .timeLimit, outcome: .saved(URL(fileURLWithPath: "/not-opened/meeting.wav")), lostSeconds: 3)
-        queue.add(
-            [URL(fileURLWithPath: "/not-opened/6F1C2A9E-4B7D-4E0A-9C31-58D2F6A1B7C4.wav")], identifyingSpeakers: true, note: note)
+        let started = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 11, minute: 5, second: 23)))
+        let name = MeetingRecorder.defaultID(for: started)
+        #expect(name == "Meeting 2026-12-29 at 11.05.23")
+        queue.add([URL(fileURLWithPath: "/not-opened/\(name).wav")], identifyingSpeakers: true, note: note)
         for _ in 0..<3_000 where queue.isBusy { try await Task.sleep(for: .milliseconds(1)) }
         #expect(queue.shown?.model.text.hasPrefix("Speaker 1:") == true)
         let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})

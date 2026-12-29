@@ -45,6 +45,16 @@ final class MeetingAudioRing: @unchecked Sendable {
     /// Nothing is written after this.
     func close() { closed.store(true, ordering: .releasing) }
 
+    /// Frames written and not yet read. Only the consumer may ask.
+    var unreadFrames: Int { written.load(ordering: .acquiring) - consumed.load(ordering: .relaxed) }
+
+    /// Throws the unread frames away, counted as dropped. Only the consumer may call this.
+    func dropUnread() {
+        let end = written.load(ordering: .acquiring)
+        dropped.wrappingAdd(end - consumed.load(ordering: .relaxed), ordering: .relaxed)
+        consumed.store(end, ordering: .releasing)
+    }
+
     /// Runs on the IO thread: no allocation, no lock. `list` holds interleaved Float32. A buffer that doesn't fit, or has
     /// another number of channels, is dropped whole and counted.
     func write(_ list: UnsafePointer<AudioBufferList>) {
@@ -176,6 +186,8 @@ struct CoreAudioTapDriver: Sendable {
     var watch: @Sendable (AudioDeviceID, @escaping @Sendable () -> Void) -> AnyObject = { DeviceWatcher(device: $0, changed: $1) }
     var snapshot: @Sendable (AudioDeviceID) -> DeviceWatcher.Snapshot = { DeviceWatcher.snapshot(of: $0) }
     var now: @Sendable () -> UInt64 = { HostClock.now() }
+    /// How often the ring is converted.
+    var drainInterval: DispatchTimeInterval = .milliseconds(100)
 
     static let coreAudio = CoreAudioTapDriver()
 
@@ -313,6 +325,13 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
         format.mFormatID == kAudioFormatLinearPCM && format.mFormatFlags & kAudioFormatFlagIsFloat != 0 && format.mBitsPerChannel == 32
     }
 
+    /// What the ring reads: Float32 in this Mac's byte order with nothing between the samples, at the device's rate.
+    private static func isReadable(_ stream: AudioStreamBasicDescription, rate: Double) -> Bool {
+        let samplesPerFrame = stream.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 ? 1 : stream.mChannelsPerFrame
+        return isFloat32(stream) && stream.mFormatFlags & kAudioFormatFlagIsBigEndian == kAudioFormatFlagsNativeEndian
+            && stream.mBytesPerFrame == 4 * samplesPerFrame && stream.mSampleRate == rate
+    }
+
     private func isStillSelected(_ microphone: CaptureInputSelection) -> Bool {
         let current = driver.snapshot(microphone.device.id)
         return HALInput.classify(built: microphone.device, current: current, followsDefault: microphone.followsDefault) == HALInput.Change.none
@@ -345,7 +364,7 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
         let streams = try driver.inputStreams(aggregate)
         let microphoneChannels = Int(microphone.device.channels)
         let tapChannels = Int(format.mChannelsPerFrame)
-        guard streams.allSatisfy(Self.isFloat32),
+        guard streams.allSatisfy({ Self.isReadable($0, rate: rate) }),
             streams.reduce(0, { $0 + Int($1.mChannelsPerFrame) }) == microphoneChannels + tapChannels
         else { throw MeetingSourceError.unusableFormat }
 
@@ -353,8 +372,7 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
             capacity: Int(rate * Self.ringSeconds), microphoneChannels: microphoneChannels, computerChannels: tapChannels)
         // Held by `feed` before the IOProc has its pointer.
         let feed = Feed(
-            ring: ring, input: input, microphone: microphone, convert: driver.convert, onSamples: onSamples, onFailure: onFailure,
-            now: driver.now())
+            ring: ring, input: input, microphone: microphone, convert: driver.convert, onSamples: onSamples, onFailure: onFailure)
         self.feed = feed
         let ioProc = try driver.createIOProc(aggregate, ring)
         self.ioProc = ioProc
@@ -366,8 +384,10 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
         let status = driver.start(aggregate, ioProc)
         guard status == noErr else { throw MeetingSourceError.coreAudio("AudioDeviceStart", status) }
         guard isStillSelected(microphone) else { throw MeetingSourceFailure.microphoneChanged }
+        // Counted from here, so a slow setup isn't taken for no audio.
+        feed.seenAt = driver.now()
         let timer = DispatchSource.makeTimerSource(queue: control)
-        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+        timer.schedule(deadline: .now() + driver.drainInterval, repeating: driver.drainInterval)
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
         self.timer = timer
@@ -417,8 +437,10 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
 
     /// On `control`.
     private func microphoneMayHaveChanged() {
-        guard let feed else { return }
-        if !isStillSelected(feed.microphone) { feed.fail(.microphoneChanged) }
+        guard let feed, !isStillSelected(feed.microphone) else { return }
+        // What is still unread may be at the new rate, so it is never converted.
+        feed.microphoneChanged = true
+        feed.fail(.microphoneChanged)
     }
 
     /// What one running capture converts with. Touched only on `control`.
@@ -431,7 +453,8 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
         private let onSamples: @Sendable ([Float], Float) -> Void
         private let onFailure: @Sendable (MeetingSourceFailure) -> Void
         var framesWritten = 0
-        var seenAt: UInt64
+        var seenAt: UInt64 = 0
+        var microphoneChanged = false
         private var failed = false
         private var reportedDrops = 0
         private var conversionFailed = false
@@ -439,8 +462,7 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
         init(
             ring: MeetingAudioRing, input: AVAudioPCMBuffer, microphone: CaptureInputSelection,
             convert: @escaping @Sendable (ConverterCache, AVAudioPCMBuffer, (UnsafeBufferPointer<Float>) -> Void) -> Bool,
-            onSamples: @escaping @Sendable ([Float], Float) -> Void, onFailure: @escaping @Sendable (MeetingSourceFailure) -> Void,
-            now: UInt64
+            onSamples: @escaping @Sendable ([Float], Float) -> Void, onFailure: @escaping @Sendable (MeetingSourceFailure) -> Void
         ) {
             self.ring = ring
             self.input = input
@@ -448,7 +470,6 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
             self.convert = convert
             self.onSamples = onSamples
             self.onFailure = onFailure
-            seenAt = now
         }
 
         func fail(_ failure: MeetingSourceFailure) {
@@ -461,9 +482,14 @@ final class CoreAudioTapSource: MeetingAudioSource, @unchecked Sendable {
 
         func drain() {
             guard let channel = input.floatChannelData?[0] else { return }
-            while !conversionFailed {
-                let (frames, peak) = ring.read(into: UnsafeMutableBufferPointer(start: channel, count: Int(input.frameCapacity)))
+            if microphoneChanged { ring.dropUnread() }
+            // Only what is here now, so a stop can't wait behind a drain that never catches up.
+            var left = ring.unreadFrames
+            while left > 0, !conversionFailed {
+                let count = min(left, Int(input.frameCapacity))
+                let (frames, peak) = ring.read(into: UnsafeMutableBufferPointer(start: channel, count: count))
                 guard frames > 0 else { break }
+                left -= frames
                 input.frameLength = AVAudioFrameCount(frames)
                 var samples: [Float] = []
                 guard convert(converters, input, { samples.append(contentsOf: $0) }) else {

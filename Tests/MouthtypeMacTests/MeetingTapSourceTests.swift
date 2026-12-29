@@ -13,21 +13,25 @@ private let fakeIOProc: AudioDeviceIOProc = { _, _, _, _, _, _, _ in noErr }
 private final class FakeTapHardware: Sendable {
     enum Step: CaseIterable {
         case permission, microphone, ownProcess, createTap, tapFormat, integerFormat, createAggregate, sampleRate
-        case inputStreams, missingChannel, integerStream, createIOProc, start, microphoneChanged
+        case inputStreams, missingChannel, integerStream, bigEndianStream, unpackedStream, otherRateStream
+        case createIOProc, start, microphoneChanged
 
         /// What has to be undone when this step fails.
         var undone: [String] {
             switch self {
             case .permission, .microphone, .ownProcess, .createTap: []
             case .tapFormat, .integerFormat, .createAggregate: ["destroyTap"]
-            case .sampleRate, .inputStreams, .missingChannel, .integerStream, .createIOProc: ["destroyAggregate", "destroyTap"]
+            case .sampleRate, .inputStreams, .missingChannel, .integerStream, .bigEndianStream, .unpackedStream, .otherRateStream,
+                .createIOProc:
+                ["destroyAggregate", "destroyTap"]
             case .start, .microphoneChanged: ["stop", "destroyIOProc", "destroyAggregate", "destroyTap"]
             }
         }
 
         var error: (any Error)? {
             switch self {
-            case .integerFormat, .sampleRate, .missingChannel, .integerStream: MeetingSourceError.unusableFormat
+            case .integerFormat, .sampleRate, .missingChannel, .integerStream, .bigEndianStream, .unpackedStream, .otherRateStream:
+                MeetingSourceError.unusableFormat
             case .microphoneChanged: MeetingSourceFailure.microphoneChanged
             default: nil
             }
@@ -49,6 +53,13 @@ private final class FakeTapHardware: Sendable {
         /// Makes `createTap` wait, as a permission prompt does.
         var holdsSetup = false
         var setupTimedOut = false
+        var nonInterleaved = false
+        /// How long starting the device takes, on the fake clock.
+        var setupNanoseconds: UInt64 = 0
+        /// More cycles that arrive one at a time while earlier ones are being converted.
+        var cyclesDuringConversion = 0
+        /// Left long, so only `poll` drains.
+        var drainInterval = DispatchTimeInterval.seconds(3_600)
     }
 
     let state = Mutex(State())
@@ -61,6 +72,8 @@ private final class FakeTapHardware: Sendable {
         format.mFormatFlags = flags
         format.mBitsPerChannel = 32
         format.mChannelsPerFrame = channels
+        format.mBytesPerFrame = 4 * (flags & kAudioFormatFlagIsNonInterleaved != 0 ? 1 : channels)
+        format.mSampleRate = 48_000
         return format
     }
 
@@ -114,12 +127,23 @@ private final class FakeTapHardware: Sendable {
             sampleRate: { _ in self.failing == .sampleRate ? 0 : 48_000 },
             inputStreams: { _ in
                 if self.failing == .inputStreams { throw MeetingSourceError.coreAudio("inputStreams", -1) }
-                let flags = self.failing == .integerStream ? kAudioFormatFlagIsSignedInteger : kAudioFormatFlagIsFloat
-                let microphone = Self.format(channels: 2)
-                return self.failing == .missingChannel ? [microphone] : [microphone, Self.format(channels: 1, flags: flags)]
+                var flags = self.failing == .integerStream ? kAudioFormatFlagIsSignedInteger : kAudioFormatFlagIsFloat
+                if self.failing == .bigEndianStream { flags |= kAudioFormatFlagIsBigEndian }
+                if self.state.withLock({ $0.nonInterleaved }) { flags |= kAudioFormatFlagIsNonInterleaved }
+                let microphone = Self.format(channels: 2, flags: self.failing == .integerStream ? kAudioFormatFlagIsFloat : flags)
+                var tap = Self.format(channels: 1, flags: flags)
+                if self.failing == .unpackedStream { tap.mBytesPerFrame = 8 }
+                if self.failing == .otherRateStream { tap.mSampleRate = 44_100 }
+                return self.failing == .missingChannel ? [microphone] : [microphone, tap]
             },
             convert: { converters, input, body in
                 if self.state.withLock({ $0.conversionFails }) { return false }
+                let more = self.state.withLock { state -> MeetingAudioRing? in
+                    guard state.cyclesDuringConversion > 0 else { return nil }
+                    state.cyclesDuringConversion -= 1
+                    return state.ring
+                }
+                if let more { deliver(to: more, frames: 4_800, buffers: [[0.2, 0.4], [0.5]]) }
                 return converters.convert(input, body)
             },
             createIOProc: { _, ring in
@@ -131,6 +155,7 @@ private final class FakeTapHardware: Sendable {
                 if self.failing == .start { return -1 }
                 self.state.withLock {
                     $0.watchedBeforeStart = $0.changed != nil
+                    $0.now += $0.setupNanoseconds
                     if $0.failing == .microphoneChanged { $0.defaultInput = 8 }
                 }
                 return self.destroyed("start")
@@ -153,7 +178,8 @@ private final class FakeTapHardware: Sendable {
                     defaultInput: self.state.withLock { $0.defaultInput }, isAlive: true,
                     device: InputDevice(sampleRate: 48_000, channels: 2, id: id))
             },
-            now: { self.state.withLock { $0.now } })
+            now: { self.state.withLock { $0.now } },
+            drainInterval: state.withLock { $0.drainInterval })
     }
 }
 
@@ -354,6 +380,103 @@ struct MeetingTapSourceTests {
         hardware.state.withLock { $0.cycleDuringStop = true }
         source.stop()
         #expect(abs(delivered.samples.withLock { $0.count } - 1_600) <= 64)
+    }
+
+    @Test func theTimerDrainsByItself() async throws {
+        let hardware = FakeTapHardware()
+        hardware.state.withLock { $0.drainInterval = .milliseconds(1) }
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        let delivered = Delivered()
+        try await delivered.start(source)
+        defer { source.stop() }
+        deliver(to: try #require(hardware.ring), frames: 4_800, buffers: [[0.2, 0.4], [0.5]])
+        await pollUntil { delivered.samples.withLock { !$0.isEmpty } }
+    }
+
+    @Test func aDrainTakesOnlyWhatWasThereWhenItBegan() async throws {
+        let hardware = FakeTapHardware()
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        let delivered = Delivered()
+        try await delivered.start(source)
+        deliver(to: try #require(hardware.ring), frames: 4_800, buffers: [[0.2, 0.4], [0.5]])
+        hardware.state.withLock { $0.cyclesDuringConversion = 3 }
+
+        source.poll()
+        let first = delivered.samples.withLock { $0.count }
+        #expect(first > 0 && first <= 1_600)
+
+        // The last drain takes everything: the first cycle and the two that arrived while it was converted.
+        source.stop()
+        #expect(abs(delivered.samples.withLock { $0.count } - 4_800) <= 64)
+    }
+
+    @Test func aSlowSetupIsNotTakenForNoAudio() async throws {
+        let hardware = FakeTapHardware()
+        hardware.state.withLock { $0.setupNanoseconds = 20_000_000_000 }
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        let delivered = Delivered()
+        try await delivered.start(source)
+        defer { source.stop() }
+
+        source.poll()
+        hardware.state.withLock { $0.now += 4_900_000_000 }
+        source.poll()
+        #expect(delivered.failures.withLock { $0 } == [])
+        hardware.state.withLock { $0.now += 100_000_000 }
+        source.poll()
+        #expect(delivered.failures.withLock { $0 } == [.noAudio])
+    }
+
+    @Test func streamsThatArentInterleavedAreAccepted() async throws {
+        let hardware = FakeTapHardware()
+        hardware.state.withLock { $0.nonInterleaved = true }
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        try await Delivered().start(source)
+        source.stop()
+    }
+
+    @Test func aChangedMicrophonesUnreadAudioIsDroppedAndCounted() async throws {
+        let hardware = FakeTapHardware()
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        let delivered = Delivered()
+        try await delivered.start(source)
+        let ring = try #require(hardware.ring)
+        deliver(to: ring, frames: 48_000, buffers: [[0.2, 0.4], [0.5]])
+        source.poll()
+        let converted = delivered.samples.withLock { $0.count }
+        #expect(converted > 15_000)
+
+        deliver(to: ring, frames: 48_000, buffers: [[0.2, 0.4], [0.5]])
+        hardware.state.withLock { $0.defaultInput = 8 }
+        hardware.state.withLock { $0.changed }?()
+        source.poll()
+        deliver(to: ring, frames: 48_000, buffers: [[0.2, 0.4], [0.5]])
+        source.stop()
+
+        #expect(delivered.failures.withLock { $0 } == [.microphoneChanged])
+        // What was converted before is kept, with the resampler's tail, and nothing after it.
+        #expect(abs(delivered.samples.withLock { $0.count } - 16_000) <= 64)
+        #expect(source.lostSeconds == 2)
+    }
+
+    @Test @MainActor func aConversionFailingInTheLastDrainIsTheStopReason() async throws {
+        let hardware = FakeTapHardware()
+        let source = CoreAudioTapSource(driver: hardware.driver)
+        let recorder = makeRecorder(hardware, source, TestScratch.folder("meeting-last-drain"))
+        try await recorder.start(consented: true)
+        let ring = try #require(hardware.ring)
+        deliver(to: ring, frames: 4_800, buffers: [[0.2, 0.4], [0.5]])
+        source.poll()
+        deliver(to: ring, frames: 4_800, buffers: [[0.2, 0.4], [0.5]])
+        hardware.state.withLock { $0.conversionFails = true }
+
+        recorder.stop()
+
+        #expect(recorder.stopReason == .source(.conversionFailed))
+        guard case .saved = recorder.outcome else {
+            Issue.record("not saved")
+            return
+        }
     }
 
     @Test func aFailedConversionFailsTheSourceAndEndsDelivery() async throws {

@@ -14,6 +14,8 @@ final class FakeMeetingSource: MeetingAudioSource, @unchecked Sendable {
     /// Runs while `start` is still setting up.
     var duringStart: (@MainActor () async throws -> Void)?
     var lostSeconds: TimeInterval = 0
+    /// Reported by `stop`, as a failure in its last drain would be.
+    var failureOnStop: MeetingSourceFailure?
     /// Delivered by `stop`, like a resampler's tail.
     var held: [Float] = []
     private(set) var starts = 0
@@ -48,6 +50,8 @@ final class FakeMeetingSource: MeetingAudioSource, @unchecked Sendable {
         stops += 1
         if !held.isEmpty { send(held) }
         held = []
+        if let failureOnStop { fail(failureOnStop) }
+        failureOnStop = nil
         onSamples = nil
     }
 
@@ -81,12 +85,12 @@ private final class Meeting {
     var archive: AudioArchive { MeetingRecorder.archive(supportDirectory: folder) }
 
     /// The timer is left out of the way unless a test asks for it: ticks come from `pass`.
-    init(tickInterval: Duration = .seconds(3_600)) {
+    init(tickInterval: Duration = .seconds(3_600), makeID: (@MainActor () -> String)? = nil) {
         recorder = MeetingRecorder(
             source: source,
             screen: ScreenInterruptionObserver(workspaceCenter: workspace, distributedCenter: distributed, state: screenState),
             archive: archive, workspaceCenter: workspace, now: { [unowned self] in time }, freeBytes: { [unowned self] _ in free },
-            sleep: sleep, tickInterval: tickInterval)
+            sleep: sleep, tickInterval: tickInterval, makeID: makeID ?? { MeetingRecorder.defaultID(for: Date()) })
     }
 
     var files: [String] { (archive.listedFileNames() ?? []).sorted() }
@@ -261,15 +265,87 @@ struct MeetingRecorderTests {
         #expect(try meeting.savedSamples().count == 1)
     }
 
-    @Test func aTickFindsALockNobodyAnnounced() async throws {
+    @Test func aTickFindingALockNobodyAnnouncedSavesOnlyWhatWasWritten() async throws {
         let meeting = Meeting()
         try await meeting.recorder.start(consented: true)
         meeting.pass(1)
         meeting.screenState.locked = true
+        meeting.source.held = [0.3]
         meeting.pass(1)
 
         meeting.expectStopped(.screenAway)
-        #expect(try meeting.savedSamples().count == 2)
+        #expect(try meeting.savedSamples().count == 1)
+    }
+
+    @Test func aTaskAlreadyCancelledStartsNothing() async {
+        let meeting = Meeting()
+        // It inherits this test's actor, so it hasn't run yet.
+        let starting = Task { try await meeting.recorder.start(consented: true) }
+        starting.cancel()
+
+        await #expect(throws: CancellationError.self) { try await starting.value }
+
+        #expect(meeting.source.starts == 0 && meeting.recorder.state == .idle && meeting.sleep.begins == 0)
+        #expect(!FileManager.default.fileExists(atPath: meeting.folder.path))
+    }
+
+    @Test func aTaskCancelledDuringSetupLeavesNothing() async {
+        let meeting = Meeting()
+        meeting.source.duringStart = {
+            meeting.source.send([0.9])
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        let starting = Task { try await meeting.recorder.start(consented: true) }
+
+        await #expect(throws: CancellationError.self) { try await starting.value }
+
+        expectCancelled(meeting)
+    }
+
+    @Test func aFailureFromTheLastDeliveryIsTheStopReason() async throws {
+        let meeting = Meeting()
+        try await meeting.recorder.start(consented: true)
+        meeting.pass(1)
+        meeting.source.failureOnStop = .conversionFailed
+        meeting.recorder.stop()
+
+        meeting.expectStopped(.source(.conversionFailed))
+        #expect(try meeting.savedSamples().count == 1)
+    }
+
+    @Test func recordingsAreNamedForWhenTheyStarted() throws {
+        let gmt = try #require(TimeZone(identifier: "GMT"))
+        // 2026-12-29 11:05:23 GMT.
+        #expect(MeetingRecorder.defaultID(for: Date(timeIntervalSince1970: 1_798_542_323), timeZone: gmt) == "Meeting 2026-12-29 at 11.05.23")
+    }
+
+    @Test func theDefaultNameIsUsed() async throws {
+        let meeting = Meeting()
+        try await meeting.recorder.start(consented: true)
+        meeting.pass(1)
+        meeting.recorder.stop()
+        guard case .saved(let url) = meeting.recorder.outcome else {
+            Issue.record("not saved")
+            return
+        }
+        #expect(url.lastPathComponent.wholeMatch(of: /Meeting \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}\.wav/) != nil)
+    }
+
+    @Test func aTakenNameIsNumberedWhetherFinishedOrPartial() async throws {
+        let name = "Meeting 2026-12-29 at 11.05.23"
+        let meeting = Meeting(makeID: { name })
+        try meeting.archive.write(samples: [0.1], id: name)
+        try meeting.archive.appendPartial(samples: [0.1, 0.1], id: "\(name) 2")
+
+        try await meeting.recorder.start(consented: true)
+        meeting.pass(1, samples: [0.2, 0.2, 0.2])
+        #expect(try meeting.archive.partialIDs() == ["\(name) 2", "\(name) 3"])
+        meeting.recorder.stop()
+
+        #expect(meeting.recorder.outcome == .saved(meeting.archive.url(for: "\(name) 3")))
+        #expect(try meeting.archive.read(id: name).count == 1)
+        #expect(try meeting.archive.finishPartial(id: "\(name) 2")?.url.lastPathComponent == "\(name) 2.wav")
+        #expect(meeting.files == ["\(name) 2.wav", "\(name) 3.wav", "\(name).wav"])
     }
 
     @Test func saysHowMuchAudioWasLost() async throws {

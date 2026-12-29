@@ -271,6 +271,7 @@ private final class QuietInput: CaptureInputDriving {
         ]
         for error in errors { #expect(MeetingController.startFailureText(error)?.isEmpty == false) }
         #expect(MeetingController.startFailureText(MeetingRecorder.Refusal.alreadyRecording) == nil)
+        #expect(MeetingController.startFailureText(CancellationError()) == nil)
     }
 
     @Test func theSecondLineGrowsThePanelAndKeepsItsCorner() async {

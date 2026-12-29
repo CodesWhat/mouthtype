@@ -19,7 +19,7 @@ Copy or save the transcript before you quit, because that list is cleared when M
 
 ## Where the recordings are
 
-Recordings are WAV files in `~/Library/Application Support/Mouthtype/meetings/audio/`. Choose **Show Meeting Recordings** in the menu to open the folder. The item is there once you have a recording.
+Recordings are WAV files in `~/Library/Application Support/Mouthtype/meetings/audio/`, named for the date and time they started, like `Meeting 2026-12-29 at 11.05.23.wav`. Choose **Show Meeting Recordings** in the menu to open the folder. The item is there once you have a recording.
 
 A recording stays on your Mac until you delete it. The audio age and size limits don't apply to meetings. Delete the files in that folder, or use **Clear history…**, which removes every meeting recording along with your history.
 
