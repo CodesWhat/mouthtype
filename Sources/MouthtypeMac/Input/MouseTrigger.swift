@@ -39,15 +39,15 @@ enum MouseTriggerPreference {
     }
 }
 
-/// A press or release of the chosen button, copied out of the tap callback.
+/// A press or release of the chosen button, copied out of the tap callback, or of the trigger key.
 struct MouseSample: Equatable, Sendable {
     var isDown: Bool
     var flags: UInt64
     var timestamp: UInt64
 }
 
-/// Turns the chosen button's presses into the processor's Fn-held `KeyEvent`s, so the mouse follows the keyboard
-/// trigger's rules (minimum hold, double-tap lock, toggle, dirty-chord guards). Pure, so it is tested without a tap.
+/// Turns the chosen button's or the trigger key's presses into the processor's Fn-held `KeyEvent`s, so both follow the
+/// keyboard shortcut's rules (minimum hold, double-tap lock, toggle, dirty-chord guards). Pure, so it is tested without a tap.
 struct MouseInputMapper: Equatable {
     private(set) var held = false
 

@@ -19,6 +19,8 @@ struct InputChange {
     private let onSkinChanged: @MainActor (PillSkinKind) -> Void
     private let onRecordingModeChanged: @MainActor (RecordingMode) -> InputChange
     private let onMouseTriggerChanged: @MainActor (MouseTrigger) -> InputChange
+    private let onTriggerKeyChanged: @MainActor (TriggerKey) -> Void
+    private let readTriggerKeyState: @MainActor () -> TriggerKeyState
     private let onDictationLanguageChanged: @MainActor (DictationLanguageSetting) -> Void
     private let isRecording: @MainActor () -> Bool
     private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
@@ -211,6 +213,8 @@ struct InputChange {
     private(set) var recordingModeError: String?
     private(set) var mouseTrigger: MouseTrigger
     private(set) var mouseTriggerError: String?
+    private(set) var triggerKey: TriggerKey
+    private(set) var triggerKeyState: TriggerKeyState
     private(set) var recordingModeNotice: String?
     private(set) var mouseTriggerNotice: String?
     private(set) var dictationLanguage: DictationLanguageSetting
@@ -243,6 +247,8 @@ struct InputChange {
         onSkinChanged: @escaping @MainActor (PillSkinKind) -> Void = { _ in },
         onRecordingModeChanged: @escaping @MainActor (RecordingMode) -> InputChange = { _ in InputChange() },
         onMouseTriggerChanged: @escaping @MainActor (MouseTrigger) -> InputChange = { _ in InputChange() },
+        onTriggerKeyChanged: @escaping @MainActor (TriggerKey) -> Void = { _ in },
+        triggerKeyState: @escaping @MainActor () -> TriggerKeyState = { .off },
         onDictationLanguageChanged: @escaping @MainActor (DictationLanguageSetting) -> Void = { _ in },
         isRecording: @escaping @MainActor () -> Bool = { false },
         isDictationBusy: @escaping @MainActor () -> Bool = { false },
@@ -291,6 +297,8 @@ struct InputChange {
         self.onSkinChanged = onSkinChanged
         self.onRecordingModeChanged = onRecordingModeChanged
         self.onMouseTriggerChanged = onMouseTriggerChanged
+        self.onTriggerKeyChanged = onTriggerKeyChanged
+        readTriggerKeyState = triggerKeyState
         self.onDictationLanguageChanged = onDictationLanguageChanged
         self.isRecording = isRecording
         stats.achievements.toasts.isDictationBusy = isDictationBusy
@@ -307,6 +315,8 @@ struct InputChange {
         self.onBoostSavedWordsChanged = onBoostSavedWordsChanged
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
+        triggerKey = TriggerKeyPreference.current(defaults)
+        self.triggerKeyState = triggerKeyState()
         dictationLanguage = DictationLanguageSetting.load(defaults)
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
@@ -721,6 +731,8 @@ struct InputChange {
         font = TextFontPreference.current(defaults)
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
+        triggerKey = TriggerKeyPreference.current(defaults)
+        refreshTriggerKeyState()
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
         let savedList = DictationLanguageSetting.candidates(defaults: defaults)
@@ -799,6 +811,27 @@ struct InputChange {
         mouseTrigger = value
         mouseTriggerError = nil
         if wasRecording, change.cancelledTake { mouseTriggerNotice = Self.cancelledNotice }
+    }
+
+    func setTriggerKey(_ value: TriggerKey) {
+        TriggerKeyPreference.set(value, in: defaults)
+        triggerKey = value
+        onTriggerKeyChanged(value)
+        refreshTriggerKeyState()
+    }
+
+    /// The listener registers the key again on its own, as when the shortcut changes, and says so here.
+    func refreshTriggerKeyState() {
+        triggerKeyState = readTriggerKeyState()
+    }
+
+    /// Why the chosen key isn't listening, or nil.
+    var triggerKeyError: String? {
+        switch triggerKeyState {
+        case .clash: "Your dictation shortcut already uses \(triggerKey.displayName)."
+        case .refused: "macOS wouldn\u{2019}t give Mouthtype \(triggerKey.displayName). Choose another key."
+        case .off, .listening: nil
+        }
     }
 
     func updateAppStyles(_ change: (inout AppCleanupStyles) throws -> Void) {
