@@ -361,8 +361,10 @@ private struct HeldReads: SyncArea {
         try await a.idle()
         // Noticed at once, before any pass.
         #expect(String(decoding: a.contents()[SyncMemoryFile.fileName] ?? Data(), as: UTF8.self).contains("mouth type"))
+        // The name key and a setting are there already.
+        let sent = await server.items().count
         a.sleeper.fire(.seconds(4))
-        try await until { await server.items().count > 1 }
+        try await until("for the word to be sent") { await server.items().count > sent }
         try await a.idle()
         try await b.pass()
         #expect(b.wordList == ["mouth type": "Mouthtype"])
