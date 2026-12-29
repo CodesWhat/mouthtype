@@ -274,6 +274,31 @@ import Testing
         for key in PortableSettings.excluded.keys { #expect(fixture.saved[key] == nil, "\(key) was written") }
     }
 
+    @Test func theTriggerKeyIsSearchableAndStaysOnThisMac() throws {
+        let source = try Fixture()
+        defer { source.tearDown() }
+        let target = try Fixture()
+        defer { target.tearDown() }
+        let catalog = SettingsCatalog(model: source.model, actions: SettingsActions())
+        for query in ["pedal", "foot", "macro key", "F13", "f20"] {
+            #expect(catalog.search(query).contains { $0.id == .triggerKey }, "\(query)")
+        }
+
+        source.model.setTriggerKey(.f16)
+        let exported = try json(SettingsTransferEngine.export(from: source.model))
+        let settings = try #require(exported["settings"] as? [String: Any])
+        #expect(settings["input.mouseButton"] != nil)
+        #expect(!settings.keys.contains { $0.localizedCaseInsensitiveContains("triggerKey") })
+        #expect(!settings.values.contains { $0 as? String == "f16" })
+
+        let before = target.saved as NSDictionary
+        target.preview(try Fixture.file(settings: ["input.triggerKey": "f13", TriggerKeyPreference.key: "f13"]))
+        #expect(target.model.transfer.plan?.unknown == 2)
+        target.model.transfer.confirmImport()
+        #expect(target.saved as NSDictionary == before)
+        #expect(target.model.triggerKey == TriggerKey.none)
+    }
+
     // MARK: Spellings and phrases
 
     @Test func spellingsAndPhrasesOnlyAddAndSavedOnesWin() throws {
@@ -1101,5 +1126,20 @@ import Testing
         fixture.changeEverything()
         let listed = Set(PortableSettings.all.flatMap(\.keys)).union(PortableSettings.excluded.keys)
         #expect(Set(fixture.saved.keys).subtracting(listed).isEmpty, "\(Set(fixture.saved.keys).subtracting(listed).sorted())")
+    }
+
+    /// Only the user looking at the shelf marks its trophies seen.
+    @Test func anImportThatShowsTheShelfMarksNothingSeen() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let store = AchievementStore(defaults: fixture.defaults)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.defaults.set(["four_figures": "2026-10-01"], forKey: AchievementStore.earnedKey)
+        fixture.preview(try Fixture.file(settings: ["trophies.hideShelf": false]))
+        fixture.model.transfer.confirmImport()
+        #expect(!store.isShelfHidden && store.seen.isEmpty)
+        fixture.model.stats.achievements.setShelfHidden(true)
+        fixture.model.stats.achievements.setShelfHidden(false)
+        #expect(store.seen == ["four_figures"])
     }
 }

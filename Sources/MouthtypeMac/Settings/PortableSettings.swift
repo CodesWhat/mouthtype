@@ -63,6 +63,7 @@ import MouthtypeCore
             TextRetentionPreference.key: "Importing it could delete saved history.",
             HistoryPauseSetting.key: "Importing it could stop history being saved.",
             FnRemapCoordinator.preferenceKey: "Changes the keyboard system-wide.",
+            TriggerKeyPreference.key: "A file must not arm a recording key.",
             FnRemap.markerKey: "State of the system-wide keyboard remap.",
             FnRemap.originalKey: "State of the system-wide keyboard remap.",
             FnRemap.originalWasUnsetKey: "State of the system-wide keyboard remap.",
@@ -820,7 +821,7 @@ import MouthtypeCore
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
             toggle(
                 "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,
-                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1) }),
+                read: { AchievementStore(defaults: $0).isShelfHidden }, set: { $0.stats.achievements.setShelfHidden($1, isSeen: false) }),
         ]
     }
 

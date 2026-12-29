@@ -405,6 +405,23 @@ private struct Rig {
         #expect(rig.state.notices == ["Couldn't update the dictionary"])
         await rig.settle { rig.store.accepted == [nil] && rig.traces.contains("offer ended: replaced") }
         #expect(try String(contentsOf: rig.ledger.url, encoding: .utf8).contains(#""declines" : 0"#))
+        #expect(rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"), "no hour's wait to be asked again")
+    }
+
+    @Test func aBusySaveKeepsThePairsDeclinesThroughThePrune() async throws {
+        let rig = Rig()
+        rig.ledger.recordDecline(.remember, heard: "Hove", corrected: "Hov")
+        rig.ledger.recordDecline(.remember, heard: "Hove", corrected: "Hov")
+        rig.paste()
+        await rig.editAndWait()
+        let card = try #require(rig.cards.presented.first)
+        let held = try HeldLock(rig.dictionary.url.deletingLastPathComponent())
+        #expect(rig.cards.onOfferAccepted?(card) == false)
+        held.release()
+        rig.cards.onOfferResolved?(card, .declined)
+        rig.ledger.pruneOffers(olderThan: rig.clock.now().addingTimeInterval(-24 * 60 * 60))
+        #expect(try String(contentsOf: rig.ledger.url, encoding: .utf8).contains(#""declines" : 2"#))
+        #expect(rig.ledger.canOffer(.remember, heard: "Hove", corrected: "Hov"))
     }
 
     @Test func notNowSavesNothingAndCountsAgainstThePair() async throws {

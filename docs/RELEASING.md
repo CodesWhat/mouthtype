@@ -109,6 +109,14 @@ gh attestation verify Mouthtype-X.Y.Z-macos-arm64.dmg --repo CodesWhat/mouthtype
 
 To backfill an older release, dispatch `release-sign.yml` from `main` with its tag. Dispatch only works once the file is on `main`.
 
+## iCloud provisioning profile
+
+CloudKit entitlements are restricted: macOS kills an app that claims them without a matching embedded provisioning profile. Set `MOUTHTYPE_PROVISION_PROFILE` to a Developer ID profile to build with them, including when running `scripts/package-release.py`. Without it the build has no profile and no iCloud entitlements. Keep the file outside the repository.
+
+`scripts/build-app.sh` checks a private copy of the profile with `scripts/icloud-entitlements.py` before compiling: expiry, team `3524374A2S`, app ID `com.codeswhat.mouthtype`, container `iCloud.com.codeswhat.mouthtype`, CloudKit, the environment and the signing certificate. That copy becomes `Contents/embedded.provisionprofile`, and the app is signed with the added entitlements. Every signing step uses the SHA-1 of the certificate that was checked. Without `MOUTHTYPE_SIGN_IDENTITY`, that is the latest-expiring Developer ID identity in the keychain that the profile lists. `MOUTHTYPE_ICLOUD_ENVIRONMENT` defaults to `Production`. The packaging helper refuses an app that has only one of the profile and the iCloud entitlements, or that isn't set to Production.
+
+The profile expires. The check warns when fewer than 60 days are left and refuses an expired one. Then generate a new Developer ID profile for the same app ID in the Apple developer account, download it and point the variable at it. Do the same after changing the signing certificate.
+
 ## Signing and Sparkle
 
 Sparkle is pinned in `Package.swift` and `Package.resolved`. The app carries its framework, nested signed helpers and `@executable_path/../Frameworks` runpath. `scripts/build-app.sh` signs helpers inside out with the same Developer ID as the app. The feed URL and public key live in `packaging/Info.plist`. The dedicated Sparkle signing key stays in Keychain under account `com.codeswhat.mouthtype`. Back up that Keychain through the owner’s normal secure backup process.

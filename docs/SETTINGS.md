@@ -119,7 +119,7 @@ Once there's history, **Save picture…** under the page saves a 1200 by 630 PNG
 
 ## General
 
-**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it) and Mouse button. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them. It also has Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
+**General** (Settings modal) contains the dictation shortcut, Recording behavior, Language, Match keyboard (its own switch, which starts each take in your keyboard's language when Mouthtype supports it), Mouse button and Pedal or key. While Language is Auto-detect, an Auto-detect languages menu picks which languages it chooses among. It starts as your Mac's preferred languages plus English, and a list you save replaces them. It also has Recording sounds, Live words and Quiet other audio. **Microphone** (its own page, right after General) holds the microphone picker, Refresh inputs and the priority list. **Mac** holds Launch at login, Show in Dock and the update settings. The cleanup level lives on the Style page (Cleanup tab).
 
 ### Shortcut and recording behavior
 
@@ -131,13 +131,13 @@ Choose **Hold to talk** or **Press to toggle** under Recording behavior beside t
 - Toggle starts on one press, ignores release while you speak and finishes on the next press.
 - Your chosen key stays the same.
 - Caps Lock keeps its existing toggle behavior in either mode; its system state may also change.
-- <kbd>Escape</kbd> cancels unless Escape itself is your chosen shortcut. Use Cancel Dictation in the menu in that case.
+- <kbd>Escape</kbd> cancels unless Escape itself is your chosen shortcut. Use Cancel Dictation in the menu in that case. Without Accessibility, <kbd>Escape</kbd> on its own still cancels when your shortcut is Escape with ⌘, ⌥ or ⌃.
 - The pill and menu retain Stop and Cancel. Once the take is processing, clicking the pill cancels it, and so does Escape.
 
 > [!NOTE]
 > Changing behavior cancels an active recording instead of inserting it, and Settings says so under the row when it happens. If the listener cannot change mode, the previous mode remains saved and Settings shows the error.
 
-Without Accessibility access, the shortcut still works when it's a key with ⌘, ⌥ or ⌃, or a function key alone, and the take is normally left on the clipboard for you to paste with ⌘V. Fn, Caps Lock and a modifier key by itself need the access, and the recorder won't save one without it. <kbd>Escape</kbd> cancels only while you're recording, and the mouse button and Space to lock are off until you allow access. **Start Dictation** in the menu starts a take either way.
+Without Accessibility access, the shortcut still works when it's a key with ⌘, ⌥ or ⌃, or a function key alone, and the take is normally left on the clipboard for you to paste with ⌘V. Fn, Caps Lock and a modifier key by itself need the access, and the recorder won't save one without it. <kbd>Escape</kbd> cancels only while you're recording, and the mouse button and Space to lock are off until you allow access. A pedal or key still works while macOS can hold your shortcut this way. **Start Dictation** in the menu starts a take either way.
 
 ### Mouse button
 
@@ -149,6 +149,18 @@ Without Accessibility access, the shortcut still works when it's a key with ⌘,
 - While it is set, Mouthtype consumes only that button's presses, releases and drags, so the button no longer reaches other apps. Left and right clicks, scrolling and every other button are untouched, and with None nothing is listened to.
 - It uses the Accessibility permission Mouthtype already needs for the shortcut. No new permission is requested.
 - Changing the button cancels an active recording, and Settings says so under the row when it happens. If the listener cannot start, the previous choice remains saved and Settings shows the error.
+
+### Pedal or key
+
+**Pedal or key** (None, F13, F14, F15, F16, F17, F18 or F20) sits under Mouse button and is None by default. Set your foot pedal or macro key to send one of these in its own software, then pick the same key here. It dictates like the shortcut, in whichever recording behavior you chose, and Fn or your own shortcut keeps working.
+
+- Hold, double-tap and toggle work as they do with the shortcut. <kbd>Escape</kbd> cancels, <kbd>Space</kbd> locks a hold, and another key typed early in a hold discards it.
+- While you hold the shortcut, the mouse button or this key, presses of the other two do nothing. A hands-free recording ends with a press of any of them.
+- A double-tap has to be two taps of the same one.
+- It needs no new permission. macOS reports only the key you chose.
+- If your dictation shortcut is already that key, alone or with Fn, or macOS won't register it, Settings says so under the row and your shortcut keeps working.
+- Changing the key doesn't cancel a recording. If you're holding it, the change waits until you let go or the take ends.
+- The choice stays on this Mac. It isn't in the settings file.
 
 ### Microphone
 
@@ -416,6 +428,7 @@ It doesn't hold these, and importing a file that names them changes nothing:
 | Audio and history retention, Pause history | Importing them could delete history or stop saving it. |
 | Remap Fn to hide the emoji picker | It changes the keyboard for the whole system. |
 | Microphone choice and priority | It's this Mac's hardware. |
+| Pedal or key | A file mustn't arm a recording key. |
 | Permissions, setup, achievement progress and your typing speed | They belong to this Mac. |
 
 History, audio, transcripts, stats, device names and file paths are never in the file. Launch at login and update checks are macOS and updater settings, so they aren't in it either. The file does hold your instructions, app and website rules, dictionary and phrases as plain text, so treat it like any other document with that in it.

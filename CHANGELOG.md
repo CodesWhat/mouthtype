@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Save a picture of your stats on Mac. **Save picture…** at the foot of Stats makes a PNG with your numbers and none of your words.
+- On Mac, dictate with a foot pedal or macro key that sends F13 to F18 or F20, while Fn or your shortcut keeps working. Choose it under Settings > General > Pedal or key.
 
 ### Changed
 
@@ -29,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
+- On Mac, a mouse button press now stops a hands-free take while you're still holding Fn or your shortcut.
+- On Mac, with Caps Lock as your shortcut, double-tapping the mouse button now starts hands-free recording.
+- On Mac without Accessibility, Escape on its own now cancels a take when your shortcut is Escape with Command, Option or Control.
+- On Mac, spoken send phrases you've typed are saved when you leave the page or turn spoken send off.
+- On Mac, importing a settings file that shows your trophies no longer marks them all as seen.
+- On Mac, if your word list is busy when you undo a spelling suggestion, you get the full time to try again.
+- On Mac, a learned correction that couldn't be saved because your word list was busy can be offered again without an hour's wait.
 - On Mac, an app that comes under two IDs, such as Microsoft Teams, can't end up in two Style contexts when you add it to one.
 - On Mac, Style instructions you're still typing stay when the saved ones change somewhere else.
 - On Mac, a speech model that failed to load once could be deleted, so dictation stopped working until you were online.

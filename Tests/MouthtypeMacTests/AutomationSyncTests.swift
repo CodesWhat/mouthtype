@@ -34,7 +34,7 @@ import MouthtypeCore
         for mode in [RecordingMode.hold, .toggle] {
             let service = service(mode)
             defer { service.stop() }
-            service.adoptLockedRecording()
+            service.adoptLockedRecording(startedAt: 0)
             let tapWanted = service.shared.recording.load(ordering: .relaxed)
             #expect(tapWanted)
             service.process(.init(kind: .flagsChanged, keyCode: 63, flags: fn, timestamp: 1_000_000))
@@ -46,7 +46,7 @@ import MouthtypeCore
     @Test(.timeLimit(.minutes(1))) func escapeCancelsAnAdoptedRecording() async {
         let service = service(.hold)
         defer { service.stop() }
-        service.adoptLockedRecording()
+        service.adoptLockedRecording(startedAt: 0)
         service.process(.init(kind: .keyDown, keyCode: 53, flags: 0, timestamp: 5))
         #expect(await events(service, count: 1) == [.cancelled(reason: .escape)])
     }
@@ -80,7 +80,7 @@ import MouthtypeCore
     @Test func releasingTheLockLetsTheNextPressStartFresh() async {
         let service = service(.hold)
         defer { service.stop() }
-        service.adoptLockedRecording()
+        service.adoptLockedRecording(startedAt: 0)
         service.releaseLock()
         service.process(.init(kind: .flagsChanged, keyCode: 63, flags: fn, timestamp: 1_000_000))
         #expect(await events(service, count: 1) == [.pressed(at: 1_000_000)])
@@ -90,7 +90,7 @@ import MouthtypeCore
         let service = service(.hold)
         defer { service.stop() }
         service.process(.init(kind: .flagsChanged, keyCode: 63, flags: fn, timestamp: 1_000_000))
-        service.adoptLockedRecording()
+        service.adoptLockedRecording(startedAt: 0)
         service.process(.init(kind: .flagsChanged, keyCode: 63, flags: 0, timestamp: 20_000_000))
         service.process(.init(kind: .flagsChanged, keyCode: 63, flags: fn, timestamp: 900_000_000))
         #expect(await events(service, count: 2) == [.pressed(at: 1_000_000), .released(at: 900_000_000)])

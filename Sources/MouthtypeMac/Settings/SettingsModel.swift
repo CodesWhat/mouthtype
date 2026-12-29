@@ -19,6 +19,8 @@ struct InputChange {
     private let onSkinChanged: @MainActor (PillSkinKind) -> Void
     private let onRecordingModeChanged: @MainActor (RecordingMode) -> InputChange
     private let onMouseTriggerChanged: @MainActor (MouseTrigger) -> InputChange
+    private let onTriggerKeyChanged: @MainActor (TriggerKey) -> Void
+    private let readTriggerKeyState: @MainActor () -> TriggerKeyState
     private let onDictationLanguageChanged: @MainActor (DictationLanguageSetting) -> Void
     private let isRecording: @MainActor () -> Bool
     private let onQuietOtherAudioChanged: @MainActor (QuietAudioMode) -> Void
@@ -72,6 +74,13 @@ struct InputChange {
     @ObservationIgnored private var draftsStarted = 0
     /// Counts the style edits that couldn't be saved. `appStylesError` can still show an earlier one's.
     @ObservationIgnored private var refusedStyleEdits = 0
+    /// What's typed in the spoken send phrases field and not saved yet. Here and not in the view, so an import or sync waits for it.
+    var spokenSendDraft: String?
+    /// False while spoken send is off, which hides the field.
+    var hasSpokenSendDraft: Bool {
+        guard spokenSendEnabled, let spokenSendDraft else { return false }
+        return SendAfterInsertSettings.phrases(typed: spokenSendDraft) != spokenSendPhrases
+    }
     var unsavedInstructions: Set<String> { Set(instructionDrafts.filter(\.value.isChange).keys) }
     /// The editor whose row Style should open, after Keep Editing.
     var revealedInstructions: String?
@@ -97,6 +106,9 @@ struct InputChange {
 
     /// Forgets the drafts saving wouldn't change anything with, for `editor` or for all of them.
     func dropUnchangedDrafts(_ editor: String? = nil) {
+        if editor == nil, let draft = spokenSendDraft, SendAfterInsertSettings.phrases(typed: draft) == spokenSendPhrases {
+            spokenSendDraft = nil
+        }
         instructionDrafts = instructionDrafts.filter { $0.value.isChange || (editor != nil && $0.key != editor) }
     }
 
@@ -201,6 +213,8 @@ struct InputChange {
     private(set) var recordingModeError: String?
     private(set) var mouseTrigger: MouseTrigger
     private(set) var mouseTriggerError: String?
+    private(set) var triggerKey: TriggerKey
+    private(set) var triggerKeyState: TriggerKeyState
     private(set) var recordingModeNotice: String?
     private(set) var mouseTriggerNotice: String?
     private(set) var dictationLanguage: DictationLanguageSetting
@@ -233,6 +247,8 @@ struct InputChange {
         onSkinChanged: @escaping @MainActor (PillSkinKind) -> Void = { _ in },
         onRecordingModeChanged: @escaping @MainActor (RecordingMode) -> InputChange = { _ in InputChange() },
         onMouseTriggerChanged: @escaping @MainActor (MouseTrigger) -> InputChange = { _ in InputChange() },
+        onTriggerKeyChanged: @escaping @MainActor (TriggerKey) -> Void = { _ in },
+        triggerKeyState: @escaping @MainActor () -> TriggerKeyState = { .off },
         onDictationLanguageChanged: @escaping @MainActor (DictationLanguageSetting) -> Void = { _ in },
         isRecording: @escaping @MainActor () -> Bool = { false },
         isDictationBusy: @escaping @MainActor () -> Bool = { false },
@@ -281,6 +297,8 @@ struct InputChange {
         self.onSkinChanged = onSkinChanged
         self.onRecordingModeChanged = onRecordingModeChanged
         self.onMouseTriggerChanged = onMouseTriggerChanged
+        self.onTriggerKeyChanged = onTriggerKeyChanged
+        readTriggerKeyState = triggerKeyState
         self.onDictationLanguageChanged = onDictationLanguageChanged
         self.isRecording = isRecording
         stats.achievements.toasts.isDictationBusy = isDictationBusy
@@ -297,6 +315,8 @@ struct InputChange {
         self.onBoostSavedWordsChanged = onBoostSavedWordsChanged
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
+        triggerKey = TriggerKeyPreference.current(defaults)
+        self.triggerKeyState = triggerKeyState()
         dictationLanguage = DictationLanguageSetting.load(defaults)
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         autoDetectLanguages = DictationLanguageSetting.candidates(defaults: defaults)
@@ -320,6 +340,13 @@ struct InputChange {
         case spelling, phrase, customTransform
         /// Cleanup instructions, with where they are.
         case instructions(String)
+    }
+
+    /// A word, phrase or transform is open in its editor or has unsaved changes. For sync, which should leave the libraries alone
+    /// and hold its notices while this is true.
+    var isEditingLibrary: Bool {
+        spellings.map { $0.isEditing || $0.isDirty } == true || phrases.map { $0.isEditing || $0.isDirty } == true
+            || customTransforms.map { $0.isEditing || $0.isDirty } == true
     }
 
     /// The draft closing or quitting would lose, if any.
@@ -704,12 +731,17 @@ struct InputChange {
         font = TextFontPreference.current(defaults)
         recordingMode = RecordingModePreference.current(defaults)
         mouseTrigger = MouseTriggerPreference.current(defaults)
+        triggerKey = TriggerKeyPreference.current(defaults)
+        refreshTriggerKeyState()
         matchKeyboardLanguage = MatchKeyboardLanguageSetting.isEnabled(defaults)
         let savedLanguage = DictationLanguageSetting.load(defaults)
-        if savedLanguage != dictationLanguage {
-            dictationLanguage = savedLanguage
-            onDictationLanguageChanged(savedLanguage)
-        }
+        let savedList = DictationLanguageSetting.candidates(defaults: defaults)
+        // The list matters to the engine only where it decides whether Whisper is needed, so other list changes tell nobody.
+        let engineChanged = savedLanguage.usesWhisper(candidates: savedList) != dictationLanguage.usesWhisper(candidates: autoDetectLanguages)
+        let languageChanged = savedLanguage != dictationLanguage
+        dictationLanguage = savedLanguage
+        autoDetectLanguages = savedList
+        if languageChanged || engineChanged { onDictationLanguageChanged(savedLanguage) }
         fontOverrides = TextFontOverrides.load(defaults)
         FontRegistry.ensureRegistered()
         fontFamilies = FontFamilyCache.families()
@@ -779,6 +811,27 @@ struct InputChange {
         mouseTrigger = value
         mouseTriggerError = nil
         if wasRecording, change.cancelledTake { mouseTriggerNotice = Self.cancelledNotice }
+    }
+
+    func setTriggerKey(_ value: TriggerKey) {
+        TriggerKeyPreference.set(value, in: defaults)
+        triggerKey = value
+        onTriggerKeyChanged(value)
+        refreshTriggerKeyState()
+    }
+
+    /// The listener registers the key again on its own, as when the shortcut changes, and says so here.
+    func refreshTriggerKeyState() {
+        triggerKeyState = readTriggerKeyState()
+    }
+
+    /// Why the chosen key isn't listening, or nil.
+    var triggerKeyError: String? {
+        switch triggerKeyState {
+        case .clash: "Your dictation shortcut already uses \(triggerKey.displayName)."
+        case .refused: "macOS wouldn\u{2019}t give Mouthtype \(triggerKey.displayName). Choose another key."
+        case .off, .listening: nil
+        }
     }
 
     func updateAppStyles(_ change: (inout AppCleanupStyles) throws -> Void) {
@@ -1092,7 +1145,22 @@ struct InputChange {
         spokenToneEnabled = enabled
     }
 
+    /// The switch in Settings. Turning it off saves what was typed, as leaving the field does.
+    func switchSpokenSend(_ enabled: Bool) {
+        if !enabled { commitSpokenSendDraft() }
+        setSpokenSendEnabled(enabled)
+    }
+
+    /// Saves what's typed in the spoken send phrases field, if anything is.
+    func commitSpokenSendDraft() {
+        guard let draft = spokenSendDraft else { return }
+        setSpokenSendPhrases(draft)
+        spokenSendDraft = nil
+    }
+
+    /// What an import or sync calls. Turning it off drops what was typed, or that would show over a value that arrives meanwhile.
     func setSpokenSendEnabled(_ enabled: Bool) {
+        if !enabled { spokenSendDraft = nil }
         SendAfterInsertSettings(defaults: defaults).spokenSendEnabled = enabled
         spokenSendEnabled = enabled
     }

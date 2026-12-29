@@ -59,8 +59,9 @@ enum TextFontPreference {
         case .serif: defaults.set("serif", forKey: key)
         case .mono: defaults.set("mono", forKey: key)
         case .custom(let family):
-            defaults.set("custom", forKey: key)
+            // The family first, so nothing reads "custom" with the old one.
             defaults.set(family, forKey: familyKey)
+            defaults.set("custom", forKey: key)
         }
         NotificationCenter.default.post(name: Typography.didChange, object: nil)
     }

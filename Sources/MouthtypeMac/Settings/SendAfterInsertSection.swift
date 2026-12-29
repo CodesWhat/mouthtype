@@ -5,7 +5,6 @@ import SwiftUI
 struct SendAfterInsertSection: View {
     @Environment(\.designReading) private var reading
     @Bindable var model: SettingsModel
-    @State private var phraseDraft: String?
     @FocusState private var phrasesFocused: Bool
 
     var body: some View {
@@ -29,7 +28,7 @@ struct SendAfterInsertSection: View {
         }.id(AdvancedSection.send)
         SettingsSection(title: "Send by voice") {
             SettingsToggleRow(
-                .spokenSend, isOn: Binding(get: { model.spokenSendEnabled }, set: { model.setSpokenSendEnabled($0) }),
+                .spokenSend, isOn: Binding(get: { model.spokenSendEnabled }, set: { model.switchSpokenSend($0) }),
                 identifier: "settings-spoken-send")
             if model.spokenSendEnabled {
                 SettingsRow(.spokenPhrases) {
@@ -40,17 +39,15 @@ struct SendAfterInsertSection: View {
                 }
             }
         }.id(AdvancedSection.voice)
+            // Leaving the page saves what was typed, as leaving the field does. A draft left behind would hold back imports and sync.
+            .onDisappear { model.commitSpokenSendDraft() }
     }
 
     private var phraseBinding: Binding<String> {
-        Binding(get: { phraseDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { phraseDraft = $0 })
+        Binding(get: { model.spokenSendDraft ?? model.spokenSendPhrases.joined(separator: ", ") }, set: { model.spokenSendDraft = $0 })
     }
 
-    private func commitPhrases() {
-        guard let draft = phraseDraft else { return }
-        model.setSpokenSendPhrases(draft)
-        phraseDraft = nil
-    }
+    private func commitPhrases() { model.commitSpokenSendDraft() }
 
     private var addButton: some View {
         Button("Add app…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
