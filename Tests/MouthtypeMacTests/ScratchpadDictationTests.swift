@@ -16,6 +16,8 @@ private enum Place: String, Sendable {
     case pad, notes, password, unread
     /// The pad with focus, where Accessibility can't name a field.
     case blindPad
+    /// The pad still key, over a readable element that is no text field and isn't marked secure.
+    case containerOverPad
     /// Another app's password panel holding the keyboard while AppKit still calls the pad key.
     case panelOverPad
 
@@ -30,6 +32,9 @@ private enum Place: String, Sendable {
                 pid: 8, bundleID: "com.apple.Safari", appName: "Safari", role: "AXTextField", isSecure: true, element: element(8))
         case .blindPad: FocusSnapshot(pid: ownPID, bundleID: "com.codeswhat.mouthtype", appName: "Mouthtype")
         case .unread: FocusSnapshot(pid: 9, bundleID: "com.apple.Terminal", appName: "Terminal", lookupFailed: true)
+        case .containerOverPad:
+            FocusSnapshot(
+                pid: ownPID, bundleID: "com.codeswhat.mouthtype", appName: "Mouthtype", role: "AXGroup", element: element(8))
         case .panelOverPad:
             FocusSnapshot(
                 pid: ownPID, bundleID: "com.codeswhat.mouthtype", appName: "Mouthtype", role: "AXTextField", isSecure: true,
@@ -37,12 +42,19 @@ private enum Place: String, Sendable {
         }
     }
 
-    var padHasKey: Bool { self == .pad || self == .panelOverPad || self == .blindPad }
+    var padHasKey: Bool { self == .pad || self == .panelOverPad || self == .blindPad || self == .containerOverPad }
 }
 
 @MainActor private final class Desktop: FocusReading {
     var place = Place.notes
     var isSecureInputEnabled = false
+    var trusted = true
+    /// As the real key-up read, which has no role.
+    func identitySnapshot() -> FocusSnapshot {
+        var read = place.snapshot
+        read.role = nil
+        return read
+    }
     func snapshot() -> FocusSnapshot { place.snapshot }
     func snapshotApplication() -> FocusSnapshot {
         let now = place.snapshot
@@ -69,6 +81,7 @@ private enum Place: String, Sendable {
 }
 
 @MainActor private final class Capture: DictationCapturing {
+    var onInterrupted: (@MainActor () -> Void)?
     func start(keyDownAtNanos: UInt64) async throws {}
     func stop() async throws -> CapturedAudio {
         let samples = [Float](repeating: 0, count: 8_000) + (0..<16_000).map { 0.3 * sin(Float($0) * 0.2) }
@@ -137,6 +150,8 @@ private final class Screen: ScreenStateReading {
 /// The real controller, inserter, pad, store, archive and hook, over a fake desktop and a private pasteboard.
 @MainActor private final class Rig {
     let desktop = Desktop()
+    let capture = Capture()
+    let locks = NotificationCenter()
     let keys = Keys()
     let engine = Engine()
     let pill = Pill()
@@ -154,7 +169,7 @@ private final class Screen: ScreenStateReading {
     let clock = SystemDictationClock()
     var events: [TakeEvent] = []
 
-    init(spokenSend: SpokenSend? = nil) throws {
+    init(spokenSend: SpokenSend? = nil, typing: Bool = false) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         store = try TranscriptStore(url: directory.appendingPathComponent("mouthtype.sqlite"))
         archive = AudioArchive(supportDirectory: directory)
@@ -166,7 +181,8 @@ private final class Screen: ScreenStateReading {
         window.isReleasedWhenClosed = false
         window.contentView = pad.scrollView
         inserter = TextInserter(
-            focus: desktop, pasteboard: SystemPasteboard(board), poster: keys, keys: keys, schedule: { _, _ in }, isTrusted: { true })
+            focus: desktop, pasteboard: SystemPasteboard(board), poster: keys, keys: keys, schedule: { _, _ in },
+            typesInsteadOfPaste: { _ in typing }, isTrusted: { desktop.trusted })
         var pipeline = DictationPipeline(store: TranscriptStoreWriter(store: store), archive: archive, engine: engine, clock: clock)
         pipeline.settings = { CleanupSettings() }
         pipeline.appStyles = { AppCleanupStyles() }
@@ -174,10 +190,10 @@ private final class Screen: ScreenStateReading {
         pipeline.historyPaused = { false }
         pipeline.boostSavedWords = { false }
         controller = DictationController(
-            capture: Capture(), engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: Sounds(), clock: clock,
+            capture: capture, engine: engine, pipeline: pipeline, inserter: inserter, pill: pill, sounds: Sounds(), clock: clock,
             cards: cards, prepareSendTarget: { _ in nil }, spokenSend: { spokenSend }, spokenTone: { nil },
             screenInterruptions: ScreenInterruptionObserver(
-                workspaceCenter: NotificationCenter(), distributedCenter: NotificationCenter(), state: screen),
+                workspaceCenter: NotificationCenter(), distributedCenter: locks, state: screen),
             scratchpad: pad)
         let defaults = TestDefaults.make("scratchpad-hook")
         defaults.set("/usr/bin/true", forKey: DictationHook.pathKey)
@@ -209,6 +225,20 @@ private final class Screen: ScreenStateReading {
         await press(pressed)
         await release(released)
         await controller.waitForProcessing()
+    }
+
+    /// Ends the recording without a release, by Escape or by losing the microphone.
+    func stopWithoutRelease(_ how: String) async {
+        if how == "undo" {
+            await controller.handle(.cancelled(reason: .escape))
+        } else {
+            capture.onInterrupted?()
+            await pollUntil { cards.presented.contains { if case .micDisconnected = $0.kind { true } else { false } } }
+        }
+    }
+
+    func runAgain(_ how: String) async {
+        if how == "undo" { await controller.undoCancel() } else { await controller.insertInterrupted() }
     }
 
     var row: DictationRecord? {
@@ -243,6 +273,7 @@ private final class Screen: ScreenStateReading {
     @Test(arguments: [
         ["password", "pad"], ["pad", "password"], ["panelOverPad", "pad"], ["pad", "panelOverPad"], ["pad", "unread", "secureInput"],
         ["unread", "pad", "secureInput"], ["pad", "blindPad", "secureInput"], ["blindPad", "pad", "secureInput"],
+        ["pad", "containerOverPad", "secureInput"], ["containerOverPad", "pad", "secureInput"],
     ])
     func aPasswordTakeAroundThePadAppearsNowhere(take: [String]) async throws {
         let rig = try Rig()
@@ -282,6 +313,97 @@ private final class Screen: ScreenStateReading {
         rig.desktop.isSecureInputEnabled = true
         await rig.dictate()
         #expect(rig.pad.textView.string == "Hello world.")
+    }
+
+    @Test(arguments: ["undo", "insert", "quit"])
+    func aTakeStoppedInAPasswordFieldKeepsNothing(how: String) async throws {
+        let rig = try Rig()
+        let untouched = rig.board.changeCount
+        rig.engine.texts = [sentinel]
+        await rig.press(.notes)
+        rig.focus(.password)
+        if how == "quit" {
+            #expect(await rig.controller.prepareForTermination())
+        } else {
+            await rig.stopWithoutRelease(how)
+            // Run again from an ordinary field.
+            rig.focus(.notes)
+            await rig.runAgain(how)
+            #expect(rig.cards.presented.last == .secureDiscarded)
+        }
+        let row = try #require(try rig.row)
+        #expect(row.rawText == nil && row.detText == nil && row.finalText == nil && row.isSecure == true)
+        #expect(try rig.store.recentTakes(limit: 10, query: sentinel).isEmpty)
+        #expect(rig.audioFiles.isEmpty)
+        #expect(rig.keys.posted.isEmpty && rig.board.changeCount == untouched && rig.inserter.lastDelivered == nil)
+    }
+
+    @Test(arguments: ["undo", "insert"], [true, false])
+    func aTakeRunAgainAfterClearOrCloseWaitsOnACard(how: String, cleared: Bool) async throws {
+        let rig = try Rig()
+        #expect(rig.pad.insert("Kept."))
+        await rig.press(.pad)
+        await rig.stopWithoutRelease(how)
+        if cleared { rig.pad.clear() } else { rig.pad.closed() }
+        rig.focus(.pad)
+        await rig.runAgain(how)
+        #expect(rig.pad.textView.string == (cleared ? "" : "Kept."))
+        #expect(rig.cards.presented.last == .pasteFailed("Hello world."))
+        #expect(rig.keys.posted.isEmpty)
+    }
+
+    @Test(arguments: ["undo", "insert"], ["pad", "notes"])
+    func aLockWhileATakeRunsAgainHoldsIt(how: String, place: String) async throws {
+        let rig = try Rig()
+        let target = try #require(Place(rawValue: place))
+        await rig.press(target)
+        await rig.stopWithoutRelease(how)
+        rig.engine.holds = 1
+        let run = Task { await rig.runAgain(how) }
+        await pollUntil { rig.engine.waiting == 1 }
+        rig.locks.post(name: ScreenInterruptionObserver.screenLocked, object: nil)
+        rig.locks.post(name: ScreenInterruptionObserver.screenUnlocked, object: nil)
+        rig.engine.release()
+        await run.value
+        #expect(rig.pad.textView.string.isEmpty && rig.keys.posted.isEmpty)
+        #expect(rig.cards.presented.last?.transcript == "Hello world.")
+    }
+
+    @Test func releasedInThePadWithoutAccessibilityStillGoesToTheClipboard() async throws {
+        let rig = try Rig()
+        rig.desktop.trusted = false
+        await rig.dictate(.notes, .pad)
+        #expect(rig.board.string(forType: .string) == "Hello world.")
+        #expect(rig.pad.textView.string.isEmpty && rig.keys.posted.isEmpty)
+        #expect(try rig.row?.insertMethod == "clipboard only")
+    }
+
+    @Test func pressedInThePadWithoutAccessibilityLeavesTheClipboardAlone() async throws {
+        let rig = try Rig()
+        rig.desktop.trusted = false
+        let untouched = rig.board.changeCount
+        await rig.dictate(.pad, .notes)
+        #expect(rig.board.changeCount == untouched && rig.keys.posted.isEmpty)
+        #expect(rig.cards.presented == [.pasteFailed("Hello world.")])
+    }
+
+    @Test(arguments: ["pad", "notes"])
+    func aTypedTakeIsNeverTypedIntoThePad(released: String) async throws {
+        let rig = try Rig(typing: true)
+        let target = try #require(Place(rawValue: released))
+        await rig.dictate(.notes, target)
+        #expect(rig.keys.posted == (target == .pad ? [] : ["text"]))
+        #expect(rig.cards.presented == (target == .pad ? [.pasteFailed("Hello world.")] : []))
+    }
+
+    @Test(arguments: ["Lunch at noon, send it.", "Send it."])
+    func aSendPhraseReleasedInThePadWaitsOnACardWithItsWords(spoken: String) async throws {
+        let rig = try Rig(spokenSend: SpokenSend(phrases: ["send it"]))
+        rig.engine.texts = [spoken]
+        await rig.dictate(.notes, .pad)
+        #expect(rig.keys.posted.isEmpty)
+        let kept = try #require(rig.cards.presented.last?.transcript)
+        #expect(kept.lowercased().contains("send it"))
     }
 
     @Test func aTakeRunAgainWithAPasswordFieldFocusedKeepsNothing() async throws {

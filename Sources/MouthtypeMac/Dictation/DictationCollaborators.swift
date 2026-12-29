@@ -196,6 +196,14 @@ protocol DictationInserting: AnyObject {
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
         sawSecureInput: Bool, hold: (@MainActor () -> Bool)?
     ) async -> DeliveryResult
+    /// Like the delivery with a `hold`, also never pasting or typing while `keepOut` answers true: the text then waits on a
+    /// Copy card. A take that would only be left on the clipboard still is.
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?, keepOut: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult
+    /// The focused element with its role, under a short budget.
+    func snapshotField() -> FocusSnapshot
     /// A little text either side of the cursor for the cleanup pass, or nil when it can't be read.
     func insertionContext() -> InsertionContext?
     /// The clipboard's text for snippets that use `{clipboard}`, as a blocking closure to run off the main actor. What can
@@ -240,6 +248,14 @@ extension DictationInserting {
     ) async -> DeliveryResult {
         await deliver(text, startFocus: startFocus, releaseFocus: releaseFocus, take: take)
     }
+    func deliver(
+        _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?, keepOut: (@MainActor () -> Bool)?
+    ) async -> DeliveryResult {
+        await deliver(
+            text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, sawSecureInput: sawSecureInput, hold: hold)
+    }
+    func snapshotField() -> FocusSnapshot { snapshotFocus() }
     func secureDestination() -> FocusSnapshot? { nil }
     func snapshotIdentity(lockScreen: LockScreenRule) -> FocusSnapshot { snapshotIdentity() }
     func secureDestination(lockScreen: LockScreenRule) -> FocusSnapshot? { secureDestination() }

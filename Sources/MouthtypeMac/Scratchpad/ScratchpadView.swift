@@ -4,7 +4,7 @@ import SwiftUI
 struct ScratchpadView: View {
     static let size = NSSize(width: 520, height: 360)
     static let minimumSize = NSSize(width: 360, height: 240)
-    static let note = "This text isn\u{2019}t saved. Dictated takes go to History, and to your script if set."
+    static let note = "This text isn\u{2019}t saved. Takes you dictate go to History as usual."
 
     let model: ScratchpadModel
     let shortcutName: @MainActor () -> String
