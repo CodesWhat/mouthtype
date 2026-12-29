@@ -124,7 +124,7 @@ extension SettingsView {
                         if let font = TextFontChoice.standard.first(where: { $0.title == name }) { model.setFont(font) }
                     }), choices: choices, width: 150, maxWidth: 240, large: true
             ).accessibilityIdentifier("settings-text-font")
-            Button("Choose Font…", action: actions.chooseFont).buttonStyle(HomeQuietButtonStyle())
+            Button("Choose font…", action: actions.chooseFont).buttonStyle(HomeQuietButtonStyle())
                 .accessibilityLabel("Choose a font").accessibilityIdentifier("settings-choose-font")
         }
     }

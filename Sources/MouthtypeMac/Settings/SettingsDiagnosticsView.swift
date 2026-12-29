@@ -12,10 +12,10 @@ struct SettingsDiagnosticsView: View {
         Group {
             SettingsSection(title: "Permissions") {
                 SettingsRow(.microphonePermission) {
-                    Button("Microphone Settings…", action: actions.openMicSettings).buttonStyle(.settings).fixedSize()
+                    Button("Microphone settings…", action: actions.openMicSettings).buttonStyle(.settings).fixedSize()
                 }
                 SettingsRow(.accessibilityPermission) {
-                    Button("Accessibility Settings…", action: actions.openAccessibilitySettings).buttonStyle(.settings).fixedSize()
+                    Button("Accessibility settings…", action: actions.openAccessibilitySettings).buttonStyle(.settings).fixedSize()
                 }
             }
             SettingsSection(title: "Local models") {
@@ -50,7 +50,7 @@ struct SettingsDiagnosticsView: View {
                 SettingsRow(.globeKey) {
                     Button("Open Advanced") { model.revealAdvanced(.remapFn) }.buttonStyle(.settingsPair).fixedSize()
                         .accessibilityIdentifier("health-open-advanced")
-                    Button("Keyboard Settings…", action: actions.openKeyboardSettings).buttonStyle(.settingsPair).fixedSize()
+                    Button("Keyboard settings…", action: actions.openKeyboardSettings).buttonStyle(.settingsPair).fixedSize()
                 }
             }
             if state.dictionaryError != nil || state.phrasesError != nil || state.historyError != nil
@@ -80,7 +80,7 @@ struct SettingsDiagnosticsView: View {
             SettingsSection(title: "Speed and setup") {
                 SettingsRow(.speed) { EmptyView() }
                 SettingsRow(.setup) {
-                    Button("Set Up Mouthtype…") {
+                    Button("Set up Mouthtype…") {
                         model.closeSettings(); actions.openSetup()
                     }
                     .buttonStyle(.settings).fixedSize().accessibilityIdentifier("settings-setup")

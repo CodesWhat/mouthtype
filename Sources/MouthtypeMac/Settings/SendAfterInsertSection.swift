@@ -50,7 +50,7 @@ struct SendAfterInsertSection: View {
     private func commitPhrases() { model.commitSpokenSendDraft() }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
+        Button("Add app…", action: model.chooseSendAfterInsertApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that sends after inserting").accessibilityIdentifier("settings-send-after-insert-add")
     }
 

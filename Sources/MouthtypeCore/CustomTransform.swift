@@ -125,12 +125,47 @@ public final class CustomTransformStore: @unchecked Sendable {
         }
     }
 
-    public func remove(id: String) throws {
+    /// What `remove` took out, so `restore` can put it back.
+    public struct Removed: Sendable, Equatable {
+        public let transform: CustomTransform
+        public let index: Int
+        /// What the list held before. Sync can keep two with one name and more than the cap, and putting one back may do the same.
+        let sharedName: Bool
+        let count: Int
+    }
+
+    /// Nil when there is none with this id.
+    @discardableResult
+    public func remove(id: String) throws -> Removed? {
+        try LibraryLock.saving(in: url.deletingLastPathComponent()) {
+            try lock.withLock { () -> Removed? in
+                let current = try read()
+                guard let index = current.firstIndex(where: { $0.id == id }) else { return nil }
+                let found = current[index]
+                let key = CustomTransform.nameKey(found.name)
+                try write(current.filter { $0.id != id })
+                return Removed(
+                    transform: found, index: index, sharedName: current.filter { CustomTransform.nameKey($0.name) == key }.count > 1,
+                    count: current.count)
+            }
+        }
+    }
+
+    /// Puts a removed transform back where it was, or at the end when the list is now shorter. Its name must still be free and
+    /// there must still be room.
+    public func restore(_ removed: Removed) throws {
         try LibraryLock.saving(in: url.deletingLastPathComponent()) {
             try lock.withLock {
-                let current = try read()
-                guard current.contains(where: { $0.id == id }) else { return }
-                try write(current.filter { $0.id != id })
+                var next = try read()
+                let back = removed.transform
+                guard !next.contains(where: { $0.id == back.id }) else { return }
+                let key = CustomTransform.nameKey(back.name)
+                if !removed.sharedName, next.contains(where: { CustomTransform.nameKey($0.name) == key }) {
+                    throw CustomTransform.Problem.duplicateName
+                }
+                guard next.count < max(CustomTransform.maxCount, removed.count) else { throw CustomTransform.Problem.tooMany }
+                next.insert(back, at: min(removed.index, next.count))
+                try write(next)
             }
         }
     }

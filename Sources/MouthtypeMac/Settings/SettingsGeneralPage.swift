@@ -127,7 +127,7 @@ extension SettingsView {
                         .labelsHidden().toggleStyle(.designSwitch).disabled(!updater.isAvailable).accessibilityIdentifier("settings-auto-updates")
                 }
                 SettingsRow(.updates) {
-                    Button(updater.hasUpdate ? "Review Update…" : "Check for Updates…") { updater.checkForUpdates() }
+                    Button(updater.hasUpdate ? "Review update…" : "Check for updates…") { updater.checkForUpdates() }
                         .buttonStyle(.settings).fixedSize()
                         .disabled(!updater.canCheckForUpdates).accessibilityIdentifier("settings-check-updates")
                 }

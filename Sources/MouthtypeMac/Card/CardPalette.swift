@@ -139,6 +139,8 @@ struct CardPalette {
                 if variant == .clear {
                     let ink = GlassPillView.clearInk
                     p.ink = ink
+                    // Amber washes out on light glass.
+                    p.question = ink
                     p.markHole = .white
                     p.emphasis = ink
                     p.body = NSColor(hex: 0x2C2C2E)

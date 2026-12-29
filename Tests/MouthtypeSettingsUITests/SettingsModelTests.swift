@@ -93,7 +93,7 @@ import os
         let transforms = CustomTransformEditor(store: CustomTransformStore(url: folder.appendingPathComponent("custom-transforms.json")))
         let open = OSAllocatedUnfairLock(initialState: false)
         let list = CustomTransformsList(
-            editor: transforms, sheetOpen: Binding(get: { open.withLock { $0 } }, set: { value in open.withLock { $0 = value } }))
+            editor: transforms, undo: DeleteUndo(), sheetOpen: Binding(get: { open.withLock { $0 } }, set: { value in open.withLock { $0 = value } }))
         let host = NSHostingView(rootView: AnyView(list))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
