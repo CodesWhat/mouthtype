@@ -106,14 +106,27 @@ private final class Gate: Sendable {
 }
 
 private final class CountingCenter: NotificationCenter, @unchecked Sendable {
-    private let count = OSAllocatedUnfairLock(initialState: 0)
-    var added: Int { count.withLock { $0 } }
+    private let counts = OSAllocatedUnfairLock(initialState: (added: 0, observing: Set<ObjectIdentifier>()))
+    var added: Int { counts.withLock { $0.added } }
+    /// Added and not yet removed.
+    var observing: Int { counts.withLock { $0.observing.count } }
 
     override func addObserver(
         forName name: NSNotification.Name?, object: Any?, queue: OperationQueue?, using block: @escaping @Sendable (Notification) -> Void
     ) -> any NSObjectProtocol {
-        count.withLock { $0 += 1 }
-        return super.addObserver(forName: name, object: object, queue: queue, using: block)
+        let observer = super.addObserver(forName: name, object: object, queue: queue, using: block)
+        let id = ObjectIdentifier(observer)
+        counts.withLock {
+            $0.added += 1
+            $0.observing.insert(id)
+        }
+        return observer
+    }
+
+    override func removeObserver(_ observer: Any) {
+        let id = ObjectIdentifier(observer as AnyObject)
+        counts.withLock { _ = $0.observing.remove(id) }
+        super.removeObserver(observer)
     }
 }
 
@@ -564,8 +577,10 @@ private struct HeldReads: SyncArea {
         await mac.owner.turnOn()
         let gate = Gate()
         mac.settingsReadGate = gate
-        mac.owner.trigger()
-        try await until { gate.hasArrived }
+        // An edit's notice, with no pass to wait for in its place.
+        try mac.word("mouth type", "Mouthtype")
+        try await mac.settleEdit { gate.hasArrived }
+        #expect(mac.hasEditTimer)
         var isOff = false
         let off = Task {
             await mac.owner.turnOff()
@@ -837,11 +852,12 @@ private struct HeldReads: SyncArea {
         mac.owner.start()
         #expect(mac.workspace.added == 0)
         await mac.owner.turnOn()
-        #expect(mac.workspace.added == 1)
+        #expect(mac.workspace.added == 1 && mac.workspace.observing == 1)
         mac.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
         try await until { mac.isSynced }
         try await mac.idle()
         await mac.owner.turnOff()
+        #expect(mac.workspace.observing == 0)
         let calls = await server.log.count
         mac.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
         try await Task.sleep(for: .milliseconds(30))
