@@ -315,6 +315,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 terminating: self.isTerminating)
         }
         model.home.afterClear = { [weak self] in
+            self?.fileTranscriptionQueue.clearMeetings()
             self?.recovery?.forgetOffer()
             // Cards and kept audio hold cleared content: nothing may copy or insert it once the history is gone.
             self?.dictation?.discardHistoryState()

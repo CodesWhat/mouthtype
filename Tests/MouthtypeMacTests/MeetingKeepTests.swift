@@ -13,9 +13,12 @@ private struct KeepDecoder: AudioFileDecoding {
 
 private struct KeepEngine: Transcriber {
     let id = "keep", displayName = "Keep"
+    /// Holds the run here until released. It doesn't hear a cancel, as an engine mid-step doesn't.
+    var gate: DownloadGate?
     func prepare() async throws {}
     func transcribe(samples: [Float]) async throws -> Transcription {
-        Transcription(
+        await gate?.wait()
+        return Transcription(
             text: "Low. High.",
             words: [WordTiming(word: "Low.", start: 0.2, end: 0.8, confidence: 1), WordTiming(word: "High.", start: 1.2, end: 1.8, confidence: 1)],
             processingSeconds: 0, engineID: id)
@@ -46,6 +49,9 @@ private final class Meetings {
     let notes = FakeNotesModel()
     /// How many runs the queues made here have started.
     var runs = 0
+    var gate: DownloadGate?
+    /// False stands for a queue that can't reach the store yet, the one way left to run a meeting's file as a plain one.
+    var storeIsThere = true
 
     var archive: AudioArchive { MeetingRecorder.archive(supportDirectory: support) }
     var store: MeetingTextStore { MeetingTextStore(recordings: archive) }
@@ -65,10 +71,10 @@ private final class Meetings {
         let queue = FileTranscriptionQueue(
             makeJob: { [unowned self] in
                 runs += 1
-                return AudioFileTranscription(decoder: KeepDecoder(), engine: KeepEngine())
+                return AudioFileTranscription(decoder: KeepDecoder(), engine: KeepEngine(gate: gate))
             },
             makeSpeakerDiarizer: { KeepSpeakers() }, defaults: defaults, notesModel: notes, languageDetector: EnglishNotes(),
-            meetingStore: { store }, copy: { _ in })
+            meetingStore: { [unowned self] in storeIsThere ? store : nil }, copy: { _ in })
         return (queue, store)
     }
 
@@ -147,22 +153,86 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(queue.shown?.model.filename == "\(Meetings.name).wav" && meetings.runs == 1 && queue.items.count == 2)
     }
 
-    @Test func aFileListedBeforeItWasOpenedAsAMeetingTakesTheSavedTextAndLeavesItAlone() async throws {
+    @Test func openingASavedMeetingStopsAPlainRunOfItAndShowsWhatWasSaved() async throws {
         let meetings = Meetings()
         try meetings.record()
-        let (first, store) = meetings.app()
-        _ = try await meetings.open(first, store)
-        try await meetings.makeNotes(first, store)
+        let notes = MeetingNotes(summary: "Both.", actionItems: ["Speaker 2 sends it."])
+        let (queue, store) = meetings.app()
+        #expect(await save(text("Kept.", notes: notes), id: Meetings.name, in: store))
         let bytes = try Data(contentsOf: meetings.textFile)
-
-        let (queue, other) = meetings.app()
+        let gate = DownloadGate()
+        meetings.gate = gate
+        meetings.storeIsThere = false
+        queue.setIdentifySpeakers(true)
         queue.add([meetings.recording])
-        await pollUntil { queue.items.first?.model.state == .finished }
-        await meetings.settle(other)
-        #expect(try Data(contentsOf: meetings.textFile) == bytes)
+        let model = try #require(queue.items.first?.model)
+        #expect(model.isBusy && queue.items.first?.isMeeting == false)
+
+        meetings.storeIsThere = true
         await queue.openMeeting(meetings.recording)
-        #expect(queue.items.count == 1 && queue.shown?.isMeeting == true && queue.shown?.model.notes != nil)
-        #expect(queue.shown?.model.speakerTurns.count == 2 && meetings.runs == 2)
+        // Shown at once, while the run it cancelled still holds the engine.
+        #expect(model.text == "Kept." && model.notes == notes && model.state == .cancelling && queue.isBusy)
+        #expect(queue.items.count == 1 && queue.shown?.isMeeting == true)
+
+        await gate.release()
+        await pollUntil { model.state == .finished }
+        await meetings.settle(store)
+        #expect(model.text == "Kept." && model.notes == notes && !model.isUnsaved && !queue.isBusy && meetings.runs == 1)
+        #expect(try Data(contentsOf: meetings.textFile) == bytes)
+    }
+
+    @Test func aRunThatBeganAsAPlainFileIsNeverSavedOverAMeetingsText() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        #expect(await save(text("Kept."), id: Meetings.name, in: store))
+        let bytes = try Data(contentsOf: meetings.textFile)
+        let gate = DownloadGate()
+        meetings.gate = gate
+        meetings.storeIsThere = false
+        queue.setIdentifySpeakers(true)
+        queue.add([meetings.recording])
+        meetings.storeIsThere = true
+        // Listed as a meeting mid-run, without anything being opened.
+        queue.add([meetings.recording], identifyingSpeakers: true)
+        await gate.release()
+        let model = try #require(queue.items.first?.model)
+        await pollUntil { model.state == .finished }
+        await meetings.settle(store)
+        #expect(model.plainText == "Low. High." && model.isUnsaved)
+        try await meetings.makeNotes(queue, store)
+        #expect(model.notes != nil && model.isUnsaved)
+        #expect(try Data(contentsOf: meetings.textFile) == bytes)
+    }
+
+    @Test func aRecordingFromTheMeetingsFolderChosenOrDroppedOpensAsAMeeting() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let older = "Meeting 2026-10-01 at 09.00.00"
+        try meetings.record(older)
+        let elsewhere = meetings.support.appendingPathComponent("interview.wav")
+        try FileManager.default.copyItem(at: meetings.recording, to: elsewhere)
+        let (queue, store) = meetings.app()
+        #expect(await save(text("Kept."), id: Meetings.name, in: store))
+
+        #expect(queue.add([meetings.recording]))
+        await pollUntil { queue.items.count == 1 }
+        let saved = try #require(queue.items.first)
+        #expect(saved.isMeeting && saved.model.text == "Kept." && queue.canDeleteMeeting(saved) && meetings.runs == 0)
+
+        queue.add([meetings.archive.url(for: older), elsewhere])
+        await pollUntil { queue.items.count == 3 && queue.items.allSatisfy { $0.model.state == .finished } }
+        await meetings.settle(store)
+        let transcribed = try #require(queue.items.first { $0.model.filename == "\(older).wav" })
+        #expect(transcribed.isMeeting && queue.canDeleteMeeting(transcribed) && transcribed.model.text.hasPrefix("Speaker 1:"))
+        #expect(await store.load(id: older)?.transcript == "Low. High.")
+        let other = try #require(queue.items.first { $0.model.filename == "interview.wav" })
+        #expect(!other.isMeeting && !queue.canDeleteMeeting(other) && other.model.text == "Low. High.")
+
+        // Chosen again, it is neither listed twice nor run again.
+        queue.add([meetings.recording])
+        await meetings.settle(store)
+        #expect(queue.items.count == 3 && meetings.runs == 2)
     }
 
     @Test func deleteAsksThenRemovesTheAudioTheTextAndTheRow() async throws {
@@ -198,13 +268,15 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
     @Test func onlyAMeetingCanBeDeleted() async throws {
         let meetings = Meetings()
         try meetings.record()
+        let elsewhere = meetings.support.appendingPathComponent("interview.wav")
+        try FileManager.default.copyItem(at: meetings.recording, to: elsewhere)
         let (queue, _) = meetings.app()
-        queue.add([meetings.recording])
+        queue.add([elsewhere])
         let item = try #require(queue.items.first)
         #expect(!queue.canDeleteMeeting(item))
         FileTranscriptionPanels.deleteMeeting(queue: queue) { _ in Issue.record("A plain file asked to delete") }
         await queue.deleteMeeting(item.id)
-        #expect(meetings.hasRecording && queue.items.count == 1)
+        #expect(FileManager.default.fileExists(atPath: elsewhere.path) && queue.items.count == 1)
     }
 
     @Test func theDeleteQuestionCancelsByDefault() throws {
@@ -413,16 +485,173 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
     @Test func textThatCantBeRemovedFailsTheClear() async throws {
         let meetings = Meetings()
         try meetings.record()
-        let store = meetings.store
+        let (queue, store) = meetings.app()
         #expect(await save(text("Kept."), id: Meetings.name, in: store))
+        await queue.openMeeting(meetings.recording)
         try setPermissions(0o500, meetings.textFile.deletingLastPathComponent())
         defer { try? setPermissions(0o700, meetings.textFile.deletingLastPathComponent()) }
         let history = try TranscriptStore(url: TestScratch.folder("meeting-keep-history").appendingPathComponent("mouthtype.sqlite"))
         let home = HomeLogModel(store: history, observing: false)
         home.meetingStore = store
+        home.afterClear = { queue.clearMeetings() }
 
         #expect(await home.clearHistory() == false)
-        #expect(home.clearError != nil && meetings.hasText)
+        #expect(home.clearError != nil && meetings.hasText && queue.items.count == 1)
+    }
+
+    @Test func clearHistoryTakesMeetingsOffTheListAndNothingBringsThemBack() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let running = "Meeting 2026-12-29 at 12.00.00"
+        let opening = "Meeting 2026-12-29 at 13.00.00"
+        try meetings.record(running)
+        try meetings.record(opening)
+        let plain = meetings.support.appendingPathComponent("interview.wav")
+        try FileManager.default.copyItem(at: meetings.recording, to: plain)
+        let (queue, store) = meetings.app()
+        #expect(await save(text("Kept."), id: Meetings.name, in: store))
+        #expect(await save(text("Opening."), id: opening, in: store))
+        queue.add([plain])
+        await pollUntil { queue.items.first?.model.state == .finished }
+
+        // One with notes under way, one transcribing and one still being read from disk.
+        await queue.openMeeting(meetings.recording)
+        let noted = try #require(queue.shown)
+        meetings.notes.reply = { _ in
+            try await Task.sleep(for: .seconds(60))
+            return ""
+        }
+        queue.makeNotes(noted.id)
+        await pollUntil { meetings.notes.prompts.count == 1 }
+        let gate = DownloadGate()
+        meetings.gate = gate
+        queue.add([meetings.archive.url(for: running)], identifyingSpeakers: true)
+        let transcribing = try #require(queue.items.last?.model)
+        #expect(transcribing.isBusy)
+        store.queue.suspend()
+        let open = Task { await queue.openMeeting(meetings.archive.url(for: opening)) }
+        for _ in 0..<50 { await Task.yield() }
+
+        queue.clearMeetings()
+
+        #expect(queue.items.map(\.model.filename) == ["interview.wav"])
+        #expect(!noted.model.isMakingNotes && transcribing.state == .cancelling)
+        store.queue.resume()
+        await open.value
+        await gate.release()
+        await pollUntil { !queue.isBusy && meetings.notes.releases == meetings.notes.holds }
+        await meetings.settle(store)
+        #expect(queue.items.map(\.model.filename) == ["interview.wav"] && queue.shown?.model.text == "Low. High.")
+        #expect(await store.load(id: running) == nil)
+    }
+
+    @Test func theAppTakesMeetingsOffTheListAfterAClear() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let recorder = MeetingRecorder(
+            source: FakeMeetingSource(), screen: ScreenInterruptionObserver(state: FakeScreenState()), archive: meetings.archive)
+        let meeting = MeetingController(recorder: recorder, screen: ScreenInterruptionObserver(state: FakeScreenState()), archive: meetings.archive)
+        #expect(await save(text("Wired."), id: Meetings.name, in: meeting.textStore))
+        let delegate = AppDelegate.forTesting()
+        delegate.micCapture = MicCapture(
+            capture: AudioCapture(
+                input: KeepInput(),
+                resolveInput: { CaptureInputSelection(device: InputDevice(sampleRate: 48_000, channels: 1, id: 1), followsDefault: false) }))
+        delegate.attach(meeting)
+        await delegate.fileTranscriptionQueue.openMeeting(meetings.recording)
+        #expect(delegate.fileTranscriptionQueue.items.count == 1)
+
+        delegate.settingsWindow.model.home.afterClear()
+
+        #expect(delegate.fileTranscriptionQueue.items.isEmpty)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func clearHistoryLeavesWhatIsntOursInTheTextFolder() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        try meetings.record("Standup")
+        let store = meetings.store
+        #expect(await save(text("Kept."), id: Meetings.name, in: store))
+        #expect(await save(text("Renamed."), id: "Standup", in: store))
+        let folder = meetings.textFile.deletingLastPathComponent()
+        // Its recording was deleted in Finder.
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("Meeting 2026-10-01 at 09.00.00 2.json"))
+        let others = ["budget.json", "Meeting 2026-10-01 at 09.00.00.txt", "Meeting notes.json", ".DS_Store"]
+        for name in others { try Data("mine".utf8).write(to: folder.appendingPathComponent(name)) }
+        let subfolder = folder.appendingPathComponent("Meeting 2026-10-02 at 09.00.00.json", isDirectory: true)
+        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: subfolder.appendingPathComponent("inside.json"))
+
+        try store.removeAll()
+
+        #expect(
+            Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == Set(others + [subfolder.lastPathComponent]))
+        #expect(FileManager.default.fileExists(atPath: subfolder.appendingPathComponent("inside.json").path))
+        #expect(meetings.archive.listedFileNames() == [])
+    }
+
+    @Test func whyARecordingStoppedIsSavedAndShownAgain() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let note = "The recording stopped at the 1:59 limit."
+        let (queue, store) = meetings.app()
+        queue.add([meetings.recording], identifyingSpeakers: true, note: note)
+        await pollUntil { queue.items.first?.model.state == .finished }
+        await meetings.settle(store)
+        #expect(await store.load(id: Meetings.name)?.note == note)
+
+        let (again, second) = meetings.app()
+        await again.openMeeting(meetings.recording)
+        let reopened = try #require(again.shown)
+        #expect(reopened.note == note)
+
+        // A delete that fails says so on the row, and notes made then keep why the recording stopped.
+        try setPermissions(0o500, meetings.archive.directory)
+        await again.deleteMeeting(reopened.id)
+        try setPermissions(0o700, meetings.archive.directory)
+        #expect(again.shown?.note == FileTranscriptionQueue.deleteFailedNote)
+        try await meetings.makeNotes(again, second)
+        let kept = await second.load(id: Meetings.name)
+        #expect(kept?.note == note && kept?.notes != nil)
+    }
+
+    @Test func theRecordingQuestionSaysSoWhenHistoryIsPaused() {
+        let usual = MeetingConsent.alert(historyPaused: false)
+        let paused = MeetingConsent.alert(historyPaused: true)
+        #expect(usual.informativeText == MeetingConsent.warning + "\n\nThe recording and its transcript stay on this Mac until you delete them.")
+        #expect(
+            paused.informativeText == MeetingConsent.warning
+                + "\n\nThe recording stays on this Mac until you delete it. History is paused, so its transcript won\u{2019}t be saved.")
+        #expect(paused.messageText == usual.messageText && paused.buttons.map(\.title) == ["Cancel", "Record"])
+        #expect(paused.buttons.map(\.keyEquivalent) == usual.buttons.map(\.keyEquivalent))
+    }
+
+    /// Byte for byte the shape the first version to keep meetings wrote, with and without what it left out.
+    @Test(arguments: [false, true])
+    func aFileWrittenByTheFirstVersionToKeepMeetingsStillOpens(isFull: Bool) async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let words = #"{"word":"Low.","start":0.2,"end":0.8,"confidence":1},{"word":"High.","start":1.2,"end":1.8,"confidence":1}"#
+        let turns =
+            #"{"speaker":1,"words":[{"word":"Low.","start":0.2,"end":0.8,"confidence":1}]},"#
+            + #"{"speaker":2,"words":[{"word":"High.","start":1.2,"end":1.8,"confidence":1}]}"#
+        let json =
+            isFull
+            ? #"{"version":1,"transcript":"Low. High.","words":[\#(words)],"speakerTurns":[\#(turns)],"speakerStepFailed":false,"#
+                + #""duration":3,"notes":{"summary":"Both.","actionItems":["Speaker 2 sends it."]}}"#
+            : #"{"version":1,"transcript":"Low. High.","words":[],"speakerTurns":[],"speakerNotice":"No speakers.","speakerStepFailed":true}"#
+        try FileManager.default.createDirectory(at: meetings.textFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: meetings.textFile)
+        let (queue, _) = meetings.app()
+
+        await queue.openMeeting(meetings.recording)
+
+        let item = try #require(queue.shown)
+        #expect(meetings.runs == 0 && item.note == nil && item.model.state == .finished && item.model.plainText == "Low. High.")
+        #expect(item.model.text == (isFull ? "Speaker 1: Low.\n\nSpeaker 2: High." : "Low. High."))
+        #expect(item.model.notes == (isFull ? MeetingNotes(summary: "Both.", actionItems: ["Speaker 2 sends it."]) : nil))
+        #expect(item.model.speakerNotice == (isFull ? nil : "No speakers.") && item.model.duration == (isFull ? 3 : nil))
     }
 
     @Test func quitStopsWarningOnceTheTextIsOnDisk() async throws {

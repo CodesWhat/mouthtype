@@ -32,8 +32,13 @@ final class FileTranscriptionQueue {
         let model: FileTranscriptionModel
         /// Speakers are identified for this file whatever the checkbox says.
         fileprivate(set) var alwaysIdentifiesSpeakers = false
-        /// Why a meeting's recording stopped, or what is missing from it.
-        fileprivate(set) var note: String?
+        /// Why a meeting's recording stopped, or what is missing from it. Saved with its text.
+        fileprivate(set) var recordingNote: String?
+        fileprivate var deleteFailed = false
+        /// What the row has to say for itself.
+        @MainActor var note: String? { deleteFailed ? FileTranscriptionQueue.deleteFailedNote : recordingNote }
+        /// The run behind what it shows began before it was a meeting, so that result is never written over a meeting's text.
+        fileprivate var ranAsPlain = false
         /// The transcript was made while History was paused, so it is never written.
         fileprivate var isWithheld = false
 
@@ -91,6 +96,8 @@ final class FileTranscriptionQueue {
     /// The row the user picked. Until then the shown file follows the running one.
     private var picked: Item.ID?
     private var latest: Item.ID?
+    /// Grows each time meetings are cleared, so one asked for before that isn't listed after it.
+    @ObservationIgnored private var clears = 0
     @ObservationIgnored private let makeJob: @MainActor () throws -> AudioFileTranscription
     @ObservationIgnored private let canBegin: @MainActor () -> Bool
     @ObservationIgnored private let activityChanged: @MainActor () -> Void
@@ -168,7 +175,8 @@ final class FileTranscriptionQueue {
     }
 
     /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, or
-    /// has changed on disk since it was done. A file the decoder doesn't read is listed as failed.
+    /// has changed on disk since it was done. A file the decoder doesn't read is listed as failed. A recording from the meetings
+    /// folder that isn't listed as a meeting yet opens as one, once what was saved for it has been read.
     @discardableResult
     func add(_ urls: [URL], identifyingSpeakers: Bool = false, note: String? = nil) -> Bool {
         guard !urls.isEmpty else { return false }
@@ -177,9 +185,19 @@ final class FileTranscriptionQueue {
             let key = Self.key(for: url)
             let isFolder = (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == false
             let isSupported = url.isFileURL && !isFolder && AudioFileTypes.extensions.contains(url.pathExtension.lowercased())
+            if !identifyingSpeakers, isSupported, meetingStore()?.id(for: URL(fileURLWithPath: key)) != nil,
+                !items.contains(where: { $0.key == key && $0.isMeeting })
+            {
+                let asked = clears
+                Task { await listMeeting(url, asOf: asked) }
+                continue
+            }
             if let index = items.firstIndex(where: { $0.key == key }) {
                 if identifyingSpeakers { items[index].alwaysIdentifiesSpeakers = true }
-                if let note { items[index].note = note }
+                if let note {
+                    items[index].recordingNote = note
+                    items[index].deleteFailed = false
+                }
                 if isSupported {
                     items[index].isSupported = true
                     if Self.isDone(items[index]), items[index].model.changedOnDisk {
@@ -193,7 +211,7 @@ final class FileTranscriptionQueue {
             let model = makeModel(url)
             if !isSupported { model.reject() }
             items.append(
-                Item(key: key, isSupported: isSupported, model: model, alwaysIdentifiesSpeakers: identifyingSpeakers, note: note))
+                Item(key: key, isSupported: isSupported, model: model, alwaysIdentifiesSpeakers: identifyingSpeakers, recordingNote: note))
         }
         startNext()
         return true
@@ -201,21 +219,34 @@ final class FileTranscriptionQueue {
 
     func report(_ note: String) { unlistedNote = note }
 
-    /// Shows a recording chosen from the Meetings menu: with what was saved for it, or listed and transcribed as a new one
-    /// is. One already listed as a meeting is only picked.
+    /// Shows a recording chosen from the Meetings menu.
     func openMeeting(_ url: URL) async {
+        if await listMeeting(url, asOf: clears) { select(url) }
+    }
+
+    /// Lists a meeting with what was saved for it, or transcribed as a new one is. Saved text also takes the place of a run
+    /// that began before the file was a meeting. One already listed as a meeting is left as it is. False, with nothing
+    /// listed, when meetings have been cleared since `asked`.
+    @discardableResult
+    private func listMeeting(_ url: URL, asOf asked: Int) async -> Bool {
         let key = Self.key(for: url)
         var saved: MeetingText?
         if let store = meetingStore(), let name = store.id(for: URL(fileURLWithPath: key)) { saved = await store.load(id: name) }
-        if !items.contains(where: { $0.key == key && $0.isMeeting }) {
-            if let saved {
-                list(saved, at: url)
-            } else {
-                add([url], identifyingSpeakers: true)
-            }
+        guard asked == clears else { return false }
+        if let saved, !items.contains(where: { $0.key == key && $0.isMeeting && !$0.ranAsPlain }) {
+            list(saved, at: url)
+        } else if !items.contains(where: { $0.key == key && $0.isMeeting }) {
+            add([url], identifyingSpeakers: true)
         }
         unlistedNote = nil
-        select(url)
+        return true
+    }
+
+    /// After Clear History: every meeting leaves the list, with its run and its notes. Other files stay.
+    func clearMeetings() {
+        clears += 1
+        unlistedNote = nil
+        for item in items where item.isMeeting { remove(item.id) }
     }
 
     func canDeleteMeeting(_ item: Item) -> Bool {
@@ -230,7 +261,7 @@ final class FileTranscriptionQueue {
         if await OffPool.run({ (try? store.delete(id: name)) != nil }) {
             remove(id)
         } else if let index = items.firstIndex(where: { $0.id == id }) {
-            items[index].note = Self.deleteFailedNote
+            items[index].deleteFailed = true
         }
     }
 
@@ -358,11 +389,13 @@ final class FileTranscriptionQueue {
         let key = Self.key(for: url)
         if let index = items.firstIndex(where: { $0.key == key }) {
             items[index].alwaysIdentifiesSpeakers = true
+            items[index].recordingNote = saved.note
+            items[index].ranAsPlain = false
             items[index].model.restore(saved)
         } else {
             let model = makeModel(url)
             model.restore(saved)
-            items.append(Item(key: key, isSupported: true, model: model, alwaysIdentifiesSpeakers: true))
+            items.append(Item(key: key, isSupported: true, model: model, alwaysIdentifiesSpeakers: true, recordingNote: saved.note))
         }
         forgetRemoved()
     }
@@ -372,10 +405,10 @@ final class FileTranscriptionQueue {
         guard let index = items.firstIndex(where: { $0.model === model }), items[index].isMeeting else { return }
         let isPaused = HistoryPauseSetting.isPaused(defaults)
         if isNewTranscript { items[index].isWithheld = isPaused }
-        // A run without speakers was of a file not yet listed as a meeting, and mustn't replace one that has them.
-        guard !isPaused, !items[index].isWithheld, model.completedWithSpeakers == true, let store = meetingStore(),
-            let name = store.id(for: URL(fileURLWithPath: items[index].key)), let text = model.meetingText
+        guard !isPaused, !items[index].isWithheld, !items[index].ranAsPlain, let store = meetingStore(),
+            let name = store.id(for: URL(fileURLWithPath: items[index].key)), var text = model.meetingText
         else { return }
+        text.note = items[index].recordingNote
         let revision = model.revision
         store.save(text, id: name) { [weak self, weak model] saved in
             guard saved else { return }
@@ -429,6 +462,7 @@ final class FileTranscriptionQueue {
         guard next.model.start(identifySpeakers: identifiesSpeakers(next), finished: { [weak self] in self?.finished() }) else {
             return hold(Self.notReadyReason)
         }
+        if let index = items.firstIndex(where: { $0.id == next.id }) { items[index].ranAsPlain = !next.isMeeting }
         running = next
         latest = next.id
         return true

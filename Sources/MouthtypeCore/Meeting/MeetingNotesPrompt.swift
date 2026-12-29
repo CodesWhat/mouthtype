@@ -103,7 +103,7 @@ public struct MeetingNotesPrompt: Sendable, Equatable, Hashable {
             let split = lines.firstIndex(where: { heading($0) == "action items" })
         else { return nil }
         let summary = lines[1..<split]
-        guard !summary.isEmpty, summary.allSatisfy({ listed($0) == nil }) else { return nil }
+        guard !summary.isEmpty, summary.allSatisfy({ listed($0) == nil && heading($0) != "summary" }) else { return nil }
         let rest = Array(lines[(split + 1)...])
         func isNone(_ line: String) -> Bool { line.lowercased() == "none" || line.lowercased() == "none." }
         if rest.count == 1, isNone(listed(rest[0]) ?? rest[0]) {

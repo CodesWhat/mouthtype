@@ -98,6 +98,8 @@ final class FileTranscriptionModel {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let makeSpeakerDiarizer: @MainActor () -> (any SpeakerDiarizing)?
     @ObservationIgnored private var speakerModelSettled = false
+    /// Saved text took the place of the run that is still unwinding, whose end then leaves it shown.
+    @ObservationIgnored private var isSuperseded = false
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     /// Counts the tries at notes, so one that was cancelled can't report over the next.
     @ObservationIgnored private var notesAttempt = 0
@@ -134,6 +136,11 @@ final class FileTranscriptionModel {
             defer {
                 self.job = nil
                 self.task = nil
+                if self.isSuperseded {
+                    self.isSuperseded = false
+                    self.errorMessage = nil
+                    self.state = .finished
+                }
                 finished()
             }
             do {
@@ -175,9 +182,13 @@ final class FileTranscriptionModel {
             speakerStepFailed: speakerStepFailed, duration: duration, notes: notes)
     }
 
-    /// Shows what was saved for a meeting as the run that made it left it. Nothing is transcribed.
+    /// Shows what was saved for a meeting as the run that made it left it. Nothing is transcribed. A run still going is
+    /// cancelled, and the file stays busy until it has returned.
     func restore(_ saved: MeetingText) {
-        guard !isBusy else { return }
+        if isBusy {
+            isSuperseded = true
+            cancel()
+        }
         dropNotes()
         plainText = saved.transcript
         text = saved.speakerTurns.isEmpty ? saved.transcript : SpeakerLabeling.text(saved.speakerTurns)
@@ -191,7 +202,7 @@ final class FileTranscriptionModel {
         errorMessage = nil
         revision += 1
         isUnsaved = false
-        state = .finished
+        if !isSuperseded { state = .finished }
     }
 
     /// Reports a file the decoder doesn't read the same way the decoder would.

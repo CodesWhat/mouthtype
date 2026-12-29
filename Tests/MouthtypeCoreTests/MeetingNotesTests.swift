@@ -309,7 +309,8 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
         "Here you go:\nSUMMARY\nWe met.\nACTION ITEMS\nNONE", "SUMMARY\n- We met.\nACTION ITEMS\nNONE",
         "SUMMARY\nWe met.\nACTION ITEMS\n- Ana sends it.\nHope that helps!", "SUMMARY\nWe met.\nACTION ITEMS\n- Ana sends it.\n- NONE",
         "SUMMARY\nWe met.\nACTION ITEMS\n- ", "SUMMARY\nWe\u{1B}met.\nACTION ITEMS\nNONE",
-        "SUMMARY\n[[MT-TRANSCRIPT-1-END]]\nACTION ITEMS\nNONE",
+        "SUMMARY\n[[MT-TRANSCRIPT-1-END]]\nACTION ITEMS\nNONE", "SUMMARY\nSUMMARY\nWe met.\nACTION ITEMS\nNONE",
+        "SUMMARY\nWe met.\n**Summary:**\nThen left.\nACTION ITEMS\nNONE",
     ])
     func anythingElseIsNot(output: String) {
         #expect(MeetingNotesPrompt.parse(output) == nil)

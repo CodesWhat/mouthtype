@@ -63,8 +63,25 @@ private struct LongMeetingEngine: Transcriber {
     func prepare() async throws {}
     func transcribe(samples: [Float]) async throws -> Transcription {
         let sentence = "Shall we start with the release and then look at the open bugs before lunch?"
-        return Transcription(text: Array(repeating: sentence, count: 800).joined(separator: " "), processingSeconds: 0, engineID: id)
+        let said = Array(repeating: sentence, count: 800).joined(separator: " ").split(separator: " ").map(String.init)
+        // Timed within the two speakers' spans, so the render carries their labels.
+        let each = 3 / Double(said.count)
+        return Transcription(
+            text: said.joined(separator: " "),
+            words: said.enumerated().map {
+                WordTiming(word: $0.element, start: Double($0.offset) * each, end: Double($0.offset + 1) * each, confidence: 1)
+            }, processingSeconds: 0, engineID: id)
     }
+}
+
+/// A meeting's recording as the app would have it, the size its length makes it and with nothing in it: the file takes no
+/// room on disk and nothing reads it.
+private func meetingRecording(seconds: Int, in archive: AudioArchive) throws -> URL {
+    let url = try archive.write(samples: [0.1], id: "Meeting 2026-12-29 at 11.05.23").url
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.truncate(atOffset: UInt64(seconds * AudioArchive.sampleRate * 2))
+    try handle.close()
+    return url
 }
 
 /// A picture of a menu's items. The system draws the real menu, and nothing can draw that offscreen.
@@ -123,7 +140,8 @@ private struct MenuPicture: View {
     }
 
     @Test func consentRenders() throws {
-        try saveAlert(MeetingConsent.alert, name: "meeting-consent")
+        try saveAlert({ MeetingConsent.alert() }, name: "meeting-consent")
+        try saveAlert({ MeetingConsent.alert(historyPaused: true) }, name: "meeting-consent-history-paused")
     }
 
     @Test func deleteQuestionRenders() throws {
@@ -149,7 +167,7 @@ private struct MenuPicture: View {
         let support = TestScratch.folder("meeting-render-reopened")
         let archive = MeetingRecorder.archive(supportDirectory: support)
         let name = "Meeting 2026-12-29 at 11.05.23"
-        let url = try archive.write(samples: [0.1], id: name).url
+        let url = try meetingRecording(seconds: 1_874, in: archive)
         let store = MeetingTextStore(recordings: archive)
         let turns = [
             SpeakerTurn(speaker: 1, words: [WordTiming(word: "Shall we start with the release?", start: 0, end: 1, confidence: 1)]),
@@ -216,11 +234,13 @@ private struct MenuPicture: View {
     }
 
     private func notesQueue(_ model: RenderNotesModel, engine: any Transcriber = MeetingEngine()) async throws -> FileTranscriptionQueue {
+        let archive = MeetingRecorder.archive(supportDirectory: TestScratch.folder("meeting-render-notes"))
+        let store = MeetingTextStore(recordings: archive)
         let queue = FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: MeetingDecoder(), engine: engine) },
             makeSpeakerDiarizer: { MeetingSpeakers() }, defaults: TestDefaults.make("meeting-render"), notesModel: model,
-            languageDetector: RenderEnglish(), copy: { _ in })
-        queue.add([URL(fileURLWithPath: "/not-opened/Meeting 2026-12-29 at 11.05.23.wav")], identifyingSpeakers: true)
+            languageDetector: RenderEnglish(), meetingStore: { store }, copy: { _ in })
+        queue.add([try meetingRecording(seconds: 7_140, in: archive)], identifyingSpeakers: true)
         for _ in 0..<3_000 where queue.isBusy { try await Task.sleep(for: .milliseconds(1)) }
         #expect(queue.shown?.model.hasResult == true)
         return queue

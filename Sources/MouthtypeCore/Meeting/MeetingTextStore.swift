@@ -13,10 +13,12 @@ public struct MeetingText: Sendable, Codable, Equatable {
     public var speakerStepFailed: Bool
     public var duration: Double?
     public var notes: MeetingNotes?
+    /// Why the recording stopped, or what is missing from it.
+    public var note: String?
 
     public init(
         transcript: String, words: [WordTiming], speakerTurns: [SpeakerTurn], speakerNotice: String?, speakerStepFailed: Bool,
-        duration: Double?, notes: MeetingNotes?
+        duration: Double?, notes: MeetingNotes?, note: String? = nil
     ) {
         self.transcript = transcript
         self.words = words
@@ -25,6 +27,7 @@ public struct MeetingText: Sendable, Codable, Equatable {
         self.speakerStepFailed = speakerStepFailed
         self.duration = duration
         self.notes = notes
+        self.note = note
     }
 }
 
@@ -83,15 +86,25 @@ public final class MeetingTextStore: Sendable {
         }
     }
 
-    /// Every recording and every saved text, with the failure rules of `AudioArchive.removeAll`.
+    /// Every recording and every saved text, with the failure rules of `AudioArchive.removeAll`. Anything else in the text
+    /// folder is left.
     public func removeAll() throws {
         try queue.sync {
             var saved: [URL] = []
             if FileManager.default.fileExists(atPath: directory.path) {
-                saved = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                saved = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+                    .filter(isSavedText)
             }
             try recordings.removeAll(also: saved)
         }
+    }
+
+    /// A regular file named for a meeting: as the recorder names one, or for a recording that is there.
+    private func isSavedText(_ url: URL) -> Bool {
+        guard url.pathExtension == "json", (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return false }
+        let name = url.deletingPathExtension().lastPathComponent
+        return name.range(of: #"^Meeting \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}( \d+)?$"#, options: .regularExpression) != nil
+            || FileManager.default.fileExists(atPath: recordings.url(for: name).path)
     }
 
     /// Returns once everything queued is done.
