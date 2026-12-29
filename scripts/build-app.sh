@@ -34,6 +34,12 @@
 #                             and keeps .build/artifacts populated but is not path-independent.
 #   MOUTHTYPE_UNSIGNED=1      assemble the app but skip every codesign step (used by
 #                             scripts/verify-repeatable-build.sh; never ship this output)
+#   MOUTHTYPE_PROVISION_PROFILE
+#                             Developer ID provisioning profile. Embeds it and signs the app with the CloudKit
+#                             entitlements from scripts/icloud-entitlements.py, which checks it first. A relative
+#                             path is from the repo root. Unset (the default): no profile, no CloudKit.
+#   MOUTHTYPE_ICLOUD_ENVIRONMENT
+#                             CloudKit environment with a profile: Production (default) or Development
 #
 # The build maps the checkout path to /src in compiler output and pins the root package's
 # resource-bundle identifier, so the unsigned contents do not depend on the checkout's
@@ -54,6 +60,25 @@ OUT="${MOUTHTYPE_BUILD_DIR:-build}"
 APP="$OUT/Mouthtype.app"
 
 IDENTITY="${MOUTHTYPE_SIGN_IDENTITY:-$(python3 -I scripts/sign-identity.py)}"
+
+# The iCloud entitlements and the profile go together: an app with one and not the other is killed
+# at launch. Check before compiling.
+PROFILE="${MOUTHTYPE_PROVISION_PROFILE:-}"
+ENTITLEMENTS=packaging/Mouthtype.entitlements
+if [ -n "$PROFILE" ]; then
+    if [ "${MOUTHTYPE_UNSIGNED:-}" = "1" ]; then
+        echo "MOUTHTYPE_PROVISION_PROFILE cannot be used with MOUTHTYPE_UNSIGNED=1" >&2
+        exit 1
+    fi
+    if [ -z "$IDENTITY" ]; then
+        echo "MOUTHTYPE_PROVISION_PROFILE needs a Developer ID Application identity" >&2
+        exit 1
+    fi
+    mkdir -p "$OUT"
+    ENTITLEMENTS="$OUT/Mouthtype-icloud.entitlements"
+    python3 -I scripts/icloud-entitlements.py "$PROFILE" packaging/Mouthtype.entitlements "$ENTITLEMENTS" \
+        --environment "${MOUTHTYPE_ICLOUD_ENVIRONMENT:-Production}" --identity "$IDENTITY"
+fi
 
 if [ -n "${MOUTHTYPE_SCRATCH_PATH:-}" ]; then
     mkdir -p "$MOUTHTYPE_SCRATCH_PATH"
@@ -131,6 +156,9 @@ plutil -replace CFBundleVersion -string "$BUILD_VERSION" "$APP/Contents/Info.pli
 plutil -insert MouthtypeDisplayVersion -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -insert MouthtypeSourceRevision -string "$(git rev-parse HEAD)" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+if [ -n "$PROFILE" ]; then
+    install -m 644 "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+fi
 
 # The bench target's fixtures bundle shares the products directory but isn't the app's.
 BUNDLES=()
@@ -192,7 +220,7 @@ done
 # The Fn guard helper is nested code in Contents/MacOS: signed before the app, with no entitlements.
 codesign --force --options runtime $TIMESTAMP --sign "$SIGN_AS" "$APP/Contents/MacOS/mouthtype-fn-guard"
 codesign --force --options runtime $TIMESTAMP \
-    --entitlements packaging/Mouthtype.entitlements \
+    --entitlements "$ENTITLEMENTS" \
     --sign "$SIGN_AS" "$APP"
 
 codesign --verify --deep --strict --verbose=2 "$APP"
