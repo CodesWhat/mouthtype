@@ -493,6 +493,7 @@ final class UntrustedSystem: HotkeySystem {
     @MainActor private final class Rig {
         let system = UntrustedSystem()
         let keys = FakeHotKeys()
+        let trigger = FakeHotKeys()
         var services: [HotkeyService] = []
         var global: [GlobalShortcuts.Shortcut] = []
         let delegate = AppDelegate.forTesting()
@@ -501,7 +502,8 @@ final class UntrustedSystem: HotkeySystem {
             delegate.inputTrusted = { [unowned self] in system.isProcessTrusted }
             delegate.makeHotkeyService = { [unowned self] options in
                 let service = HotkeyService(
-                    options: options, otherKeysHeld: { _ in false }, system: system, keys: keys, escapeKeys: FakeHotKeys())
+                    options: options, otherKeysHeld: { _ in false }, system: system, keys: keys, escapeKeys: FakeHotKeys(),
+                    triggerKeys: trigger)
                 services.append(service)
                 return service
             }
@@ -549,6 +551,25 @@ final class UntrustedSystem: HotkeySystem {
             #expect(rig.keys.shortcuts == held)
             #expect(rig.system.tapRoles == [.flags, .keys])
             #expect(rig.services.count == 1)
+        }
+    }
+
+    @Test func theTriggerKeysStateReachesAModelBuiltWithoutAWindow() {
+        saving(DictationShortcut(keyCode: 2, modifiers: Self.command, keyName: "D")) {
+            let rig = Rig()
+            defer { rig.services.forEach { $0.stop() } }
+            rig.grant(false)
+            #expect(!rig.delegate.settingsModelBuilt)
+            let model = rig.delegate.settingsModel
+            #expect(model.triggerKeyState == rig.services.first?.triggerKeyState)
+
+            rig.trigger.refuses = true
+            rig.services.first?.switchTriggerKey(.f13)
+            #expect(model.triggerKeyState == .refused)
+            rig.trigger.refuses = false
+            rig.services.first?.switchTriggerKey(.f14)
+            #expect(model.triggerKeyState == .listening)
+            #expect(!rig.delegate.settingsWindowBuilt)
         }
     }
 
