@@ -29,8 +29,6 @@ Tests live in `Tests/` as `MouthtypeCoreTests`, `FnRemapKitTests`, `MouthtypeMac
 8. **Insertion.** `TextInserter` writes the text to the pasteboard, posts Cmd+V to the target process, then restores the user's clipboard. It snapshots the focused element over Accessibility at start and again before delivery, refuses secure fields, pastes at the focus present at delivery (and skips automatic Return if focus moved since the take started or the starting field was unknown), and verifies the paste by re-reading the field. Text it can't place stays recoverable.
 9. **Record.** `TranscriptStore` logs the take, timings, edits and status. A take discarded for a detected secure field keeps no transcript, timings, edits, search entry or audio (`scrubSecureTake`). Other audio is kept per the [retention policy](AUDIO-RETENTION.md). After a crash, recovery lists audio with no history row too and recovers it in the take's own language (`DictationRecovery`).
 
-The Scratchpad (`MouthtypeMac/Scratchpad/`) is the one place a take goes without `TextInserter`: `ScratchpadModel` owns a plain `NSTextView`, and `DictationController` inserts into it only when it had focus at both press and release. The controller makes the inserter's password checks itself before the text reaches the pad, the remembered last take or a card, and tells `TextInserter` not to paste or type any other take while the pad has focus. The pad's text is never written to disk; the take is recorded in History like any other, with the insert method `scratchpad`.
-
 File transcription (`MouthtypeMac/FileTranscription/`) reuses the same speech engine on a decoded file and returns the raw transcript for Copy or Save. See [FILE-TRANSCRIPTION.md](FILE-TRANSCRIPTION.md).
 
 ## Models: download and cache
@@ -50,7 +48,7 @@ Speech and cleanup models are not bundled. They download on first use and then r
 
 ## Updates
 
-Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://mouthtype.app/updates/appcast.xml`, and `UpdateLaunchPolicy` refuses to start the updater unless the feed URL matches and `SUPublicEDKey` decodes to a 32-byte key. Checks and installation wait until the app isn't recording, processing or transcribing (`UpdateActivity`). Installation also waits while the file list has waiting files or unsaved transcripts, or the Scratchpad has text or a take on its way (`UpdateInstallHold`), since both are only in memory. Release and signing steps are in [RELEASING.md](RELEASING.md).
+Sparkle 2 (`MouthtypeMac/Updates/`). `Info.plist` sets `SUFeedURL` to `https://mouthtype.app/updates/appcast.xml`, and `UpdateLaunchPolicy` refuses to start the updater unless the feed URL matches and `SUPublicEDKey` decodes to a 32-byte key. Checks and installation wait until the app isn't recording, processing or transcribing (`UpdateActivity`). Installation also waits while the file list has waiting files or unsaved transcripts (`UpdateInstallHold`), since the list is only in memory. Release and signing steps are in [RELEASING.md](RELEASING.md).
 
 ## Automation: URL scheme and CLI
 
