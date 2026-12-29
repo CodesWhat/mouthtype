@@ -133,11 +133,13 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
 private struct HeldReads: SyncArea {
     let base: SettingsSync
     let gate: @MainActor () -> Gate?
+    let isCancelled: @MainActor () -> Bool
 
     var memoryFileName: String { base.memoryFileName }
 
     nonisolated(nonsending) func read(_ memory: SyncMemory, step: @Sendable (SyncRunner.Step) throws -> Void) async throws -> SyncLocalState? {
         await gate()?.wait()
+        if await isCancelled() { throw CancellationError() }
         return try await base.read(memory, step: step)
     }
 
@@ -166,6 +168,7 @@ private struct HeldReads: SyncArea {
     let workspace = CountingCenter()
     /// Holds the settings area's next reads.
     var settingsReadGate: Gate?
+    var isSettingsReadCancelled = false
     var hardware: String? = UUID().uuidString
     private(set) lazy var model: SettingsModel = makeModel()
 
@@ -191,7 +194,9 @@ private struct HeldReads: SyncArea {
             },
             isFileQueueBusy: { false }, appVersion: version, now: { clock.now() },
             sleep: { [sleeper] in try await sleeper.sleep($0) }, workspaceNotifications: workspace,
-            settingsArea: { [unowned self] in HeldReads(base: $0, gate: { self.settingsReadGate }) },
+            settingsArea: { [unowned self] in
+                HeldReads(base: $0, gate: { self.settingsReadGate }, isCancelled: { self.isSettingsReadCancelled })
+            },
             librariesChanged: { [unowned self] kinds in
                 changed.append(kinds)
                 model.spellings?.reload()
@@ -1033,6 +1038,89 @@ extension SyncOwnerTests {
         #expect(mac.isSynced && mac.wordList.count == 2)
         #expect(await !server.items("other").isEmpty)
         #expect(await server.items("me") == old)
+    }
+
+    @Test func deletingFromAnotherAccountLeavesTheMemory() async throws {
+        let a = mac(), b = mac()
+        try a.word("mouth type", "Mouthtype")
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        await a.owner.turnOff()
+        try a.word("mouth type", "Edited while off")
+        a.store.signIn("other")
+        await #expect(throws: CloudError.accountChanged) { try await a.owner.deleteFromCloud() }
+        #expect(a.hasMemory)
+        a.store.signIn("me")
+        await server.fail(.account, .error(.offline))
+        await #expect(throws: CloudError.offline) { try await a.owner.deleteFromCloud() }
+        #expect(a.hasMemory)
+        try await a.turnOnAndSync()
+        try await b.pass()
+        #expect(a.wordList == ["mouth type": "Edited while off"] && b.wordList == a.wordList)
+    }
+
+    @Test func aSecondChoiceIsIgnoredUntilAPassStartedSinceHasFinished() async throws {
+        let (a, b) = try await pair()
+        try removePhrases(14, on: a)
+        try await a.pass()
+        let shown = heldIDs(.phrase, on: a)
+        // Each pass reads iCloud twice, the libraries first.
+        let first = Gate(), second = Gate()
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        await server.onCall {
+            guard $0 == .changes else { return }
+            let read = reads.withLock {
+                $0 += 1
+                return $0
+            }
+            if read == 1 { await first.wait() }
+            if read == 3 { await second.wait() }
+        }
+        a.owner.trigger()
+        try await until { first.hasArrived }
+        a.owner.approve(shown)
+        a.owner.putBack(.phrase)
+        #expect(a.owner.chosen == [.phrase])
+        first.open()
+        try await until { second.hasArrived }
+        // The pass that was already under way has finished.
+        #expect(a.owner.chosen == [.phrase])
+        a.owner.putBack(.phrase)
+        second.open()
+        try await a.idle()
+        await server.onCall(nil)
+        #expect(a.owner.chosen.isEmpty)
+        try await a.pass()
+        try await b.pass()
+        #expect(a.phraseList.count == 6 && b.phraseList.count == 6)
+    }
+
+    @Test func aPassWithACancelledReadEndsWaiting() async throws {
+        let mac = mac()
+        try await mac.turnOnAndSync()
+        mac.isSettingsReadCancelled = true
+        try await mac.pass()
+        #expect(mac.owner.status == .waiting)
+    }
+
+    @Test func aRefusedChangeIsSaidUntilItGoesThrough() async throws {
+        let a = mac(), b = mac()
+        try await a.turnOnAndSync()
+        try await b.turnOnAndSync()
+        let synced = try #require(b.owner.lastSynced)
+        let long = String(repeating: "x", count: 200)
+        try Data("[{\"heard\":\"a\",\"written\":\"\(long)\"}]".utf8).write(to: a.words.url)
+        try await a.pass()
+        for _ in 0..<2 {
+            try await b.pass()
+            #expect(b.owner.status == .failed(SyncOwner.refusedMessage))
+            #expect(b.owner.lastSynced == synced && b.wordList.isEmpty)
+            #expect(!b.sleeper.delays.contains(.seconds(30)))
+        }
+        try Data("[{\"heard\":\"a\",\"written\":\"A\"}]".utf8).write(to: a.words.url)
+        try await a.pass()
+        try await b.pass()
+        #expect(b.isSynced && b.wordList == ["a": "A"])
     }
 
     @Test func theOwnerSaysWhenItLastSyncedAndWhetherItsHeld() async throws {

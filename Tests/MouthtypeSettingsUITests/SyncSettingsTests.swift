@@ -13,6 +13,7 @@ import Testing
     var isOn: Bool
     var isSwitching = false
     var isHeld = false
+    var chosen: Set<SyncKind> = []
     var lastSynced: Date?
     var hasCloudData = false
     var deleteError: CloudError?
@@ -174,6 +175,10 @@ import Testing
         #expect(try await press("settings-sync-delete-everywhere-phrase", in: view))
         #expect(fake.approved == (0..<14).map { SyncID(.phrase, "\($0)") })
         #expect(try await press("settings-sync-put-back-phrase", in: view))
+        fake.chosen = [.phrase]
+        try await settle(view)
+        #expect(try await !press("settings-sync-delete-everywhere-phrase", in: view))
+        #expect(try await !press("settings-sync-put-back-phrase", in: view))
         #expect(try await press("settings-sync", in: view))
         #expect(fake.calls == ["on", "sync", "approve", "putBack phrase", "off"])
     }
@@ -196,6 +201,10 @@ import Testing
         #expect(fake.calls == ["delete"])
         #expect(sync.deletionFailure == "Mouthtype couldn't reach iCloud. Your data may still be in iCloud. Try again to be sure.")
         #expect(sync.showsDelete && !sync.isBusy)
+        // The row stays for another try even with nothing saved about the data.
+        fake.hasCloudData = false
+        #expect(sync.showsDelete)
+        fake.hasCloudData = true
         fake.deleteError = nil
         sync.delete()
         try await settle(view)
@@ -210,6 +219,8 @@ import Testing
             (.offline, "Mouthtype couldn't reach iCloud." + may),
             (.other("Odd."), "iCloud couldn't sync. Odd." + may),
             (.busy(retryAfter: 5), "iCloud is busy. Try again in a few minutes." + still),
+            (.conflict, "Something changed in iCloud during the delete." + may),
+            (.encryptionReset, "Your encrypted iCloud data was reset." + may),
             (.accountChanged, "This Mac is signed in to a different iCloud account, so nothing was deleted." + still),
             (.noAccount, "Sign in to iCloud on this Mac to sync." + still),
         ]

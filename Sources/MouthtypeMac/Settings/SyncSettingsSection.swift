@@ -54,7 +54,7 @@ struct SyncSettingsSection: View {
                         .accessibilityIdentifier("settings-sync-put-back-\(hold.id)")
                 }
                 .buttonStyle(.settingsPair).fixedSize()
-                .disabled(sync.isBusy || sync.owner.isHeld)
+                .disabled(sync.isBusy || sync.owner.isHeld || sync.owner.chosen.contains(hold.kind))
             }
             .padding(.vertical, 6)
         } else {

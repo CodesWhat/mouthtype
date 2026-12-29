@@ -9,6 +9,7 @@ import Observation
     var isOn: Bool { get }
     var isSwitching: Bool { get }
     var isHeld: Bool { get }
+    var chosen: Set<SyncKind> { get }
     var lastSynced: Date? { get }
     var hasCloudData: Bool { get }
     func turnOn() async
@@ -118,7 +119,7 @@ extension SyncOwner: SyncControlling {}
         return holds
     }
 
-    var showsDelete: Bool { owner.isOn || deletion == .deleting || owner.hasCloudData }
+    var showsDelete: Bool { owner.isOn || deletion == .deleting || deletionFailure != nil || owner.hasCloudData }
 
     var deletionFailure: String? {
         if case .failed(let message) = deletion { message } else { nil }
@@ -130,12 +131,14 @@ extension SyncOwner: SyncControlling {}
             switch error as? CloudError {
             case .offline: "Mouthtype couldn't reach iCloud."
             case .busy: "iCloud is busy. Try again in a few minutes."
+            case .conflict: "Something changed in iCloud during the delete."
+            case .encryptionReset: "Your encrypted iCloud data was reset."
             case .accountChanged: "This Mac is signed in to a different iCloud account, so nothing was deleted."
             default: error.localizedDescription
             }
         switch error as? CloudError {
         // The request, or a file after it, can fail once iCloud has already deleted.
-        case .offline, .other, nil: return "\(why) Your data may still be in iCloud. Try again to be sure."
+        case .offline, .conflict, .encryptionReset, .other, nil: return "\(why) Your data may still be in iCloud. Try again to be sure."
         default: return "\(why) Your data is still in iCloud."
         }
     }

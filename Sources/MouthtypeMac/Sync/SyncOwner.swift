@@ -30,6 +30,8 @@ enum SyncPreference {
     private(set) var isOn: Bool
     /// No pass may start until a wait ends, whatever asks for one.
     private(set) var isHeld = false
+    /// Held kinds with a choice that no pass started since has finished. A second choice for one is ignored.
+    private(set) var chosen: Set<SyncKind> = []
     /// The last clean pass of this start. Not saved.
     private(set) var lastSynced: Date?
     /// Calls that turn sync on or off, delete or stop, which haven't finished.
@@ -45,6 +47,7 @@ enum SyncPreference {
     static let retryDelays: [Double] = [30, 120, 600]
     static let busyDelay = 60.0
     static let deletedDelay = 60.0
+    static let refusedMessage = "Some changes from your other Macs couldn't be added on this Mac."
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let folder: URL
@@ -155,6 +158,8 @@ enum SyncPreference {
             await end()
             guard let store = makeStore() else { throw CloudError.unavailable }
             let transport = CloudTransport(store: store, folder: folder)
+            // `deleteAll` refuses another account too, but by then the memory would be gone.
+            if try await transport.isForAnotherAccount() { throw CloudError.accountChanged }
             try await resetMemory(transport)
             try await transport.deleteAll()
         }
@@ -224,6 +229,7 @@ enum SyncPreference {
             await session.noticing?.value
         }
         held = [:]
+        chosen = []
         isHeld = false
         lastSynced = nil
         status = .off
@@ -280,16 +286,15 @@ enum SyncPreference {
 
     /// Lets the deletes a held kind showed through. `ids` are only the ones shown, so a batch that has grown is held again.
     func approve(_ ids: [SyncID]) {
-        guard let session else { return }
+        guard let session, let kind = ids.first?.kind, chosen.insert(kind).inserted else { return }
         session.approved.formUnion(ids)
         trigger(session)
     }
 
     /// Brings back what's held as deleted: forgets that kind, and the first sync that follows adds what iCloud has.
     func putBack(_ kind: SyncKind) {
-        guard let session else { return }
+        guard let session, chosen.insert(kind).inserted else { return }
         session.putBack.insert(kind)
-        session.approved = session.approved.filter { $0.kind != kind }
         held[kind] = nil
         trigger(session)
     }
@@ -429,6 +434,8 @@ enum SyncPreference {
 
     private func pass(_ session: Session) async {
         status = .syncing
+        // What was chosen before this pass started is done with when it ends.
+        let choices = chosen
         rewatchIfReplaced(session)
         await forgetPutBack(session)
         guard session === self.session else { return }
@@ -449,6 +456,7 @@ enum SyncPreference {
         let found = session.found
         session.found = []
         settle(found, session, isPass: true)
+        chosen.subtract(choices)
     }
 
     private func isLibraryKind(_ kind: SyncKind) -> Bool { stores.contains { $0.syncKind == kind } }
@@ -477,6 +485,8 @@ enum SyncPreference {
         let cloud = errors.compactMap { $0 as? CloudError }
         let isUnfinished = reports.values.contains { !$0.unsent.isEmpty || $0.isStale }
         let isPutOff = reports.values.contains(where: \.isPutOff)
+        // Every later run plans a refused change again, so it's said until one goes through.
+        let isRefused = reports.values.contains { !$0.refused.isEmpty }
 
         if let error = cloud.first(where: { $0 == .deletedElsewhere }) {
             session.deletions += 1
@@ -488,12 +498,17 @@ enum SyncPreference {
 
         if let error = errors.first {
             status = .failed(error.localizedDescription)
+        } else if isRefused {
+            status = .failed(Self.refusedMessage)
         } else if isUnfinished || isPutOff {
             status = .waiting
         } else if isPass, reports.count == 2 {
             let time = now()
             status = .synced(time)
             lastSynced = time
+        } else if isPass {
+            // A run that was cancelled reports nothing.
+            status = .waiting
         }
 
         let busy = cloud.compactMap { if case .busy(let after) = $0 { after ?? Self.busyDelay } else { nil } }.first
