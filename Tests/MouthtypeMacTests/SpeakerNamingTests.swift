@@ -101,7 +101,7 @@ private struct NamingSpeakers: SpeakerDiarizing {
     }
     private func asking(_ queue: FileTranscriptionQueue) -> Questions {
         let questions = Questions()
-        queue.askToReplace = { names, answer in
+        queue.askToReplace = { names, _, answer in
             questions.asked.append(names)
             questions.answers.append(answer)
         }
@@ -354,9 +354,9 @@ private struct NamingSpeakers: SpeakerDiarizing {
     @Test func theModelRefusesNamesMeantForAnEarlierTranscript() async throws {
         let queue = queue()
         let model = await done(queue, "talk.wav")[0]
-        let earlier = model.revision
-        #expect(model.nameSpeakers([1: "Ana", 2: "Bo"], revision: earlier))
-        #expect(!model.nameSpeakers([1: "Cy"], revision: earlier))
+        let earlier = model.transcriptRevision
+        #expect(model.nameSpeakers([1: "Ana", 2: "Bo"], transcriptRevision: earlier))
+        #expect(!model.nameSpeakers([1: "Cy"], transcriptRevision: earlier))
         #expect(model.text == Self.named)
     }
 
@@ -364,7 +364,7 @@ private struct NamingSpeakers: SpeakerDiarizing {
         let queue = queue(speakers: false)
         let model = await done(queue, "talk.wav")[0]
         #expect(model.speakers.isEmpty && !model.canNameSpeakers && queue.speakerNaming(queue.items[0].id) == nil)
-        #expect(!model.nameSpeakers([1: "Ana"], revision: model.revision) && model.text == NamingEngine.text)
+        #expect(!model.nameSpeakers([1: "Ana"], transcriptRevision: model.transcriptRevision) && model.text == NamingEngine.text)
     }
 
     // MARK: Running again

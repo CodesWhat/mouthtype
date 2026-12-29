@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Transcribe Audio File window. It is its own window because the menu bar opens it when no Mouthtype window is up.
-/// Closing it cancels the running file, pauses the queue and stops notes being made; the choose and save panels and the clear question attach to it.
+/// Closing it cancels the running file, pauses the queue, stops notes being made and drops meetings still being looked up; the choose and save panels and the clear question attach to it.
 @MainActor final class FileTranscriptionWindow: NSWindowController, NSWindowDelegate {
     let queue: FileTranscriptionQueue
     /// A replace question and where its answer goes.
@@ -43,9 +43,9 @@ import SwiftUI
         window.setContentSize(FileTranscriptionView.size)
         window.delegate = self
         window.center()
-        queue.askToReplace = { [weak self] filenames, answer in
+        queue.askToReplace = { [weak self] filenames, hasNotes, answer in
             guard let self, let window = self.window else { return answer(false) }
-            let alert = FileTranscriptionPanels.replaceAlert(filenames)
+            let alert = FileTranscriptionPanels.replaceAlert(filenames, hasNotes: hasNotes)
             questions.append(Question(alert: alert, answer: answer))
             // AppKit holds it back while another sheet is up.
             alert.beginSheetModal(for: window) { [weak self] response in
@@ -78,6 +78,8 @@ import SwiftUI
         }
         // Only the app can close the window under the names sheet, which would otherwise come back with it.
         queue.openNaming = nil
+        // A meeting still being read from disk would otherwise start transcribing with the window gone.
+        queue.dropLookups()
         queue.cancel()
         queue.cancelNotes()
     }

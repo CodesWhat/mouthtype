@@ -35,11 +35,16 @@ final class FileTranscriptionQueue {
         /// Why a meeting's recording stopped, or what is missing from it. Saved with its text.
         fileprivate(set) var recordingNote: String?
         fileprivate var deleteFailed = false
+        /// The last save of its text didn't reach the disk.
+        fileprivate var saveFailed = false
         /// What the row has to say for itself.
-        @MainActor var note: String? { deleteFailed ? FileTranscriptionQueue.deleteFailedNote : recordingNote }
+        @MainActor var note: String? {
+            if deleteFailed { return FileTranscriptionQueue.deleteFailedNote }
+            return saveFailed ? FileTranscriptionQueue.saveFailedNote : recordingNote
+        }
         /// The run behind what it shows began before it was a meeting, so that result is never written over a meeting's text.
         fileprivate var ranAsPlain = false
-        /// The transcript was made while History was paused, so it is never written.
+        /// The transcript, or a change to it, was made while History was paused, so nothing is written until a new transcript.
         fileprivate var isWithheld = false
 
         /// Meetings are the files listed with speakers always on.
@@ -70,7 +75,8 @@ final class FileTranscriptionQueue {
         let unsavedCount: Int
     }
 
-    /// A replace question that hasn't been answered, with the transcript of each file it is about.
+    /// A replace question that hasn't been answered, with the transcript of each file it is about. Notes that finish under it
+    /// were asked about as notes under way, so they leave it standing.
     private final class ReplaceQuestion {
         var revisions: [Item.ID: Int] = [:]
     }
@@ -81,12 +87,14 @@ final class FileTranscriptionQueue {
         var unsavedNames = false
         var transcribing = 0
         var waiting = 0
+        var makingNotes = false
     }
 
     static let identifySpeakersKey = "fileTranscriptionIdentifySpeakers"
     static let busyReason = "Mouthtype is busy with dictation, an edit, recovery or an update. Press Resume when it’s done."
     static let notReadyReason = "The speech model is not ready. Resume when it has loaded."
     static let deleteFailedNote = "Mouthtype couldn\u{2019}t delete this meeting, so it\u{2019}s still here. Try again."
+    static let saveFailedNote = "Mouthtype couldn\u{2019}t save the changes to this meeting. Use Copy or Save to keep them."
 
     private(set) var items: [Item] = []
     /// What happened to a recording that left no file to list. It goes when a file is added.
@@ -104,13 +112,13 @@ final class FileTranscriptionQueue {
     /// The row the user picked. Until then the shown file follows the running one.
     private var picked: Item.ID?
     private var latest: Item.ID?
-    /// Grows each time meetings are cleared, so one asked for before that isn't listed after it.
-    @ObservationIgnored private var clears = 0
+    /// Grows when meetings are cleared or the window closes, so one still being looked up then isn't listed after it.
+    @ObservationIgnored private var lookupsDropped = 0
     /// The open question about each file, so it is asked once.
     @ObservationIgnored private var asking: [Item.ID: ReplaceQuestion] = [:]
-    /// Asks before a run replaces transcripts that haven't been copied or saved, given their file names. The window sets it,
-    /// since it has somewhere to put the question. With no one to ask, the run goes ahead.
-    @ObservationIgnored var askToReplace: (@MainActor ([String], @escaping @MainActor (Bool) -> Void) -> Void)?
+    /// Asks before a run replaces notes, or a transcript that hasn't been copied or saved, given the file names and whether
+    /// any has notes or is making them. The window sets it, since it has somewhere to put the question. With no one to ask, the run goes ahead.
+    @ObservationIgnored var askToReplace: (@MainActor ([String], Bool, @escaping @MainActor (Bool) -> Void) -> Void)?
     @ObservationIgnored private let makeJob: @MainActor () throws -> AudioFileTranscription
     @ObservationIgnored private let canBegin: @MainActor () -> Bool
     @ObservationIgnored private let activityChanged: @MainActor () -> Void
@@ -164,7 +172,8 @@ final class FileTranscriptionQueue {
     var quitLosses: QuitLosses {
         QuitLosses(
             unsaved: unsavedCount, unsavedNames: hasUnsavedNames,
-            transcribing: items.count { $0.model.isBusy && $0.model.state != .cancelling }, waiting: waitingCount)
+            transcribing: items.count { $0.model.isBusy && $0.model.state != .cancelling }, waiting: waitingCount,
+            makingNotes: items.contains { $0.model.isMakingNotes })
     }
     var finishedFiles: FinishedFiles {
         let done = items.filter(Self.isDone)
@@ -191,7 +200,8 @@ final class FileTranscriptionQueue {
     }
 
     /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, or
-    /// has changed on disk since it was done. A file the decoder doesn't read is listed as failed. A recording from the meetings
+    /// has changed on disk since it was done. A meeting already listed with a transcript is picked, and only put back in line
+    /// if it has changed on disk. A file the decoder doesn't read is listed as failed. A recording from the meetings
     /// folder that isn't listed as a meeting yet opens as one, once what was saved for it has been read.
     @discardableResult
     func add(_ urls: [URL], identifyingSpeakers: Bool = false, note: String? = nil) -> Bool {
@@ -205,11 +215,12 @@ final class FileTranscriptionQueue {
             if !identifyingSpeakers, isSupported, meetingStore()?.id(for: URL(fileURLWithPath: key)) != nil,
                 !items.contains(where: { $0.key == key && $0.isMeeting })
             {
-                let asked = clears
+                let asked = lookupsDropped
                 Task { await listMeeting(url, asOf: asked) }
                 continue
             }
             if let index = items.firstIndex(where: { $0.key == key }) {
+                let isListedMeeting = items[index].isMeeting && items[index].model.hasResult
                 if identifyingSpeakers { items[index].alwaysIdentifiesSpeakers = true }
                 if let note {
                     items[index].recordingNote = note
@@ -218,7 +229,13 @@ final class FileTranscriptionQueue {
                 if isSupported {
                     items[index].isSupported = true
                     let item = items[index]
-                    if Self.isDone(item) && item.model.changedOnDisk || wantsAnotherRun(item) { again.append(item) }
+                    if isListedMeeting {
+                        // Running it again would replace its notes and names, so only a changed recording does.
+                        select(item.id)
+                        if (Self.isDone(item) || item.canRetry) && item.model.changedOnDisk { again.append(item) }
+                    } else if Self.isDone(item) && item.model.changedOnDisk || wantsAnotherRun(item) {
+                        again.append(item)
+                    }
                 }
                 continue
             }
@@ -236,18 +253,18 @@ final class FileTranscriptionQueue {
 
     /// Shows a recording chosen from the Meetings menu.
     func openMeeting(_ url: URL) async {
-        if await listMeeting(url, asOf: clears) { select(url) }
+        if await listMeeting(url, asOf: lookupsDropped) { select(url) }
     }
 
     /// Lists a meeting with what was saved for it, or transcribed as a new one is. Saved text also takes the place of a run
     /// that began before the file was a meeting. One already listed as a meeting is left as it is. False, with nothing
-    /// listed, when meetings have been cleared since `asked`.
+    /// listed, when the lookup has been dropped since `asked`.
     @discardableResult
     private func listMeeting(_ url: URL, asOf asked: Int) async -> Bool {
         let key = Self.key(for: url)
         var saved: MeetingText?
         if let store = meetingStore(), let name = store.id(for: URL(fileURLWithPath: key)) { saved = await store.load(id: name) }
-        guard asked == clears else { return false }
+        guard asked == lookupsDropped else { return false }
         if let saved, !items.contains(where: { $0.key == key && $0.isMeeting && !$0.ranAsPlain }) {
             list(saved, at: url)
         } else if !items.contains(where: { $0.key == key && $0.isMeeting }) {
@@ -257,9 +274,12 @@ final class FileTranscriptionQueue {
         return true
     }
 
+    /// Forgets the meetings still being looked up on disk, so none of them is listed or transcribed later.
+    func dropLookups() { lookupsDropped += 1 }
+
     /// After Clear History: every meeting leaves the list, with its run and its notes. Other files stay.
     func clearMeetings() {
-        clears += 1
+        dropLookups()
         unlistedNote = nil
         for item in items where item.isMeeting { remove(item.id) }
     }
@@ -306,9 +326,11 @@ final class FileTranscriptionQueue {
         startNext()
     }
 
-    /// Whether notes can be asked for: a meeting with a transcript that isn't running, and no notes already under way.
+    /// Whether notes can be asked for: a meeting with a transcript that isn't running or waiting to, and no notes already
+    /// under way.
     func canMakeNotes(_ item: Item) -> Bool {
-        notesModel != nil && item.isMeeting && item.model.hasResult && !item.model.isBusy && !item.model.isMakingNotes
+        notesModel != nil && item.isMeeting && item.model.hasResult && !item.model.isBusy && item.model.state != .idle
+            && !item.model.isMakingNotes
     }
 
     func makeNotes(_ id: Item.ID) {
@@ -363,13 +385,14 @@ final class FileTranscriptionQueue {
     func speakerNaming(_ id: Item.ID) -> SpeakerNaming? {
         guard let item = item(id), item.model.canNameSpeakers else { return nil }
         select(id)
-        return SpeakerNaming(itemID: id, filename: item.model.filename, revision: item.model.revision, speakers: item.model.speakers)
+        return SpeakerNaming(
+            itemID: id, filename: item.model.filename, transcriptRevision: item.model.transcriptRevision, speakers: item.model.speakers)
     }
 
     /// Why the sheet's names can't go on the transcript it was opened for. Nil when they can.
     func namingBlocker(_ naming: SpeakerNaming) -> String? {
         guard let item = item(naming.itemID) else { return "This file is no longer in the list, so these names can\u{2019}t be saved." }
-        if item.model.revision != naming.revision {
+        if item.model.transcriptRevision != naming.transcriptRevision {
             return "This transcript changed while this was open, so these names can\u{2019}t be saved to it. Copy any you want to keep."
         }
         if !item.model.canNameSpeakers { return "This file is being transcribed again, so these names can\u{2019}t be saved now." }
@@ -380,9 +403,11 @@ final class FileTranscriptionQueue {
     @discardableResult
     func apply(_ naming: SpeakerNaming) -> Bool {
         guard namingBlocker(naming) == nil, let item = item(naming.itemID) else { return false }
-        guard item.model.nameSpeakers(naming.names, revision: naming.revision) else { return false }
+        guard item.model.nameSpeakers(naming.names, transcriptRevision: naming.transcriptRevision) else { return false }
         // A replace question for this file is still behind the sheet, so it is about these names too when it is seen.
-        if asking[item.id]?.revisions[item.id] == naming.revision { asking[item.id]?.revisions[item.id] = item.model.revision }
+        if asking[item.id]?.revisions[item.id] == naming.transcriptRevision {
+            asking[item.id]?.revisions[item.id] = item.model.transcriptRevision
+        }
         return true
     }
 
@@ -433,6 +458,8 @@ final class FileTranscriptionQueue {
             items[index].alwaysIdentifiesSpeakers = true
             items[index].recordingNote = saved.note
             items[index].ranAsPlain = false
+            items[index].isWithheld = false
+            items[index].saveFailed = false
             items[index].model.restore(saved)
         } else {
             let model = makeModel(url)
@@ -446,43 +473,54 @@ final class FileTranscriptionQueue {
     private func keep(_ model: FileTranscriptionModel, isNewTranscript: Bool) {
         guard let index = items.firstIndex(where: { $0.model === model }), items[index].isMeeting else { return }
         let isPaused = HistoryPauseSetting.isPaused(defaults)
-        if isNewTranscript { items[index].isWithheld = isPaused }
+        if isNewTranscript || isPaused { items[index].isWithheld = isPaused }
         guard !isPaused, !items[index].isWithheld, !items[index].ranAsPlain, let store = meetingStore(),
             let name = store.id(for: URL(fileURLWithPath: items[index].key)), var text = model.meetingText
         else { return }
         text.note = items[index].recordingNote
         let revision = model.revision
         store.save(text, id: name) { [weak self, weak model] saved in
-            guard saved else { return }
-            Task { @MainActor [weak self, weak model] in
-                model?.markSaved(revision)
-                self?.activityChanged()
-            }
+            Task { @MainActor [weak self, weak model] in self?.saveEnded(saved, of: model, at: revision) }
         }
+    }
+
+    private func saveEnded(_ saved: Bool, of model: FileTranscriptionModel?, at revision: Int) {
+        if let index = items.firstIndex(where: { $0.model === model }) {
+            items[index].saveFailed = !saved
+            // The newer of the two failures is the one to say.
+            if !saved { items[index].deleteFailed = false }
+        }
+        guard saved else { return }
+        model?.markSaved(revision)
+        activityChanged()
     }
 
     private func wantsAnotherRun(_ item: Item) -> Bool { item.canRetry || canRunAgain(item) }
 
-    /// Puts files back in line. Those holding a transcript that hasn't been copied or saved are asked about first, and the
-    /// answer only counts for the transcript the question was about. A file already asked about joins that question.
+    /// Puts files back in line. Those with notes, made or under way, or a transcript that hasn't been copied or saved are asked
+    /// about first, and the answer only counts for the transcript the question was about. A file already asked about joins that
+    /// question. Saying yes stops notes under way.
     private func runAgain(_ again: [Item]) {
         let question = ReplaceQuestion()
-        var unsaved: [Item] = []
+        var asked: [Item] = []
         for item in again {
-            if askToReplace == nil || !item.model.isUnsaved {
+            if askToReplace == nil || (!item.model.isUnsaved && !Self.hasNotes(item)) {
                 item.model.requeue()
-            } else if asking[item.id]?.revisions[item.id] != item.model.revision {
+            } else if asking[item.id]?.revisions[item.id] != item.model.transcriptRevision {
                 asking[item.id] = question
-                question.revisions[item.id] = item.model.revision
-                unsaved.append(item)
+                question.revisions[item.id] = item.model.transcriptRevision
+                asked.append(item)
             }
         }
-        guard !unsaved.isEmpty else { return }
-        askToReplace?(unsaved.map(\.model.filename)) { [weak self] replace in
+        guard !asked.isEmpty else { return }
+        askToReplace?(asked.map(\.model.filename), asked.contains(where: Self.hasNotes)) { [weak self] replace in
             guard let self else { return }
             for id in question.revisions.keys where asking[id] === question { asking[id] = nil }
             guard replace else { return }
-            for item in items where question.revisions[item.id] == item.model.revision { item.model.requeue() }
+            for item in items where question.revisions[item.id] == item.model.transcriptRevision {
+                item.model.stopNotesTask()
+                item.model.requeue()
+            }
             startNext()
         }
     }
@@ -492,6 +530,8 @@ final class FileTranscriptionQueue {
     }
 
     private func identifiesSpeakers(_ item: Item) -> Bool { item.alwaysIdentifiesSpeakers || identifySpeakers }
+
+    private static func hasNotes(_ item: Item) -> Bool { item.model.notes != nil || item.model.isMakingNotes }
 
     private static func isDone(_ item: Item) -> Bool { item.model.state == .finished || item.model.state == .empty }
 

@@ -65,6 +65,11 @@ private struct LongEngine: Transcriber {
     }
 }
 
+private struct OneSpeaker: SpeakerDiarizing {
+    func prepare(report: @escaping @Sendable (EnginePreparation) async -> Void) async throws { await report(.cached) }
+    func spans(in samples: [Float]) async throws -> [SpeakerSpan] { [SpeakerSpan(speaker: "a", start: 0, end: 100_000)] }
+}
+
 @MainActor @Suite struct MeetingNotesFlowTests {
     private let model = FakeNotesModel()
 
@@ -84,6 +89,51 @@ private struct LongEngine: Transcriber {
         let item = try #require(queue.items.first)
         queue.makeNotes(item.id)
         await pollUntil { !item.model.isMakingNotes && model.releases == model.holds }
+    }
+
+    @Test func aNamedSpeakersLongTurnKeepsTheNameInEveryPrompt() async throws {
+        let queue = FileTranscriptionQueue(
+            makeJob: { AudioFileTranscription(decoder: LongDecoder(), engine: LongEngine(count: 3_500)) },
+            makeSpeakerDiarizer: { OneSpeaker() }, defaults: TestDefaults.make("meeting-notes"), notesModel: model,
+            languageDetector: EnglishNotes(), copy: { _ in })
+        queue.add([URL(fileURLWithPath: "/not-opened/meeting.wav")], identifyingSpeakers: true)
+        await pollUntil { queue.items.first?.model.state == .finished }
+        let naming = try #require(queue.speakerNaming(queue.items[0].id))
+        naming.names[1] = "Maya"
+        #expect(queue.apply(naming))
+
+        try await make(queue)
+
+        // Three blocks of her one turn, then the merge.
+        try #require(model.prompts.count == 4)
+        #expect(model.prompts.prefix(3).allSatisfy { $0.user.contains("\nMaya: w") })
+    }
+
+    @Test func quitCountsNotesOnlyWhileTheyAreBeingMade() async throws {
+        let (queue, transcription) = try await meeting()
+        transcription.copy()
+        let reply = DownloadGate()
+        model.reply = { _ in
+            await reply.wait()
+            return FakeNotesModel.notes("Done.")
+        }
+        #expect(queue.quitLosses == FileTranscriptionQueue.QuitLosses())
+        queue.makeNotes(queue.items[0].id)
+        await pollUntil { model.prompts.count == 1 }
+        let losses = queue.quitLosses
+        #expect(losses == FileTranscriptionQueue.QuitLosses(makingNotes: true))
+        let alert = FileTranscriptionPanels.quitAlert(losses)
+        #expect(alert.messageText == "Quit with notes still being made?")
+        #expect(alert.informativeText == "The notes won\u{2019}t be finished.")
+        let both = FileTranscriptionPanels.quitAlert(.init(unsaved: 1, waiting: 1, makingNotes: true))
+        #expect(both.messageText == "Quit with 1 unsaved transcript, notes still being made and 1 file waiting?")
+        #expect(
+            both.informativeText
+                == "Copy or save it before quitting, or it\u{2019}s lost. The notes won\u{2019}t be finished. Waiting files won\u{2019}t be transcribed.")
+
+        await reply.release()
+        await pollUntil { !transcription.isMakingNotes }
+        #expect(queue.quitLosses == FileTranscriptionQueue.QuitLosses(unsaved: 1))
     }
 
     @Test func onlyAMeetingWithATranscriptOffersNotes() async throws {

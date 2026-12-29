@@ -110,14 +110,19 @@ import UniformTypeIdentifiers
         return alert
     }
 
-    /// Asked before a run replaces transcripts that haven't been copied or saved.
-    static func replaceAlert(_ filenames: [String]) -> NSAlert {
+    /// Asked before a run replaces notes, or transcripts that haven't been copied or saved. With notes the transcripts may
+    /// well have been saved, so it doesn't say otherwise.
+    static func replaceAlert(_ filenames: [String], hasNotes: Bool = false) -> NSAlert {
         let alert = NSAlert()
         let one = filenames.count == 1
-        alert.messageText = "Replace \(filenames.count) unsaved \(one ? "transcript" : "transcripts")?"
+        let names = filenames.joined(separator: ", ")
+        let transcripts = "\(filenames.count) \(hasNotes ? "" : "unsaved ")\(one ? "transcript" : "transcripts")"
+        alert.messageText = "Replace \(transcripts)\(hasNotes ? (one ? " and its notes" : " and their notes") : "")?"
         alert.informativeText =
-            "\(filenames.joined(separator: ", ")) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
-            + "Running again replaces \(one ? "it" : "them"), including any speaker names."
+            hasNotes
+            ? "Running \(names) again replaces the \(one ? "transcript" : "transcripts"), including any notes and speaker names."
+            : "\(names) \(one ? "hasn\u{2019}t" : "haven\u{2019}t") been copied or saved. "
+                + "Running again replaces \(one ? "it" : "them"), including any speaker names."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Run again").hasDestructiveAction = true
         makeCancelDefault(alert)
@@ -130,13 +135,14 @@ import UniformTypeIdentifiers
         var named: [String] = []
         if losses.unsaved > 0 { named.append("\(losses.unsaved) unsaved \(losses.unsaved == 1 ? "transcript" : "transcripts")") }
         if losses.unsavedNames { named.append("unsaved speaker names") }
+        if losses.makingNotes { named.append("notes still being made") }
         if losses.transcribing > 0 { named.append("\(files(losses.transcribing)) still being transcribed") }
         if losses.waiting > 0 { named.append("\(files(losses.waiting)) waiting") }
         let last = named.removeLast()
         let alert = NSAlert()
         alert.messageText = "Quit with " + (named.isEmpty ? last : named.joined(separator: ", ") + " and " + last) + "?"
         let unfinished = losses.transcribing + losses.waiting
-        if losses.unsaved == 0, !losses.unsavedNames {
+        if losses.unsaved == 0, !losses.unsavedNames, !losses.makingNotes {
             alert.informativeText =
                 unfinished == 1
                 ? "It won\u{2019}t be transcribed. Your original file stays unchanged."
@@ -149,6 +155,7 @@ import UniformTypeIdentifiers
                         ? "Copy or save it before quitting, or it\u{2019}s lost." : "Copy or save them before quitting, or they\u{2019}re lost.")
             }
             if losses.unsavedNames { detail.append("Speaker names you haven\u{2019}t saved are lost.") }
+            if losses.makingNotes { detail.append("The notes won\u{2019}t be finished.") }
             if losses.transcribing > 0, losses.waiting > 0 {
                 detail.append("Unfinished files won\u{2019}t be transcribed.")
             } else if losses.transcribing > 0 {

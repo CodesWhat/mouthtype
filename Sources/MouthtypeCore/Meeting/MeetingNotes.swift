@@ -44,7 +44,7 @@ public struct MeetingNotes: Sendable, Codable, Equatable {
 
     public struct Block: Sendable, Equatable {
         public struct Piece: Sendable, Equatable {
-            /// "Speaker 1", or nil for a transcript without speakers.
+            /// "Speaker 1" or the name they were given, or nil for a transcript without speakers.
             public var speaker: String?
             public var words: [String]
         }
@@ -79,11 +79,20 @@ public struct MeetingNotes: Sendable, Codable, Equatable {
         }
     }
 
-    /// The labelled transcript in blocks of at most `limit` words, cut between speaker turns, or at a sentence end inside a
-    /// turn too long for one block. Every word is in exactly one block. A turn carried over keeps its speaker's label.
+    /// A transcript without speakers in blocks of at most `limit` words, cut between paragraphs, or at a sentence end inside
+    /// one too long for a block. Every word is in exactly one block. Nothing in it is a label, whatever it looks like.
     public static func blocks(of transcript: String, limit: Int = blockWords) -> [Block] {
-        let labelWords = 2
-        precondition(limit > labelWords)
+        blocks(paragraphs: transcript.components(separatedBy: "\n\n").map { (nil, $0) }, limit: limit)
+    }
+
+    /// The same for a transcript with speakers, cut between their turns. Each turn is labelled with its speaker's number or
+    /// name, and one carried over keeps the label.
+    public static func blocks(of turns: [SpeakerTurn], limit: Int = blockWords) -> [Block] {
+        blocks(paragraphs: turns.map { ($0.label, $0.text) }, limit: limit)
+    }
+
+    private static func blocks(paragraphs: [(speaker: String?, body: String)], limit: Int) -> [Block] {
+        precondition(limit > 1)
         var blocks: [Block] = []
         var pieces: [Block.Piece] = []
         var used = 0
@@ -92,16 +101,11 @@ public struct MeetingNotes: Sendable, Codable, Equatable {
             pieces = []
             used = 0
         }
-        for paragraph in transcript.components(separatedBy: "\n\n") {
-            var speaker: String?
-            var body = paragraph[...]
-            if let label = paragraph.range(of: #"^Speaker \d+: "#, options: .regularExpression) {
-                speaker = String(paragraph[label].dropLast(2))
-                body = paragraph[label.upperBound...]
-            }
+        for (speaker, body) in paragraphs {
             let words = body.split(whereSeparator: \.isWhitespace).flatMap(Self.words(in:))
             guard !words.isEmpty else { continue }
-            let label = speaker == nil ? 0 : labelWords
+            // A label takes room too, counted as words are. It always leaves room for one.
+            let label = speaker.map { min("\($0):".split(whereSeparator: \.isWhitespace).flatMap(Self.words(in:)).count, limit - 1) } ?? 0
             if words.count + label <= limit {
                 if used + words.count + label > limit { flush() }
                 pieces.append(Block.Piece(speaker: speaker, words: words))
@@ -154,14 +158,22 @@ public struct MeetingNotes: Sendable, Codable, Equatable {
     /// One call a block, and one merge when there is more than one. More rounds of merging raise it as they come.
     public static func expectedCalls(forBlocks count: Int) -> Int { count + (count > 1 ? 1 : 0) }
 
-    /// Notes for each block. Their summaries are then merged, in more than one round if they don't fit in one prompt, and their
-    /// action items listed in order. `generate` is the model. A reply that can't be read is asked for once more; a merge that
-    /// can't be read then leaves the blocks' summaries one after another. `progress` gets the calls done and the calls expected.
+    /// Notes for a transcript without speakers.
     public static func make(
         transcript: String, limit: Int = blockWords, isolation: isolated (any Actor)? = #isolation,
         progress: (Int, Int) -> Void = { _, _ in }, generate: (MeetingNotesPrompt) async throws -> String
     ) async throws -> MeetingNotes {
-        let blocks = blocks(of: transcript, limit: limit)
+        try await make(
+            blocks: blocks(of: transcript, limit: limit), limit: limit, isolation: isolation, progress: progress, generate: generate)
+    }
+
+    /// Notes for each block. Their summaries are then merged, in more than one round if they don't fit in one prompt, and their
+    /// action items listed in order. `generate` is the model. A reply that can't be read is asked for once more; a merge that
+    /// can't be read then leaves the blocks' summaries one after another. `progress` gets the calls done and the calls expected.
+    public static func make(
+        blocks: [Block], limit: Int = blockWords, isolation: isolated (any Actor)? = #isolation,
+        progress: (Int, Int) -> Void = { _, _ in }, generate: (MeetingNotesPrompt) async throws -> String
+    ) async throws -> MeetingNotes {
         guard !blocks.isEmpty else { throw MeetingNotesError.emptyTranscript }
         var done = 0
         var total = expectedCalls(forBlocks: blocks.count)

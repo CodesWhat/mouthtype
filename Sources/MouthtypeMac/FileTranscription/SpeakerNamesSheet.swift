@@ -18,16 +18,16 @@ struct TranscriptSpeaker: Equatable, Identifiable {
 final class SpeakerNaming: Identifiable {
     let itemID: FileTranscriptionQueue.Item.ID
     let filename: String
-    let revision: Int
+    let transcriptRevision: Int
     let speakers: [TranscriptSpeaker]
     /// The name fields, by speaker number.
     var names: [Int: String]
     var isDirty: Bool { speakers.contains { names[$0.number, default: ""] != $0.name ?? "" } }
 
-    init(itemID: FileTranscriptionQueue.Item.ID, filename: String, revision: Int, speakers: [TranscriptSpeaker]) {
+    init(itemID: FileTranscriptionQueue.Item.ID, filename: String, transcriptRevision: Int, speakers: [TranscriptSpeaker]) {
         self.itemID = itemID
         self.filename = filename
-        self.revision = revision
+        self.transcriptRevision = transcriptRevision
         self.speakers = speakers
         names = Dictionary(uniqueKeysWithValues: speakers.map { ($0.number, $0.name ?? "") })
     }

@@ -139,7 +139,7 @@ private final class ComposingProbeWindow: NSWindow {
         await press("accessibilityIdentifier", "file-name-speakers", in: window)
         let sheet = try #require(await sheet(over: window))
         let naming = try #require(queue.openNaming)
-        #expect(naming.itemID == queue.items[0].id && naming.revision == queue.items[0].model.revision)
+        #expect(naming.itemID == queue.items[0].id && naming.transcriptRevision == queue.items[0].model.transcriptRevision)
 
         await awaitCondition { fields(sheet).count == 2 }
         let field = try #require(fields(sheet).first)
@@ -255,8 +255,8 @@ private final class ComposingProbeWindow: NSWindow {
         // Count what the window's questions answer.
         let ask = try #require(queue.askToReplace)
         var answers: [String: [Bool]] = [:]
-        queue.askToReplace = { names, answer in
-            ask(names) {
+        queue.askToReplace = { names, hasNotes, answer in
+            ask(names, hasNotes) {
                 answers[names[0], default: []].append($0)
                 answer($0)
             }
@@ -276,7 +276,7 @@ private final class ComposingProbeWindow: NSWindow {
         #expect(queue.items.map(\.model.state) == [.finished, .finished] && queue.unsavedCount == 2)
         // Both count as cancelled, so both can be asked about again.
         var asked: [[String]] = []
-        queue.askToReplace = { names, _ in asked.append(names) }
+        queue.askToReplace = { names, _, _ in asked.append(names) }
         queue.retry(queue.items[0].id)
         queue.retry(queue.items[1].id)
         #expect(asked == [["one.wav"], ["two.wav"]])

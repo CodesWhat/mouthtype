@@ -36,6 +36,12 @@ private func numbered(_ count: Int, from: Int = 0) -> [String] {
 
 private func turn(_ speaker: Int, _ words: [String]) -> String { "Speaker \(speaker): " + words.joined(separator: " ") }
 
+private func spokenTurn(_ speaker: Int, _ words: [String], name: String? = nil) -> SpeakerTurn {
+    var turn = SpeakerTurn(speaker: speaker, words: words.map { WordTiming(word: $0, start: 0, end: 0, confidence: 1) })
+    if let name { turn.rename(name) }
+    return turn
+}
+
 private func spoken(_ blocks: [MeetingNotes.Block]) -> [String] { blocks.flatMap(\.pieces).flatMap(\.words) }
 
 /// The lines between a prompt's two markers.
@@ -47,18 +53,16 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
     @Test func everyWordOfALongTranscriptIsInExactlyOneBlockAndTheMergeSeesThemAll() async throws {
         // 20,000 words in turns of uneven length.
         var words: [String] = []
-        var turns: [String] = []
+        var turns: [SpeakerTurn] = []
         var index = 0
         while words.count < 20_000 {
             let said = numbered(min([37, 163, 100][index % 3], 20_000 - words.count), from: words.count)
             words += said
-            turns.append(turn(index % 2 + 1, said))
+            turns.append(spokenTurn(index % 2 + 1, said))
             index += 1
         }
         #expect(words.count == 20_000)
-        let transcript = turns.joined(separator: "\n\n")
-
-        let blocks = MeetingNotes.blocks(of: transcript)
+        let blocks = MeetingNotes.blocks(of: turns)
         #expect(spoken(blocks) == words)
         #expect(blocks.allSatisfy { TextMetrics.wordCount($0.text) <= MeetingNotes.blockWords })
         #expect(blocks.count >= 14 && blocks.dropLast().allSatisfy { TextMetrics.wordCount($0.text) > 1_300 })
@@ -67,7 +71,7 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
 
         let model = ScriptedNotesModel()
         var reported: [[Int]] = []
-        let notes = try await MeetingNotes.make(transcript: transcript, progress: { reported.append([$0, $1]) }, generate: { try await model.generate($0) })
+        let notes = try await MeetingNotes.make(blocks: blocks, progress: { reported.append([$0, $1]) }, generate: { try await model.generate($0) })
         #expect(model.prompts.count == blocks.count + 1)
         #expect(zip(model.prompts, blocks).allSatisfy { data(of: $0) == $1.text })
         let merge = try #require(model.prompts.last)
@@ -79,7 +83,7 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
 
     @Test func oneTurnLongerThanABlockIsCutAtSentenceEndsAndKeepsItsSpeaker() {
         let words = numbered(9_000)
-        let blocks = MeetingNotes.blocks(of: turn(3, words))
+        let blocks = MeetingNotes.blocks(of: [spokenTurn(3, words)])
         #expect(spoken(blocks) == words)
         #expect(blocks.count == 7 && blocks.allSatisfy { TextMetrics.wordCount($0.text) <= MeetingNotes.blockWords })
         #expect(blocks.allSatisfy { $0.pieces.allSatisfy { $0.speaker == "Speaker 3" } })
@@ -96,12 +100,33 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
     @Test func aTurnThatDoesntFitStartsTheNextBlockAndAShortSentenceFillsWhatIsLeft() {
         let first = numbered(60)
         let second = numbered(60, from: 60)
-        let blocks = MeetingNotes.blocks(of: [turn(1, first), turn(2, second)].joined(separator: "\n\n"), limit: 100)
+        let blocks = MeetingNotes.blocks(of: [spokenTurn(1, first), spokenTurn(2, second)], limit: 100)
         #expect(blocks.map { $0.pieces.flatMap(\.words) } == [first, second])
         let long = numbered(150, from: 60)
-        let cut = MeetingNotes.blocks(of: [turn(1, first), turn(2, long)].joined(separator: "\n\n"), limit: 100)
+        let cut = MeetingNotes.blocks(of: [spokenTurn(1, first), spokenTurn(2, long)], limit: 100)
         #expect(spoken(cut) == first + long && cut[0].pieces.map(\.speaker) == ["Speaker 1", "Speaker 2"])
         #expect(cut.allSatisfy { TextMetrics.wordCount($0.text) <= 100 })
+    }
+
+    @Test func aNamedSpeakersLongTurnKeepsTheNameInEveryBlockAndTheNameTakesItsRoom() {
+        let words = numbered(350)
+        let blocks = MeetingNotes.blocks(of: [spokenTurn(1, words, name: "Mary Jane Watson")], limit: 100)
+        #expect(spoken(blocks) == words && blocks.count == 4)
+        #expect(blocks.allSatisfy { $0.text.hasPrefix("Mary Jane Watson: ") && TextMetrics.wordCount($0.text) <= 100 })
+        // 98 words and a label of three don't fit in 100, though they would under "Speaker 1".
+        let full = numbered(98)
+        #expect(MeetingNotes.blocks(of: [spokenTurn(1, full)], limit: 100).count == 1)
+        #expect(MeetingNotes.blocks(of: [spokenTurn(1, full, name: "Mary Jane Watson")], limit: 100).count == 2)
+    }
+
+    @Test func textThatLooksLikeALabelIsNotOneWithoutSpeakers() {
+        for label in ["Maya:", "Speaker 1:"] {
+            let transcript = label + " " + numbered(250).joined(separator: " ") + "\n\nNote: ship it."
+            let blocks = MeetingNotes.blocks(of: transcript, limit: 100)
+            #expect(blocks.flatMap(\.pieces).allSatisfy { $0.speaker == nil })
+            #expect(spoken(blocks).joined(separator: " ") == transcript.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            #expect(blocks.count > 2 && !blocks[1].text.hasPrefix(label))
+        }
     }
 
     @Test func anEmptyTranscriptAsksNothingAndATwoLineOneAsksOnce() async throws {
@@ -222,7 +247,8 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
     ])
     func blocksOfTextWrittenWithoutSpacesStayInTheLimit(sentence: String) {
         let first = String(repeating: sentence, count: 200), second = String(repeating: sentence, count: 3)
-        let blocks = MeetingNotes.blocks(of: "Speaker 1: \(first)\n\nSpeaker 2: \(second)", limit: 100)
+        let turns = [(1, first), (2, second)].map { spokenTurn($0.0, [$0.1]) }
+        let blocks = MeetingNotes.blocks(of: turns, limit: 100)
         #expect(blocks.count > 5 && blocks.allSatisfy { TextMetrics.spokenWordCount($0.text) <= 100 })
         // Nothing is lost and no space is added: the turns read back as they were said.
         let said = blocks.flatMap(\.pieces).map { piece in

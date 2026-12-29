@@ -45,6 +45,8 @@ final class FileTranscriptionModel {
     private(set) var isUnsaved = false
     /// Counts the completed runs and speaker renames, so saving an older snapshot doesn't settle a newer transcript.
     private(set) var revision = 0
+    /// Counts only what changes the transcript: runs, restores and speaker renames. Notes leave it alone.
+    private(set) var transcriptRevision = 0
     /// The "Identify speakers" setting of the last run that completed. Nil until one has.
     private(set) var completedWithSpeakers: Bool?
     /// The last completed run asked for speakers and lost them to a failure that another run can fix.
@@ -103,6 +105,8 @@ final class FileTranscriptionModel {
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     /// Counts the tries at notes, so one that was cancelled can't report over the next.
     @ObservationIgnored private var notesAttempt = 0
+    /// Notes landed while a run was going, when they couldn't be kept.
+    @ObservationIgnored private var hasNotesToKeep = false
     /// Told when a run, new notes or new speaker names have changed what there is to keep. True for a new transcript.
     @ObservationIgnored var resultChanged: @MainActor (Bool) -> Void = { _ in }
 
@@ -161,14 +165,17 @@ final class FileTranscriptionModel {
                 self.completedWithSpeakers = identifySpeakers
                 self.speakerStepFailed = !speechless && result.speakerStepFailed
                 self.revision += 1
+                self.transcriptRevision += 1
                 self.isUnsaved = !speechless
                 self.state = speechless ? .empty : .finished
                 self.resultChanged(true)
             } catch is CancellationError {
                 self.state = .cancelled
+                self.keepNotes()
             } catch {
                 self.state = .failed
                 self.errorMessage = (error as? AudioFileError)?.localizedDescription ?? "Transcription failed. Your original file is unchanged."
+                self.keepNotes()
             }
         }
         return true
@@ -206,6 +213,7 @@ final class FileTranscriptionModel {
         completedWithSpeakers = true
         errorMessage = nil
         revision += 1
+        transcriptRevision += 1
         isUnsaved = false
         if !isSuperseded { state = .finished }
     }
@@ -283,11 +291,11 @@ final class FileTranscriptionModel {
     /// Naming needs a labeled transcript that no run is about to replace.
     var canNameSpeakers: Bool { !speakerTurns.isEmpty && !isBusy && state != .idle }
 
-    /// Calls the speakers of the transcript `revision` by `names`, keyed by speaker number. Only the labels change. Returns
-    /// false, changing nothing, when that transcript has been replaced or is about to be.
+    /// Calls the speakers of the transcript `transcriptRevision` by `names`, keyed by speaker number. Only the labels change.
+    /// Returns false, changing nothing, when that transcript has been replaced or is about to be.
     @discardableResult
-    func nameSpeakers(_ names: [Int: String], revision: Int) -> Bool {
-        guard revision == self.revision, canNameSpeakers else { return false }
+    func nameSpeakers(_ names: [Int: String], transcriptRevision: Int) -> Bool {
+        guard transcriptRevision == self.transcriptRevision, canNameSpeakers else { return false }
         var turns = speakerTurns
         for index in turns.indices {
             if let name = names[turns[index].speaker] { turns[index].rename(name) }
@@ -295,7 +303,8 @@ final class FileTranscriptionModel {
         guard turns != speakerTurns else { return true }
         speakerTurns = turns
         text = SpeakerLabeling.text(turns)
-        self.revision += 1
+        revision += 1
+        self.transcriptRevision += 1
         isUnsaved = true
         resultChanged(false)
         return true
@@ -318,8 +327,8 @@ final class FileTranscriptionModel {
         guard !isBusy, hasResult, notesProgress == nil else { return }
         notesMessage = MeetingNotes.languageRefusal(for: plainText, detector: detector)
         guard notesMessage == nil else { return }
-        let transcript = text
-        notesProgress = NotesProgress(done: 0, total: MeetingNotes.expectedCalls(forBlocks: MeetingNotes.blocks(of: transcript).count))
+        let blocks = speakerTurns.isEmpty ? MeetingNotes.blocks(of: text) : MeetingNotes.blocks(of: speakerTurns)
+        notesProgress = NotesProgress(done: 0, total: MeetingNotes.expectedCalls(forBlocks: blocks.count))
         notesAttempt += 1
         let attempt = notesAttempt
         model.holdNotesModel()
@@ -327,7 +336,7 @@ final class FileTranscriptionModel {
             defer { model.releaseNotesModel() }
             do {
                 let made = try await MeetingNotes.make(
-                    transcript: transcript,
+                    blocks: blocks,
                     progress: { done, total in
                         if let self, attempt == self.notesAttempt { self.notesProgress = NotesProgress(done: done, total: total) }
                     }, generate: { try await model.generate($0) })
@@ -336,6 +345,7 @@ final class FileTranscriptionModel {
                 self.revision += 1
                 self.isUnsaved = true
                 self.notesProgress = nil
+                if self.isBusy { self.hasNotesToKeep = true }
                 self.resultChanged(false)
             } catch {
                 guard let self, attempt == self.notesAttempt else { return }
@@ -352,7 +362,8 @@ final class FileTranscriptionModel {
         notesMessage = "Stopped making notes."
     }
 
-    private func stopNotesTask() {
+    /// Stops notes under way without a word about it, as a new transcript does.
+    func stopNotesTask() {
         notesTask?.cancel()
         notesTask = nil
         notesAttempt += 1
@@ -363,6 +374,14 @@ final class FileTranscriptionModel {
         stopNotesTask()
         notes = nil
         notesMessage = nil
+        hasNotesToKeep = false
+    }
+
+    /// A run that left the transcript as it was has ended, so notes that landed during it can be kept.
+    private func keepNotes() {
+        guard hasNotesToKeep else { return }
+        hasNotesToKeep = false
+        resultChanged(false)
     }
 
     private static func notesFailure(_ error: any Error) -> String {
