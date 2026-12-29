@@ -36,6 +36,18 @@ final class CrashRecovery {
         self.launchedAt = launchedAt
     }
 
+    /// Cleans up password takes a crash cut off. Unlike the offer it needs no speech model.
+    func scrubSecureTakes() async {
+        let store = store, archive = archive, launchedAt = launchedAt
+        do {
+            try await Task.detached {
+                try DictationRecovery.scrubSecureTakes(store: store, archive: archive, launchedAt: launchedAt)
+            }.value
+        } catch {
+            Log.app.error("secure take scrub failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     /// Looks once; raises the card for the newest recoverable dictation. Returns what the scan found.
     @discardableResult
     func offerIfNeeded() async -> RecoveryScan? {

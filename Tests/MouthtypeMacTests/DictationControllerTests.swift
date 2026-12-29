@@ -322,6 +322,50 @@ private final class RetryArchive: DictationArchiving, @unchecked Sendable {
     }
 }
 
+/// A real archive whose next write of an in-progress copy can be held, as a slow disk would.
+private final class GatedPartialArchive: DictationArchiving, @unchecked Sendable {
+    let archive: AudioArchive
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var holding = false
+    private var held = false
+    private var writes = 0
+
+    init(archive: AudioArchive) { self.archive = archive }
+
+    /// Writes that have finished.
+    var written: Int { lock.withLock { writes } }
+    /// Whether a write is being held.
+    var waiting: Bool { lock.withLock { held } }
+    func hold() { lock.withLock { holding = true } }
+    func release() {
+        let was = lock.withLock { () -> Bool in
+            defer { holding = false }
+            return holding
+        }
+        if was { gate.signal() }
+    }
+
+    func archive(samples: [Float], id: String) throws -> URL { try archive.archive(samples: samples, id: id) }
+    var writesPartials: Bool { true }
+    func appendPartial(samples: [Float], id: String) throws {
+        if lock.withLock({ () -> Bool in
+            held = holding
+            return holding
+        }) {
+            _ = gate.wait(timeout: .now() + 30)
+        }
+        try archive.appendPartial(samples: samples, id: id)
+        lock.withLock {
+            held = false
+            writes += 1
+        }
+    }
+    func readPartial(id: String) throws -> [Float] { try archive.readPartial(id: id) }
+    func discardPartial(id: String) { archive.discardPartial(id: id) }
+    func remove(id: String) { archive.remove(id: id) }
+}
+
 @MainActor
 private final class FakeInserter: DictationInserting {
     let log: CallLog
@@ -942,7 +986,7 @@ private struct Rig {
         listedElectron: Bool = false, readinessGate: DispatchSemaphore? = nil, historyPaused: Bool = false,
         spokenSend: SpokenSend? = nil, spokenTone: SpokenTone? = nil, keyboardLanguage: @escaping @MainActor () -> DictationLanguage? = { nil },
         boostSavedWords: Bool = false, hostFollowsSleepClock: Bool = false, translator: FakeTranslator = FakeTranslator(),
-        microphone: MicCapture? = nil
+        microphone: MicCapture? = nil, cleanupDiagnostic: (@Sendable (String) -> Void)? = nil
     ) {
         self.translator = translator
         let missingSources = missingTranslationSources
@@ -963,6 +1007,7 @@ private struct Rig {
         pipeline.languageRequest = languageRequest
         pipeline.appStyles = appStyles
         pipeline.smart = smart
+        if let cleanupDiagnostic { pipeline.cleanupDiagnostic = cleanupDiagnostic }
         pipeline.vocabulary = vocabulary
         pipeline.boostSavedWords = { boostSavedWords }
         pipeline.textPipeline = textPipeline
@@ -7175,7 +7220,99 @@ private final class SlowCapture: DictationCapturing {
         }
         #expect(rig.log.all.filter { $0 == "archive.write" }.count == writesBefore)
         #expect(!rig.log.all.contains { $0.hasPrefix("archive.partial") })
-        if ending.hasPrefix("discarded, only") { #expect(!rig.store.edits.isEmpty) }
+        // No edit rows either, whose counts and positions would say something about the words.
+        #expect(!rig.log.contains("store.appendEdits"))
+    }
+
+    /// The same words an ordinary take keeps edit rows and a logged count for.
+    @Test(arguments: ["ordinary", "started in a password field", "released in a password field"])
+    func theCleanupLogCountsNoEditsForAPasswordTake(kind: String) async throws {
+        let lines = Mutex<[String]>([])
+        let rig = Rig(cleanupDiagnostic: { line in lines.withLock { $0.append(line) } })
+        rig.engine.result.text = "Um, hello world."
+        arrange(rig, kind)
+        await rig.dictate()
+
+        let line = try #require(lines.withLock { $0 }.first { $0.hasPrefix("cleanup ok ms=") })
+        #expect(line.contains("edits=") == (kind == "ordinary"))
+    }
+
+    /// Ordinary while it records, so it has a row and an in-progress copy by the time the end of the take reads a password
+    /// field. Both are dealt with while the capture is still stopping.
+    @Test(arguments: ["released", "cancelled", "microphone lost", "quit"], [false, true])
+    func aTakeFoundSecureAtItsEndIsCleanedUpBeforeTheCaptureHasStopped(ending: String, saving: Bool) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = GatedPartialArchive(archive: AudioArchive(supportDirectory: dir))
+        let rig = Rig(
+            limits: .init(warningAfter: 60, stopAfter: 120, partialFlushEvery: 2), archive: archive,
+            storeWriter: TranscriptStoreWriter(store: store))
+        let stop = StartGate()
+        defer { stop.open(); archive.release() }
+
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        await rig.until { rig.clock.sleeperCount >= 2 }
+        rig.capture.available = 16_000
+        rig.clock.advance(by: 2)
+        await rig.until { archive.written == 1 && rig.clock.sleeperCount >= 2 }
+        let partial = archive.archive.partialURL(for: id).path
+        #expect(FileManager.default.fileExists(atPath: partial))
+        // With `saving`, a second stretch is being written as the take ends.
+        if saving {
+            archive.hold()
+            rig.capture.available = 32_000
+            rig.clock.advance(by: 2)
+            await rig.until { archive.waiting }
+        }
+
+        rig.inserter.identitySecure = true
+        rig.capture.duringStop = { await stop.wait() }
+        let ended = Task {
+            switch ending {
+            case "released": await rig.controller.handle(.released(at: keyUp))
+            case "cancelled": await rig.controller.handle(.cancelled(reason: .escape))
+            case "microphone lost": rig.capture.interrupt()
+            default: _ = await rig.controller.prepareForTermination()
+            }
+        }
+        await rig.until { rig.log.contains("capture.stop") && (try? store.dictation(id: id))?.isSecure == true }
+        archive.release()
+        await rig.until { archive.written == (saving ? 2 : 1) && !FileManager.default.fileExists(atPath: partial) }
+        // Nothing writes it back while the capture is still stopping.
+        await rig.settle()
+        #expect(!FileManager.default.fileExists(atPath: partial))
+        #expect(!FileManager.default.fileExists(atPath: archive.archive.url(for: id).path))
+
+        stop.open()
+        await ended.value
+        await rig.until { rig.controller.phase == .idle }
+        await rig.controller.waitForProcessing()
+        #expect(!FileManager.default.fileExists(atPath: partial))
+        #expect(try store.dictation(id: id)?.isSecure == true)
+    }
+
+    /// The copy is read into memory before it is dropped, so the card still has something to insert.
+    @Test func aPasswordTakeWhoseStopSalvagesNothingIsStillOfferedFromMemory() async throws {
+        let dir = TestScratch.folder("mouthtype-secure-audio")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        try archive.appendPartial(samples: capturedTone().samples, id: id)
+        rig.inserter.identitySecure = true
+        rig.capture.stopError = Boom()
+
+        rig.capture.interrupt()
+        await rig.until { rig.controller.phase == .idle }
+        #expect(!FileManager.default.fileExists(atPath: archive.partialURL(for: id).path))
+        await rig.controller.insertInterrupted()
+
+        #expect(rig.engine.samplesSeen.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: archive.url(for: id).path))
     }
 
     /// Its words wait in memory until they are in a field, then go to History like any take's. Its audio never does.

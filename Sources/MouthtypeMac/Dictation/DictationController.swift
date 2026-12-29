@@ -330,12 +330,17 @@ final class DictationController {
                 let stop = capture.beginStopSalvaging()
                 readEnd(of: &current)
                 reportStopped()
+                let held = current.meantSecure ? await pipeline.secureEndedTake(current, after: saving) : nil
                 var audio: CapturedAudio?
                 do { audio = try await stop.value } catch { await capture.cancel() }
                 audioQuiet?.end()
                 await saving?.value
                 releasePrewarm(current)
-                if audio?.samples.isEmpty != false, let partial = await pipeline.recoverPartial(current) { audio = partial }
+                if audio?.samples.isEmpty != false {
+                    // A secure take's copy is already off the disk.
+                    let partial = if current.meantSecure { held } else { await pipeline.recoverPartial(current) }
+                    if let partial { audio = partial }
+                }
                 if let audio {
                     terminationCapture = (current, audio, self.clock.milliseconds(from: current.keyDownAt, to: self.clock.nowNanos()))
                 } else {
@@ -1130,6 +1135,8 @@ final class DictationController {
             if savingCapture { captureFinalizations -= 1 }
             archivedTakes.remove(session.id)
         }
+        // Ahead of the stop, so a crash while the capture winds down finds no ordinary row or recording of a secure take.
+        if session.meantSecure { await pipeline.secureEndedTake(session, after: saving) }
         do {
             // A capture cut short by the input going away still holds what was said; it goes through like any other.
             let audio = try await stopped.value
@@ -1574,6 +1581,7 @@ final class DictationController {
         // Undo can run this take later, so where it was cancelled counts as much as where a release would.
         readEnd(of: &current)
         reportStopped()
+        if current.meantSecure { await pipeline.secureEndedTake(current, after: saving) }
         var kept: CapturedAudio?
         do {
             kept = try await stop.value
@@ -1695,6 +1703,7 @@ final class DictationController {
         readEnd(of: &current)
         reportStopped()
         let keyUpAt = clock.nowNanos()
+        let held = current.meantSecure ? await pipeline.secureEndedTake(current, after: saving) : nil
         var salvaged: CapturedAudio?
         do {
             salvaged = try await stop.value
@@ -1705,7 +1714,7 @@ final class DictationController {
         audioQuiet?.end()
         await saving?.value
         if salvaged?.samples.isEmpty != false {
-            salvaged = await pipeline.recoverPartial(current)
+            salvaged = if current.meantSecure { held } else { await pipeline.recoverPartial(current) }
         }
         sounds.playError()
         pill.hide()

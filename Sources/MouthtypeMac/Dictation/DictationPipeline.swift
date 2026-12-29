@@ -225,6 +225,9 @@ struct DictationPipeline: Sendable {
     var smartDiagnostic: @Sendable (String) -> Void = { message in
         Log.cleaner.info("\(message, privacy: .public)")
     }
+    var cleanupDiagnostic: @Sendable (String) -> Void = { message in
+        Log.app.info("\(message, privacy: .public)")
+    }
 
     /// Cleanup slower than this is thrown away and the guarded text (after TranscriptGuard, before cleanup) goes out.
     /// The base covers a short take; each word of the take adds `cleanupBudgetPerWordMs`, because the deterministic
@@ -272,6 +275,18 @@ struct DictationPipeline: Sendable {
                 return false
             }
         }.value
+    }
+
+    /// For a take only its end shows to be secure, which has had an ordinary row and an in-progress copy until now. Marks
+    /// the row, then drops the copy once the save under way has finished, so nothing writes it back. Returns what the copy
+    /// held, in memory, for a stop that comes back with nothing.
+    @discardableResult
+    func secureEndedTake(_ session: DictationSession, after saving: Task<Void, Never>?) async -> CapturedAudio? {
+        await markSecure(session)
+        await saving?.value
+        let held = await recoverPartial(session)
+        discardPartial(session)
+        return held
     }
 
     /// A recording that was thrown away takes its in-progress copy with it.
@@ -396,10 +411,9 @@ struct DictationPipeline: Sendable {
         return request.possibleLanguages.map(\.code)
     }
 
-    /// Edits as stored: while History is paused, and for a secure take that hasn't gone into a field, the stage, kind and
-    /// word delta stay for the counts and the words go.
-    private func storedEdits(_ edits: [EditOp], session: DictationSession, wentIn: Bool = false) -> [EditOp] {
-        guard session.scrubsText || session.meantSecure && !wentIn else { return edits }
+    /// Edits as stored: while History is paused the stage, kind and word delta stay for the counts and the words go.
+    private func storedEdits(_ edits: [EditOp], session: DictationSession) -> [EditOp] {
+        guard session.scrubsText else { return edits }
         return edits.map { EditOp(stage: $0.stage, kind: $0.kind, wordDelta: $0.wordDelta, position: $0.position) }
     }
 
@@ -505,7 +519,8 @@ struct DictationPipeline: Sendable {
         await write(session, "recordTranscription") { try await $0.recordTranscription(session.id, stored) }
         let guarded = earlyGuard ?? runGuard()
         guard !guarded.isEmpty else {
-            if !guarded.edits.isEmpty {
+            // A secure take that never went into a field has no edit rows, not even their counts.
+            if !guarded.edits.isEmpty, !session.meantSecure {
                 let edits = storedEdits(guarded.edits, session: session)
                 await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
             }
@@ -632,7 +647,8 @@ struct DictationPipeline: Sendable {
         // A note can name a saved phrase's trigger, which says what a secure take said.
         if !secure { for note in result.notes { Log.app.info("cleanup note: \(note, privacy: .public)") } }
         let edits = transcribed.guardEdits + result.edits
-        Log.app.info("cleanup ok ms=\(ms, format: .fixed(precision: 2)) edits=\(edits.count)")
+        // How many edits a secure take needed says something about what it said.
+        cleanupDiagnostic("cleanup ok ms=\(String(format: "%.2f", ms))" + (secure ? "" : " edits=\(edits.count)"))
 
         let level = settings.level
         guard level.needsModel, !result.text.isEmpty, let smart else {
@@ -710,7 +726,7 @@ struct DictationPipeline: Sendable {
 
     /// The cleanup left nothing (the dictation was only fillers): the row ends as empty, its edits kept.
     func finishEmpty(_ cleaned: CleanedDictation, session: DictationSession) async {
-        if !cleaned.edits.isEmpty {
+        if !cleaned.edits.isEmpty, !session.meantSecure {
             let edits = storedEdits(cleaned.edits, session: session)
             await write(session, "appendEdits") { try await $0.appendEdits(session.id, edits) }
         }
@@ -758,7 +774,7 @@ struct DictationPipeline: Sendable {
                 ))
         }
         if let edits = cleaned?.edits, !edits.isEmpty {
-            let stored = storedEdits(edits, session: session, wentIn: true)
+            let stored = storedEdits(edits, session: session)
             await write(session, "appendEdits") { try await $0.appendEdits(session.id, stored) }
         }
     }
