@@ -49,6 +49,12 @@ final class FileTranscriptionModel {
     private(set) var completedWithSpeakers: Bool?
     /// The last completed run asked for speakers and lost them to a failure that another run can fix.
     private(set) var speakerStepFailed = false
+    /// A meeting's notes. They live here and nowhere else.
+    private(set) var notes: MeetingNotes?
+    /// Set while notes are being made.
+    private(set) var notesProgress: NotesProgress?
+    /// Why the last try at notes made none.
+    private(set) var notesMessage: String?
     /// Size is known from the moment a file is added; duration only once it has been decoded and transcribed.
     private(set) var fileSize: Int64?
     private(set) var duration: Double?
@@ -62,6 +68,7 @@ final class FileTranscriptionModel {
     }
     var hasResult: Bool { !text.isEmpty }
     var hasWords: Bool { hasResult && !words.isEmpty }
+    var isMakingNotes: Bool { notesProgress != nil }
     /// True when the file's size or date differ from what the last run started on. One that can't be read hasn't changed.
     var changedOnDisk: Bool {
         guard let started else { return false }
@@ -91,6 +98,9 @@ final class FileTranscriptionModel {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let makeSpeakerDiarizer: @MainActor () -> (any SpeakerDiarizing)?
     @ObservationIgnored private var speakerModelSettled = false
+    @ObservationIgnored private var notesTask: Task<Void, Never>?
+    /// Counts the tries at notes, so one that was cancelled can't report over the next.
+    @ObservationIgnored private var notesAttempt = 0
 
     init(
         source: URL, makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
@@ -131,6 +141,8 @@ final class FileTranscriptionModel {
                     stage: { [weak self] stage in await self?.apply(stage) })
                 try Task.checkCancellation()
                 self.duration = result.durationSeconds
+                // Notes belong to the transcript they were made from.
+                self.dropNotes()
                 let speechless = result.transcription.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 self.plainText = speechless ? "" : result.transcription.text
                 self.text = result.speakerTurns.isEmpty || speechless ? self.plainText : SpeakerLabeling.text(result.speakerTurns)
@@ -194,14 +206,78 @@ final class FileTranscriptionModel {
     }
 
     func copy() {
-        guard !isBusy, hasResult else { return }
-        copyText(text)
+        guard !isBusy, hasResult, let copied = try? contents.export(as: .text) else { return }
+        copyText(copied)
         markSaved(revision)
     }
 
-    /// The transcript of run `revision` has left the list. A newer one is still unsaved.
-    func markSaved(_ revision: Int) {
-        if revision == self.revision { isUnsaved = false }
+    /// The transcript of run `revision` has left the list. A newer one is still unsaved, and so are notes left out of a
+    /// subtitle file.
+    func markSaved(_ revision: Int, as format: TranscriptFormat = .text) {
+        if revision == self.revision, format == .text || notes == nil { isUnsaved = false }
+    }
+
+    /// Makes notes from the transcript, replacing any there are once the new ones are whole.
+    func makeNotes(using model: any MeetingNotesModel, detector: any LanguageDetector) {
+        guard !isBusy, hasResult, notesProgress == nil else { return }
+        notesMessage = MeetingNotes.languageRefusal(for: plainText, detector: detector)
+        guard notesMessage == nil else { return }
+        let transcript = text
+        notesProgress = NotesProgress(done: 0, total: MeetingNotes.expectedCalls(forBlocks: MeetingNotes.blocks(of: transcript).count))
+        notesAttempt += 1
+        let attempt = notesAttempt
+        model.holdNotesModel()
+        notesTask = Task { [weak self] in
+            defer { model.releaseNotesModel() }
+            do {
+                let made = try await MeetingNotes.make(
+                    transcript: transcript,
+                    progress: { done, total in
+                        if let self, attempt == self.notesAttempt { self.notesProgress = NotesProgress(done: done, total: total) }
+                    }, generate: { try await model.generate($0) })
+                guard let self, attempt == self.notesAttempt else { return }
+                self.notes = made
+                self.revision += 1
+                self.isUnsaved = true
+                self.notesProgress = nil
+            } catch {
+                guard let self, attempt == self.notesAttempt else { return }
+                self.notesMessage = Self.notesFailure(error)
+                self.notesProgress = nil
+            }
+        }
+    }
+
+    /// Keeps the transcript and any earlier notes.
+    func cancelNotes() {
+        guard notesProgress != nil else { return }
+        stopNotesTask()
+        notesMessage = "Stopped making notes."
+    }
+
+    private func stopNotesTask() {
+        notesTask?.cancel()
+        notesTask = nil
+        notesAttempt += 1
+        notesProgress = nil
+    }
+
+    private func dropNotes() {
+        stopNotesTask()
+        notes = nil
+        notesMessage = nil
+    }
+
+    private static func notesFailure(_ error: any Error) -> String {
+        let why: String
+        switch error as? MeetingNotesError {
+        case .emptyTranscript: return "There\u{2019}s nothing to make notes from."
+        case .unreadable: why = " because the model\u{2019}s reply wasn\u{2019}t usable"
+        case .timedOut: why = " because the model took too long"
+        case .modelUnavailable: why = " because the Thorough model didn\u{2019}t load"
+        case nil: why = ""
+        }
+        return "Mouthtype couldn\u{2019}t make notes\(why)."
     }
 
     func save(to destination: URL, as format: TranscriptFormat = .text) throws {
@@ -212,7 +288,7 @@ final class FileTranscriptionModel {
     /// Writes a snapshot. A save that fails leaves the transcript unsaved.
     func save(_ snapshot: TranscriptSnapshot, to destination: URL, as format: TranscriptFormat) throws {
         try snapshot.save(to: destination, as: format)
-        markSaved(snapshot.revision)
+        markSaved(snapshot.revision, as: format)
     }
 
     /// What a saved file of `format` holds.
@@ -223,8 +299,15 @@ final class FileTranscriptionModel {
     func snapshot() -> TranscriptSnapshot? { !isBusy && hasResult ? contents : nil }
 
     private var contents: TranscriptSnapshot {
-        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns, revision: revision)
+        TranscriptSnapshot(source: source, text: text, words: words, speakerTurns: speakerTurns, revision: revision, notes: notes)
     }
+}
+
+/// Where a meeting's notes have got to: the calls done and the calls expected.
+struct NotesProgress: Equatable {
+    var done: Int
+    var total: Int
+    var text: String { "Making notes\u{2026} \(min(done + 1, total)) of \(total)" }
 }
 
 /// One transcript and the file it came from, with everything each save format needs.
@@ -235,6 +318,8 @@ struct TranscriptSnapshot {
     let speakerTurns: [SpeakerTurn]
     /// The run that made this text.
     let revision: Int
+    /// A meeting's notes. Only the text format carries them.
+    var notes: MeetingNotes? = nil
     var filename: String { source.lastPathComponent }
     var hasWords: Bool { !text.isEmpty && !words.isEmpty }
 
@@ -242,7 +327,7 @@ struct TranscriptSnapshot {
         guard !text.isEmpty else { throw AudioFileError.empty }
         if format != .text, words.isEmpty { throw AudioFileError.noWordTimings }
         return switch format {
-        case .text: text
+        case .text: notes.map { "\($0.text)\n\nTranscript\n\n\(text)" } ?? text
         case .srt: speakerTurns.isEmpty ? SubtitleFormatter.srt(words: words) : SubtitleFormatter.srt(turns: speakerTurns)
         case .webVTT: speakerTurns.isEmpty ? SubtitleFormatter.vtt(words: words) : SubtitleFormatter.vtt(turns: speakerTurns)
         }

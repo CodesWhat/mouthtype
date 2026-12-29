@@ -168,6 +168,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.builtSettingsWindow?.model.home.refreshRecoverability()
         },
         makeSpeakerDiarizer: { [weak self] in self?.speakerDiarizer },
+        notesModel: cleanerHost,
         copy: { SystemClipboard().write($0) })
     /// One diarizer for the app's life, so the speaker model loads once.
     private lazy var speakerDiarizer = FluidSpeakerDiarizer()

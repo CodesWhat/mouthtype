@@ -17,6 +17,19 @@ The recording opens in [Transcribe Audio File](FILE-TRANSCRIPTION.md), where spe
 
 Copy or save the transcript before you quit, because that list is cleared when Mouthtype quits. The recording stays.
 
+## Summary and action items
+
+On a meeting's transcript, click **Make notes**. Mouthtype reads the transcript on your Mac and puts a summary and a list of action items above it. An action item names someone only when the transcript says who. Notes are never made unless you click.
+
+- A long meeting is read in parts, and the window shows which part it's on. **Cancel** stops it.
+- **Copy** and a text save include the notes above the transcript. SRT and WebVTT files stay as they are.
+- Making notes again replaces the old ones. If it fails or you cancel, the transcript and any earlier notes stay.
+- Notes need the Thorough model, about 5.2 GB. If you don't have it, the button offers the download.
+- Notes work in the languages Thorough does: English, Dutch, French, German, Italian, Polish, Portuguese, Russian and Spanish.
+- A dictation or an edit you start while notes are being made goes first, and the notes carry on after it.
+
+Read them before you rely on them, since the model can get things wrong. Notes are cleared with the list when Mouthtype quits, so copy or save them.
+
 ## Where the recordings are
 
 Recordings are WAV files in `~/Library/Application Support/Mouthtype/meetings/audio/`, named for the date and time they started, like `Meeting 2026-12-29 at 11.05.23.wav`. Choose **Show Meeting Recordings** in the menu to open the folder. The item is there once you have a recording.

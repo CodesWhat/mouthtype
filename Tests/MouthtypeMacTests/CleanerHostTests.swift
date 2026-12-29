@@ -61,6 +61,8 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
     var cleanGate: DownloadGate?
     /// What a voice edit's generation returns; set it to stand in for the model's edited text.
     var voiceEditOutput: String?
+    /// Stands in for the model on a call for meeting notes.
+    var notesReply: (@Sendable (MeetingNotesPrompt) async throws -> String)?
     var unloadGate: DownloadGate?
     var loadGate: DownloadGate?
     private(set) var loadsStarted = 0
@@ -77,6 +79,7 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         lock.withLock { cleanCalls += 1 }
         await cleanGate?.wait()
         if context.voiceEdit != nil, let output = lock.withLock({ voiceEditOutput }) { return output }
+        if let prompt = context.meetingNotes, let reply = lock.withLock({ notesReply }) { return try await reply(prompt) }
         return transcript
     }
 

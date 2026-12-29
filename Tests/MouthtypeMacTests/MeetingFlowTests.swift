@@ -535,9 +535,13 @@ private final class QuietInput: CaptureInputDriving {
     @Test func twoTonesComeOutAsTwoSpeakersAndTheSettingIsLeftAlone() async throws {
         let flow = Flow()
         let defaults = TestDefaults.make("meeting-speakers")
+        let notes = FakeNotesModel()
+        notes.reply = { _ in FakeNotesModel.notes("Two tones were heard.", items: ["Speaker 2 answers the low one."]) }
+        var copied: [String] = []
         let queue = FileTranscriptionQueue(
             makeJob: { AudioFileTranscription(decoder: MacAudioFileDecoder(), engine: ToneEngine()) },
-            makeSpeakerDiarizer: { ToneSpeakers() }, defaults: defaults, copy: { _ in })
+            makeSpeakerDiarizer: { ToneSpeakers() }, defaults: defaults, notesModel: notes, languageDetector: EnglishNotes(),
+            copy: { copied.append($0) })
         flow.meeting.list = { queue.add([$0], identifyingSpeakers: true, note: $1) }
         #expect(!queue.identifySpeakers)
 
@@ -552,6 +556,17 @@ private final class QuietInput: CaptureInputDriving {
         #expect(!queue.identifySpeakers && defaults.object(forKey: FileTranscriptionQueue.identifySpeakersKey) == nil)
         // Its speakers are what was asked for, so there is nothing to run again.
         #expect(!queue.canRunAgain(item))
+
+        queue.makeNotes(item.id)
+        await pollUntil { item.model.notes != nil }
+        #expect(notes.prompts.count == 1 && notes.prompts[0].user.contains("Speaker 1: Low.\n\nSpeaker 2: High."))
+        #expect(item.model.notes == MeetingNotes(summary: "Two tones were heard.", actionItems: ["Speaker 2 answers the low one."]))
+        item.model.copy()
+        #expect(
+            copied == [
+                "Summary\n\nTwo tones were heard.\n\nAction items\n\n- Speaker 2 answers the low one.\n\nTranscript\n\n"
+                    + "Speaker 1: Low.\n\nSpeaker 2: High."
+            ])
     }
 
     @Test func aNoteForNothingListedGoesWhenAFileIsAdded() {

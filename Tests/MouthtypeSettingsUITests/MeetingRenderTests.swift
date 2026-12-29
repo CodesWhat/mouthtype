@@ -35,6 +35,38 @@ private struct MeetingSpeakers: SpeakerDiarizing {
     }
 }
 
+@MainActor private final class RenderNotesModel: MeetingNotesModel {
+    var notesModelName = "Gemma 4 E4B"
+    var notesModelSizeMB = 5_150
+    var notesModelStatus = NotesModelStatus.downloaded
+    var downloads = 0
+    var calls = 0
+    var reply: @MainActor (Int) async throws -> String = { _ in "" }
+    func downloadNotesModel() { downloads += 1 }
+    func cancelNotesModelDownload() {}
+    func holdNotesModel() {}
+    func releaseNotesModel() {}
+    func generate(_ prompt: MeetingNotesPrompt) async throws -> String {
+        calls += 1
+        return try await reply(calls)
+    }
+}
+
+private struct RenderEnglish: LanguageDetector {
+    func hypotheses(for text: String, among candidates: [DictationLanguage]) -> [(language: DictationLanguage, confidence: Double)] { [] }
+    func bestGuess(for text: String) -> (language: DictationLanguage, confidence: Double)? { (.english, 1) }
+}
+
+/// Enough words that notes take more than one block.
+private struct LongMeetingEngine: Transcriber {
+    let id = "meeting-long", displayName = "Render only"
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcription {
+        let sentence = "Shall we start with the release and then look at the open bugs before lunch?"
+        return Transcription(text: Array(repeating: sentence, count: 800).joined(separator: " "), processingSeconds: 0, engineID: id)
+    }
+}
+
 /// A picture of a menu's items. The system draws the real menu, and nothing can draw that offscreen.
 private struct MenuPicture: View {
     let rows: [(title: String, enabled: Bool, separator: Bool)]
@@ -131,5 +163,78 @@ private struct MenuPicture: View {
         #expect(queue.shown?.model.text.hasPrefix("Speaker 1:") == true)
         let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
         try save(view, name: "meeting-stopped-by-itself", size: FileTranscriptionView.size)
+    }
+
+    private func notesQueue(_ model: RenderNotesModel, engine: any Transcriber = MeetingEngine()) async throws -> FileTranscriptionQueue {
+        let queue = FileTranscriptionQueue(
+            makeJob: { AudioFileTranscription(decoder: MeetingDecoder(), engine: engine) },
+            makeSpeakerDiarizer: { MeetingSpeakers() }, defaults: TestDefaults.make("meeting-render"), notesModel: model,
+            languageDetector: RenderEnglish(), copy: { _ in })
+        queue.add([URL(fileURLWithPath: "/not-opened/Meeting 2026-12-29 at 11.05.23.wav")], identifyingSpeakers: true)
+        for _ in 0..<3_000 where queue.isBusy { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(queue.shown?.model.hasResult == true)
+        return queue
+    }
+
+    private func saveNotes(_ queue: FileTranscriptionQueue, name: String) throws {
+        let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+        try save(view, name: "notes-\(name)", size: FileTranscriptionView.size)
+        try save(view, name: "notes-\(name)-minimum", size: FileTranscriptionView.minimumSize)
+    }
+
+    private func finishNotes(_ queue: FileTranscriptionQueue) async throws {
+        let item = try #require(queue.items.first)
+        queue.makeNotes(item.id)
+        for _ in 0..<3_000 where item.model.isMakingNotes { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(!item.model.isMakingNotes)
+    }
+
+    @Test func notesRender() async throws {
+        let model = RenderNotesModel()
+        let summary = "The team went through the release. The build is green, so they agreed to ship it after one more pass over the open bugs."
+        model.reply = { _ in
+            "SUMMARY\n\(summary)\nACTION ITEMS\n- Speaker 2 tags the release once the last bug is closed.\n- Speaker 1 writes the notes for the site."
+        }
+        let queue = try await notesQueue(model)
+        try saveNotes(queue, name: "before")
+        try await finishNotes(queue)
+        #expect(queue.shown?.model.notes?.actionItems.count == 2)
+        try saveNotes(queue, name: "done")
+
+        model.reply = { _ in "SUMMARY\nThey checked that the build is green. Nothing else came up.\nACTION ITEMS\nNONE" }
+        try await finishNotes(queue)
+        #expect(queue.shown?.model.notes?.actionItems == [])
+        try saveNotes(queue, name: "done-no-actions")
+
+        model.reply = { _ in "no notes here" }
+        try await finishNotes(queue)
+        #expect(queue.shown?.model.notesMessage != nil && queue.shown?.model.notes != nil)
+        try saveNotes(queue, name: "failed")
+        #expect(model.downloads == 0)
+    }
+
+    @Test func notesInProgressRender() async throws {
+        let model = RenderNotesModel()
+        model.reply = { number in
+            if number > 1 { try await Task.sleep(for: .seconds(60)) }
+            return "SUMMARY\nThe release.\nACTION ITEMS\nNONE"
+        }
+        let queue = try await notesQueue(model, engine: LongMeetingEngine())
+        let item = try #require(queue.items.first)
+        queue.makeNotes(item.id)
+        for _ in 0..<3_000 where item.model.notesProgress?.done != 1 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(item.model.notesProgress?.done == 1)
+        try saveNotes(queue, name: "making")
+        item.model.cancelNotes()
+    }
+
+    @Test func notesWithoutTheModelRender() async throws {
+        let model = RenderNotesModel()
+        model.notesModelStatus = .missing(failure: nil)
+        let queue = try await notesQueue(model)
+        try saveNotes(queue, name: "model-missing")
+        model.notesModelStatus = .downloading(fraction: 0.4)
+        try saveNotes(queue, name: "model-downloading")
+        #expect(model.downloads == 0 && model.calls == 0)
     }
 }

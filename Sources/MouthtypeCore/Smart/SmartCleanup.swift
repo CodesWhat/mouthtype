@@ -183,6 +183,11 @@ public actor SmartCleanup {
         try await generate(prompt.user, context: CleanupContext(voiceEdit: prompt))
     }
 
+    /// Runs one call for a meeting's notes under the same rule. The output is raw model text for `MeetingNotesPrompt.parse`.
+    public func meetingNotes(_ prompt: MeetingNotesPrompt) async throws -> String {
+        try await generate(prompt.user, context: CleanupContext(meetingNotes: prompt))
+    }
+
     private func generate(_ text: String, context: CleanupContext) async throws -> String {
         func unloading() -> CleanerError {
             .unavailable(reason: "The cleanup model is unloading. Try again in a moment.")

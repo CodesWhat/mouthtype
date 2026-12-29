@@ -23,6 +23,23 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Make notes. Without the model it offers the download, with its size, and makes nothing: notes are asked for again
+    /// once it is here.
+    static func makeNotes(queue: FileTranscriptionQueue) {
+        makeNotes(queue: queue) { name, sizeMB in
+            CleanupModelDownloadConfirmation.askToDownload(name: name, sizeMB: sizeMB, detail: "Meeting notes are made with it.")
+        }
+    }
+
+    static func makeNotes(queue: FileTranscriptionQueue, ask: (_ name: String, _ sizeMB: Int) -> Bool) {
+        guard let model = queue.notesModel, let item = queue.shown, queue.canMakeNotes(item) else { return }
+        switch model.notesModelStatus {
+        case .downloaded: queue.makeNotes(item.id)
+        case .downloading: break
+        case .missing: if ask(model.notesModelName, model.notesModelSizeMB) { model.downloadNotesModel() }
+        }
+    }
+
     /// Clear Finished, asking first when it would drop a transcript that hasn't been copied or saved.
     static func clearFinished(queue: FileTranscriptionQueue, over window: NSWindow?) {
         guard let window else { return }
@@ -200,6 +217,7 @@ struct FileTranscriptionView: View {
     var save: () -> Void
     var saveAll: () -> Void
     var clearFinished: () -> Void
+    var makeNotes: () -> Void = {}
 
     private var model: FileTranscriptionModel? { queue.shown?.model }
     /// With one file the window has no list.
@@ -224,6 +242,10 @@ struct FileTranscriptionView: View {
                     .disabled(!hasResult || busy).accessibilityLabel("Copy transcript").accessibilityIdentifier("file-copy")
                 Button("Save\u{2026}", action: save).buttonStyle(.designSecondary)
                     .disabled(!hasResult || busy).accessibilityLabel("Save transcript").accessibilityIdentifier("file-save")
+                if offersNotes, let notesModel = queue.notesModel {
+                    Button(isMissing(notesModel.notesModelStatus) ? "Make notes\u{2026}" : "Make notes", action: makeNotes)
+                        .buttonStyle(.designSecondary).disabled(!canAskForNotes).accessibilityIdentifier("file-make-notes")
+                }
                 if queue.readyItems.count > 1 {
                     Button("Save all\u{2026}", action: saveAll).buttonStyle(.designSecondary)
                         .accessibilityLabel("Save all transcripts").accessibilityIdentifier("file-save-all")
@@ -380,9 +402,10 @@ struct FileTranscriptionView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(wordsTitle).designEyebrow().accessibilityIdentifier("file-count")
                 Spacer(minLength: 8)
-                if hasResult { Text("Raw \u{00B7} No cleanup").designEyebrow().tracking(0.8) }
+                if let rawLabel { Text(rawLabel).designEyebrow().tracking(0.8) }
             }.padding(.horizontal, 16).padding(.vertical, 10)
             DesignHairline()
+            if offersNotes { notesStatus }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach([queue.unlistedNote, queue.shown?.note].compactMap { $0 }, id: \.self) { note in
@@ -394,6 +417,8 @@ struct FileTranscriptionView: View {
                     if let notice {
                         noticeText(notice.text, failed: notice.failed).accessibilityIdentifier("file-notice")
                     }
+                    if let model, let notes = model.notes { notesSection(notes) }
+                    if let transcriptHeading { Text(transcriptHeading).designEyebrow() }
                     if let model, model.hasResult {
                         Text(model.text).font(DesignFont.sans(DesignFont.body)).lineSpacing(3).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("file-result")
@@ -413,6 +438,87 @@ struct FileTranscriptionView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignPalette.surface))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DesignPalette.hair2, lineWidth: 1))
     }
+
+    // MARK: Meeting notes
+
+    private var offersNotes: Bool { queue.notesModel != nil && queue.shown?.isMeeting == true && hasResult }
+
+    private var canAskForNotes: Bool {
+        guard let item = queue.shown, queue.canMakeNotes(item) else { return false }
+        if case .downloading = queue.notesModel?.notesModelStatus { return false }
+        return true
+    }
+
+    private func isMissing(_ status: NotesModelStatus) -> Bool {
+        if case .missing = status { true } else { false }
+    }
+
+    /// What is happening to the notes, or why there are none. It stays put while the transcript scrolls under it.
+    @ViewBuilder private var notesStatus: some View {
+        if let notesModel = queue.notesModel, let model {
+            if let progress = model.notesProgress {
+                notesRow(progress.text, identifier: "file-notes-progress") { model.cancelNotes() }
+            } else {
+                switch notesModel.notesModelStatus {
+                case let .downloading(fraction):
+                    notesRow("Downloading \(notesModel.notesModelName) \u{00B7} \(Int(fraction * 100))%", identifier: "file-notes-download") {
+                        notesModel.cancelNotesModelDownload()
+                    }
+                case let .missing(failure):
+                    let size = ModelDownloadFormat.size(Int64(notesModel.notesModelSizeMB) * 1_000_000)
+                    notesRow(
+                        failure.map { "The download failed: \($0)" } ?? "Notes need the Thorough model, a \(size) download.",
+                        failed: failure != nil, identifier: "file-notes-missing")
+                case .downloaded:
+                    if let message = model.notesMessage { notesRow(message, identifier: "file-notes-message") }
+                }
+            }
+        }
+    }
+
+    private func notesRow(_ text: String, failed: Bool = false, identifier: String, cancel: (() -> Void)? = nil) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                noticeText(text, failed: failed).accessibilityIdentifier(identifier)
+                Spacer(minLength: 8)
+                if let cancel {
+                    Button("Cancel", action: cancel).buttonStyle(.designSecondary).accessibilityIdentifier("\(identifier)-cancel")
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 6)
+            DesignHairline()
+        }
+    }
+
+    /// The model's words, always as plain text: nothing in them is a link or Markdown.
+    private func notesSection(_ notes: MeetingNotes) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Summary").designEyebrow()
+            Text(verbatim: notes.summary)
+            Text("Action items").designEyebrow().padding(.top, 4)
+            if notes.actionItems.isEmpty {
+                Text(MeetingNotes.noActionItems)
+            } else {
+                ForEach(Array(notes.actionItems.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\u{2022}").accessibilityHidden(true)
+                        Text(verbatim: item)
+                    }
+                }
+            }
+            Text("Made on this Mac from the transcript. Check it before you rely on it.")
+                .font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+            DesignHairline().padding(.vertical, 4)
+        }
+        .font(DesignFont.sans(DesignFont.body)).lineSpacing(3).textSelection(.enabled)
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("file-notes")
+    }
+
+    /// Says the card's text is as it was heard, which the notes above it are not.
+    var rawLabel: String? { hasResult && model?.notes == nil ? "Raw \u{00B7} No cleanup" : nil }
+
+    /// Where the transcript starts under the notes. Without notes it starts the card and needs no heading.
+    var transcriptHeading: String? { model?.notes == nil ? nil : "Transcript" }
 
     private var wordsTitle: String {
         guard let model, model.hasResult else { return "Transcript" }

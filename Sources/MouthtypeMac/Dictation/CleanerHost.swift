@@ -119,6 +119,13 @@ final class CleanerHost: CleanupModelManaging {
     @ObservationIgnored private var defaultsObserver: NSKeyValueObservation?
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     @ObservationIgnored private var activeUses = 0
+    /// The call for a meeting's notes that is generating, which anything else wanting the model cancels.
+    @ObservationIgnored private var notesCall: Task<String, Error>?
+    /// Why `notesCall` was cancelled: something else wanted the model, or it ran out of time.
+    @ObservationIgnored private var notesGaveWay = false
+    @ObservationIgnored private var notesTimedOut = false
+    /// Something outside this host that meeting notes wait behind.
+    @ObservationIgnored var notesMustWait: @MainActor () -> Bool = { false }
     @ObservationIgnored private let idleUnloadDelay: Duration
     @ObservationIgnored private let reloadWait: Duration
     /// The model was unloaded and hasn't finished loading again, so a take that needs it is waiting on a reload.
@@ -156,6 +163,7 @@ final class CleanerHost: CleanupModelManaging {
         }
     }
     var downloadSizeMB: Int { model.downloadSizeMB }
+    var isModelDownloaded: Bool { model.isDownloaded }
 
     /// What a download row shows. Nothing is fetched until the user asks, so a model not on disk is available, not pending.
     var downloadStatus: ModelDownloadStatus {
@@ -286,6 +294,11 @@ final class CleanerHost: CleanupModelManaging {
     }
 
     fileprivate func beginUse() {
+        giveWay()
+        countUse()
+    }
+
+    private func countUse() {
         activeUses += 1
         idleTask?.cancel()
         idleTask = nil
@@ -302,6 +315,68 @@ final class CleanerHost: CleanupModelManaging {
 
     /// The take ended, cleaned up or was cancelled. The last release restarts the idle countdown.
     func endRecordingHold() { endUse() }
+
+    // MARK: Meeting notes
+
+    /// Stops the notes call that is generating, if one is, to be run again once the model is free.
+    func giveWay() {
+        guard let notesCall else { return }
+        notesGaveWay = true
+        notesCall.cancel()
+    }
+
+    /// One call for a meeting's notes, through `SmartCleanup` like a voice edit. Nobody is waiting at the keyboard for it, so
+    /// unlike the others it gives way: it starts only when the model is free, and a use that begins while it generates
+    /// cancels it, to be run again afterwards. Its time limit covers generating, not waiting.
+    func generate(_ prompt: MeetingNotesPrompt) async throws -> String {
+        while true {
+            try await waitForNotesTurn()
+            guard await loadedForNotes() else {
+                try Task.checkCancellation()
+                throw MeetingNotesError.modelUnavailable
+            }
+            // Something may have taken the model while it loaded.
+            if notesBlocked { continue }
+            let call = Task { [smart] in try await smart.meetingNotes(prompt) }
+            notesCall = call
+            notesGaveWay = false
+            notesTimedOut = false
+            countUse()
+            let timer = Task { [weak self] in
+                try await Task.sleep(for: prompt.timeLimit)
+                self?.notesTimedOut = true
+                call.cancel()
+            }
+            let result = await withTaskCancellationHandler {
+                await call.result
+            } onCancel: {
+                call.cancel()
+            }
+            timer.cancel()
+            notesCall = nil
+            endUse()
+            try Task.checkCancellation()
+            if case let .success(output) = result { return output }
+            if notesTimedOut { throw MeetingNotesError.timedOut }
+            if !notesGaveWay { return try result.get() }
+        }
+    }
+
+    private var notesBlocked: Bool { notesCall != nil || activeUses > 0 || notesMustWait() }
+
+    private func waitForNotesTurn() async throws {
+        while notesBlocked { try await Task.sleep(for: .milliseconds(100)) }
+        try Task.checkCancellation()
+    }
+
+    /// Waits out a whole load. A take's short wait for a reload would fail notes that can simply wait.
+    private func loadedForNotes() async -> Bool {
+        let deadline = ContinuousClock.now + VoiceEditEngine.defaultReadinessWait
+        if state == .unloaded { ensureLoaded() }
+        while state == .loading, ContinuousClock.now < deadline, !Task.isCancelled { await waitForLoad(until: deadline) }
+        if case .ready = state { return true }
+        return false
+    }
 
     // MARK: Download
 

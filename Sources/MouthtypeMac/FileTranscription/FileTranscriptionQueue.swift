@@ -35,6 +35,9 @@ final class FileTranscriptionQueue {
         /// Why a meeting's recording stopped, or what is missing from it.
         fileprivate(set) var note: String?
 
+        /// Meetings are the files listed with speakers always on.
+        var isMeeting: Bool { alwaysIdentifiesSpeakers }
+
         @MainActor var canRetry: Bool { isSupported && (model.state == .failed || model.state == .cancelled) }
     }
 
@@ -91,6 +94,9 @@ final class FileTranscriptionQueue {
     @ObservationIgnored private let copyText: @MainActor (String) -> Void
     @ObservationIgnored private let makeSpeakerDiarizer: @MainActor () -> (any SpeakerDiarizing)?
     @ObservationIgnored private let defaults: UserDefaults
+    /// The model that makes meeting notes. Without one there is nothing to offer.
+    @ObservationIgnored let notesModel: (any MeetingNotesModel)?
+    @ObservationIgnored private let languageDetector: any LanguageDetector
 
     init(
         makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
@@ -98,8 +104,12 @@ final class FileTranscriptionQueue {
         activityChanged: @escaping @MainActor () -> Void = {},
         makeSpeakerDiarizer: @escaping @MainActor () -> (any SpeakerDiarizing)? = { nil },
         defaults: UserDefaults = .standard,
+        notesModel: (any MeetingNotesModel)? = nil,
+        languageDetector: any LanguageDetector = NLLanguageDetector(),
         copy: @escaping @MainActor (String) -> Void
     ) {
+        self.notesModel = notesModel
+        self.languageDetector = languageDetector
         self.makeJob = makeJob
         self.canBegin = canBegin
         self.activityChanged = activityChanged
@@ -210,9 +220,25 @@ final class FileTranscriptionQueue {
         startNext()
     }
 
+    /// Whether notes can be asked for: a meeting with a transcript that isn't running, and no notes already under way.
+    func canMakeNotes(_ item: Item) -> Bool {
+        notesModel != nil && item.isMeeting && item.model.hasResult && !item.model.isBusy && !item.model.isMakingNotes
+    }
+
+    func makeNotes(_ id: Item.ID) {
+        guard let notesModel, let item = item(id), canMakeNotes(item) else { return }
+        item.model.makeNotes(using: notesModel, detector: languageDetector)
+    }
+
+    /// Stops every file's notes.
+    func cancelNotes() {
+        for item in items { item.model.cancelNotes() }
+    }
+
     /// Takes a file off the list, cancelling it first if it is running. Nothing on disk is touched.
     func remove(_ id: Item.ID) {
         if running?.id == id { running?.model.cancel() }
+        item(id)?.model.cancelNotes()
         items.removeAll { $0.id == id }
         forgetRemoved()
     }
@@ -222,7 +248,11 @@ final class FileTranscriptionQueue {
 
     /// Takes off the files that were finished then and haven't completed another run since.
     func clear(_ finished: FinishedFiles) {
-        items.removeAll { Self.isDone($0) && finished.revisions[$0.id] == $0.model.revision }
+        items.removeAll {
+            let goes = Self.isDone($0) && finished.revisions[$0.id] == $0.model.revision
+            if goes { $0.model.cancelNotes() }
+            return goes
+        }
         forgetRemoved()
     }
 
@@ -255,7 +285,7 @@ final class FileTranscriptionQueue {
             do {
                 let data = Data(try model.export(as: format).utf8)
                 result.saved.append(try Self.write(data, named: (model.filename as NSString).deletingPathExtension, format: format, in: folder))
-                model.markSaved(model.revision)
+                model.markSaved(model.revision, as: format)
             } catch {
                 result.failed.append(model.filename)
             }
