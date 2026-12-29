@@ -195,11 +195,12 @@ final class MeetingRecorder {
     /// Writes what has arrived and applies the limits. Runs about once a second while recording; tests call it too.
     func tick() {
         guard state == .recording, var take else { return }
+        // Taken before the screen is read, so nothing that arrives once it has answered is in what gets written.
+        let arrived = take.inbox.drain()
         // In case the notification was missed. What isn't written yet may be from after anyone left, so it goes.
         guard !screen.liveIsAway() else { return finish(.screenAway, keepingUnwritten: false) }
         let time = now()
         elapsed = time - take.startedAt
-        let arrived = take.inbox.drain()
         do {
             try archive.appendPartial(samples: arrived.samples, id: take.id)
         } catch {

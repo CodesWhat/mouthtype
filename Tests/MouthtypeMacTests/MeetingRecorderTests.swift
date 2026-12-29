@@ -71,6 +71,13 @@ private final class FakeSleep: IdleSleepHolding {
     func end() { ends += 1 }
 }
 
+/// Runs `onAsk` as the lock is asked for, then answers, so a test can have things happen in the middle of a read.
+private final class AskedScreenState: ScreenStateReading {
+    var onAsk: (() -> Bool)?
+    func sessionIsLocked() -> Bool? { onAsk?() ?? false }
+    func displayIsAsleep() -> Bool { false }
+}
+
 @MainActor
 private final class Meeting {
     let folder = TestScratch.folder("meeting")
@@ -85,10 +92,10 @@ private final class Meeting {
     var archive: AudioArchive { MeetingRecorder.archive(supportDirectory: folder) }
 
     /// The timer is left out of the way unless a test asks for it: ticks come from `pass`.
-    init(tickInterval: Duration = .seconds(3_600), makeID: (@MainActor () -> String)? = nil) {
+    init(tickInterval: Duration = .seconds(3_600), reading: (any ScreenStateReading)? = nil, makeID: (@MainActor () -> String)? = nil) {
         recorder = MeetingRecorder(
             source: source,
-            screen: ScreenInterruptionObserver(workspaceCenter: workspace, distributedCenter: distributed, state: screenState),
+            screen: ScreenInterruptionObserver(workspaceCenter: workspace, distributedCenter: distributed, state: reading ?? screenState),
             archive: archive, workspaceCenter: workspace, now: { [unowned self] in time }, freeBytes: { [unowned self] _ in free },
             sleep: sleep, tickInterval: tickInterval, makeID: makeID ?? { MeetingRecorder.defaultID(for: Date()) })
     }
@@ -275,6 +282,32 @@ struct MeetingRecorderTests {
 
         meeting.expectStopped(.screenAway)
         #expect(try meeting.savedSamples().count == 1)
+    }
+
+    /// The lock and more audio come while a tick is reading the screen: the answer says so, or was given just before it did.
+    @Test(arguments: [true, false])
+    func audioArrivingAsATickReadsTheScreenIsNotWrittenOnceItLocks(answerSaysLocked: Bool) async throws {
+        let screen = AskedScreenState()
+        let meeting = Meeting(reading: screen)
+        try await meeting.recorder.start(consented: true)
+        meeting.pass(1)
+        meeting.source.send([0.2])
+        var locked = false
+        screen.onAsk = {
+            if locked { return true }
+            locked = true
+            meeting.source.send([0.3, 0.3])
+            return answerSaysLocked
+        }
+
+        meeting.recorder.tick()
+        // The next one finds the lock, if that answer didn't have it.
+        meeting.recorder.tick()
+
+        meeting.expectStopped(.screenAway)
+        let written: [Float] = answerSaysLocked ? [0.1] : [0.1, 0.2]
+        let saved = try meeting.savedSamples()
+        #expect(saved.count == written.count && zip(saved, written).allSatisfy { abs($0 - $1) < 0.001 })
     }
 
     @Test(arguments: [false, true])
