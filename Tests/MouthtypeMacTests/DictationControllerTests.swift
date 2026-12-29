@@ -6826,6 +6826,22 @@ private final class SlowCapture: DictationCapturing {
         }
     }
 
+    @Test(arguments: [true, false])
+    func quitReadsWhereTheRecordingStoppedBeforeAnyWait(inPassword: Bool) async throws {
+        let dir = TestScratch.folder("mouthtype-secure-quit")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try TranscriptStore(url: dir.appendingPathComponent("history.sqlite"))
+        let archive = AudioArchive(supportDirectory: dir)
+        let rig = Rig(archive: archive, storeWriter: TranscriptStoreWriter(store: store))
+        await rig.controller.handle(.pressed(at: keyDown))
+        let id = try #require(try store.unfinished(from: .distantPast, before: .distantFuture).first?.id)
+        rig.inserter.identitySecure = inPassword
+        // Focus moves on while the stop is under way.
+        rig.capture.duringStop = { rig.inserter.identitySecure = !inPassword }
+        #expect(await rig.controller.prepareForTermination())
+        #expect(FileManager.default.fileExists(atPath: archive.url(for: id).path) == !inPassword)
+    }
+
     @Test(
         arguments: [
             "transcription fails", "cancelled while processing", "microphone lost", "microphone lost, card discarded",
@@ -8113,6 +8129,19 @@ private struct RewritingSmart: SmartCleaning {
         await rig.controller.handle(.cancelled(reason: .escape))
         #expect(promptly)
         #expect(events.shape == shape("cancelled"))
+    }
+
+    /// A password panel can close at any wait, so the read comes before the first one.
+    @Test func cancelReadsAPasswordFieldBeforeAnythingElseRuns() async {
+        let rig = Rig()
+        await rig.controller.handle(.pressed(at: keyDown))
+        rig.inserter.identitySecure = true
+        let closing = Task { @MainActor in rig.inserter.identitySecure = false }
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await closing.value
+        await rig.controller.undoCancel()
+        #expect(rig.inserter.delivered.isEmpty)
+        #expect(rig.cards.presented.last == .secureDiscarded)
     }
 
     // MARK: Reads with the screen away

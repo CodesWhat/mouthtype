@@ -78,13 +78,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             }, installHold: { [weak self] in self?.updateInstallHold ?? UpdateInstallHold() })
     }
     var updateInstallHold: UpdateInstallHold {
-        UpdateInstallHold(
-            waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0,
-            scratchpad: scratchpad.holdsSomething)
+        UpdateInstallHold(waitingFiles: fileTranscriptionQueue.waitingCount > 0, unsavedTranscripts: fileTranscriptionQueue.unsavedCount > 0)
     }
-    lazy var scratchpad = ScratchpadModel()
-    private lazy var scratchpadWindow = ScratchpadWindow(
-        model: scratchpad, shortcutName: { [weak self] in self?.diagnostics.shortcut?.displayName ?? "Fn" })
     /// Local trophy counters: one integer each, no text.
     private lazy var achievementCounting = AchievementCounting()
     private lazy var selectionCleanupModel: SelectionCleanupModel = remember(\.builtSelectionCleanupModel, makeSelectionCleanupModel())
@@ -441,12 +436,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self?.fileTranscriptionWindow.present()
         return FileTranscriptionPanels.quitAlert(losses).runModal() == .alertSecondButtonReturn
     }
-    /// Asks about the Scratchpad, which a quit would lose. Shows it first, as the file question does its list.
-    lazy var confirmQuitWithScratchpad: @MainActor () -> Bool = { [weak self] in
-        guard let self else { return true }
-        scratchpadWindow.present()
-        return ScratchpadWindow.quitAlert(hasText: !scratchpad.isEmpty).runModal() == .alertSecondButtonReturn
-    }
     /// Set while a quit question is up, so a second quit doesn't put another one on top of it.
     private var askingToQuit = false
     private var wakeObserver: NSObjectProtocol?
@@ -723,8 +712,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             audioQuiet: audioQuiet, activity: ProcessRecordingActivity(), previewEnabled: { LivePreviewPreference.isEnabled() },
             screenInterruptions: screenObserver,
             keyboardLanguage: { KeyboardLanguageMatcher().language() },
-            missingTranslationSources: missingTranslationSources,
-            scratchpad: scratchpad
+            missingTranslationSources: missingTranslationSources
         )
         self.pill = pill
         self.inserter = inserter
@@ -810,7 +798,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.add(
             section: VoiceEditMenuSection { [weak self] mode in self?.openVoiceEdit(mode) }, startsGroup: false)
         menuBar.add(section: FileTranscriptionMenuSection { [weak self] in self?.settingsWindow.present(destination: .transcribeFile) }, startsGroup: false)
-        menuBar.add(section: ScratchpadMenuSection { [weak self] in self?.scratchpadWindow.present() }, startsGroup: false)
         if let recovery {
             recovery.canRecover = { [weak self, weak dictation, weak engineHost, weak recovery] in
                 guard dictation?.phase == .idle, recovery?.isRecovering != true, let engineHost else { return false }
@@ -1037,8 +1024,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let mayQuit = Self.mayQuit(
             allowsTermination: appUpdater.allowsTermination,
             resolveDraft: { signalShutdown ? saveDraftsForSignal() : (builtSettingsWindow?.resolveDraftForQuit() ?? true) },
-            resolveFiles: { signalShutdown || resolveFilesForQuit() },
-            resolveScratchpad: { signalShutdown || !scratchpad.holdsSomething || confirmQuitWithScratchpad() })
+            resolveFiles: { signalShutdown || resolveFilesForQuit() })
         askingToQuit = false
         guard mayQuit else {
             appUpdater.installWasDeferred()
@@ -1086,11 +1072,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return now.unsaved <= named.unsaved || confirmQuitWithFiles(now)
     }
 
-    static func mayQuit(
-        allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true },
-        resolveScratchpad: () -> Bool = { true }
-    ) -> Bool {
-        allowsTermination && resolveDraft() && resolveFiles() && resolveScratchpad()
+    static func mayQuit(allowsTermination: Bool, resolveDraft: () -> Bool, resolveFiles: () -> Bool = { true }) -> Bool {
+        allowsTermination && resolveDraft() && resolveFiles()
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

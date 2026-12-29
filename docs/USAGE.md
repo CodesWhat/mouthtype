@@ -32,7 +32,7 @@ The bundled app also has isolated paste and recovery self-tests, which take desk
 
 The app includes a native Mouthtype window with Home, Stats, Dictionary, Transforms, Style and Appearance pages, and a Settings modal with General, Microphone, Mac, Health and Advanced pages. Style holds the tone and cleanup rules for each kind of app and website. See [settings](SETTINGS.md).
 
-Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for queued files, unsaved file transcripts and anything in the Scratchpad, while the app stays open. If you confirm quitting, the queue, unsaved transcripts and Scratchpad text are lost and a pending update can install as Mouthtype closes.
+Mac also has update-check preferences. The menu offers **Check for Updates…**, and an **Update Available…** line appears at the top while one is waiting. Updates are signed. Installing one waits for dictation, recovery and file transcription to finish, and for queued files and unsaved file transcripts, while the app stays open. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.
 
 ## Recording and shortcuts
 
@@ -183,14 +183,6 @@ To start a take in a tone from the keyboard, pick a shortcut for Formal, Casual 
 **Live words** is optional and off by default. It shows provisional text above the pill. Preview text can change; the completed take is still transcribed and inserted once. See [Settings](SETTINGS.md) for hardware and execution limits.
 
 Choose **Transcribe File…** from the menu, which opens the **Transcribe File** window, to import WAV, AIFF, M4A, MP3, CAF, FLAC, Ogg Opus, MP4, M4V or MOV files (choose them or drop them on the window) up to 2 hours and 4 GB each. Several files are transcribed one at a time. The full raw results are selectable, with explicit Copy, Save and Save all (Text, SRT or WebVTT). Save all skips transcripts with no word timings when saving SRT or WebVTT. It preserves the originals and does not paste, run cleanup or change dictation statistics. Transcripts are only kept while Mouthtype is running, so quitting or **Clear finished** asks before dropping one you haven't copied or saved. Quitting also asks while files are waiting or still being transcribed. See [file transcription](FILE-TRANSCRIPTION.md).
-
-## Scratchpad
-
-Choose **Scratchpad** from the menu to dictate or type into a window of Mouthtype's own. This text isn't saved. Dictated takes go to History, and to your script if you've set one.
-
-A take goes into the Scratchpad only when its editor has focus both when you press the key and when you release it. It is added at the end, whatever is selected. If you press in the Scratchpad and release somewhere else, or clear or close it while a take is still processing, the text waits on a card with a Copy button and isn't pasted anywhere. If you press somewhere else and release in the Scratchpad, the take is delivered as usual, but it is never pasted or typed into Mouthtype: it waits on the card instead. A take for a password field keeps nothing, here as anywhere. A spoken send phrase said into the Scratchpad stays in the text and sends nothing.
-
-**Copy all** copies the whole text. **Clear** empties it without asking, and <kbd>Command</kbd>+<kbd>Z</kbd> brings it back. Closing the window keeps the text until Mouthtype quits. Quitting asks first while there's text in it or a take on its way, and an update waits for both.
 
 ## Experimental Linux source
 
