@@ -162,7 +162,6 @@ struct MultipartParser {
         guard state == .done else { throw Failure(message: "The upload ended before its closing boundary.") }
     }
 
-    /// `memchr` and `memcmp` are on every platform the fuzz targets build on, which `memmem` isn't.
     private static func find(_ needle: [UInt8], in haystack: [UInt8]) -> Int? {
         haystack.withUnsafeBytes { bytes in
             needle.withUnsafeBytes { pattern in
