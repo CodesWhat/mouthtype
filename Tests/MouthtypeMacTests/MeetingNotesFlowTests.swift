@@ -17,6 +17,8 @@ final class FakeNotesModel: MeetingNotesModel {
     var prompts: [MeetingNotesPrompt] = []
     var cancellations = 0
     var reply: @MainActor (Int) async throws -> String = { FakeNotesModel.notes("Call \($0).", items: ["Speaker 2 sends it."]) }
+    /// What a merge gets back: the summary alone, under the same number as `reply` would have had.
+    var mergeReply: @MainActor (Int) async throws -> String = { "SUMMARY\nCall \($0)." }
 
     static func notes(_ summary: String, items: [String] = []) -> String {
         "SUMMARY\n\(summary)\nACTION ITEMS\n" + (items.isEmpty ? "NONE" : items.map { "- \($0)" }.joined(separator: "\n"))
@@ -29,7 +31,7 @@ final class FakeNotesModel: MeetingNotesModel {
     func generate(_ prompt: MeetingNotesPrompt) async throws -> String {
         prompts.append(prompt)
         do {
-            return try await reply(prompts.count)
+            return try await prompt.user.hasPrefix("[[MT-NOTES-") ? mergeReply(prompts.count) : reply(prompts.count)
         } catch is CancellationError {
             cancellations += 1
             throw CancellationError()

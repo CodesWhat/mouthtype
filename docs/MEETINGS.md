@@ -27,7 +27,7 @@ While [Pause history](SETTINGS.md#advanced) is on, Mouthtype saves no transcript
 
 On a meeting's transcript, click **Make notes**. Mouthtype reads the transcript on your Mac and puts a summary and a list of action items above it. An action item names someone only when the transcript says who. Notes are never made unless you click.
 
-- A long meeting is read in parts, and the window shows which part it's on. **Cancel** stops it.
+- A long meeting is read in parts, and the window shows which step it's on. **Cancel** stops it.
 - **Copy** and a text save include the notes above the transcript. SRT and WebVTT files stay as they are.
 - Making notes again replaces the old ones. If it fails or you cancel, the transcript and any earlier notes stay.
 - Notes need the Thorough model, about 5.2 GB. If you don't have it, the button offers the download.

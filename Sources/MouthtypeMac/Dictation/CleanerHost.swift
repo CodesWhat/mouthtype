@@ -126,6 +126,8 @@ final class CleanerHost: CleanupModelManaging {
     @ObservationIgnored private var notesTimedOut = false
     /// Something outside this host that meeting notes wait behind.
     @ObservationIgnored var notesMustWait: @MainActor () -> Bool = { false }
+    /// Something wants the model left in memory without asking for it to be loaded.
+    @ObservationIgnored var keepsModel: @MainActor () -> Bool = { false }
     @ObservationIgnored private let idleUnloadDelay: Duration
     @ObservationIgnored private let reloadWait: Duration
     /// The model was unloaded and hasn't finished loading again, so a take that needs it is waiting on a reload.
@@ -202,14 +204,14 @@ final class CleanerHost: CleanupModelManaging {
             ensureLoaded()
             // Selection routes a take's key-down and its cleanup here, so asking for the model counts as use.
             if case .ready = state { scheduleIdleUnload() }
-        } else {
+        } else if !keepsModel() {
             unload(reason: "level \(level().rawValue)")
         }
     }
 
     /// Demand for this model dropped. Unloads it if the level no longer wants it; never loads.
     func demandDropped() {
-        if !level().needsModel { unload(reason: "prewarm released") }
+        if !level().needsModel, !keepsModel() { unload(reason: "prewarm released") }
     }
 
     func ensureLoaded() {
@@ -250,7 +252,7 @@ final class CleanerHost: CleanupModelManaging {
         if case .ready = result { scheduleIdleUnload() }
         resumeLoadWaiters()
         // The level may have dropped to basic or off while it loaded.
-        if case .ready = result, !level().needsModel { unload(reason: "level \(level().rawValue)") }
+        if case .ready = result, !level().needsModel, !keepsModel() { unload(reason: "level \(level().rawValue)") }
     }
 
     func unloadForMemoryPressure() {
@@ -369,10 +371,13 @@ final class CleanerHost: CleanupModelManaging {
         try Task.checkCancellation()
     }
 
-    /// Waits out a whole load. A take's short wait for a reload would fail notes that can simply wait.
+    /// Loads the model, only now that nothing the notes wait behind is running, and waits out the whole load. A take's short
+    /// wait for a reload would fail notes that can simply wait.
     private func loadedForNotes() async -> Bool {
         let deadline = ContinuousClock.now + VoiceEditEngine.defaultReadinessWait
-        if state == .unloaded { ensureLoaded() }
+        // A load that failed earlier gets another go.
+        if case .failed = state { state = model.isDownloaded ? .unloaded : .absent }
+        ensureLoaded()
         while state == .loading, ContinuousClock.now < deadline, !Task.isCancelled { await waitForLoad(until: deadline) }
         if case .ready = state { return true }
         return false
