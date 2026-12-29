@@ -959,20 +959,6 @@ final class DictationController {
     /// Whether a focus read could land on the lock screen now. Asks the system too: the lock's notification may still be queued.
     private var screenIsAway: Bool { screenInterruptions.map { $0.isAway || $0.liveIsAway() } ?? false }
 
-    /// Stops the capture, returning once the stop is off the main actor, so a blocking call made next doesn't hold the
-    /// microphone open.
-    private func stopCaptureFirst() async -> Task<CapturedAudio, any Error> {
-        var stop: Task<CapturedAudio, any Error>!
-        await withCheckedContinuation { (underway: CheckedContinuation<Void, Never>) in
-            stop = Task { @MainActor [capture] in
-                // The caller resumes only once this job has suspended inside `stop`.
-                underway.resume()
-                return try await capture.stop()
-            }
-        }
-        return stop
-    }
-
     private func endHandsFree() {
         guard isHandsFree else { return }
         isHandsFree = false
@@ -1399,10 +1385,8 @@ final class DictationController {
                 sawSecureInput: session.sawSecureInput, hold: { [weak self] in self?.screenHeld(since: awayEpoch) == true },
                 // Only a take pressed and released in the pad goes into it, and that one doesn't come this way. One released there
                 // goes into none of our windows: an editor Accessibility couldn't name lets focus move among them unseen.
-                keepOut: { [weak self] in
-                    guard let self else { return false }
-                    return scratchpad?.hasFocus == true
-                        || releasedInScratchpad && inserter.snapshotApplication().pid == ProcessInfo.processInfo.processIdentifier
+                keepOut: { [weak self] target in
+                    self?.scratchpad?.hasFocus == true || releasedInScratchpad && target == ProcessInfo.processInfo.processIdentifier
                 })
         }
         // The screen may have gone away inside the delivery, after the check above: nothing was sent, so the cut phrase goes
@@ -1592,8 +1576,9 @@ final class DictationController {
         defer { captureFinalizations -= 1 }
         session = nil
         let saving = endTimers(reportingStopped: false)
-        // The stop goes first: the read below can wait on an app that isn't answering.
-        let stop = await stopCaptureFirst()
+        // The stop goes first: the read below can wait on an app that isn't answering. Nothing is awaited before that read,
+        // so a panel over the field can't close ahead of it.
+        let stop = capture.beginStop()
         // Undo can run this take later, so where it was cancelled counts as much as where a release would.
         readEnd(of: &current)
         reportStopped()

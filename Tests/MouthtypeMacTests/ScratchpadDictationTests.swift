@@ -64,11 +64,17 @@ private enum Place: String, Sendable {
         return read
     }
     func snapshot() -> FocusSnapshot { place.snapshot }
+    /// The frontmost app, when it has moved on from the focus the reads still find.
+    var frontmost: Place?
+    var onTextRead: (@MainActor () -> Void)?
     func snapshotApplication() -> FocusSnapshot {
-        let now = place.snapshot
+        let now = (frontmost ?? place).snapshot
         return FocusSnapshot(pid: now.pid, bundleID: now.bundleID, appName: now.appName)
     }
-    func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor { .unknown }
+    func textBeforeCursor(of element: FocusedElement) -> TextBeforeCursor {
+        onTextRead?()
+        return .unknown
+    }
 }
 
 @MainActor private final class Keys: PasteEventPosting, PasteKeyResolving {
@@ -393,6 +399,42 @@ private final class Screen: ScreenStateReading {
         await rig.controller.waitForProcessing()
         #expect(rig.keys.posted == (place == .settings ? ["paste"] : []))
         #expect(rig.cards.presented == (place == .settings ? [] : [.pasteFailed("Hello world.")]))
+    }
+
+    @Test func cancellingReadsAPanelOverThePadBeforeAnythingElseRuns() async throws {
+        let rig = try Rig()
+        let untouched = rig.board.changeCount
+        rig.engine.texts = [sentinel]
+        rig.desktop.isSecureInputEnabled = true
+        await rig.press(.pad)
+        rig.focus(.panelOverPad)
+        // The panel closes at the first chance anything else gets to run.
+        let closing = Task { @MainActor in rig.focus(.pad) }
+        await rig.controller.handle(.cancelled(reason: .escape))
+        await closing.value
+        rig.desktop.isSecureInputEnabled = false
+        await rig.controller.undoCancel()
+        #expect(rig.cards.presented.last == .secureDiscarded)
+        #expect(rig.pad.textView.string.isEmpty && rig.inserter.lastDelivered == nil && rig.audioFiles.isEmpty)
+        #expect(rig.board.changeCount == untouched && rig.keys.posted.isEmpty)
+        #expect(try rig.store.recentTakes(limit: 10, query: sentinel).isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func keysBoundForOurOwnProcessAreKeptOutWhateverIsFrontmost(typing: Bool) async throws {
+        let rig = try Rig(typing: typing)
+        rig.engine.holds = 1
+        await rig.press(.notes)
+        await rig.release(.blindPad)
+        rig.focus(.settings)
+        // The delivery has chosen this process; another app comes forward before the keys go.
+        rig.desktop.onTextRead = { rig.desktop.frontmost = .notes }
+        await pollUntil { rig.engine.waiting == 1 }
+        rig.engine.release()
+        await rig.controller.waitForProcessing()
+        #expect(rig.desktop.frontmost == .notes)
+        #expect(rig.keys.posted.isEmpty)
+        #expect(rig.cards.presented == [.pasteFailed("Hello world.")])
     }
 
     @Test func secureInputLeftOnElsewhereDoesNotKeepAReadablePadTakeOut() async throws {

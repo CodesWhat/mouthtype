@@ -44,8 +44,9 @@ final class TextInserter {
     private var activeHold: (@MainActor () -> Bool)?
     private func screenHeld() -> Bool { screenAway() || activeHold?() == true }
     /// The running delivery's own ban on pasting and typing, asked right before each.
-    private var activeKeepOut: (@MainActor () -> Bool)?
-    private func keptOut() -> Bool { activeKeepOut?() == true }
+    private var activeKeepOut: (@MainActor (pid_t?) -> Bool)?
+    /// `pid` is where the keys would go, chosen already; the frontmost app can have changed since.
+    private func keptOut(_ pid: pid_t?) -> Bool { activeKeepOut?(pid) == true }
     /// The system's own answer, read now: locked or the display asleep. The notification-driven state above can lag a
     /// blocking read on the main actor, so only the last step before an event asks this.
     var liveScreenAway: @MainActor () -> Bool = { false }
@@ -436,7 +437,7 @@ final class TextInserter {
 
     func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?,
-        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?, keepOut: (@MainActor () -> Bool)?
+        sawSecureInput: Bool, hold: (@MainActor () -> Bool)?, keepOut: (@MainActor (pid_t?) -> Bool)?
     ) async -> DeliveryResult {
         await deliver(
             text, startFocus: startFocus, releaseFocus: releaseFocus, take: take, droppedIfForgotten: false,
@@ -447,7 +448,7 @@ final class TextInserter {
     /// clipboard lease is dropped without a paste, a clipboard write or a card: the result is empty, like an empty delivery.
     private func deliver(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, droppedIfForgotten: Bool,
-        sawSecureInput: Bool = false, hold: (@MainActor () -> Bool)? = nil, keepOut: (@MainActor () -> Bool)? = nil
+        sawSecureInput: Bool = false, hold: (@MainActor () -> Bool)? = nil, keepOut: (@MainActor (pid_t?) -> Bool)? = nil
     ) async -> DeliveryResult {
         // Whether the take started or was released in a positively identified password field.
         let meantSecure = startFocus?.isSecure == true || releaseFocus?.isSecure == true
@@ -482,7 +483,7 @@ final class TextInserter {
 
     private func performDelivery(
         _ text: String, startFocus: FocusSnapshot?, releaseFocus: FocusSnapshot?, take: LastTranscriptTake?, forgetEpochToHonor: Int? = nil,
-        hold: (@MainActor () -> Bool)? = nil, keepOut: (@MainActor () -> Bool)? = nil, meantSecure: Bool, sawSecureInput: Bool
+        hold: (@MainActor () -> Bool)? = nil, keepOut: (@MainActor (pid_t?) -> Bool)? = nil, meantSecure: Bool, sawSecureInput: Bool
     ) async -> DeliveryResult {
         guard !text.isEmpty else {
             return DeliveryResult(method: .none, outcome: .unknown, focusMoved: false, target: nil, finalText: "")
@@ -743,7 +744,7 @@ final class TextInserter {
             }
             // Every await above has returned: the last look before the chord.
             if screenHeld() { return heldResult(spaced, raw: text, take: take, moved: moved, target: now, meantSecure: meantSecure) }
-            if keptOut() { return keptOutResult(text, take: take, moved: moved, target: now) }
+            if keptOut(now.pid) { return keptOutResult(text, take: take, moved: moved, target: now) }
             let split = chunkedPaste(now.bundleID) && spaced.utf8.count > PasteChunks.byteLimit
             // A split paste stays plain. `pasted` is what the field should end up holding.
             let rich = split ? nil : formatted
@@ -1003,7 +1004,7 @@ final class TextInserter {
                 text, take: take, moved: moved, now: target, meantSecure: meantSecure, sawSecureInput: sawSecureInput,
                 forgetEpochToHonor: forgetEpochToHonor)
         }
-        if keptOut() { return keptOutResult(text, take: take, moved: moved, target: target) }
+        if keptOut(pid) { return keptOutResult(text, take: take, moved: moved, target: target) }
         let segments = TypedChunks.segments(spaced)
         let deadline = self.now().advanced(by: .seconds(Self.typedDeadline))
         var typed = 0
@@ -1093,7 +1094,7 @@ final class TextInserter {
         // Before the epoch check: a lock cancels the pending Return first, which bumps `typingEpoch`, and the stop must still
         // read as the screen going away so the cut send phrase is kept.
         guard !screenHeld() else { return (DeliveryResult.screenAwayReason, false) }
-        guard !keptOut() else { return (DeliveryResult.scratchpadFocusedReason, true) }
+        guard !keptOut(target.pid) else { return (DeliveryResult.scratchpadFocusedReason, true) }
         guard typingEpoch == epoch else { return ("Typing was canceled", false) }
         let fresh = focus.prePaste { focus.recheck() }
         // The lock screen's field is the screen going away, unless the take was meant for a password field already.
@@ -1346,7 +1347,7 @@ final class TextInserter {
             return stop()
         }
         for (index, part) in parts.enumerated() {
-            if screenHeld() || keptOut() { return stop() }
+            if screenHeld() || keptOut(target.pid) { return stop() }
             guard mayPost() else { return stop() }
             // The live screen read runs inside `paste`, after the clipboard write and right before the chord.
             guard
