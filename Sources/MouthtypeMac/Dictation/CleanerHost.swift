@@ -292,6 +292,8 @@ final class CleanerHost: CleanupModelManaging {
         guard case .ready = state else { return }
         // A generation in flight is use. Its end restarts the countdown.
         guard activeUses == 0 else { return }
+        // Notes still waiting their turn aren't a use. The countdown goes on, so the model leaves once nothing keeps it.
+        guard !keepsModel() else { return scheduleIdleUnload() }
         unload(reason: "idle \(idleUnloadDelay)")
     }
 

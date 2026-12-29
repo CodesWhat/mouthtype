@@ -141,8 +141,7 @@ public struct MeetingNotes: Sendable, Equatable {
         var result: [ArraySlice<String>] = []
         var start = 0
         for (index, word) in words.enumerated() {
-            guard let last = word.last(where: { !"\"')]\u{201D}\u{2019}\u{00BB}".contains($0) }), ".!?\u{2026}\u{3002}\u{FF01}\u{FF1F}".contains(last)
-            else { continue }
+            guard let last = word.last(where: { !"\"')]\u{201D}\u{2019}\u{00BB}".contains($0) }), sentenceEnds.contains(last) else { continue }
             result.append(words[start...index])
             start = index + 1
         }
@@ -211,12 +210,14 @@ public struct MeetingNotes: Sendable, Equatable {
         return MeetingNotes(summary: summaries[0], actionItems: unrepeated(notes.flatMap(\.actionItems)))
     }
 
-    /// `items` without the ones that say again, to the letter, what an earlier one said. Case and end punctuation aside.
+    private static let sentenceEnds: Set<Character> = [".", "!", "?", "\u{2026}", "\u{3002}", "\u{FF01}", "\u{FF1F}"]
+
+    /// `items` without the ones that say again, to the letter, what an earlier one said. Case and the end of the sentence aside.
     static func unrepeated(_ items: [String]) -> [String] {
         var seen: Set<String> = []
         return items.filter { item in
             var key = item.lowercased()
-            while let last = key.last, last.isPunctuation || last.isWhitespace { key.removeLast() }
+            while let last = key.last, sentenceEnds.contains(last) || last.isWhitespace { key.removeLast() }
             return seen.insert(key).inserted
         }
     }

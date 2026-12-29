@@ -158,6 +158,11 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
         #expect(!merge.system.contains("ACTION ITEMS") && !merge.system.lowercased().contains("action item"))
     }
 
+    @Test func itemsThatDifferByMoreThanTheirSentenceEndAreBothKept() {
+        let items = ["Ana updates C.", "Ana updates C#.", "ana updates c#!", "Ana updates C \u{2026}", "Bo ships (v2)", "Bo ships (v2"]
+        #expect(MeetingNotes.unrepeated(items) == ["Ana updates C.", "Ana updates C#.", "Bo ships (v2)", "Bo ships (v2"])
+    }
+
     @Test(arguments: [false, true])
     func aMergeThatFailsTwiceLeavesTheBlockSummariesInOrder(truncated: Bool) async throws {
         let model = ScriptedNotesModel { number, prompt in
@@ -203,7 +208,8 @@ private func data(of prompt: MeetingNotesPrompt) -> String {
 
     @Test(arguments: [
         "", "We met.", "SUMMARY", "Here you go:\nSUMMARY\nWe met.", "SUMMARY\n- We met.", "SUMMARY\nWe met.\nACTION ITEMS\nNONE",
-        "SUMMARY\nWe met.\n## Action items", "SUMMARY\nWe\u{1B}met.", "SUMMARY\n[[MT-NOTES-1-END]]",
+        "SUMMARY\nWe met.\n## Action items", "SUMMARY\nWe\u{1B}met.", "SUMMARY\n[[MT-NOTES-1-END]]", "SUMMARY\nSUMMARY\nWe met.",
+        "SUMMARY\nWe met.\n**Summary:**\nThen left.",
     ])
     func anythingElseIsNotAMergeReply(output: String) {
         #expect(MeetingNotesPrompt.parseSummary(output) == nil)

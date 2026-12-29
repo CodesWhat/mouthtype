@@ -460,6 +460,21 @@ final class FakeSmartModel: SmartModel, @unchecked Sendable {
         #expect(host.state == .unloaded)
     }
 
+    @Test func aModelSomethingKeepsStaysPastTheIdleDelayAndLeavesOnceItDoesnt() async {
+        let (host, model) = idleHost(.milliseconds(100))
+        let notes = Level()
+        host.keepsModel = { notes.value == .light }
+        host.start()
+        await settle(host) { if case .ready = $0 { true } else { false } }
+        try? await Task.sleep(for: .milliseconds(500))
+        if case .ready = host.state {} else { Issue.record("unloaded while kept: \(host.state)") }
+        #expect(model.unloads == 0)
+        // Nothing is used in between: the countdown is still running on its own.
+        notes.value = .off
+        await settle(host) { $0 == .unloaded }
+        #expect(host.state == .unloaded)
+    }
+
     @Test func keyDownReloadsAnIdleUnloadedModel() async {
         let (host, model) = idleHost(.milliseconds(100))
         host.start()
