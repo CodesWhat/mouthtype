@@ -11,16 +11,16 @@ Mouthtype can turn audio and video files into raw transcripts using the speech m
 
 ## Several files
 
-With two or more files, the window lists them with a status for each. You can add more while one is running, by drop or with **Add Files…**.
+With two or more files, the window lists them with a status for each. You can add more while one is running, by drop or with **Add files…**.
 
 - **Picking a file.** The window shows the running file until you pick one. Click a row, or use the arrow keys, to see that file's transcript or error. Copy and Save act on the file shown.
 - **Pause** lets the running file finish and then stops, so you can dictate. **Resume** carries on with the next waiting file.
 - **Cancel** stops the running file and pauses the rest.
-- **Failures.** A file that fails never stops the files after it. **Try Again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting or running does nothing.
-- **Running a done file again.** Change **Identify speakers**, then press **Run Again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays.
+- **Failures.** A file that fails never stops the files after it. **Try again** puts a failed or cancelled file back in line, and so does adding it again. Adding a file that is waiting or running does nothing.
+- **Running a done file again.** Change **Identify speakers**, then press **Run again** or add the file again. You can do the same without a change when the speaker step failed. Adding a done file also runs it again if it has changed on disk. Otherwise, adding it does nothing. If the second run fails or you cancel it, the earlier transcript stays.
 - **Unsupported files** and folders in a drop are listed as Failed, with the reason.
-- **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. A single waiting file has no list, so it has a **Remove** button beside it. **Clear Finished** removes the files that are done, and asks first if that would drop a transcript you haven't copied or saved. Neither touches anything on disk.
-- **Save All…** appears once two or more transcripts are ready. Pick a folder and one format, and each transcript is written as the source file's name with `.txt`, `.srt` or `.vtt`. Nothing is overwritten: a name that is taken gets " 2", " 3" and so on. SRT and WebVTT skip files with no word timings and say which.
+- **Remove** (the × on a row) takes a file off the list, cancelling it first if it is running. A single waiting file has no list, so it has a **Remove** button beside it. **Clear finished** removes the files that are done, and asks first if that would drop a transcript you haven't copied or saved. Neither touches anything on disk.
+- **Save all…** appears once two or more transcripts are ready. Pick a folder and one format, and each transcript is written as the source file's name with `.txt`, `.srt` or `.vtt`. Nothing is overwritten: a name that is taken gets " 2", " 3" and so on. SRT and WebVTT skip files with no word timings and say which.
 - **If Mouthtype is busy** with a dictation, voice edit, selected-text preview, recovery or update when the next file is due, the list pauses and says why. Press Resume when it's done.
 - **If the speech model isn't ready**, the list pauses and the files keep waiting. Press Resume when it has loaded.
 
@@ -28,7 +28,7 @@ The list is kept while Mouthtype is running, and quitting clears it.
 
 ## Unsaved transcripts
 
-A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save All…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save All skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
+A transcript is unsaved from the moment its file finishes until you use **Copy**, **Save…** or **Save all…** on it. Selecting the text and copying it yourself doesn't count. A save that fails or that you cancel doesn't either, and nor does a file Save all skips. Running a file again makes its new transcript unsaved. A second run that fails or is cancelled changes nothing.
 
 - **Quitting** asks first while there are unsaved transcripts, waiting files or a file still being transcribed. A file you've already cancelled doesn't count. If another transcript finishes while the question is up, it asks once more. Cancel keeps Mouthtype open. This includes logging out and shutting down.
 - **Installing an update.** While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes, without reopening it. Once the list is clear, the install goes ahead by itself. Checking for and downloading updates aren't held up, and you can keep using the list in the meantime.
@@ -41,7 +41,7 @@ With a matching build of the [command-line script and app](guides/automation.md)
 
 Turn on **Identify speakers** in the window to label who is talking. It is off by default and Mouthtype remembers your choice.
 
-- **First use downloads a model.** The speaker model is about 22 MB and downloads once, with a progress bar in the file row. After that it works offline. If the download fails or you have no network, you get the plain transcript and a note saying why. To try again, keep the checkbox on and press **Run Again**, or add the file again.
+- **First use downloads a model.** The speaker model is about 22 MB and downloads once, with a progress bar in the file row. After that it works offline. If the download fails or you have no network, you get the plain transcript and a note saying why. To try again, keep the checkbox on and press **Run again**, or add the file again.
 - **It runs on your Mac.** Mouthtype finds the speakers in the same decoded audio it transcribes, in the background. Nothing is uploaded.
 - **How words get a speaker.** Each word goes to the speaker who is talking at the middle of that word. Words in a pause take the speaker before them. Neighboring words from the same speaker are merged into one turn, and speakers are numbered in the order they first talk.
 - **What you see.** The transcript, Copy and the Text export show `Speaker 1:`, `Speaker 2:` and so on at each change of speaker, with a blank line between turns. In SRT, the first cue of each turn starts with the label. In WebVTT, every cue carries a `<v Speaker 1>` voice tag.

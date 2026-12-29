@@ -405,9 +405,9 @@ Choose **Transcribe File…** in the menu (it opens the Transcribe File window, 
 
 - Preparing and Transcribing show actual work stages.
 - Cancel, or close the Transcribe File window, to cancel the running file and pause the rest. Closing or switching the Mouthtype window doesn't. Cancellation may wait for the current recognition operation to return.
-- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try Again** puts it back in line.
-- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save All…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
-- **Clear Finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
+- **Pause** lets the running file finish and then stops. **Resume** carries on. A file that fails doesn't stop the others, and **Try again** puts it back in line.
+- The full raw result is selectable: explicitly use **Copy** or **Save…** to export UTF-8 text, SRT or WebVTT subtitles. Saving over the original audio is refused. **Save all…** writes finished transcripts into one folder and never overwrites a file. SRT and WebVTT skip transcripts with no word timings.
+- **Clear finished** and quitting ask before dropping a transcript you haven't copied or saved, and quitting also asks while files are waiting or still being transcribed.
 - Imports do not apply cleanup, saved spellings or phrases, paste automatically, or change dictation history/statistics.
 
 Finish any dictation, selected-text editing or recovery before importing; new recording and recovery wait while a file is running or cancelling. While Mouthtype stays open, installation waits for running or queued files and for transcripts you haven't copied or saved. If you confirm quitting, the queue and unsaved transcripts are lost and a pending update can install as Mouthtype closes.

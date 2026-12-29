@@ -23,10 +23,10 @@ See [known limits](KNOWN-LIMITS.md) for what hasn't been verified. Install steps
 
 Likely cause: a permission is off. Mouthtype needs the Microphone to record your voice. Accessibility lets it paste into the app you're using and use keys such as Fn. You can go on without Accessibility: Mouthtype then normally copies your dictation and you press ⌘V.
 
-1. Health shows "Microphone: not allowed" or "Accessibility: needed". "Copies your words · Accessibility adds pasting" means you chose to go on without it, and isn't a fault. Use **Microphone Settings…** or **Accessibility Settings…** next to it, turn Mouthtype on in System Settings → Privacy & Security, then come back to the app.
+1. Health shows "Microphone: not allowed" or "Accessibility: needed". "Copies your words · Accessibility adds pasting" means you chose to go on without it, and isn't a fault. Use **Microphone settings…** or **Accessibility settings…** next to it, turn Mouthtype on in System Settings → Privacy & Security, then come back to the app.
 2. macOS asks for Microphone when you first record. The Accessibility prompt appears once; after that, use the Health button or the menu line, because Mouthtype won't prompt again.
 3. Mouthtype checks Accessibility about once a second, so the shortcut starts working shortly after you grant it. You don't need to relaunch. If the status stays "needed", remove Mouthtype from the Accessibility list, add it again and turn it on.
-4. If you deferred setup, reopen it with **Set Up Mouthtype…** in Settings > Health. Setup opens by itself only on the first launch, if either permission is missing then.
+4. If you deferred setup, reopen it with **Set up Mouthtype…** in Settings > Health. Setup opens by itself only on the first launch, if either permission is missing then.
 
 Replacing the app with a build signed differently can invalidate an old grant.
 
@@ -34,7 +34,7 @@ Replacing the app with a build signed differently can invalidate an old grant.
 
 Likely cause: macOS still sees Fn. By default Mouthtype remaps Fn so the Globe key doesn't open the emoji picker. That remap is **Settings → Advanced → Remap Fn to hide the emoji picker**.
 
-- If the toggle is off, or you use a custom shortcut, macOS still sees Fn. Settings > Health shows a Globe key row ("Globe key opens Emoji & Symbols", "Globe key changes input source" or "Globe key starts Dictation") with a **Keyboard Settings…** button. Either turn the remap on, or set the Globe key action to Do Nothing in System Settings → Keyboard.
+- If the toggle is off, or you use a custom shortcut, macOS still sees Fn. Settings > Health shows a Globe key row ("Globe key opens Emoji & Symbols", "Globe key changes input source" or "Globe key starts Dictation") with a **Keyboard settings…** button. Either turn the remap on, or set the Globe key action to Do Nothing in System Settings → Keyboard.
 - The remap only applies while Mouthtype is running, and only when your shortcut is Fn / Globe. A custom shortcut leaves Fn alone, and the toggle is disabled with a note saying so.
 - If dictation does nothing at all, check Health for "Dictation input is off…" or "recovering". "Off" usually means Accessibility isn't granted and your shortcut needs it, or another app has the shortcut. "Recovering" clears by itself once the shortcut listener restarts.
 - If saving a shortcut fails with "The input listener could not start", check Accessibility, then try again. Your previous shortcut stays saved.
@@ -67,7 +67,7 @@ Likely cause: no text field had focus, or the app didn't report the paste.
 
 - Make sure a text field has focus. With nowhere to paste, the card says "Nothing to paste into" and keeps the text.
 - If the field didn't change after a paste, the card says "Paste didn't land" and offers the transcript to copy. Some apps don't report a change even when text arrived, so look at the field before pasting again.
-- If a take you held for a second or more produced nothing, the card says "Microphone heard nothing" (no sound at all) or "No speech heard" (sound but no speech) and names the microphone that was recording. **Sound settings** opens the input list. **Try a test take** on Setup's test take step (**Settings > Health > Set Up Mouthtype**, then Continue to it) checks the microphone without pasting.
+- If a take you held for a second or more produced nothing, the card says "Microphone heard nothing" (no sound at all) or "No speech heard" (sound but no speech) and names the microphone that was recording. **Sound settings** opens the input list. **Try a test take** on Setup's test take step (**Settings > Health > Set up Mouthtype**, then Continue to it) checks the microphone without pasting.
 - **Paste Last Take** (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>V</kbd>) and **Copy Last Take** (<kbd>Control</kbd>+<kbd>Command</kbd>+<kbd>C</kbd>) work on the latest saved take, even after a restart. **Recent Takes** in the menu lists earlier ones.
 
 > [!WARNING]

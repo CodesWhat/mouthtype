@@ -144,6 +144,7 @@ private final class CardRig {
     @Test func clearGlassUsesTheDarkInk() {
         let clear = CardPalette.resolve(style: .glass, dark: false, glass: .glass(.clear))
         #expect(clear.ink == hex(0x1D1D1F) && clear.warn == hex(0xB80012) && clear.primaryFill == hex(0x1D1D1F))
+        #expect(clear.accent(for: .question) == hex(0x1D1D1F))
         let solid = CardPalette.resolve(style: .glass, dark: false, glass: .solid(.reduceTransparency))
         #expect(solid.ink == hex(0xF4F3E8) && solid.bodyFill != nil)
     }

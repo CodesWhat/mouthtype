@@ -63,7 +63,7 @@ import Testing
         return (controller, window)
     }
 
-    private struct LoopStop { let isProxy: Bool; let x: CGFloat }
+    private struct LoopStop { let isProxy: Bool; var isMenu = false; let x: CGFloat }
 
     /// The key view loop SwiftUI publishes through `nextKeyView`, in Tab order, starting at the first proxy in the hosting view.
     /// `nextValidKeyView` is nil for every hosted view offscreen (even popup to popup), so the loop is read structurally.
@@ -82,7 +82,7 @@ import Testing
             if String(describing: type(of: current)) == "KeyViewProxy" {
                 stops.append(LoopStop(isProxy: true, x: x))
             } else if current is NSPopUpButton || current is NSSwitch || (current as? NSTextField)?.isEditable == true {
-                stops.append(LoopStop(isProxy: false, x: x))
+                stops.append(LoopStop(isProxy: false, isMenu: current is NSPopUpButton, x: x))
             }
             view = current.nextKeyView
         }
@@ -103,8 +103,7 @@ import Testing
             "Appearance: \(pageStops.count) page Tab stops")
     }
 
-    /// Home's Copy, Play and Recover controls are button proxies in the loop. Tab must walk the sidebar rows (Home included)
-    /// and then reach every row button in order, and `previousKeyView` must mirror it so Shift-Tab steps back through the same stops.
+    /// Tab reaches Copy and the action menu for each take. Shift-Tab walks the same stops in reverse.
     @Test func tabReachesHomeRowButtonsAfterTheSidebarAndShiftTabMirrorsIt() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-home-keys-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -123,98 +122,28 @@ import Testing
         let stops = try tabOrder(window)
         let sidebar = stops.prefix { $0.isProxy && $0.x < SettingsTheme.sidebarWidth }
         #expect(sidebar.count == SettingsPage.allCases.count + 1)
-        let pageStops = stops.dropFirst(sidebar.count).filter { $0.isProxy && $0.x >= SettingsTheme.sidebarWidth }
-        #expect(
-            pageStops.count == 6,
-            "Home: \(pageStops.count) button stops, expected Transcribe a file, Manage takes, Play, Recover, Copy, Copy")
+        let pageStops = stops.dropFirst(sidebar.count).filter { ($0.isProxy || $0.isMenu) && $0.x >= SettingsTheme.sidebarWidth }
+        #expect(pageStops.count == 6, "Expected Transcribe a file, Manage takes, then a menu and Copy per take")
         let chain = try keyViewChain(window)
         for (current, next) in zip(chain, chain.dropFirst()) {
             #expect(next.previousKeyView === current, "previousKeyView of \(type(of: next)) does not mirror nextKeyView")
         }
     }
 
-    /// Play and Recover are only drawn on hover or while the row holds focus. Focusing Play from the keyboard must draw Recover,
-    /// which a focus ring on Play can't account for.
-    @Test func keyboardFocusInARowDrawsItsHiddenActions() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mouthtype-home-focus-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try TranscriptStore(url: dir.appendingPathComponent("mouthtype.sqlite"))
-        let id = try store.begin(DictationStart(startedAt: Date(), target: DictationTarget()))
-        try store.recordInsertion(id, InsertionRecord(finalText: "one take"))
-        let home = HomeLogModel(store: store, canRecover: { true })
-        await home.loadText()
-        home.attach([RecoverableDictation(id: id, startedAt: Date(), audioURL: URL(fileURLWithPath: "/tmp/a.wav"), seconds: 3, isPartial: false)])
-        let (controller, window) = try await keyWindow(page: .home, fullKeyboardAccess: true, home: home)
-        defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
-        // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
-        guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
-        let content = try #require(window.contentView)
-        // Transcribe a file, Manage takes, then the row's Play, Recover and Copy.
-        let proxies = try keyViewChain(window).filter {
-            String(describing: type(of: $0)) == "KeyViewProxy" && $0.convert($0.bounds, to: nil).minX >= SettingsTheme.sidebarWidth
-        }
-        try #require(proxies.count == 5)
-        let play = proxies[2], recover = proxies[3]
-        func inked() throws -> Bool {
-            content.layoutSubtreeIfNeeded()
-            let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: bitmap)
-            let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
-            let rect = recover.convert(recover.bounds, to: content).insetBy(dx: 4, dy: 4)
-            let top = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
-            var shades: Set<Int> = []
-            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
-                for y in Int(top * scale)..<Int((top + rect.height) * scale) {
-                    if let colour = bitmap.colorAt(x: x, y: y) { shades.insert(Int((colour.redComponent * 40).rounded())) }
-                }
-            }
-            return shades.count > 1
-        }
-        _ = window.makeFirstResponder(nil)
-        #expect(await awaitCondition(timeout: .seconds(5)) { (try? inked()) == false }, "Recover is not drawn without hover or focus")
-        #expect(window.makeFirstResponder(play))
-        let drawn = await awaitCondition(timeout: .seconds(5)) { (try? inked()) == true }
-        #expect(drawn, "focusing Play draws Recover")
-    }
-
-    /// A Style row's instructions and remove buttons are only drawn on hover or while the row holds focus. Focusing the first
-    /// from the keyboard must draw the second.
-    @Test func keyboardFocusInAStyleRowDrawsItsHiddenActions() async throws {
+    @Test func tabReachesStyleRowActionMenus() async throws {
         let (controller, window) = try await keyWindow(page: .style, fullKeyboardAccess: true)
         defer { window.close(); _ = controller; FullKeyboardAccessOverride.forced = nil }
-        // SwiftUI only draws focus in a key window, which a session that isn't frontmost can't give one.
-        guard window.isKeyWindow else { try Test.cancel("the test window can't become key here") }
-        let content = try #require(window.contentView)
-        func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
-        // The page opens on Personal, where `makeWindow` added website rules. A row's two buttons are the only 30 pt stops.
-        let buttons = try keyViewChain(window).filter {
-            String(describing: type(of: $0)) == "KeyViewProxy" && frame($0).minX >= SettingsTheme.sidebarWidth && frame($0).width == 30
+        // The Personal tab starts with website rules added by `makeWindow`. Each row gets one compact menu stop.
+        let rowMenus = try keyViewChain(window).filter {
+            let frame = $0.convert($0.bounds, to: nil)
+            return ($0 is NSPopUpButton || String(describing: type(of: $0)) == "KeyViewProxy")
+                && frame.minX >= SettingsTheme.sidebarWidth
+                && (24...44).contains(frame.width)
         }
-        try #require(buttons.count >= 2, "\(buttons.map(frame))")
-        let (instructions, remove) = (buttons[0], buttons[1])
-        #expect(abs(frame(instructions).midY - frame(remove).midY) < 4 && frame(instructions).minX < frame(remove).minX)
-        // A small screen can leave the first row below the fold.
-        remove.scrollToVisible(remove.bounds)
-        func inked() throws -> Bool {
-            content.layoutSubtreeIfNeeded()
-            let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: bitmap)
-            let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
-            let rect = remove.convert(remove.bounds, to: content).insetBy(dx: 4, dy: 4)
-            let top = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
-            var shades: Set<Int> = []
-            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
-                for y in Int(top * scale)..<Int((top + rect.height) * scale) {
-                    if let colour = bitmap.colorAt(x: x, y: y) { shades.insert(Int((colour.redComponent * 40).rounded())) }
-                }
-            }
-            return shades.count > 1
-        }
-        _ = window.makeFirstResponder(nil)
-        #expect(await awaitCondition(timeout: .seconds(5)) { (try? inked()) == false }, "Remove is not drawn without hover or focus")
-        #expect(window.makeFirstResponder(instructions))
-        let drawn = await awaitCondition(timeout: .seconds(5)) { (try? inked()) == true }
-        #expect(drawn, "focusing Instructions draws Remove")
+        try #require(rowMenus.count >= 2)
+        let first = rowMenus[0].convert(rowMenus[0].bounds, to: nil)
+        let second = rowMenus[1].convert(rowMenus[1].bounds, to: nil)
+        #expect(abs(first.midY - second.midY) > 4, "The menu adds one stop per row")
     }
 
     @Test func shiftTabSelectsTheHostedWebsiteDomain() async throws {

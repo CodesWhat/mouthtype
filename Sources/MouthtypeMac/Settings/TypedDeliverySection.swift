@@ -19,7 +19,7 @@ struct TypedDeliverySection: View {
     }
 
     private var addButton: some View {
-        Button("Add App…", action: model.chooseTypedDeliveryApplication).buttonStyle(.settings).fixedSize()
+        Button("Add app…", action: model.chooseTypedDeliveryApplication).buttonStyle(.settings).fixedSize()
             .accessibilityLabel("Add an app that gets typed text instead of a paste").accessibilityIdentifier("settings-typed-delivery-add")
     }
 

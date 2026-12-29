@@ -28,12 +28,13 @@ struct PhraseEditorView: View {
     var customTransforms: CustomTransformEditor?
     /// The tab the page opens on. Renders set it.
     var startTab = Tab.phrases
+    /// The last delete on any tab, while it can be undone. Tests pass their own.
+    @State var undo = DeleteUndo()
     @State private var picked: Tab?
     @State private var sheetOpen = false
     /// True while the phrase sheet is on screen, which `sheetOpen` says before it is.
     @State private var sheetUp = false
     @State private var customSheetOpen = false
-    @State private var deleting: Snippet?
 
     private var tab: Tab { picked ?? startTab }
     private var tabs: [Tab] { Tab.allCases.filter { $0 != .yours || customTransforms != nil } }
@@ -49,13 +50,14 @@ struct PhraseEditorView: View {
                 case .selected: onSelectedText
                 case .yours:
                     if let customTransforms {
-                        CustomTransformsList(editor: customTransforms, sheetOpen: $customSheetOpen)
+                        CustomTransformsList(editor: customTransforms, undo: undo, sheetOpen: $customSheetOpen)
                     }
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { DeleteUndoBar(undo: undo) }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
-            PhraseFormSheet(editor: editor) { sheetOpen = false }
+            PhraseFormSheet(editor: editor, undo: undo) { sheetOpen = false }
                 .onAppear { sheetUp = true }
                 // `onDismiss` doesn't run when the page goes from under the sheet.
                 .onDisappear {
@@ -63,17 +65,10 @@ struct PhraseEditorView: View {
                     editor.endEditing()
                 }
         }
-        // Nor does the sheet's own, if the page goes before it's up.
-        .onDisappear { if !sheetUp { editor.endEditing() } }
-        .confirmationDialog(
-            "Delete this phrase?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible, presenting: deleting
-        ) { phrase in
-            Button("Delete Phrase", role: .destructive) {
-                editor.delete(phrase)
-            }
-        } message: { _ in
-            Text("Your other saved phrases will stay in the library.")
+        .onDisappear {
+            undo.dismiss()
+            // The sheet's own doesn't run if the page goes before it's up.
+            if !sheetUp { editor.endEditing() }
         }
     }
 
@@ -184,7 +179,7 @@ struct PhraseEditorView: View {
             .accessibilityAddTraits(.isButton)
             WordsRowActions(
                 shown: shown, focus: focus, disabled: editor.isDirty || editor.loadFailed,
-                deleteLabel: "Delete phrase \(phrase.trigger)", edit: edit, delete: { deleting = phrase })
+                deleteLabel: "Delete phrase \(phrase.trigger)", edit: edit, delete: { undo.show(editor.delete(phrase)) })
         }
     }
 
@@ -295,6 +290,8 @@ struct PhraseEditorView: View {
 /// The New phrase and Edit phrase sheet.
 struct PhraseFormSheet: View {
     @Bindable var editor: PhraseEditor
+    /// Where Delete puts its Undo: the page's, so it shows once the sheet is gone.
+    let undo: DeleteUndo
     var close: () -> Void
     @State private var confirmDelete = false
 
@@ -330,8 +327,8 @@ struct PhraseFormSheet: View {
             }
             if let error = editor.error { WordsErrorLine(text: error) }
             WordsSheetFooter(
-                delete: editor.original == nil ? nil : { confirmDelete = true },
-                deleteDisabled: editor.isDirty || editor.loadFailed, cancel: cancel
+                delete: editor.original == nil ? nil : { askOrDelete() },
+                deleteDisabled: editor.loadFailed, cancel: cancel
             ) {
                 Button("Save") {
                     editor.save(); if editor.error == nil && !editor.isDirty { close() }
@@ -341,12 +338,22 @@ struct PhraseFormSheet: View {
             }
         }
         .confirmationDialog("Delete this phrase?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Phrase", role: .destructive) {
-                editor.delete(); if editor.error == nil { close() }
+            Button("Delete phrase", role: .destructive) {
+                deletePhrase()
             }
         } message: {
-            Text("Your other saved phrases will stay in the library.")
+            Text("Your unsaved changes will be lost.")
         }
+    }
+
+    /// Unsaved edits would be lost for good, so they're the one case that asks.
+    private func askOrDelete() {
+        if editor.isDirty { confirmDelete = true } else { deletePhrase() }
+    }
+
+    private func deletePhrase() {
+        undo.show(editor.delete())
+        if editor.error == nil { close() }
     }
 
     private func cancel() {

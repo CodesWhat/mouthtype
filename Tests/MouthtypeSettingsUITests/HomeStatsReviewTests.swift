@@ -171,7 +171,7 @@ import Testing
         let listed = try await drawn(page, attach: [audio(ids[0])])
         for id in [
             "home-transcribe", "home-search", "home-manage-takes", "home-resume-history", "home-attention-fix", "home-show-older",
-            "home-copy-" + ids[0], "home-play-" + ids[0], "home-recover-" + ids[0],
+            "home-copy-" + ids[0], "home-actions-" + ids[0],
         ] { #expect(listed.contains(id), "not on the page: \(id)") }
         page.startsSelecting = true
         let selecting = try await drawn(page)
