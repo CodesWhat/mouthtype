@@ -103,20 +103,22 @@ struct SelectionCleanupView: View {
                     .accessibilityIdentifier("selection-cleanup-preview")
             }
             if model.refused {
+                let tone = model.selectionChanged ? DesignPalette.warningText : DesignPalette.danger
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.refusalTitle).font(DesignFont.sans(DesignFont.detail, .medium)).foregroundStyle(DesignPalette.ink)
+                    Text(model.refusalTitle).font(DesignFont.sans(DesignFont.detail, .medium)).foregroundStyle(tone)
                     if !compact {
                         Text(model.refusalDetail).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
                     }
                 }.fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, compact ? 6 : 10)
-                    .background(DesignPalette.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DesignPalette.orange.opacity(0.55), lineWidth: 1))
+                    .background(tone.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tone.opacity(0.55), lineWidth: 1))
                     .accessibilityElement(children: .combine).accessibilityIdentifier("selection-cleanup-refused")
             } else if !model.message.isEmpty, model.message != model.transformUnavailableReason {
                 HStack(spacing: 8) {
                     if model.isTransforming { ProgressView().controlSize(.small).accessibilityHidden(true) }
-                    Text(model.message).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.ink2)
+                    Text(model.message).font(DesignFont.sans(DesignFont.caption))
+                        .foregroundStyle(model.transformFailed ? DesignPalette.danger : DesignPalette.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

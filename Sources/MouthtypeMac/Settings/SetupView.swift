@@ -62,6 +62,7 @@ struct SetupView: View {
                     }
                     Text(group).font(DesignFont.sans(14, group == step.group ? .semibold : .regular))
                         .foregroundStyle(group == step.group ? DesignPalette.ink : DesignPalette.ink2)
+                        .anchorPreference(key: SetupProgressAnchor.self, value: .bounds) { group == step.group ? $0 : nil }
                 }
             }
             .allowsHitTesting(false)
@@ -70,16 +71,20 @@ struct SetupView: View {
             .accessibilityLabel("\(step.group), step \(step.rawValue + 1) of \(SetupStep.allCases.count)")
             .accessibilityIdentifier("setup-progress")
             DesignHairline()
+        }
+        .frame(height: Self.headerHeight)
+        .overlayPreferenceValue(SetupProgressAnchor.self) { anchor in
             GeometryReader { proxy in
-                Rectangle().fill(DesignPalette.accent)
-                    .overlay(alignment: .bottom) { Rectangle().fill(DesignPalette.accentMark).frame(height: 1) }
-                    .frame(width: proxy.size.width * step.progress, height: 3)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+                if let anchor {
+                    Rectangle().fill(DesignPalette.accent)
+                        .overlay(alignment: .bottom) { Rectangle().fill(DesignPalette.accentMark).frame(height: 1) }
+                        .frame(width: proxy[anchor].midX, height: 3)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .frame(height: Self.headerHeight)
         .background(DesignPalette.surface)
     }
 
@@ -92,7 +97,7 @@ struct SetupView: View {
                     SetupLips()
                     Text(model.title).font(DesignFont.serif(34)).accessibilityAddTraits(.isHeader)
                     Text(model.detail).font(DesignFont.sans(15)).foregroundStyle(DesignPalette.ink2)
-                    Button(action: model.advance) { Text("Set Up Mouthtype").frame(maxWidth: 329) }
+                    Button(action: model.advance) { Text("Set up Mouthtype").frame(maxWidth: 329) }
                         .buttonStyle(SetupButtonStyle(kind: .primary, height: 40))
                         .keyboardShortcut(.defaultAction)
                         .padding(.top, 14)
@@ -450,7 +455,7 @@ struct SetupView: View {
                 primary("Open System Settings…", identifier: "setup-accessibility", perform: actions.accessibility)
             }
         case .microphoneCheck:
-            Button("Microphone Settings…", action: actions.microphoneSettings).buttonStyle(SetupButtonStyle(kind: .bordered))
+            Button("Microphone settings…", action: actions.microphoneSettings).buttonStyle(SetupButtonStyle(kind: .bordered))
                 .accessibilityIdentifier("setup-microphone-settings")
             if model.micCheck?.error == nil {
                 continueButton("Yes, continue")
@@ -518,7 +523,7 @@ struct SetupView: View {
         switch model.diagnostics.microphoneStatus {
         case .notDetermined: "Allow microphone…"
         case .authorized: model.captureError == nil ? "Prepare microphone" : "Try again"
-        default: "Microphone Settings…"
+        default: "Microphone settings…"
         }
     }
 
@@ -743,5 +748,13 @@ private struct SetupButtonStyle: ButtonStyle {
             .overlay { if configuration.isPressed { shape.fill(Color.black.opacity(0.1)) } }
             .contentShape(shape)
             .opacity(isEnabled || kind == .primary ? 1 : 0.45)
+    }
+}
+
+private struct SetupProgressAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
     }
 }

@@ -58,7 +58,7 @@ The **More…** menu next to **Import CSV…** brings words over from other apps
 
 Each one shows the same preview as a CSV import. The [settings reference](../SETTINGS.md#import-from-another-app) says what each file can hold.
 
-To export, choose **More… > Export Dictionary as CSV…**. **Import CSV…** reads that file back.
+To export, choose **More… > Export dictionary as CSV…**. **Import CSV…** reads that file back.
 
 ### CSV
 

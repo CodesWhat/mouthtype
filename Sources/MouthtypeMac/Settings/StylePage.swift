@@ -638,8 +638,7 @@ struct StyleOwnRules: View {
 
 // MARK: Rule row
 
-/// One app or website: who it is, its tone and cleanup popups, then instructions and remove. Those two are drawn on hover or
-/// while the row holds keyboard focus, and instructions that are set stay drawn; they keep their place either way.
+/// One app or website: who it is, its tone and cleanup popups, and a menu for instructions and removal.
 struct StyleRuleRow<Popups: View>: View {
     /// Wide enough for "Default \u{00B7} Very casual", which only an app says. A website's narrow row takes less, to stay on one line.
     static func toneWidth(narrow: Bool, site: Bool) -> CGFloat { narrow ? (site ? 150 : 170) : 176 }
@@ -669,49 +668,43 @@ struct StyleRuleRow<Popups: View>: View {
         }
     }
 
-    private func actions(shown: Bool, focus: FocusState<Int?>.Binding) -> some View {
-        HStack(spacing: 6) {
-            Button(action: toggleInstructions) { Image(systemName: "text.alignleft") }
-                .buttonStyle(WordsIconButtonStyle(shown: shown || instructionsSet || instructionsUnsaved || instructionsOpen))
-                .background(RoundedRectangle(cornerRadius: 8).fill(instructionsOpen ? DesignPalette.sel : Color.clear))
-                .overlay(alignment: .topTrailing) {
-                    // A pencil for unsaved and a dot for set, so the two differ by shape.
-                    if instructionsUnsaved {
-                        Image(systemName: "pencil").font(.system(size: 10, weight: .bold)).foregroundStyle(DesignPalette.ink).padding(2)
-                    } else if instructionsSet {
-                        Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4)
-                    }
-                }
-                .focused(focus, equals: 3)
-                .accessibilityLabel("Instructions for \(member.name)")
-                .accessibilityValue(instructionsUnsaved ? "Unsaved" : instructionsSet ? "Set" : "None")
+    private func actions(focus: FocusState<Int?>.Binding) -> some View {
+        WordsRowMenu(label: "Actions for \(member.name)") {
+            Button(instructionsOpen ? "Hide instructions" : "Show instructions", action: toggleInstructions)
                 .accessibilityIdentifier("style-member-instructions")
-            Button(action: remove) { Image(systemName: "xmark") }
-                .buttonStyle(WordsIconButtonStyle(shown: shown))
-                .focused(focus, equals: 4)
-                .accessibilityLabel(removeLabel)
+            Button(removeLabel, role: .destructive, action: remove)
         }
-        .frame(width: 66)
+        .background(RoundedRectangle(cornerRadius: 8).fill(instructionsOpen ? DesignPalette.sel : Color.clear))
+        .overlay(alignment: .topTrailing) {
+            if instructionsUnsaved {
+                Image(systemName: "pencil").font(.system(size: 10, weight: .bold)).foregroundStyle(DesignPalette.ink).padding(2)
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            } else if instructionsSet {
+                Circle().fill(DesignPalette.ink).frame(width: 6, height: 6).padding(4).accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
+        .focused(focus, equals: 3)
+        .accessibilityValue(instructionsUnsaved ? "Unsaved instructions" : instructionsSet ? "Instructions set" : "No instructions")
     }
 
     /// The row on one line. The name is never wrapped here, so `ViewThatFits` moves on when it has no room.
-    private func line(narrow: Bool, shown: Bool, focus: FocusState<Int?>.Binding) -> some View {
+    private func line(narrow: Bool, focus: FocusState<Int?>.Binding) -> some View {
         HStack(spacing: narrow ? 8 : 12) {
             identity.fixedSize(horizontal: true, vertical: false).frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
             HStack(spacing: narrow ? 8 : 12) { popups(narrow) }.focused(focus, equals: 1)
-            actions(shown: shown, focus: focus)
+            actions(focus: focus)
         }
     }
 
     var body: some View {
-        WordsRow { shown, focus in
+        WordsRow { _, focus in
             ViewThatFits(in: .horizontal) {
-                line(narrow: false, shown: shown, focus: focus)
-                line(narrow: true, shown: shown, focus: focus)
+                line(narrow: false, focus: focus)
+                line(narrow: true, focus: focus)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
                         identity.frame(maxWidth: .infinity, alignment: .leading)
-                        actions(shown: shown, focus: focus)
+                        actions(focus: focus)
                     }
                     HStack(spacing: 12) { popups(false) }.focused(focus, equals: 1).padding(.leading, 38)
                 }

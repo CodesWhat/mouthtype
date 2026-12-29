@@ -46,6 +46,23 @@ struct WordsRow<Content: View>: View {
     }
 }
 
+struct WordsRowMenu<Items: View>: View {
+    let label: String
+    @ViewBuilder var items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14))
+                .foregroundStyle(DesignPalette.sideGlyph)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(label)
+    }
+}
+
 /// The pencil and trash at the end of a row. The row itself already edits, so the pencil is for the pointer only.
 struct WordsRowActions: View {
     let shown: Bool

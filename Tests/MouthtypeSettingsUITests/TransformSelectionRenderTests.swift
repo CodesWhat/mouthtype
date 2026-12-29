@@ -4,17 +4,20 @@ import Testing
 @testable import MouthtypeMac
 
 @MainActor @Suite(.serialized) struct TransformSelectionRenderTests {
-    enum Scene: String, CaseIterable { case normal, aiBusy, refused, modelMissing }
+    enum Scene: String, CaseIterable { case normal, aiBusy, aiFailed, refused, modelMissing }
 
     @Test(arguments: Scene.allCases, ["light", "dark"])
     func panelRenders(scene: Scene, appearance: String) async throws {
         let editor = SceneEditor(replaces: scene != .refused)
         let missing = "AI transforms need the Thorough model. Choose Thorough under Style, Cleanup tab, and download it. You can switch back afterward."
-        let transformer = SceneTransformer(reason: scene == .modelMissing ? missing : nil)
+        let transformer = SceneTransformer(reason: scene == .modelMissing ? missing : nil, fails: scene == .aiFailed)
         let model = SelectionCleanupModel(editor: editor, transformer: transformer, appName: { _ in "Slack" })
         switch scene {
         case .normal, .modelMissing: await model.prepare()
         case .aiBusy: await model.prepare(transform: .fixGrammar)
+        case .aiFailed:
+            await model.prepare(transform: .fixGrammar)
+            try #require(await awaitCondition { model.transformFailed })
         case .refused:
             await model.prepare()
             model.accept()
@@ -34,6 +37,8 @@ import Testing
             #expect(model.transformUnavailableReason == nil)
         case .aiBusy:
             #expect(model.isTransforming && model.canRetry == false && model.transform == .fixGrammar)
+        case .aiFailed:
+            #expect(model.transformFailed && model.canRetry && !model.canAccept)
         case .refused:
             #expect(model.refused && !model.canAccept && !model.result.isEmpty)
             #expect(model.refusalTitle.contains("Slack"))
@@ -71,11 +76,16 @@ import Testing
     func replace(_ original: SelectedText, with replacement: String) -> Bool { replaces }
 }
 
-/// Never finishes, so the AI-busy scene stays busy for the render.
+/// The AI-busy scene waits until the render finishes, while the failure scene returns an error.
 @MainActor private final class SceneTransformer: SelectionTransforming {
     let transformUnavailableReason: String?
-    init(reason: String?) { transformUnavailableReason = reason }
+    let fails: Bool
+    init(reason: String?, fails: Bool) {
+        transformUnavailableReason = reason
+        self.fails = fails
+    }
     func transform(_ transform: TextTransform, text: String) async throws -> String {
+        if fails { throw CocoaError(.fileReadUnknown) }
         try await Task.sleep(for: .seconds(60))
         return text
     }
