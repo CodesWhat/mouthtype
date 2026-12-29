@@ -16,7 +16,7 @@ import Observation
         var micName: String?
         var peakDb: Double
         var kind: SilentTakeKind
-        /// The voiced audio, which is the time Stats measures a dictation by.
+        /// The voiced audio, which is the time Stats measures a dictation by. The whole take for a soft one, as in Stats.
         var speechMs: Int
 
         /// A take with words in it, whatever the level.
@@ -165,6 +165,8 @@ import Observation
         let features = AudioFeatures.compute(samples: audio.samples, sampleRate: Int(audio.sampleRate))
         let kind = SilentTakeKind.classify(features)
         var transcript = ""
+        // A soft take's voiced count is far under the time spoken, so its speed goes by the take's length.
+        let speechMs = Int((features.quiet ? audio.audioMs : features.voicedMs).rounded())
         if SilenceTrimmer.voicedRange(audio.samples) != nil {
             do {
                 let trimmed = SilenceTrimmer.trim(audio.samples)
@@ -177,6 +179,6 @@ import Observation
         state = .finished(
             Outcome(
                 transcript: transcript, micName: audio.deviceName, peakDb: features.peakDb, kind: kind,
-                speechMs: Int(features.voicedMs.rounded())))
+                speechMs: speechMs))
     }
 }

@@ -6,7 +6,9 @@ struct AudioRetentionSection: View {
     let model: SettingsModel
 
     static let footnote =
-        "The oldest completed recordings are removed when either limit is reached. Text older than its limit is cleared, and the take still counts in Stats. Changes apply the next time Mouthtype launches."
+        "Limits apply when Mouthtype opens and about every six hours after that. Recordings past the age limit go first, then the oldest until the rest fit the size limit. Text past its limit is cleared for good, and the take still counts in Stats. Imported takes past the text limit are deleted."
+    static let ageTitle = "Keep recordings for"
+    static let sizeTitle = "Recording size limit"
 
     var body: some View {
         SettingsRow(.keepText) {
@@ -22,7 +24,7 @@ struct AudioRetentionSection: View {
         }
         SettingsRow(.keepAudio) {
             SettingsPopup(
-                title: "Keep completed recordings", selection: Binding(get: { model.audioRetention.age }, set: { model.setAudioRetentionAge($0) }),
+                title: Self.ageTitle, selection: Binding(get: { model.audioRetention.age }, set: { model.setAudioRetentionAge($0) }),
                 choices: [
                     DesignChoice("1 day", AudioRetentionAge.day1), DesignChoice("7 days", .days7),
                     DesignChoice("14 days", .days14), DesignChoice("30 days", .days30),
@@ -33,7 +35,7 @@ struct AudioRetentionSection: View {
         }
         SettingsRow(.audioSize) {
             SettingsPopup(
-                title: "Completed audio size limit", selection: Binding(get: { model.audioRetention.size }, set: { model.setAudioRetentionSize($0) }),
+                title: Self.sizeTitle, selection: Binding(get: { model.audioRetention.size }, set: { model.setAudioRetentionSize($0) }),
                 choices: [DesignChoice("up to 2 GB", AudioRetentionSize.gb2), DesignChoice("up to 10 GB", .gb10)]
             )
             .accessibilityIdentifier("settings-audio-size")

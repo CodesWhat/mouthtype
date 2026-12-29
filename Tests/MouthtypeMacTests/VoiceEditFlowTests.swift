@@ -255,7 +255,7 @@ private final class Counter: @unchecked Sendable {
         let flow = rig.coordinator()
         await flow.begin()
         #expect(flow.phase == .ended(.speechNotReady))
-        #expect(VoiceEditEnd.speechNotReady.message == "The speech engine isn’t ready yet. Try again in a moment.")
+        #expect(VoiceEditEnd.speechNotReady.message == "The speech model isn’t ready yet. Try again in a moment.")
         #expect(rig.editor.replaceCalls.isEmpty)
     }
 

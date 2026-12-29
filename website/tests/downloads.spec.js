@@ -73,9 +73,7 @@ test("installation and update help cover 0.14.0 and the manual first upgrade", a
     "person who invited you",
   );
   await expect(page.locator("#install")).toContainText("0.14.0");
-  await expect(page.locator("#your-build")).toContainText(
-    "General, Microphone, Mac, Health and an optional Advanced page",
-  );
+  await expect(page.locator("#your-build")).toContainText("Coming from an alpha build?");
   await expect(
     page.locator('a[href="https://docs.mouthtype.app/getting-started/install-notes/#updates"]'),
   ).toBeVisible();

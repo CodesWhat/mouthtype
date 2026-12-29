@@ -18,9 +18,10 @@ struct SpellingEditorView: View {
     var revealAdvanced: (() -> Void)?
     /// Renders set this to open the page searching, which otherwise starts from the search button.
     var startQuery: String?
+    /// The last delete, while it can be undone. Tests pass their own.
+    @State var undo = DeleteUndo()
     @State private var query = ""
     @State private var searching = false
-    @State private var deleting: SpellingWord?
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -33,9 +34,10 @@ struct SpellingEditorView: View {
                 footer
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { DeleteUndoBar(undo: undo) }
         .sheet(isPresented: Binding(get: { editor.isEditing }, set: { if !$0 { editor.cancel() } })) {
             SpellingWordSheet(
-                editor: editor,
+                editor: editor, undo: undo,
                 revealAdvanced: revealAdvanced.map { reveal in
                     {
                         // A draft stays until the caller has confirmed discarding it.
@@ -47,22 +49,15 @@ struct SpellingEditorView: View {
         .sheet(isPresented: $editor.showingImport, onDismiss: editor.cancelImport) {
             SpellingImportView(editor: editor)
         }
-        .confirmationDialog(
-            "Delete this spelling?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible, presenting: deleting
-        ) { word in
-            Button("Delete Spelling", role: .destructive) {
-                editor.delete(word)
-            }
-        } message: { _ in
-            Text("Your other saved spellings will stay in the library.")
-        }
         .onAppear {
             guard let startQuery else { return }
             query = startQuery
             searching = true
         }
-        .onDisappear { if !editor.isDirty { editor.cancel() } }
+        .onDisappear {
+            undo.dismiss()
+            if !editor.isDirty { editor.cancel() }
+        }
     }
 
     private var locked: Bool { editor.isDirty || editor.loadFailed }
@@ -87,9 +82,9 @@ struct SpellingEditorView: View {
             Button("Import from FluidVoice (JSON)…") { chooseFile(.fluidVoice) }
             Button("Import from TypeWhisper (JSON)…") { chooseFile(.typeWhisper) }
             Button("Import from Aqua Voice (TXT, CSV, JSON)…") { chooseFile(.aqua) }
-            Button("Import Word List (TXT)…") { chooseFile(.wordList) }
+            Button("Import word list (TXT)…") { chooseFile(.wordList) }
             Divider()
-            Button("Export Dictionary as CSV…") { exportCSV() }.disabled(editor.items.isEmpty)
+            Button("Export dictionary as CSV…") { exportCSV() }.disabled(editor.items.isEmpty)
         } label: {
             Text("More…").font(DesignFont.sans(13.5, .medium)).foregroundStyle(DesignPalette.sideGlyph)
                 .padding(.horizontal, 9).frame(minHeight: 30).contentShape(Rectangle())
@@ -169,10 +164,9 @@ struct SpellingEditorView: View {
                 .font(DesignFont.sans(13)).foregroundStyle(DesignPalette.sideGlyph)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Reload Library") { editor.reload() }
+            Button("Reload library") { editor.reload() }
                 .buttonStyle(HomeQuietButtonStyle()).fixedSize().disabled(editor.isDirty)
                 .padding(.trailing, -9)
-                .accessibilityLabel("Reload library")
         }
         .padding(.top, 12)
     }
@@ -195,24 +189,30 @@ struct SpellingEditorView: View {
                 editor.select(word)
             } label: {
                 HStack(alignment: .center, spacing: 12) {
-                    Text(word.written).font(DesignFont.sans(15, .medium)).foregroundStyle(DesignPalette.ink)
-                        .fixedSize(horizontal: false, vertical: true).frame(width: 190, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(word.written).font(DesignFont.sans(15, .medium)).foregroundStyle(DesignPalette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let reason = word.warningReason {
+                            Text(reason).font(DesignFont.sans(DesignFont.caption)).foregroundStyle(DesignPalette.warningText)
+                        }
+                    }
+                    .frame(width: 190, alignment: .leading)
                     HeardFlow(spacing: 6) {
                         ForEach(word.heardForms, id: \.self) { HeardChip(text: $0) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if word.warning != nil {
                         Image(systemName: "exclamationmark.triangle").font(.system(size: 14)).foregroundStyle(DesignPalette.warningText)
-                            .help(word.hasEverydayPhrase ? "Everyday phrase" : "Everyday word")
-                            .accessibilityLabel(word.hasEverydayPhrase ? "Everyday phrase" : "Everyday word")
+                            .accessibilityHidden(true)
                     }
                 }
                 .padding(.vertical, 8).frame(minHeight: 53).contentShape(Rectangle())
             }
             .buttonStyle(.plain).focused(focus, equals: 1).disabled(locked)
             .accessibilityLabel("Edit \(word.written), heard as \(word.heardForms.joined(separator: ", "))")
+            .accessibilityValue(word.warningReason ?? "")
             WordsRowActions(
                 shown: shown, focus: focus, disabled: locked, deleteLabel: "Delete \(word.written)",
-                edit: { editor.select(word) }, delete: { deleting = word })
+                edit: { editor.select(word) }, delete: { undo.show(editor.delete(word)) })
         }
     }
 
@@ -306,6 +306,8 @@ struct HeardFlow: Layout {
 /// The New word / Edit word sheet.
 struct SpellingWordSheet: View {
     @Bindable var editor: SpellingEditor
+    /// Where Delete puts its Undo: the page's, so it shows once the sheet is gone.
+    let undo: DeleteUndo
     /// Opens Settings on Advanced, for the Boost saved words hint. Nil hides the button. Disabled while the draft has unsaved edits.
     var revealAdvanced: (() -> Void)?
     @State private var confirmDelete = false
@@ -364,7 +366,7 @@ struct SpellingWordSheet: View {
             }
             messages
             WordsSheetFooter(
-                delete: isNew ? nil : { confirmDelete = true }, deleteDisabled: editor.isDirty || editor.loadFailed,
+                delete: isNew ? nil : { askOrDelete() }, deleteDisabled: editor.loadFailed,
                 deleteLabel: "Delete this word", showsHint: isNew, escapeCancels: true, cancel: { editor.cancel() }
             ) {
                 Button("Save") {
@@ -376,11 +378,18 @@ struct SpellingWordSheet: View {
         }
         .onAppear { focus = .written }
         .confirmationDialog("Delete this spelling?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Spelling", role: .destructive) { editor.delete() }
+            Button("Delete spelling", role: .destructive, action: deleteWord)
         } message: {
-            Text("Your other saved spellings will stay in the library.")
+            Text("Your unsaved changes will be lost.")
         }
     }
+
+    /// Unsaved edits would be lost for good, so they're the one case that asks.
+    private func askOrDelete() {
+        if editor.isDirty { confirmDelete = true } else { deleteWord() }
+    }
+
+    private func deleteWord() { undo.show(editor.delete()) }
 
     @ViewBuilder private var messages: some View {
         if let warning = editor.everydayWarning {

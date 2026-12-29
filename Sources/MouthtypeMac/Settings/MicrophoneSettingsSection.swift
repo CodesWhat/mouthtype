@@ -26,7 +26,7 @@ struct MicrophoneSettingsSection: View {
                 Button("Refresh inputs", action: model.refresh).buttonStyle(.settings).fixedSize()
                     .accessibilityIdentifier("settings-microphone-refresh")
             }
-            if let error = model.error { ModalCardNote(text: error, tone: .red) }
+            if let error = model.error { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if model.showsReadyRow {
                 SettingsRow(.bluetoothReady) {
                     SettingsPopup(
@@ -51,7 +51,7 @@ struct MicrophoneTestRows: View {
                 switch take.state {
                 case .recording:
                     SetupProgressBar(fraction: take.level).frame(width: 120).accessibilityHidden(true)
-                    Button("Stop", action: take.stop).buttonStyle(.settings).fixedSize()
+                    Button("Stop", action: take.stop).buttonStyle(.settingsPair).fixedSize()
                         .accessibilityIdentifier("settings-microphone-test-stop")
                 case .transcribing:
                     ProgressView().controlSize(.small).accessibilityLabel("Transcribing the test take")
@@ -71,11 +71,11 @@ struct MicrophoneTestRows: View {
                         .textSelection(.enabled).accessibilityIdentifier("settings-microphone-test-result")
                 } else {
                     ModalCardNote(
-                        text: outcome.kind == .noSignal ? "Nothing came in from \(mic)." : "\(mic) picked up sound but no speech.", tone: .red
+                        text: outcome.kind == .noSignal ? "Nothing came in from \(mic)." : "\(mic) picked up sound but no speech.", tone: DesignPalette.danger
                     ).accessibilityIdentifier("settings-microphone-test-result")
                 }
             case let .failed(message):
-                ModalCardNote(text: message, tone: .red).accessibilityIdentifier("settings-microphone-test-result")
+                ModalCardNote(text: message, tone: DesignPalette.danger).accessibilityIdentifier("settings-microphone-test-result")
             default:
                 EmptyView()
             }

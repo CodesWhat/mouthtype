@@ -6,7 +6,7 @@ import WhisperKit
 /// The Hugging Face commits the speech models are downloaded at. docs/SECURITY.md points here.
 /// These are the `main` commits as of 2026-10-21, so a fresh download matches what the app already resolved.
 /// To bump one, fetch https://huggingface.co/api/models/<repo>/revision/main `.sha` and update it here.
-enum ModelPins {
+package enum ModelPins {
     struct Pin: Sendable, Equatable {
         let repo: String
         let revision: String
@@ -112,7 +112,7 @@ enum ModelPins {
     }()
 
     /// Registers the FluidAudio pins. Idempotent; call before any FluidAudio download.
-    static func installFluidAudioRevisions() {
+    package static func installFluidAudioRevisions() {
         _ = installed
     }
 }

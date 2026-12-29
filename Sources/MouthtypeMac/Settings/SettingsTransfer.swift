@@ -181,18 +181,26 @@ struct SettingsImportResult: Equatable {
     }
 
     private static func saveLibraries(_ plan: SettingsImportPlan, model: SettingsModel) throws {
+        guard !plan.spellings.isEmpty || !plan.phrases.isEmpty,
+            let folder = (model.spellings?.store.url ?? model.phrases?.store.url)?.deletingLastPathComponent()
+        else { return }
+        // Both libraries are in this folder. One lock covers the pair, so the rollback can't undo another writer's change.
+        try LibraryLock.saving(in: folder) { try saveLocked(plan, model: model) }
+    }
+
+    private static func saveLocked(_ plan: SettingsImportPlan, model: SettingsModel) throws {
         let vocabulary = model.spellings?.store
         if !plan.spellings.isEmpty, let vocabulary {
             let rows = plan.spellings.enumerated().map { SpellingImportPreview.Row(id: $0.offset + 1, rule: $0.element, status: .add) }
-            try vocabulary.importSpellings(SpellingImportPreview(rows: rows, problem: nil, originalContents: plan.dictionaryContents))
+            try vocabulary.importSpellingsHoldingLock(SpellingImportPreview(rows: rows, problem: nil, originalContents: plan.dictionaryContents))
         }
         guard !plan.phrases.isEmpty, let store = model.phrases?.store else { return }
         do {
-            try store.importPhrases(plan.phrases, expecting: plan.savedPhrases)
+            try store.importPhrasesHoldingLock(plan.phrases, expecting: plan.savedPhrases)
         } catch {
             // The spellings went in first; take them out again so a failed import leaves nothing behind.
             if !plan.spellings.isEmpty, let vocabulary {
-                do { try vocabulary.restore(contents: plan.dictionaryContents) } catch {
+                do { try vocabulary.restoreHoldingLock(contents: plan.dictionaryContents) } catch {
                     throw SettingsFile.Refusal(message: "The phrases couldn't be saved, but the new spellings were. Delete them on the Dictionary page if you don't want them.")
                 }
             }
@@ -294,7 +302,7 @@ struct SettingsImportResult: Equatable {
 
         func conflict(_ preset: Preset, _ choice: String, dictation: DictationShortcut?, others: [(String, GlobalShortcuts.Shortcut)]) -> String? {
             guard let combo = preset.combo(choice) else { return nil }
-            var holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [("Paste Last", .pasteLast), ("Copy Last", .copyLast)]
+            var holders: [(name: String, shortcut: GlobalShortcuts.Shortcut)] = [("Paste Last Take", .pasteLast), ("Copy Last Take", .copyLast)]
             if let dictation, !dictation.isModifier, let held = ToneShortcut.carbon(dictation) { holders.append(("the dictation shortcut", held)) }
             holders += others.map { (name: $0.0, shortcut: $0.1) }
             return ToneShortcut.conflict(

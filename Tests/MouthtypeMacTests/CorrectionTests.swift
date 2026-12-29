@@ -387,8 +387,24 @@ private struct Rig {
         let card = try #require(rig.cards.presented.first)
         #expect(rig.cards.onOfferAccepted?(card) == false)
         #expect(try String(contentsOf: rig.dictionary.url, encoding: .utf8) == "[oops")
-        #expect(rig.state.notices == ["dictionary.json has an error"])
+        #expect(rig.state.notices == ["Dictionary not changed"])
         #expect(rig.ledger.learned(in: []).isEmpty)
+    }
+
+    /// The card goes down as it does when declined, but the user said yes.
+    @Test func saveKeptOutByAnotherProgramSaysSoAndIsntADecline() async throws {
+        let rig = Rig()
+        rig.paste()
+        await rig.editAndWait()
+        let card = try #require(rig.cards.presented.first)
+        let held = try HeldLock(rig.dictionary.url.deletingLastPathComponent())
+        #expect(rig.cards.onOfferAccepted?(card) == false)
+        held.release()
+        rig.cards.onOfferResolved?(card, .declined)
+        #expect(rig.dictionary.dictionary().isEmpty)
+        #expect(rig.state.notices == ["Couldn't update the dictionary"])
+        await rig.settle { rig.store.accepted == [nil] && rig.traces.contains("offer ended: replaced") }
+        #expect(try String(contentsOf: rig.ledger.url, encoding: .utf8).contains(#""declines" : 0"#))
     }
 
     @Test func notNowSavesNothingAndCountsAgainstThePair() async throws {

@@ -39,6 +39,15 @@ public struct SyncMemory: Sendable, Equatable, Codable {
     /// The kinds whose first sync has finished.
     public var joinedKinds: Set<SyncKind> = []
     var writing: [SyncID: SyncIncoming] = [:]
+    /// What has a write, refused or unconfirmed, that would have replaced a value saved here.
+    package var replacing: [SyncID] { (Array(writing) + Array(refused)).filter { $0.value.replacing != nil }.map(\.key) }
+    /// What the stores are believed to have held: the entry under each ID, or where there's none, what a write that wasn't seen
+    /// through would have replaced. A delete marker holds nothing.
+    package var held: [SyncID: SyncValue] {
+        var held = refused.merging(writing) { $1 }.compactMapValues(\.replacing)
+        for (id, entry) in entries { held[id] = entry.record.value }
+        return held
+    }
     /// First entries a store refused to take. While it still holds `replacing`, iCloud wins the ID.
     var refused: [SyncID: SyncIncoming] = [:]
 

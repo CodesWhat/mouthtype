@@ -69,10 +69,11 @@ import Testing
             #expect(x > meterEnd)
             #expect(x + long < w.x + w.w)
         }
-        // "PAUSED" ends before the clock beside it.
+        // "PAUSED" ends at least 3 points before the clock beside it, at its longest too.
         if layout.pausedTimer {
-            let face = try #require(assets.fonts[layout.text.paused.font])
-            #expect(layout.text.paused.x + face.width(of: "PAUSED") < layout.timerX(locked: true, width: clock.width(of: "9:59")))
+            var face = try #require(assets.fonts[layout.text.paused.font]).metrics
+            face.gap = layout.text.paused.gap ?? face.gap
+            #expect(layout.text.paused.x + face.width(of: "PAUSED") + 3 <= layout.timerX(locked: true, width: long))
         }
         // Small has no padlock; Standard keeps it ahead of even a long reading.
         #expect((layout.sprites["padlock"] == nil) == (scale == .small))
@@ -132,11 +133,11 @@ import Testing
     }
 
     @Test func marqueeHoldsScrollsOnceAndStopsAtTheEnd() {
-        #expect(Marquee.offset(distance: 79, at: 0) == 0)
-        #expect(Marquee.offset(distance: 79, at: Marquee.hold) == 0)
-        #expect(Marquee.offset(distance: 79, at: Marquee.hold + 1) == -30)
-        #expect(Marquee.offset(distance: 79, at: 100) == -79)
-        #expect(Marquee.duration(distance: 79) > Marquee.hold * 2)
+        #expect(Marquee.offset(distance: 79, window: 64, at: 0) == 0)
+        #expect(Marquee.offset(distance: 79, window: 64, at: Marquee.hold) == 0)
+        #expect(Marquee.offset(distance: 79, window: 64, at: Marquee.hold + 1) == -30)
+        #expect(Marquee.offset(distance: 79, window: 64, at: 100) == -79)
+        #expect(Marquee.duration(distance: 79, window: 64) > Marquee.hold * 2)
     }
 }
 
@@ -245,12 +246,12 @@ import Testing
         let skin = try #require(try PillSkinFactory.make(.hifi, frame: frame, scale: scale) as? HiFiPillView)
         skin.showRecording(locked: true)
         skin.setElapsed(5)
-        // Small has no padlock; Large hides it rather than let a long reading push it onto the meter.
+        // Small has no padlock; Large keeps it through a long reading, the meter giving up a column for it.
         #expect(skin.showsPadlock == (scale != .small))
         guard scale != .small else { return }
         let home = skin.padlockFrame
         skin.setElapsed(3599)
-        #expect(skin.showsPadlock == (scale == .standard))
+        #expect(skin.showsPadlock)
         #expect(skin.padlockFrame.minX < home.minX)
         // The take ends, and the next one is held before it is locked.
         skin.beginProcessing()

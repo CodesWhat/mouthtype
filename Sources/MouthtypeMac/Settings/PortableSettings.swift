@@ -89,6 +89,8 @@ import MouthtypeCore
             AchievementStore.counterDaysKey: "Achievement progress.",
             SettingsModel.sidebarHiddenKey: "This Mac's window layout.",
             "AppleActionOnDoubleClick": "A macOS setting the app only reads.",
+            SettingsSync.readKey: "Sync bookkeeping.",
+            StyleSync.lostKey: "Sync bookkeeping.",
         ]
         for counter in AchievementStore.Counter.allCases { keys[counter.key] = "Achievement progress." }
         return keys
@@ -815,7 +817,7 @@ import MouthtypeCore
                 "app.advancedOptions", "Advanced options", SettingsModel.advancedOptionsKey,
                 read: { $0.bool(forKey: SettingsModel.advancedOptionsKey) }, set: { $0.setAdvancedOptions($1) }),
             toggle(
-                "trophies.achievements", "Achievements", AchievementStore.enabledKey,
+                "trophies.achievements", "Trophies", AchievementStore.enabledKey,
                 read: { AchievementStore(defaults: $0).isEnabled }, set: { $0.stats.setAchievementsEnabled($1) }),
             toggle(
                 "trophies.hideShelf", "Hide trophies", AchievementStore.shelfHiddenKey,

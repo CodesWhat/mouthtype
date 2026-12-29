@@ -5,6 +5,11 @@ public struct SyncWrite: Sendable, Equatable {
     public var id: SyncID
     /// Nil deletes the record.
     public var value: SyncValue?
+
+    public init(id: SyncID, value: SyncValue?) {
+        self.id = id
+        self.value = value
+    }
 }
 
 /// A record to save in iCloud. It may only go through while iCloud still holds `expected`. Nothing is ever removed: a delete
@@ -57,7 +62,7 @@ public struct SyncPlan: Sendable, Equatable {
     /// Entries for what the store already holds. Taken only after step 3, so a refused plan leaves nothing seen that wasn't.
     var settled: [SyncID: SyncEntry]
     /// What the merge read.
-    var read: SyncLocalState
+    package var read: SyncLocalState
 
     /// False if anything at all has changed in a kind the plan writes to or sends from.
     public func stillApplies(to local: SyncLocalState) -> Bool {

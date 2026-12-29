@@ -2,11 +2,11 @@ import SwiftUI
 import MouthtypeCore
 
 /// The "Your transforms" tab: one row per saved instruction. A row opens the same kind of sheet the phrases use, so save, cancel
-/// and delete follow the editor's rules. The page's title row holds New custom transform and sets `sheetOpen`.
+/// and delete follow the editor's rules. The page's title row holds New transform and sets `sheetOpen`.
 struct CustomTransformsList: View {
     @Bindable var editor: CustomTransformEditor
+    var undo: DeleteUndo
     @Binding var sheetOpen: Bool
-    @State private var deleting: CustomTransform?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,17 +38,7 @@ struct CustomTransformsList: View {
             }
         }
         .sheet(isPresented: $sheetOpen, onDismiss: { editor.cancel() }) {
-            CustomTransformSheet(editor: editor) { sheetOpen = false }
-        }
-        .confirmationDialog(
-            "Delete this transform?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible, presenting: deleting
-        ) { transform in
-            Button("Delete Transform", role: .destructive) {
-                editor.delete(transform)
-            }
-        } message: { _ in
-            Text("Your other custom transforms will stay.")
+            CustomTransformSheet(editor: editor, undo: undo) { sheetOpen = false }
         }
     }
 
@@ -57,7 +47,7 @@ struct CustomTransformsList: View {
             editor.select(transform)
             sheetOpen = true
         }
-        return WordsRow { shown, focus in
+        return WordsRow { _, focus in
             Button(action: edit) {
                 HStack(spacing: 12) {
                     Text(transform.name).font(DesignFont.sans(14.5, .medium)).foregroundStyle(DesignPalette.ink)
@@ -73,16 +63,21 @@ struct CustomTransformsList: View {
             .accessibilityHint(transform.instruction)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("custom-transform-row")
-            WordsRowActions(
-                shown: shown, focus: focus, disabled: editor.isDirty || editor.loadFailed,
-                deleteLabel: "Delete transform \(transform.name)", edit: edit, delete: { deleting = transform })
+            WordsRowMenu(label: "Actions for \(transform.name)") {
+                Button("Edit", action: edit)
+                Button("Delete transform \(transform.name)", role: .destructive) { undo.show(editor.delete(transform)) }
+            }
+            .focused(focus, equals: 2)
+            .disabled(editor.isDirty || editor.loadFailed)
         }
     }
 }
 
-/// The New custom transform and Edit custom transform sheet.
+/// The New transform and Edit transform sheet for a custom transform.
 struct CustomTransformSheet: View {
     @Bindable var editor: CustomTransformEditor
+    /// Where Delete puts its Undo: the page's, so it shows once the sheet is gone.
+    let undo: DeleteUndo
     var close: () -> Void
     @State private var confirmDelete = false
 
@@ -91,7 +86,7 @@ struct CustomTransformSheet: View {
 
     var body: some View {
         WordsSheet(
-            title: editor.original == nil ? "New custom transform" : "Edit custom transform", unsaved: editor.isDirty,
+            title: editor.original == nil ? "New transform" : "Edit transform", unsaved: editor.isDirty,
             closeIdentifier: "custom-transform-close", escapeCloses: true, close: cancel
         ) {
             WordsField(label: "Name", note: "Shown in the Transform Selection menu and panel. Up to \(CustomTransform.maxNameLength) characters.") {
@@ -112,8 +107,8 @@ struct CustomTransformSheet: View {
             }
             if let error = editor.error { WordsErrorLine(text: error) }
             WordsSheetFooter(
-                delete: editor.original == nil ? nil : { confirmDelete = true },
-                deleteDisabled: editor.isDirty || editor.loadFailed, cancel: cancel
+                delete: editor.original == nil ? nil : { askOrDelete() },
+                deleteDisabled: editor.loadFailed, cancel: cancel
             ) {
                 Button("Save") {
                     editor.save(); if editor.error == nil && !editor.isDirty { close() }
@@ -123,12 +118,22 @@ struct CustomTransformSheet: View {
             }
         }
         .confirmationDialog("Delete this transform?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Transform", role: .destructive) {
-                editor.delete(); if editor.error == nil { close() }
+            Button("Delete transform", role: .destructive) {
+                deleteTransform()
             }
         } message: {
-            Text("Your other custom transforms will stay.")
+            Text("Your unsaved changes will be lost.")
         }
+    }
+
+    /// Unsaved edits would be lost for good, so they're the one case that asks.
+    private func askOrDelete() {
+        if editor.isDirty { confirmDelete = true } else { deleteTransform() }
+    }
+
+    private func deleteTransform() {
+        undo.show(editor.delete())
+        if editor.error == nil { close() }
     }
 
     private func cancel() {

@@ -48,7 +48,7 @@ import Testing
             defer { try? FileManager.default.removeItem(at: directory) }
             let model = SettingsModel(defaults: defaults)
             model.addSendAfterInsertApplication(at: directory.appendingPathComponent("notes.txt"))
-            #expect(model.sendAfterInsertError == "That application has no readable bundle identifier.")
+            #expect(model.sendAfterInsertError == "Mouthtype can't identify that app, so it wasn't added. Choose another app.")
             model.addSendAfterInsertApplication(at: try fakeApp(named: "Anon", bundleID: nil, in: directory))
             #expect(model.sendAfterInsertError != nil)
             #expect(model.sendAfterInsertBundleIDs.isEmpty)
@@ -83,7 +83,7 @@ import Testing
 
     @Test func onlyTerminalRowsGetTheUnconfirmedNote() {
         for bundleID in PasteTargetPolicy.unconfirmedSendBundleIDs {
-            #expect(SendAfterInsertSection.note(for: bundleID) == "Waits for the terminal to read the clipboard before sending.")
+            #expect(SendAfterInsertSection.note(for: bundleID) == "Sends once the terminal takes the paste.")
         }
         #expect(SendAfterInsertSection.note(for: "com.apple.finder") == nil)
         #expect(SendAfterInsertSection.note(for: "test.chatty") == nil)

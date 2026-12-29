@@ -1,4 +1,5 @@
 import AppKit
+import MouthtypeTestSupport
 import SwiftUI
 import Testing
 import MouthtypeCore
@@ -75,6 +76,70 @@ import MouthtypeCore
         try render(snapshot, dark: true, name: nil)
     }
 
+    /// The bounds, in points from the top left, of every section background the overview draws, top to bottom then left to right.
+    private func cards(achievements: AchievementModel, width: CGFloat) throws -> [CGRect] {
+        FontRegistry.registerBundledFonts()
+        let page = StatsPage(snapshot: Self.snapshot, now: Self.now, timeZone: Self.zone, achievements: achievements)
+        let size = NSSize(width: width, height: 1_600)
+        let content = page.overview.padding(.horizontal, 40).frame(maxHeight: .infinity, alignment: .top).background(DesignPalette.panel)
+        let bitmap = SettingsRender.srgb(try SettingsRender.render(content, dark: false, size: size))
+        let scale = bitmap.pixelsWide / Int(width)
+        let (columns, rows) = (Int(width), Int(size.height))
+        // DesignPalette.soft in light, sampled once a point.
+        var soft = (0..<columns * rows).map { index in
+            guard let colour = bitmap.colorAt(x: index % columns * scale, y: index / columns * scale) else { return false }
+            let channels = [(colour.redComponent, 0xF3), (colour.greenComponent, 0xF3), (colour.blueComponent, 0xF5)]
+            return channels.allSatisfy { abs($0.0 * 255 - CGFloat($0.1)) < 2 }
+        }
+        var cards: [CGRect] = []
+        for start in soft.indices where soft[start] {
+            soft[start] = false
+            var pending = [start]
+            var bounds = CGRect.null
+            while let index = pending.popLast() {
+                let (x, y) = (index % columns, index / columns)
+                bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+                for next in [x > 0 ? index - 1 : nil, x < columns - 1 ? index + 1 : nil, index - columns, index + columns] {
+                    if let next, soft.indices.contains(next), soft[next] {
+                        soft[next] = false
+                        pending.append(next)
+                    }
+                }
+            }
+            if bounds.width > 100, bounds.height > 40 { cards.append(bounds) }
+        }
+        return cards.sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+    }
+
+    private func achievements(enabled: Bool) async -> AchievementModel {
+        let model = AchievementModel(defaults: TestDefaults.make("StatsCardHeights"))
+        await model.refresh(snapshot: Self.snapshot, now: Self.now, timeZone: Self.zone) { _ in AchievementExtras(days: [], distinctApps: 2) }
+        if !enabled { model.setEnabled(false) }
+        return model
+    }
+
+    @Test func cardsInARowShareTopAndBottom() async throws {
+        let cards = try cards(achievements: await achievements(enabled: true), width: 800)
+        // Today, then speed, streak and your day, then high scores and trophies.
+        try #require(cards.count == 6, "\(cards)")
+        for row in [cards[1..<4], cards[4..<6]] {
+            #expect(row.allSatisfy { $0.minY == row.first?.minY && $0.maxY == row.first?.maxY }, "\(cards)")
+        }
+    }
+
+    @Test func disabledTrophiesLeaveNoEmptyCardOrColumn() async throws {
+        let cards = try cards(achievements: await achievements(enabled: false), width: 800)
+        try #require(cards.count == 5, "\(cards)")
+        #expect(cards[4].width == cards[0].width, "high scores takes the whole row: \(cards)")
+    }
+
+    @Test func stackedCardsKeepTheirOwnHeights() async throws {
+        let cards = try cards(achievements: await achievements(enabled: true), width: 520)
+        try #require(cards.count == 6, "\(cards)")
+        #expect(cards.allSatisfy { $0.width == cards[0].width }, "\(cards)")
+        #expect(Set(cards[1..<4].map(\.height)).count > 1, "\(cards)")
+    }
+
     @Test func formatterHandlesEdges() {
         #expect(StatsFormat.date("2026-10-03") == "Oct 3, 2026")
         #expect(StatsFormat.date("junk") == "junk")
@@ -149,7 +214,7 @@ import MouthtypeCore
         let wide = TapeRange(takes: [take(5 * 3_600 + 10, words: 5)], nowSeconds: 22 * 3_600)
         #expect(wide.start == 4 && wide.end == 23)
         #expect(wide.fraction(wide.start * 3_600) == 0 && wide.fraction(wide.end * 3_600) == 1)
-        #expect(TapeRange.label(12, edge: false) == "NOON" && TapeRange.label(14, edge: false) == "2" && TapeRange.label(20, edge: true) == "8 PM")
+        #expect(TapeRange.label(12, edge: false) == "Noon" && TapeRange.label(14, edge: false) == "2" && TapeRange.label(20, edge: true) == "8 PM")
     }
 
     @Test func hoverClearsWhenThePointerLeaves() {

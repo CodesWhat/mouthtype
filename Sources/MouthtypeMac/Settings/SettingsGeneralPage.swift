@@ -17,7 +17,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-recording-mode")
             }
-            if let error = model.recordingModeError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.recordingModeError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.recordingModeNotice { ModalCardNote(text: notice) }
             SettingsRow(.language, info: DictationLanguageSetting.infoText, infoIdentifier: "settings-dictation-language-info") {
                 SettingsPopup(
@@ -62,7 +62,7 @@ extension SettingsView {
                 )
                 .accessibilityIdentifier("settings-mouse-trigger")
             }
-            if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: .red) }
+            if let error = model.mouseTriggerError { ModalCardNote(text: error, tone: DesignPalette.danger) }
             if let notice = model.mouseTriggerNotice { ModalCardNote(text: notice) }
             SettingsRow(.triggerKey) {
                 SettingsPopup(
@@ -136,7 +136,7 @@ extension SettingsView {
                         .labelsHidden().toggleStyle(.designSwitch).disabled(!updater.isAvailable).accessibilityIdentifier("settings-auto-updates")
                 }
                 SettingsRow(.updates) {
-                    Button(updater.hasUpdate ? "Review Update…" : "Check for Updates…") { updater.checkForUpdates() }
+                    Button(updater.hasUpdate ? "Review update…" : "Check for updates…") { updater.checkForUpdates() }
                         .buttonStyle(.settings).fixedSize()
                         .disabled(!updater.canCheckForUpdates).accessibilityIdentifier("settings-check-updates")
                 }

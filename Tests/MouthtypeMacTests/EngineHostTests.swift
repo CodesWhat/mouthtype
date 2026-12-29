@@ -321,7 +321,7 @@ private final class LockedCounter: @unchecked Sendable {
             Issue.record("expected failed, got \(host.state)")
             return
         }
-        #expect(host.state.statusText == "Engine failed: \(message)")
+        #expect(host.state.statusText == "The speech model didn't load: \(message)")
     }
 
     @Test func anEngineThatIsntSelectedIsReleasedAfterSittingIdleAndReloadsOnDemand() async throws {

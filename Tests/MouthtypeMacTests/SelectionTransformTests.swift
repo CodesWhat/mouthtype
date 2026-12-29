@@ -51,11 +51,11 @@ import MouthtypeCore
     }
 
     @Test func availabilityFollowsModelState() {
-        #expect(TransformAvailability.reason(for: .absent, modelName: "Gemma 4 E4B")?.contains("Download") == true)
-        #expect(TransformAvailability.reason(for: .downloading(fraction: 0.4), modelName: "Gemma 4 E4B")?.contains("downloading") == true)
-        #expect(TransformAvailability.reason(for: .failed(message: "oops"), modelName: "Gemma 4 E4B")?.contains("oops") == true)
+        #expect(TransformAvailability.reason(for: .absent)?.contains("download") == true)
+        #expect(TransformAvailability.reason(for: .downloading(fraction: 0.4))?.contains("downloading") == true)
+        #expect(TransformAvailability.reason(for: .failed(message: "oops"))?.contains("oops") == true)
         for state in [CleanerState.unloaded, .loading, .ready(loadSeconds: 1)] {
-            #expect(TransformAvailability.reason(for: state, modelName: "Gemma 4 E4B") == nil)
+            #expect(TransformAvailability.reason(for: state) == nil)
         }
     }
 
