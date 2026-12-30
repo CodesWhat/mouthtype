@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 import MouthtypeTestSupport
 import Testing
@@ -46,6 +47,30 @@ private struct PageEngine: Transcriber {
     @Test func theWindowAndTheOpenPanelSpeakOfSeveralFiles() {
         #expect(FileTranscriptionView.summary.hasSuffix("up to 2 hours and 4 GB each. Drop files here or choose them. Your originals stay unchanged."))
         #expect(FileTranscriptionPanels.message.hasSuffix("up to 2 hours and 4 GB each. Your originals stay unchanged."))
+    }
+
+    @Test func theSpeakersBoxIsOnAndLockedOnlyForAFileThatAlwaysIdentifiesThem() throws {
+        let defaults = TestDefaults.make("FileTranscriptionPage-speakers")
+        let queue = FileTranscriptionQueue(makeJob: { throw CocoaError(.featureUnsupported) }, defaults: defaults, copy: { _ in })
+        let view = FileTranscriptionView(queue: queue, choose: {}, save: {}, saveAll: {}, clearFinished: {})
+        queue.add([URL(fileURLWithPath: "/not-opened/meeting.wav")], identifyingSpeakers: true)
+        queue.add([URL(fileURLWithPath: "/not-opened/interview.wav")])
+
+        queue.select(queue.items[0].id)
+        #expect(view.speakersBox == (true, true, "Always on for meeting recordings."))
+        queue.select(queue.items[1].id)
+        #expect(view.speakersBox == (false, false, ""))
+        #expect(!queue.identifySpeakers && defaults.object(forKey: FileTranscriptionQueue.identifySpeakersKey) == nil)
+        queue.setIdentifySpeakers(true)
+        #expect(view.speakersBox == (true, false, ""))
+    }
+
+    @Test func aLongFileNameStaysOnOneLine() {
+        func height(_ name: String) -> CGFloat {
+            NSHostingView(rootView: FileTranscriptionName(filename: name).frame(width: 160)).fittingSize.height
+        }
+        let long = String(repeating: "Quarterly planning call with the whole design group ", count: 6) + ".m4a"
+        #expect(height(long) == height("standup.m4a"))
     }
 
     private func running() async -> (FileTranscriptionQueue, PageGate) {

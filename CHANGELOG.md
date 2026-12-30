@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - On Mac, narrow Home's history to today, a week, a month or dates you pick, and type an English question to find the takes with its words.
+- On Mac, record a call or meeting from the menu and get a transcript that says who is talking. It records your microphone and what the Mac plays, asks before every recording, shows a panel while it records and keeps the file on your Mac. Make notes on the transcript writes a summary and action items with the Thorough model, on your Mac. The transcript and notes are saved, and the Meetings menu opens earlier ones. Delete meeting removes one, and Clear history removes them all.
+- Name the speakers in a file transcript on Mac. The names show in the transcript, in Copy and in the Text, SRT and WebVTT saves. Mouthtype now asks before running a file again over an unsaved transcript. Names given to a meeting's speakers are saved with the meeting.
 
 ### Changed
 
@@ -29,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Mac, new trophies keep their New tag until you scroll to them in Stats.
 - On Mac, a take Mouthtype ties to a password field no longer has its audio or words written to disk while it's being processed. One that still goes into a field keeps its text in History, now with no recording to play or transcribe again. If the field is only spotted when you let go, the recording's in-progress copy is on disk until then. What a crash leaves of any password take is now cleared as soon as History opens, even if the speech model won't load.
 - On Mac, while you hold the mouse button to dictate, pressing Fn, your shortcut or Shift no longer ends the take or throws it away.
 - On Mac, a mouse button press now stops a hands-free take while you're still holding Fn or your shortcut.

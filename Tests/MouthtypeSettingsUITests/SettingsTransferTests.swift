@@ -1128,8 +1128,7 @@ import Testing
         fixture.preview(try Fixture.file(settings: ["trophies.hideShelf": false]))
         fixture.model.transfer.confirmImport()
         #expect(!store.isShelfHidden && store.seen.isEmpty)
-        fixture.model.stats.achievements.setShelfHidden(true)
-        fixture.model.stats.achievements.setShelfHidden(false)
+        fixture.model.stats.achievements.shelfShown()
         #expect(store.seen == ["four_figures"])
     }
 }

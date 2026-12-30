@@ -7,7 +7,7 @@ struct HistoryDataSection: View {
     @State private var confirmClear = false
     static let clearTitle = "Clear all history?"
     static let clearMessage =
-        "This removes the text and audio of every take and can\u{2019}t be undone. Stats, streaks and trophies keep their totals."
+        "This removes the text and audio of every take, and every meeting recording with its transcript and notes, and can\u{2019}t be undone. Stats, streaks and trophies keep their totals."
 
     var body: some View {
         SettingsSection(title: "History and storage", footer: model.home.clearError ?? model.historyImport.removeError) {

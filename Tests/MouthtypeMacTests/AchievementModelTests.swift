@@ -107,7 +107,9 @@ private final class CallCounter: @unchecked Sendable {
         model.setShelfHidden(true)
         #expect(model.hasNew)
         model.setShelfHidden(false)
-        // Seen on expand, and the tiles still wear NEW while they are on screen.
+        #expect(!AchievementStore(defaults: defaults).seen.contains("four_figures"), "expanding alone shows nothing")
+        model.shelfShown()
+        // Seen once on screen, and the tiles still wear NEW while they are there.
         #expect(AchievementStore(defaults: defaults).seen.contains("four_figures"))
         #expect(model.hasNew)
         model.setShelfHidden(true)
