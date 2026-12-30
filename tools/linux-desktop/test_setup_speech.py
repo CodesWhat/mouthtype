@@ -28,7 +28,7 @@ class SetupTests(unittest.TestCase):
         self.pins = {'parakeet': {'archive': 'fixture.tar.bz2',
                                   'source': 'https://example.invalid/fixture.tar.bz2',
                                   'sha256': hashlib.sha256(self.archive.read_bytes()).hexdigest()},
-                     'sherpa': {'version': '1.13.8', 'revision': 'fixed-runtime'}}
+                     'sherpa': {'version': '2.0.4', 'revision': 'fixed-runtime'}}
         self.calls = []
     def tearDown(self):
         self.temp.cleanup()
@@ -41,7 +41,7 @@ class SetupTests(unittest.TestCase):
             executable = Path(command[3]) / 'bin/python'
             executable.parent.mkdir(parents=True)
             executable.touch()
-        return 'sherpa-onnx==1.13.8\nsherpa-onnx-core==1.13.8\n'
+        return 'sherpa-onnx==2.0.4\nsherpa-onnx-core==2.0.4\n'
     def setup(self):
         return setup_speech.setup(self.destination, pins=self.pins, download=self.download, run=self.fake_run)
 
@@ -64,7 +64,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn('--require-hashes', install)
         requirements = (Path(setup_speech.__file__).resolve().parents[1] / 'linux-engine-proof/requirements.txt').read_text()
         for package in ('sherpa-onnx', 'sherpa-onnx-core'):
-            self.assertRegex(requirements, r'(?m)^' + package + r'==1\.13\.8 \\\n(    --hash=sha256:[0-9a-f]{64}( \\)?\n)+')
+            self.assertRegex(requirements, r'(?m)^' + package + r'==2\.0\.4 \\\n(    --hash=sha256:[0-9a-f]{64}( \\)?\n)+')
         self.assertFalse(any('serve' in call or 'sudo' in call or 'pacman' in call for call in commands))
         receipt = json.loads((self.destination / 'setup-receipt.json').read_text())
         self.assertEqual(receipt['model_sha256'], self.pins['parakeet']['sha256'])

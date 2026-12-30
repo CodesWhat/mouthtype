@@ -70,7 +70,7 @@ class WorkerTests(unittest.TestCase):
         fake = types.SimpleNamespace(OfflineRecognizer=types.SimpleNamespace(
             from_transducer=lambda **kw: calls.append(kw) or recognizer))
         config = {"threads": 2, "artifacts": {name: {"path": name} for name in ("encoder", "decoder", "joiner", "vocabulary")}}
-        with patch.dict("sys.modules", {"sherpa_onnx": fake}), patch("importlib.metadata.version", return_value="1.13.8"):
+        with patch.dict("sys.modules", {"sherpa_onnx": fake}), patch("importlib.metadata.version", return_value="2.0.4"):
             infer, metadata = worker.speech_engine(config)
             self.assertTrue(callable(infer))
             self.assertEqual(infer({"wav": str(self.wav())}), "Hello, Sean.")
@@ -78,7 +78,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(sum(isinstance(c, dict) for c in calls), 1)
         self.assertEqual(calls[0]["provider"], "cpu")
         self.assertEqual(calls[0]["model_type"], "nemo_transducer")
-        self.assertEqual(metadata["runtime"], "sherpa-onnx 1.13.8")
+        self.assertEqual(metadata["runtime"], "sherpa-onnx 2.0.4")
         self.assertNotIn("confidence", metadata)
 
     def test_sherpa_wrong_runtime_revision_is_rejected(self):

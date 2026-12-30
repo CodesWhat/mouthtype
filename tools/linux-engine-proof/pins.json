@@ -1,9 +1,9 @@
 {
   "retrieved": "2026-10-17",
   "sherpa": {
-    "version": "1.13.8",
-    "revision": "11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf",
-    "source": "https://github.com/k2-fsa/sherpa-onnx/tree/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf",
+    "version": "2.0.4",
+    "revision": "4d40f91e0ddedf4bc7937aee5a2ca5862785a745",
+    "source": "https://github.com/k2-fsa/sherpa-onnx/tree/4d40f91e0ddedf4bc7937aee5a2ca5862785a745",
     "license": "Apache-2.0"
   },
   "llama": {
