@@ -182,7 +182,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return false }
             return !self.isTerminating && !self.historyClearing && !self.appUpdater.blocksNewWork
         }
-        meeting.confirm = { MeetingConsent.ask() }
+        meeting.confirm = { MeetingConsent.ask(historyPaused: $0) }
+        meeting.historyPaused = { HistoryPauseSetting.isPaused() }
         meeting.requestMicrophone = { await MicrophoneAccess.requestIfUndetermined() }
         meeting.startFailed = { detail in
             // Its own run-loop turn, so the alert doesn't hold up the main queue from inside a task.
@@ -197,8 +198,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        meeting.list = { [weak self] url, note in
-            self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note)
+        meeting.list = { [weak self] url, note, historyPaused in
+            self?.fileTranscriptionQueue.add([url], identifyingSpeakers: true, note: note, historyPaused: historyPaused)
             self?.fileTranscriptionQueue.select(url)
         }
         meeting.note = { [weak self] note in self?.fileTranscriptionQueue.report(note) }
@@ -206,8 +207,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         meeting.openFolder = { NSWorkspace.shared.open($0) }
         meeting.openRecording = { [weak self] url in
             Task { [weak self] in
-                await self?.fileTranscriptionQueue.openMeeting(url)
-                self?.fileTranscriptionWindow.present()
+                // Closed while the meeting was being read, the window stays closed.
+                guard await self?.fileTranscriptionQueue.openMeeting(url) == true else { return }
+                self?.showOpenedMeeting()
             }
         }
         meeting.changed = { [weak self] in
@@ -485,6 +487,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
+    /// Brings up the window on a meeting picked from the menu. Tests replace it.
+    lazy var showOpenedMeeting: @MainActor () -> Void = { [weak self] in self?.fileTranscriptionWindow.present() }
     /// Asks about the unsaved transcripts and unfinished files a quit would lose. Shows the list first, as the draft question
     /// shows its page. Tests replace it.
     lazy var confirmQuitWithFiles: @MainActor (FileTranscriptionQueue.QuitLosses) -> Bool = { [weak self] losses in

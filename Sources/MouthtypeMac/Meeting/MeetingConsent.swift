@@ -21,8 +21,8 @@ import AppKit
         return alert
     }
 
-    static func ask() -> Bool {
+    static func ask(historyPaused: Bool) -> Bool {
         NSApp.activate()
-        return alert(historyPaused: HistoryPauseSetting.isPaused()).runModal() == .alertSecondButtonReturn
+        return alert(historyPaused: historyPaused).runModal() == .alertSecondButtonReturn
     }
 }

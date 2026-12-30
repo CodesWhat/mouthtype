@@ -34,9 +34,15 @@ final class FileTranscriptionQueue {
         fileprivate(set) var alwaysIdentifiesSpeakers = false
         /// Why a meeting's recording stopped, or what is missing from it. Saved with its text.
         fileprivate(set) var recordingNote: String?
+        /// The question before its recording said History was paused. The next run takes this on.
+        fileprivate var askedWhilePaused = false
+        /// History was paused, or said to be, when the last run started, so its transcript isn't saved.
+        fileprivate var runBeganPaused = false
         fileprivate var deleteFailed = false
         /// The last save of its text didn't reach the disk.
         fileprivate var saveFailed = false
+        /// Grows with each save asked for, so only the newest one says how saving went.
+        fileprivate var saves = 0
         /// What the row has to say for itself.
         @MainActor var note: String? {
             if deleteFailed { return FileTranscriptionQueue.deleteFailedNote }
@@ -114,6 +120,8 @@ final class FileTranscriptionQueue {
     private var latest: Item.ID?
     /// Grows when meetings are cleared or the window closes, so one still being looked up then isn't listed after it.
     @ObservationIgnored private var lookupsDropped = 0
+    /// Grows each time the window closes.
+    @ObservationIgnored private var closes = 0
     /// The open question about each file, so it is asked once.
     @ObservationIgnored private var asking: [Item.ID: ReplaceQuestion] = [:]
     /// Asks before a run replaces notes, or a transcript that hasn't been copied or saved, given the file names and whether
@@ -202,9 +210,10 @@ final class FileTranscriptionQueue {
     /// Adds chosen or dropped files. A file already listed is only put back in line if it could be retried or run again, or
     /// has changed on disk since it was done. A meeting already listed with a transcript is picked, and only put back in line
     /// if it has changed on disk. A file the decoder doesn't read is listed as failed. A recording from the meetings
-    /// folder that isn't listed as a meeting yet opens as one, once what was saved for it has been read.
+    /// folder that isn't listed as a meeting yet opens as one, once what was saved for it has been read. `historyPaused` is
+    /// for a recording whose question said its transcript won't be saved.
     @discardableResult
-    func add(_ urls: [URL], identifyingSpeakers: Bool = false, note: String? = nil) -> Bool {
+    func add(_ urls: [URL], identifyingSpeakers: Bool = false, note: String? = nil, historyPaused: Bool = false) -> Bool {
         guard !urls.isEmpty else { return false }
         unlistedNote = nil
         var again: [Item] = []
@@ -222,6 +231,7 @@ final class FileTranscriptionQueue {
             if let index = items.firstIndex(where: { $0.key == key }) {
                 let isListedMeeting = items[index].isMeeting && items[index].model.hasResult
                 if identifyingSpeakers { items[index].alwaysIdentifiesSpeakers = true }
+                if historyPaused { items[index].askedWhilePaused = true }
                 if let note {
                     items[index].recordingNote = note
                     items[index].deleteFailed = false
@@ -242,7 +252,9 @@ final class FileTranscriptionQueue {
             let model = makeModel(url)
             if !isSupported { model.reject() }
             items.append(
-                Item(key: key, isSupported: isSupported, model: model, alwaysIdentifiesSpeakers: identifyingSpeakers, recordingNote: note))
+                Item(
+                    key: key, isSupported: isSupported, model: model, alwaysIdentifiesSpeakers: identifyingSpeakers, recordingNote: note,
+                    askedWhilePaused: historyPaused))
         }
         runAgain(again)
         startNext()
@@ -251,9 +263,12 @@ final class FileTranscriptionQueue {
 
     func report(_ note: String) { unlistedNote = note }
 
-    /// Shows a recording chosen from the Meetings menu.
-    func openMeeting(_ url: URL) async {
+    /// Shows a recording chosen from the Meetings menu. False when the window closed meanwhile, so it isn't brought back.
+    @discardableResult
+    func openMeeting(_ url: URL) async -> Bool {
+        let asked = closes
         if await listMeeting(url, asOf: lookupsDropped) { select(url) }
+        return asked == closes
     }
 
     /// Lists a meeting with what was saved for it, or transcribed as a new one is. Saved text also takes the place of a run
@@ -274,12 +289,15 @@ final class FileTranscriptionQueue {
         return true
     }
 
-    /// Forgets the meetings still being looked up on disk, so none of them is listed or transcribed later.
-    func dropLookups() { lookupsDropped += 1 }
+    /// Forgets the meetings still being looked up on disk, so none of them is listed or transcribed with the window gone.
+    func windowClosed() {
+        closes += 1
+        lookupsDropped += 1
+    }
 
     /// After Clear History: every meeting leaves the list, with its run and its notes. Other files stay.
     func clearMeetings() {
-        dropLookups()
+        lookupsDropped += 1
         unlistedNote = nil
         for item in items where item.isMeeting { remove(item.id) }
     }
@@ -335,7 +353,7 @@ final class FileTranscriptionQueue {
 
     func makeNotes(_ id: Item.ID) {
         guard let notesModel, let item = item(id), canMakeNotes(item) else { return }
-        item.model.makeNotes(using: notesModel, detector: languageDetector)
+        item.model.makeNotes(using: notesModel, detector: languageDetector, historyPaused: HistoryPauseSetting.isPaused(defaults))
     }
 
     /// Stops every file's notes.
@@ -446,8 +464,8 @@ final class FileTranscriptionQueue {
 
     private func makeModel(_ url: URL) -> FileTranscriptionModel {
         let model = FileTranscriptionModel(source: url, makeJob: makeJob, makeSpeakerDiarizer: makeSpeakerDiarizer, copy: copyText)
-        model.resultChanged = { [weak self, weak model] isNewTranscript in
-            if let model { self?.keep(model, isNewTranscript: isNewTranscript) }
+        model.resultChanged = { [weak self, weak model] isNewTranscript, beganPaused in
+            if let model { self?.keep(model, isNewTranscript: isNewTranscript, beganPaused: beganPaused) }
         }
         return model
     }
@@ -469,23 +487,26 @@ final class FileTranscriptionQueue {
         forgetRemoved()
     }
 
-    /// Saves a meeting's transcript and notes unless History is paused. It counts as saved once it is on disk.
-    private func keep(_ model: FileTranscriptionModel, isNewTranscript: Bool) {
+    /// Saves a meeting's transcript and notes unless History is paused, or was when the change or the run behind a new
+    /// transcript was begun. It counts as saved once it is on disk.
+    private func keep(_ model: FileTranscriptionModel, isNewTranscript: Bool, beganPaused: Bool) {
         guard let index = items.firstIndex(where: { $0.model === model }), items[index].isMeeting else { return }
-        let isPaused = HistoryPauseSetting.isPaused(defaults)
+        let isPaused = beganPaused || (isNewTranscript && items[index].runBeganPaused) || HistoryPauseSetting.isPaused(defaults)
         if isNewTranscript || isPaused { items[index].isWithheld = isPaused }
         guard !isPaused, !items[index].isWithheld, !items[index].ranAsPlain, let store = meetingStore(),
             let name = store.id(for: URL(fileURLWithPath: items[index].key)), var text = model.meetingText
         else { return }
         text.note = items[index].recordingNote
         let revision = model.revision
+        items[index].saves += 1
+        let save = items[index].saves
         store.save(text, id: name) { [weak self, weak model] saved in
-            Task { @MainActor [weak self, weak model] in self?.saveEnded(saved, of: model, at: revision) }
+            Task { @MainActor [weak self, weak model] in self?.saveEnded(saved, of: model, at: revision, save: save) }
         }
     }
 
-    private func saveEnded(_ saved: Bool, of model: FileTranscriptionModel?, at revision: Int) {
-        if let index = items.firstIndex(where: { $0.model === model }) {
+    private func saveEnded(_ saved: Bool, of model: FileTranscriptionModel?, at revision: Int, save: Int) {
+        if let index = items.firstIndex(where: { $0.model === model }), items[index].saves == save {
             items[index].saveFailed = !saved
             // The newer of the two failures is the one to say.
             if !saved { items[index].deleteFailed = false }
@@ -499,7 +520,7 @@ final class FileTranscriptionQueue {
 
     /// Puts files back in line. Those with notes, made or under way, or a transcript that hasn't been copied or saved are asked
     /// about first, and the answer only counts for the transcript the question was about. A file already asked about joins that
-    /// question. Saying yes stops notes under way.
+    /// question. Notes under way go on: a new transcript drops them, and a run that leaves the old one keeps them.
     private func runAgain(_ again: [Item]) {
         let question = ReplaceQuestion()
         var asked: [Item] = []
@@ -517,10 +538,7 @@ final class FileTranscriptionQueue {
             guard let self else { return }
             for id in question.revisions.keys where asking[id] === question { asking[id] = nil }
             guard replace else { return }
-            for item in items where question.revisions[item.id] == item.model.transcriptRevision {
-                item.model.stopNotesTask()
-                item.model.requeue()
-            }
+            for item in items where question.revisions[item.id] == item.model.transcriptRevision { item.model.requeue() }
             startNext()
         }
     }
@@ -566,7 +584,11 @@ final class FileTranscriptionQueue {
         guard next.model.start(identifySpeakers: identifiesSpeakers(next), finished: { [weak self] in self?.finished() }) else {
             return hold(Self.notReadyReason)
         }
-        if let index = items.firstIndex(where: { $0.id == next.id }) { items[index].ranAsPlain = !next.isMeeting }
+        if let index = items.firstIndex(where: { $0.id == next.id }) {
+            items[index].ranAsPlain = !next.isMeeting
+            items[index].runBeganPaused = items[index].askedWhilePaused || HistoryPauseSetting.isPaused(defaults)
+            items[index].askedWhilePaused = false
+        }
         running = next
         latest = next.id
         return true

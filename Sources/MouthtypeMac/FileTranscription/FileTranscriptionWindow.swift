@@ -79,7 +79,7 @@ import SwiftUI
         // Only the app can close the window under the names sheet, which would otherwise come back with it.
         queue.openNaming = nil
         // A meeting still being read from disk would otherwise start transcribing with the window gone.
-        queue.dropLookups()
+        queue.windowClosed()
         queue.cancel()
         queue.cancelNotes()
     }

@@ -99,8 +99,8 @@ public actor SmartCleanup {
     public static let qualityBase = Duration.milliseconds(1200)
     public static let qualityPerWord = Duration.milliseconds(45)
     public static let qualityCap = Duration.seconds(16)
-    /// The longest a take waits, before its budget starts, for a meeting's notes call to stop.
-    public static let notesSettleCap = Duration.seconds(6)
+    /// The longest a take waits, before its budget starts, for a meeting's notes call to stop. The worst measured stop is 0.5 s.
+    public static let notesSettleCap = Duration.seconds(2)
 
     /// 400 ms plus 16 ms a word, at most 5 s. The native model decodes about 8 ms a word on a quiet machine, so this
     /// leaves room for a loaded one. A take that finishes early returns early; the budget only bounds a stall.

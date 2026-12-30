@@ -811,14 +811,14 @@ private func smart(_ cleaner: FakeCleaner, budgetMs: Int? = nil) -> SmartCleanup
     }
 
     @Test func aTakeWaitsForACancelledNotesCallBeforeItsBudgetStarts() async {
-        #expect(SmartCleanup.notesSettleCap == .seconds(6))
-        // Longer than a short take's whole budget.
-        #expect(SmartCleanup.qualityBudget(words: 3) < .seconds(3))
+        #expect(SmartCleanup.notesSettleCap == .seconds(2))
+        // Under the cap, and longer than a short take's whole budget.
+        #expect(SmartCleanup.qualityBudget(words: 3) < .milliseconds(1_500))
         let gate = Gate()
-        let service = SmartCleanup(cleaner: busyWithNotes(settling: .seconds(3), gate: gate))
+        let service = SmartCleanup(cleaner: busyWithNotes(settling: .milliseconds(1_500), gate: gate))
         let take = await takeDuringNotes(service, gate: gate)
         #expect(take.result.outcome == .ok && take.result.modelText == "keep this take")
-        #expect(take.took >= .seconds(3) && take.result.milliseconds >= 3_000)
+        #expect(take.took >= .milliseconds(1_500) && take.result.milliseconds >= 1_500)
         // Already cancelled by the take. Said again so a take that didn't fails the test instead of hanging it.
         take.notes.cancel()
         await #expect(throws: CancellationError.self) { try await take.notes.value }

@@ -25,7 +25,7 @@ Choose **Meetings** in Mouthtype's menu. It lists your 10 newest recordings by t
 
 A recording from the meetings folder that you choose or drop into Transcribe Audio File opens the same way. If a recording stopped by itself or is missing some audio, the note saying so is saved with its transcript.
 
-While [Pause history](SETTINGS.md#advanced) is on, Mouthtype saves no transcript, names or notes, and the question before a recording says so. The recording stays. If you name a speaker or make notes while it's paused, Mouthtype stops saving that meeting's changes, even after you resume, until it's transcribed again or you reopen it. Use **Copy** or **Save…** to keep them. Opening it later transcribes it again only if no transcript was saved for it. **Keep text for** doesn't apply to meetings.
+While [Pause history](SETTINGS.md#advanced) is on, Mouthtype saves no transcript, names or notes, and the question before a recording says so. The recording stays. If it was paused when a recording or a transcription started, that transcript isn't saved even if you resume before it finishes. If you name a speaker or make notes while it's paused, Mouthtype stops saving that meeting's changes, even after you resume, until it's transcribed again, or you remove it from the list and open it again, or restart Mouthtype. Use **Copy** or **Save…** to keep them. Opening it later transcribes it again only if no transcript was saved for it. **Keep text for** doesn't apply to meetings.
 
 ## Summary and action items
 

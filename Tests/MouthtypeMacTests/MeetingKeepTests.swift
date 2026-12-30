@@ -470,6 +470,31 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(try Data(contentsOf: meetings.textFile) == bytes)
     }
 
+    /// The question said History was paused, or it was when the run started. It is back on by the time the run ends.
+    @Test(arguments: [true, false])
+    func aRunThatBeganPausedIsNotSavedButALaterOneIs(isAsked: Bool) async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let gate = DownloadGate()
+        meetings.gate = gate
+        HistoryPauseSetting.set(!isAsked, in: meetings.defaults)
+        queue.add([meetings.recording], identifyingSpeakers: true, historyPaused: isAsked)
+        let model = try #require(queue.items.first?.model)
+        HistoryPauseSetting.set(false, in: meetings.defaults)
+        await gate.release()
+        await pollUntil { model.state == .finished }
+        await meetings.settle(store)
+        #expect(model.plainText == "Low. High." && model.isUnsaved && !meetings.hasText)
+
+        meetings.gate = nil
+        try meetings.changeRecording()
+        queue.add([meetings.recording])
+        await pollUntil { meetings.runs == 2 && model.state == .finished }
+        await meetings.settle(store)
+        #expect(meetings.hasText && !model.isUnsaved)
+    }
+
     @Test func theTranscriptThenTheNotesLandInOrder() async throws {
         let meetings = Meetings()
         try meetings.record()
@@ -567,7 +592,7 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         let transcribing = try #require(queue.items.last?.model)
         #expect(transcribing.isBusy)
         store.queue.suspend()
-        let open = Task { await queue.openMeeting(meetings.archive.url(for: opening)) }
+        let open = Task { _ = await queue.openMeeting(meetings.archive.url(for: opening)) }
         for _ in 0..<50 { await Task.yield() }
 
         queue.clearMeetings()
@@ -907,7 +932,7 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         #expect(queue.canMakeNotes(item))
     }
 
-    @Test func aRunAskedForWhileNotesAreMadeAsksFirstAndYesStopsThem() async throws {
+    @Test func aRunAskedForWhileNotesAreMadeAsksFirstAndYesLetsThemGoOn() async throws {
         let meetings = Meetings()
         meetings.speakersFail = true
         try meetings.record()
@@ -934,13 +959,194 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         let run = DownloadGate()
         meetings.gate = run
         asked.answers[1](true)
-        // Stopped at the answer, with the run still going.
-        #expect(model.isBusy && !model.isMakingNotes && model.notesMessage == nil)
+        #expect(model.isBusy && model.isMakingNotes && meetings.runs == 2)
 
         await reply.release()
+        await pollUntil { !model.isMakingNotes }
+        #expect(model.isBusy && model.notes?.summary == "Late.")
+        queue.cancel()
         await run.release()
-        await pollUntil { model.state == .finished && meetings.notes.releases == meetings.notes.holds }
-        #expect(meetings.runs == 2 && model.notes == nil)
+        await pollUntil { !model.isBusy }
+        await meetings.settle(store)
+        #expect(model.state == .cancelled && model.notes?.summary == "Late." && !model.isUnsaved)
+        #expect(await store.load(id: Meetings.name)?.notes?.summary == "Late.")
+    }
+
+    @Test func notesThatFinishWhileTheMeetingWaitsAreSavedUntilTheNewTranscript() async throws {
+        let meetings = Meetings()
+        meetings.speakersFail = true
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let id = try #require(queue.shown).id
+        let reply = DownloadGate()
+        meetings.notes.reply = { _ in
+            await reply.wait()
+            return FakeNotesModel.notes("Late.")
+        }
+        queue.makeNotes(id)
+        await pollUntil { meetings.notes.prompts.count == 1 }
+        // Another file holds the engine, so the meeting's second run waits.
+        let run = DownloadGate()
+        meetings.gate = run
+        queue.add([URL(fileURLWithPath: "/not-opened/other.wav")])
+        let asked = Asked(queue)
+        queue.retry(id)
+        try #require(asked.answers.count == 1)
+        asked.answers[0](true)
+        #expect(model.state == .idle && model.isMakingNotes)
+
+        await reply.release()
+        await pollUntil { !model.isMakingNotes }
+        await meetings.settle(store)
+        #expect(model.state == .idle && model.notes?.summary == "Late." && !model.isUnsaved)
+        #expect(await store.load(id: Meetings.name)?.notes?.summary == "Late.")
+
+        await run.release()
+        await pollUntil { model.state == .finished && !queue.isBusy }
+        await meetings.settle(store)
+        #expect(model.notes == nil)
+        #expect(await store.load(id: Meetings.name)?.notes == nil)
+    }
+
+    @Test func notesStillGoingWhenTheSecondRunSucceedsAreDropped() async throws {
+        let meetings = Meetings()
+        meetings.speakersFail = true
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let id = try #require(queue.shown).id
+        let reply = DownloadGate()
+        meetings.notes.reply = { _ in
+            await reply.wait()
+            return FakeNotesModel.notes("Late.")
+        }
+        queue.makeNotes(id)
+        await pollUntil { meetings.notes.prompts.count == 1 }
+        let asked = Asked(queue)
+        queue.retry(id)
+        try #require(asked.answers.count == 1)
+        asked.answers[0](true)
+        await pollUntil { model.state == .finished && meetings.runs == 2 }
+        #expect(!model.isMakingNotes && model.notesMessage == nil)
+
+        await reply.release()
+        await pollUntil { meetings.notes.releases == meetings.notes.holds }
+        await meetings.settle(store)
+        #expect(model.notes == nil)
+        #expect(await store.load(id: Meetings.name)?.notes == nil)
+    }
+
+    @Test(arguments: ["start", "end"])
+    func notesBegunOrFinishedWhileHistoryIsPausedAreNotSaved(pausedAt: String) async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let bytes = try Data(contentsOf: meetings.textFile)
+        let reply = DownloadGate()
+        meetings.notes.reply = { _ in
+            await reply.wait()
+            return FakeNotesModel.notes("Private.")
+        }
+        HistoryPauseSetting.set(pausedAt == "start", in: meetings.defaults)
+        queue.makeNotes(try #require(queue.shown).id)
+        await pollUntil { meetings.notes.prompts.count == 1 }
+        HistoryPauseSetting.set(pausedAt == "end", in: meetings.defaults)
+        await reply.release()
+        await pollUntil { !model.isMakingNotes }
+        await meetings.settle(store)
+
+        #expect(model.notes?.summary == "Private." && model.isUnsaved)
+        #expect(try Data(contentsOf: meetings.textFile) == bytes)
+    }
+
+    @Test func aSavedMeetingWhoseRecordingIsEditedIsTranscribedWhenAddedAgain() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        #expect(await save(text("Kept."), id: Meetings.name, in: store))
+        let model = try await meetings.open(queue, store)
+        queue.add([meetings.recording])
+        #expect(meetings.runs == 0 && model.text == "Kept.")
+
+        try meetings.changeRecording()
+        queue.add([meetings.recording])
+        await pollUntil { model.state == .finished && meetings.runs == 1 }
+        #expect(model.plainText == "Low. High.")
+    }
+
+    @Test func anOlderSaveThatFailedSaysNothingOnceANewerOneIsAskedFor() async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let (queue, store) = meetings.app()
+        let model = try await meetings.open(queue, store)
+        let id = try #require(queue.shown).id
+        let folder = meetings.textFile.deletingLastPathComponent()
+        func rename(_ name: String) throws {
+            let naming = try #require(queue.speakerNaming(id))
+            naming.names[1] = name
+            #expect(queue.apply(naming))
+        }
+        try setPermissions(0o500, folder)
+        defer { try? setPermissions(0o700, folder) }
+        // The first save fails, and the store is held there before it gets to the second.
+        let failed = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
+        store.queue.suspend()
+        try rename("Ana")
+        store.queue.async {
+            failed.signal()
+            goOn.wait()
+        }
+        try rename("Bo")
+        store.queue.resume()
+        // Latched, as the poll asks again once it holds.
+        var hasFailed = false
+        await pollUntil {
+            hasFailed = hasFailed || failed.wait(timeout: .now()) == .success
+            return hasFailed
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(queue.shown?.note == nil && model.isUnsaved)
+
+        try setPermissions(0o700, folder)
+        goOn.signal()
+        await meetings.settle(store)
+        #expect(queue.shown?.note == nil && !model.isUnsaved)
+    }
+
+    @Test(arguments: ["nothing", "close", "clear"])
+    func aPickedMeetingBringsUpTheWindowUnlessItWasClosed(meanwhile: String) async throws {
+        let meetings = Meetings()
+        try meetings.record()
+        let recorder = MeetingRecorder(
+            source: FakeMeetingSource(), screen: ScreenInterruptionObserver(state: FakeScreenState()), archive: meetings.archive)
+        let meeting = MeetingController(recorder: recorder, screen: ScreenInterruptionObserver(state: FakeScreenState()), archive: meetings.archive)
+        #expect(await save(text("Kept."), id: Meetings.name, in: meeting.textStore))
+        let delegate = AppDelegate.forTesting()
+        delegate.micCapture = MicCapture(
+            capture: AudioCapture(
+                input: KeepInput(),
+                resolveInput: { CaptureInputSelection(device: InputDevice(sampleRate: 48_000, channels: 1, id: 1), followsDefault: false) }))
+        delegate.attach(meeting)
+        var shown = 0
+        delegate.showOpenedMeeting = { shown += 1 }
+        let queue = delegate.fileTranscriptionQueue
+        let window = FileTranscriptionWindow(queue: queue)
+        meeting.textStore.queue.suspend()
+        meeting.openRecording(meetings.recording)
+        for _ in 0..<50 { await Task.yield() }
+
+        if meanwhile == "close" { window.windowWillClose(Notification(name: .init("close"))) }
+        if meanwhile == "clear" { queue.clearMeetings() }
+        window.window?.delegate = nil
+        meeting.textStore.queue.resume()
+        await meetings.settle(meeting.textStore)
+
+        #expect(shown == (meanwhile == "close" ? 0 : 1))
+        #expect(queue.items.count == (meanwhile == "nothing" ? 1 : 0))
+        withExtendedLifetime(delegate) {}
     }
 
     @Test func aQuestionStillCountsWhenTheNotesFinishUnderIt() async throws {
@@ -1110,7 +1316,7 @@ private func setPermissions(_ permissions: Int, _ url: URL) throws {
         store.queue.suspend()
         // One dropped on the window and one picked from the menu, neither read from disk yet.
         queue.add([meetings.recording])
-        let open = Task { await queue.openMeeting(meetings.archive.url(for: opening)) }
+        let open = Task { _ = await queue.openMeeting(meetings.archive.url(for: opening)) }
         for _ in 0..<50 { await Task.yield() }
 
         window.windowWillClose(Notification(name: .init("close")))

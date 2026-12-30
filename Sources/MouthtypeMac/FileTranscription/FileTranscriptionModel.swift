@@ -107,8 +107,9 @@ final class FileTranscriptionModel {
     @ObservationIgnored private var notesAttempt = 0
     /// Notes landed while a run was going, when they couldn't be kept.
     @ObservationIgnored private var hasNotesToKeep = false
-    /// Told when a run, new notes or new speaker names have changed what there is to keep. True for a new transcript.
-    @ObservationIgnored var resultChanged: @MainActor (Bool) -> Void = { _ in }
+    /// Told when a run, new notes or new speaker names have changed what there is to keep. The first is true for a new
+    /// transcript, the second for a change that was begun while History was paused.
+    @ObservationIgnored var resultChanged: @MainActor (Bool, Bool) -> Void = { _, _ in }
 
     init(
         source: URL, makeJob: @escaping @MainActor () throws -> AudioFileTranscription,
@@ -168,7 +169,7 @@ final class FileTranscriptionModel {
                 self.transcriptRevision += 1
                 self.isUnsaved = !speechless
                 self.state = speechless ? .empty : .finished
-                self.resultChanged(true)
+                self.resultChanged(true, false)
             } catch is CancellationError {
                 self.state = .cancelled
                 self.keepNotes()
@@ -212,6 +213,8 @@ final class FileTranscriptionModel {
         notes = saved.notes
         completedWithSpeakers = true
         errorMessage = nil
+        // So a recording edited from here on counts as changed.
+        started = Stamp(source)
         revision += 1
         transcriptRevision += 1
         isUnsaved = false
@@ -306,7 +309,7 @@ final class FileTranscriptionModel {
         revision += 1
         self.transcriptRevision += 1
         isUnsaved = true
-        resultChanged(false)
+        resultChanged(false, false)
         return true
     }
 
@@ -323,7 +326,7 @@ final class FileTranscriptionModel {
     }
 
     /// Makes notes from the transcript, replacing any there are once the new ones are whole.
-    func makeNotes(using model: any MeetingNotesModel, detector: any LanguageDetector) {
+    func makeNotes(using model: any MeetingNotesModel, detector: any LanguageDetector, historyPaused: Bool) {
         guard !isBusy, hasResult, notesProgress == nil else { return }
         notesMessage = MeetingNotes.languageRefusal(for: plainText, detector: detector)
         guard notesMessage == nil else { return }
@@ -346,7 +349,7 @@ final class FileTranscriptionModel {
                 self.isUnsaved = true
                 self.notesProgress = nil
                 if self.isBusy { self.hasNotesToKeep = true }
-                self.resultChanged(false)
+                self.resultChanged(false, historyPaused)
             } catch {
                 guard let self, attempt == self.notesAttempt else { return }
                 self.notesMessage = Self.notesFailure(error)
@@ -362,8 +365,7 @@ final class FileTranscriptionModel {
         notesMessage = "Stopped making notes."
     }
 
-    /// Stops notes under way without a word about it, as a new transcript does.
-    func stopNotesTask() {
+    private func stopNotesTask() {
         notesTask?.cancel()
         notesTask = nil
         notesAttempt += 1
@@ -381,7 +383,7 @@ final class FileTranscriptionModel {
     private func keepNotes() {
         guard hasNotesToKeep else { return }
         hasNotesToKeep = false
-        resultChanged(false)
+        resultChanged(false, false)
     }
 
     private static func notesFailure(_ error: any Error) -> String {
