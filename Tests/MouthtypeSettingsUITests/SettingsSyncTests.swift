@@ -206,6 +206,9 @@ func newer(_ json: String?, than older: SyncRecord? = nil) -> SyncRecord {
 
 private let controlOption: UInt64 = 0x40000 | 0x80000
 
+/// The automatic-send settings, which stay on each Mac.
+private let sendNames: Set<String> = ["send.shortcut", "send.apps", "send.byVoicePhrases", "send.byVoice"]
+
 @MainActor @Suite(.serialized) struct SettingsSyncTests {
     private let cloud = Cloud()
     private let clock = Clock()
@@ -230,8 +233,9 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         let values = changed.values()
         changed.tearDown()
         let unset = TestDefaults.make("unset")
-        // The style rules and contexts are kinds of their own.
-        #expect(SettingsSync.settings.map(\.name) == PortableSettings.all.map(\.name).filter { $0 != "style.appRules" && $0 != "style.contexts" })
+        // The style rules and contexts are kinds of their own, and automatic sending stays on each Mac.
+        let notSynced = sendNames.union(["style.appRules", "style.contexts"])
+        #expect(SettingsSync.settings.map(\.name) == PortableSettings.all.map(\.name).filter { !notSynced.contains($0) })
         for setting in PortableSettings.all {
             let cloud = Cloud()
             let a = try Mac(cloud, clock), b = try Mac(cloud, clock)
@@ -241,7 +245,8 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
             #expect(setting.apply(new, a.model) == nil, "\(setting.name)")
             try await syncAll(a, b)
             guard SettingsSync.settings.contains(where: { $0.name == setting.name }) else {
-                #expect(await cloud.records[id(setting.name)] == nil && b.value(setting.name) == a.value(setting.name), "\(setting.name)")
+                let expected = sendNames.contains(setting.name) ? old : a.value(setting.name)
+                #expect(await cloud.records[id(setting.name)] == nil && b.value(setting.name) == expected, "\(setting.name)")
                 continue
             }
             #expect(b.value(setting.name) == a.value(setting.name), "\(setting.name)")
@@ -671,65 +676,80 @@ private let controlOption: UInt64 = 0x40000 | 0x80000
         #expect(TextFontPreference.current(b.defaults) == .systema)
     }
 
-    @Test(arguments: [
-        ("send.byVoicePhrases", "[\"a,b\"]", "send.byVoice", "true"),
-        ("send.shortcut", "\"hyperReturn\"", "send.apps", "[\"test.send\"]"),
-        ("send.shortcut", "\"hyperReturn\"", "send.byVoice", "true"),
-    ])
-    func aSettingDoesntTurnOnWithoutTheOneItNeeds(_ needed: String, _ unfit: String, _ name: String, _ json: String) async throws {
-        let a = try mac("a")
-        try await a.sync()
-        let unset = try #require(a.value(name))
-        await cloud.put(newer(unfit), at: id(needed))
-        await cloud.put(newer(json), at: id(name))
-        for _ in 0..<2 { #expect(try await a.sync().refused == [id(needed), id(name)]) }
-        #expect(a.value(name) == unset)
+    /// A new `send.` setting fails here until someone decides whether it syncs: one that stays goes in `sendNames` and
+    /// `SettingsSync`, one that syncs in `synced`.
+    @Test func everySendSettingHasBeenDecided() {
+        let synced: Set<String> = []
+        #expect(Set(PortableSettings.all.map(\.name).filter { $0.hasPrefix("send.") }) == sendNames.union(synced))
     }
 
-    /// Turning one off needs nothing.
-    @Test func aSettingStillTurnsOffWithoutTheOneItNeeds() async throws {
-        let a = try mac("a")
-        a.model.setSpokenSendEnabled(true)
-        a.model.addSendAfterInsert(bundleID: "test.send")
-        try await a.sync()
-        let records = await cloud.records
-        for (name, json) in [("send.byVoicePhrases", "[\"a,b\"]"), ("send.byVoice", "false"), ("send.shortcut", "\"hyperReturn\""), ("send.apps", "[]")] {
-            await cloud.put(newer(json, than: records[id(name)]), at: id(name))
-        }
-        try await a.sync()
-        #expect(a.value("send.byVoice") == .bool(false) && a.value("send.apps") == .array([]))
-    }
-
-    @Test func takingAppsOffTheSendListNeedsNoShortcut() async throws {
-        let a = try mac("a")
+    @Test func automaticSendingStaysOnEachMac() async throws {
+        let a = try mac("a"), b = try mac("b")
+        a.model.setSendChord(.controlReturn)
         a.model.addSendAfterInsert(bundleID: "test.one")
-        a.model.addSendAfterInsert(bundleID: "test.two")
+        a.model.setSpokenSendPhrases("ship it")
+        a.model.setSpokenSendEnabled(true)
+        b.model.addSendAfterInsert(bundleID: "test.two")
+        b.model.setSpokenSendPhrases("off you go")
+        let mine = sendNames.map { a.value($0) }, theirs = sendNames.map { b.value($0) }
+        for (first, second) in zip(mine, theirs) { #expect(first != nil && second != nil) }
+        try await syncAll(a, b)
+        #expect(await cloud.records.keys.allSatisfy { !sendNames.contains($0.key) })
+        #expect(sendNames.map { a.value($0) } == mine)
+        #expect(sendNames.map { b.value($0) } == theirs)
+        try await expectSettled(a, b)
+    }
+
+    @Test func sendRecordsAlreadyInICloudAreLeftAlone() async throws {
+        let a = try mac("a")
+        let values = sendNames.map { a.value($0) }
+        for (name, json) in [
+            ("send.shortcut", "\"controlReturn\""), ("send.apps", "[\"test.send\"]"), ("send.byVoicePhrases", "[\"ship it\"]"),
+            ("send.byVoice", "true"),
+        ] {
+            await cloud.put(newer(json), at: id(name))
+        }
+        let records = await cloud.records
+        #expect(try await a.sync().refused.isEmpty)
+        let sends = await cloud.sends
+        #expect(try await a.sync() == SyncReport())
+        #expect(await cloud.sends == sends)
+        #expect(sendNames.map { a.value($0) } == values)
+        // Nor does a choice made here afterwards replace them.
+        a.model.setSpokenSendEnabled(true)
+        a.model.addSendAfterInsert(bundleID: "test.one")
+        try await expectSettled(a)
+        for (name, record) in records { #expect(await cloud.records[name] == record) }
+    }
+
+    @Test func aListTakesAddedAndRemovedApps() async throws {
+        let a = try mac("a")
+        a.model.addTypedDelivery(bundleID: "test.one")
+        a.model.addTypedDelivery(bundleID: "test.two")
         try await a.sync()
         var records = await cloud.records
-        await cloud.put(newer("\"hyperReturn\"", than: records[id("send.shortcut")]), at: id("send.shortcut"))
-        await cloud.put(newer("[\"test.two\",\"test.zed\"]", than: records[id("send.apps")]), at: id("send.apps"))
-        #expect(try await a.sync().refused == [id("send.shortcut"), id("send.apps")])
-        #expect(a.value("send.apps") == .array([.string("test.one"), .string("test.two")]))
+        await cloud.put(newer("[\"test.two\",\"test.zed\"]", than: records[id("delivery.typedApps")]), at: id("delivery.typedApps"))
+        #expect(try await a.sync().refused.isEmpty)
+        #expect(a.value("delivery.typedApps") == .array([.string("test.two"), .string("test.zed")]))
         records = await cloud.records
-        await cloud.put(newer("[\"test.two\"]", than: records[id("send.apps")]), at: id("send.apps"))
-        #expect(try await a.sync().refused == [id("send.shortcut")])
-        #expect(a.value("send.apps") == .array([.string("test.two")]))
+        await cloud.put(newer("[\"test.two\"]", than: records[id("delivery.typedApps")]), at: id("delivery.typedApps"))
+        #expect(try await a.sync().refused.isEmpty)
+        #expect(a.value("delivery.typedApps") == .array([.string("test.two")]))
     }
 
-    /// The only change the plan holds is held back, so nothing is done. A later one that goes through is worked out as usual.
+    /// The only change the plan holds is refused, so nothing is done. A later one that goes through is worked out as usual.
     @Test func aChangeThatIsHeldBackTouchesNothing() async throws {
         let a = try mac("a")
         try await a.sync()
         a.model.keepInstructions(StyleInstructionsEditor.global, "x ", saved: "x")
         let refreshes = a.model.refreshCount
-        await cloud.put(newer("\"hyperReturn\""), at: id("send.shortcut"))
-        await cloud.put(newer("true"), at: id("send.byVoice"))
+        await cloud.put(newer("\"hologram\""), at: id("pill.style"))
         try await a.sync()
         #expect(a.model.refreshCount == refreshes && !a.model.instructionDrafts.isEmpty)
         await cloud.put(newer("false"), at: id("cleanup.removeFillers"))
         try await a.sync()
         #expect(!CleanupSettings.load(a.defaults).fillers && a.model.instructionDrafts.isEmpty)
-        #expect(a.value("send.byVoice") == .bool(false))
+        #expect(PillSkinPreference.current(a.defaults) == .classic)
     }
 
     @Test func nothingToChangeTouchesNothing() async throws {
